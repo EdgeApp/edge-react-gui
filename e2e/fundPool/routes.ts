@@ -22,7 +22,7 @@ import {
   spreadMicros,
   valueMicros
 } from './money'
-import { rulesOf } from './plugins'
+import { leastPaid } from './plugins'
 import { multiplierOf, NoPrice, type Prices } from './prices'
 import { Refusal, route, type Routes } from './server'
 import type { Spender } from './spend'
@@ -132,12 +132,8 @@ export function poolRoutes(parts: PoolParts): Routes {
     if (BigInt(nativeAmount) > BigInt(asset.maxFund)) {
       throw new TypeError(`Expected ${asset.maxFund} at most at .nativeAmount`)
     }
-    const { least } = rulesOf(chain.pluginId)
-    if (
-      asset.tokenId == null &&
-      least != null &&
-      BigInt(nativeAmount) < BigInt(least)
-    ) {
+    const least = leastPaid(chain.pluginId)
+    if (asset.tokenId == null && BigInt(nativeAmount) < BigInt(least)) {
       throw new TypeError(`Expected ${least} at least at .nativeAmount`)
     }
   }
@@ -238,7 +234,10 @@ export function poolRoutes(parts: PoolParts): Routes {
     let rates: Array<number | undefined> = []
     const listed = [...assets.values()]
 
-    const wallets = await engine.currencyWallets().catch(() => undefined)
+    const wallets = await engine.currencyWallets().catch((error: unknown) => {
+      log(`The budget has no wallets: ${wordsOf(error)}`)
+      return undefined
+    })
     if (wallets == null) {
       state = 'unavailable'
     } else {

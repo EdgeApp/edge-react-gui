@@ -179,12 +179,14 @@ describe('POST /fund', () => {
       ['bitcoin', 546],
       ['litecoin', 5460],
       ['dogecoin', 1000000],
-      ['cardano', 1000000]
+      ['cardano', 1000000],
+      // What opens an account:
+      ['solana', 1238880]
     ] as const) {
       const service = await serve([pluginId])
       const asset = service.pool.chains.get(pluginId)?.assets.get(pluginId)
       assert.ok(asset != null)
-      asset.maxFund = '1000000'
+      asset.maxFund = String(least)
       const ask = async (amount: number): Promise<Reply> =>
         await service.run(
           'POST /fund',
@@ -460,7 +462,11 @@ describe('GET /budget', () => {
     const lost = { how: 'work, then fail', status: 502, code: 'X' } as const
     const fault = { ...lost, message: 'timeout' }
     fake.next('broadcastTx', fault, fault, fault)
-    const open = fundBody({ currency: 'solana', lane: 'lane-2' })
+    const open = fundBody({
+      currency: 'solana',
+      lane: 'lane-2',
+      nativeAmount: '2000000'
+    })
     await service.run('POST /fund', open)
     // Solana has no price, so it was never sent:
     fake.unavailableRates.delete('solana')
@@ -507,7 +513,7 @@ describe('GET /budget', () => {
       },
       {
         currency: 'solana',
-        nativeAmount: '999999899000',
+        nativeAmount: '999997999000',
         usd: null,
         floor: '0',
         belowFloor: false
@@ -527,7 +533,7 @@ describe('GET /budget', () => {
         id: unresolved.id,
         purpose: 'fund',
         currency: 'solana',
-        nativeAmount: '100000',
+        nativeAmount: '2000000',
         day: DAY,
         txid: null
       }
@@ -590,6 +596,7 @@ describe('GET /budget', () => {
     assert.deepEqual(await read(), ['ready', ['litecoin']])
     fake.next('currencyWallets', failed)
     assert.deepEqual(await read(), ['unavailable', []])
+    assert.match(pool.logs.join(), /The budget has no wallets: .* answered/)
     renameSync(
       join(pool.dir, 'engine', 'engine.json'),
       join(pool.dir, 'engine', 'gone')
