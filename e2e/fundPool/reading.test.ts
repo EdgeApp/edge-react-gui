@@ -163,13 +163,14 @@ async function withKey(): Promise<Pool> {
 }
 
 /** One for each time that the wallet's payments have to be seen. */
-const RESYNCS: Record<string, number> = {
+const RESYNCS: Record<string, number | ((minutes: number) => number)> = {
   // Before the coin goes, and after it:
   'a return': 2,
   // And once more before the archive:
   'a retirement': 3,
   'a recovery that is called again': 2,
-  'the upkeep': 2
+  // The archive needs one that its own pass began, and waits for it only there:
+  'the upkeep': minutes => (minutes <= 2 ? 2 : 3)
 }
 
 describe('a wallet that reads the chain slowly', () => {
@@ -178,9 +179,10 @@ describe('a wallet that reads the chain slowly', () => {
       for (const minutes of [2, 4, 11, 15, 30]) {
         for (const failsOnce of [false, true]) {
           const { isDone, resyncs } = await read(minutes, failsOnce)
+          const wanted = RESYNCS[name]
           assert.deepEqual(
             [isDone, resyncs],
-            [true, RESYNCS[name]],
+            [true, typeof wanted === 'number' ? wanted : wanted(minutes)],
             `${minutes} minutes, ${failsOnce ? 'one' : 'no'} look failed`
           )
         }
