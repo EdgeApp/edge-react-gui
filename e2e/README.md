@@ -32,7 +32,7 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 | Path                            | Holds                                                                                                                               |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                |
-| `rigs/`                         | shared navigation (`launch`, `component`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`) and fixed prices (`prices`)  |
+| `rigs/`                         | shared navigation (`launch`, `component`, `login`, `modals`, `navigation`, `tap`, `textTyping`, `walletList`, `sideMenu`, `swap`) and fixed prices (`prices`)  |
 | `core/`                         | the spec, the harness, its context, checkpoints, goldens and media, world tooling, `validate`, the lint, `manifest` and `select`    |
 | `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it |
 | `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, and one folder per world under `worlds/` |
@@ -87,6 +87,7 @@ without `ENABLE_E2E_STACKS` treat the link as unknown.
 - The spec goes in `tests/components/`, with `kind: 'integration'`, and needs no `fixtures`, since there is no account to sign in.
 - `scrollUntilVisible` can stop moving a list of text fields on Android. Walk down such a fixture with `showEverySection(ctx, titles, role)`, which drags by the section titles, clear of the fields and of the home gesture at the bottom edge.
 - `text-inputs` holds the app's and the login UI's text fields. Each section shows the text the app holds as `[<text>]` above its field, and `waitForFieldText` waits until the two agree.
+- To check that a field loses no letter, type with `makeTyping` (`rigs/textTyping.ts`), as `tests/components/textInputs/typing.e2e.ts` does. On Android it types by key events (`keyPress: true`), since Mason otherwise sets the whole text in one change. It also reads `inputText`'s answer: Mason types a short text again and says so only there, so a letter that went missing and came back shows nowhere else. A lost text is counted, never typed again.
 
 ## The CLI
 
