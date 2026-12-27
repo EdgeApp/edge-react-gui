@@ -384,9 +384,8 @@ describe('settle', () => {
   const LONG = 3 * HOURS + MINUTES
 
   it('takes no payment for never sent while the chain can take it', async () => {
-    const all =
-      'With no txid, look through all payments to its address from its `at` until now'
-    const again = `Only after that, look for the payment once more. ${all}`
+    const again =
+      'Only after that, look for the payment once more. With no txid, look through all payments to its address from its `at` until now'
     for (const [pluginId, waitMs, words] of [
       ['ripple', 10 * MINUTES, 'more than 20 ledgers since'],
       ['solana', 10 * MINUTES, 'more than 150 blocks'],
@@ -396,7 +395,7 @@ describe('settle', () => {
         "dated more than 10 minutes after the payment's `at`, both in UTC"
       ],
       ['algorand', 3 * HOURS, 'more than 1,000 rounds'],
-      ['cardano', 3 * HOURS, 'not be on the chain']
+      ['cardano', 3 * HOURS, '3 hours must have passed since']
     ] as const) {
       const pool = installPool(place())
       const { intents } = enter(pool, intent('one', pluginId))
@@ -424,10 +423,7 @@ describe('settle', () => {
       const [code, text] = await settleAt(until)
       assert.equal(code, 0, pluginId)
       assert.ok(text.includes(words), text)
-      for (const told of [refusal, text]) {
-        assert.ok(told.includes(all), told)
-        assert.equal(told.includes(again), pluginId !== 'cardano', told)
-      }
+      for (const told of [refusal, text]) assert.ok(told.includes(again), told)
     }
   })
 
