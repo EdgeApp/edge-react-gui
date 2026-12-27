@@ -158,7 +158,11 @@ const RULES: Record<string, PluginRules> = {
     // RippleEngine.js, `checkTrustLines`:
     isNotAccepted: message =>
       message.includes('Recipient has not set up trust line'),
-    neverLands: { waitMs: 10 * MINUTES, words: IS_ABSENT }
+    // It signs with a `LastLedgerSequence` 20 past the height that it knows:
+    neverLands: {
+      waitMs: 10 * MINUTES,
+      words: `${IS_ABSENT}, and the ledger must have validated more than 20 ledgers since the payment's \`at\`. README.md, "The check for each chain", has the command that shows it`
+    }
   },
   solana: {
     lateTxid: true,
@@ -181,7 +185,11 @@ const RULES: Record<string, PluginRules> = {
     signsWithBlock: true,
     lateTxid: true,
     hasMaximum: true,
-    neverLands: { waitMs: 10 * MINUTES, words: IS_ABSENT }
+    // It runs out by the date of the newest block, and not by the clock:
+    neverLands: {
+      waitMs: 10 * MINUTES,
+      words: `${IS_ABSENT}, and the chain must have a block that is dated more than 10 minutes after the payment's \`at\``
+    }
   }
 }
 
