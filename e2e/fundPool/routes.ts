@@ -3,13 +3,7 @@
 // Amounts are native, in the smallest unit of their own currency, and every
 // `feeNative` in that of the chain's fee coin. USD goes out as a number.
 
-import {
-  asObject,
-  asOptional,
-  asString,
-  asUnknown,
-  type Cleaner
-} from 'cleaners'
+import { asOptional, asString, type Cleaner } from 'cleaners'
 
 import { remember } from '../runner/redact'
 import { type Budget, dayCap, type Total } from './budget'
@@ -17,10 +11,12 @@ import {
   asCount,
   asExact,
   asList,
+  asPlain,
   type AssetConfig,
   type ChainConfig
 } from './config'
 import {
+  asPrivateKeys,
   type Clock,
   type CurrencyWallets,
   type EngineClient,
@@ -90,7 +86,7 @@ const MAX_KEYS = 50
 const asKeyShape = asExact<KeyFile>({
   name: asLabel,
   walletType: asLabel,
-  privateKeys: asOptional(asObject(asUnknown)),
+  privateKeys: asOptional(asPrivateKeys),
   wif: asOptional(asPlain)
 })
 
