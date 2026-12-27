@@ -84,6 +84,7 @@ tags:
 - tapOn:
     id: "sideMenuButton"
 - tapOn: "Logout"
-- assertVisible: "Exit PIN"
+- assertVisible:
+    id: "pinKeypadBack"
 
 - stopApp

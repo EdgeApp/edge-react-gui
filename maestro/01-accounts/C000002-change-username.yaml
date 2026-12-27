@@ -64,9 +64,11 @@ tags:
 - assertVisible: ${maestro.copiedText}
 - tapOn: "Logout"
 - assertVisible: ${maestro.copiedText}
-- tapOn: "Exit PIN"
+- tapOn:
+    id: "loginTabPassword"
 - assertVisible: ${maestro.copiedText}
-- tapOn: "Password"
+- tapOn:
+    id: "passwordFormField"
 - inputText: ${MAESTRO_EDGE_NEW_ACCOUNT_PASSWORD}
 - pressKey: Enter
 

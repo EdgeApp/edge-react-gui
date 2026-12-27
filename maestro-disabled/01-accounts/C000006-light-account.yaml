@@ -355,8 +355,10 @@ tags:
       - tapOn:
           id: "sideMenuButton"
       - tapOn: Logout
-      - tapOn: Exit PIN
-      - tapOn: Password
+      - tapOn:
+          id: "loginTabPassword"
+      - tapOn:
+          id: "passwordFormField"
       - inputText: ${MAESTRO_EDGE_NEW_ACCOUNT_PASSWORD}
       - pressKey: Enter
       - inputText: ${MAESTRO_EDGE_NEW_ACCOUNT_PASSWORD}

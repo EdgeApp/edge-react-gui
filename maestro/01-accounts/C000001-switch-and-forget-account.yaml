@@ -39,7 +39,8 @@ tags:
 - tapOn:
     id: "sideMenuButton"
 - tapOn: "Logout"
-- tapOn: "Exit PIN"
+- tapOn:
+    id: "loginTabPassword"
 - assertVisible: ${USERNAME1}
 - tapOn:
     id: "usernameFormField"
@@ -62,7 +63,8 @@ tags:
 - tapOn:
     id: "sideMenuButton"
 - tapOn: "Logout"
-- tapOn: "Exit PIN"
+- tapOn:
+    id: "loginTabPassword"
 - assertVisible: ${USERNAME2}
 - tapOn:
     id: "usernameFormField"
@@ -103,56 +105,70 @@ tags:
 - assertNotVisible: ${USERNAME1}
 - tapOn: ${USERNAME2}
 
-# View, forget, switch accounts from PIN login screen
+# View, forget, switch accounts from the PIN tab of the login screen
 - assertVisible: ${USERNAME2}
-- tapOn: ${USERNAME2}
-- assertNotVisible: ${USERNAME1}
-- assertVisible: ${USERNAME2}
-- assertVisible: ${USERNAME3}
+- assertVisible:
+    id: "pinKeypadBack"
 - tapOn:
-    id: ".*.deleteIcon"
+    id: "userDropdownIcon"
+- assertNotVisible: ${USERNAME1}
+- assertVisible:
+    id: ${USERNAME2 + ".deleteIcon"}
+- assertVisible:
+    id: ${USERNAME3 + ".deleteIcon"}
+- tapOn:
+    id: ${USERNAME2 + ".deleteIcon"}
 - assertVisible: ${".*Forget Account.*"}
 - tapOn: "Cancel"
-- tapOn: ${USERNAME2}
+# The list stays open after a cancel
 - tapOn: ${USERNAME3}
+- assertNotVisible:
+    id: ${USERNAME3 + ".deleteIcon"}
 - assertVisible: ${USERNAME3}
-- tapOn: "Exit PIN"
+- assertNotVisible: ${USERNAME2}
+- assertVisible:
+    id: "pinKeypadBack"
 
-# View, can forget, switch accounts from full password login screen
-- assertVisible: Create Account
+# View and switch accounts from the password tab
+- tapOn:
+    id: "loginTabPassword"
+- assertVisible: Create account
 - assertVisible: ${USERNAME3}
 - tapOn:
     id: "userDropdownIcon"
-- assertVisible: ${USERNAME2}
-- assertVisible: ${USERNAME3}
+- assertVisible:
+    id: ${USERNAME2 + ".deleteIcon"}
+- assertVisible:
+    id: ${USERNAME3 + ".deleteIcon"}
 - tapOn:
-    id: ".*.deleteIcon"
+    id: ${USERNAME3 + ".deleteIcon"}
 - assertVisible: ${".*Forget Account.*"}
 - tapOn: "Cancel"
+- tapOn: ${USERNAME2}
+- assertVisible: ${USERNAME2}
+- assertNotVisible: ${USERNAME3}
+- assertVisible:
+    id: "passwordFormField"
 
-# Back to PIN login screen and forget an account
-- tapOn: ${USERNAME2}
-- assertVisible: "Exit PIN"
-- tapOn: ${USERNAME2}
+# Back to the PIN tab and forget an account
+- tapOn:
+    id: "loginTabPin"
+- assertVisible:
+    id: "pinKeypadBack"
+- tapOn:
+    id: "userDropdownIcon"
 - tapOn:
     id: ${USERNAME2 + ".deleteIcon"}
 - assertVisible: ${".*Forget Account.*"}
 - assertVisible: ${".*" + USERNAME2 + ".*"} # Username in confirmation modal
 - tapOn: "Forget"
 
-# Ensure removed and navigate to full password login screen
-- tapOn: ${USERNAME3}
-- assertNotVisible: ${USERNAME2}
-- tapOn: "Exit PIN"
+# The remaining account takes over, and has no list to open
 - assertVisible: ${USERNAME3}
+- assertNotVisible: ${USERNAME2}
 - tapOn:
     id: "userDropdownIcon"
-- tapOn:
-    id: ${USERNAME3 + ".deleteIcon"}
-- assertVisible: ${".*Forget Account.*"}
-- assertVisible: ${".*" + USERNAME3 + ".*"} # Username in confirmation modal
-- tapOn: "Forget"
 - assertNotVisible:
-    id: "userDropdownIcon"
+    id: ${USERNAME3 + ".deleteIcon"}
 
 - stopApp

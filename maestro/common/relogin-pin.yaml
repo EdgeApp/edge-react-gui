@@ -8,7 +8,8 @@ env:
 ---
 - launchApp
 - extendedWaitUntil:
-    visible: Exit PIN
+    visible:
+      id: "pinKeypadBack"
     timeout: 35000
 - tapOn: ${PIN_RELOGIN}
 - tapOn: ${PIN_RELOGIN}
