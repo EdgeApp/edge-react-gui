@@ -213,6 +213,10 @@ export const testLight: Theme = {
   cameraOverlayOpStart: 0.7,
   cameraOverlayOpEnd: 0.3,
 
+  // Login method toggle
+  loginToggleBackground: palette.blackOp10,
+  loginToggleSelected: palette.blackOp25,
+
   // Modal
   modal: palette.cardLightGreen,
   modalCloseIcon: palette.darkMint,

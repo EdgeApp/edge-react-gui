@@ -208,6 +208,10 @@ export const edgeDark: Theme = {
   cameraOverlayOpStart: 0.7,
   cameraOverlayOpEnd: 0.3,
 
+  // Login method toggle
+  loginToggleBackground: palette.whiteOp10,
+  loginToggleSelected: palette.graySecondary,
+
   // Modal
   modal: palette.backgroundBlack,
   modalCloseIcon: palette.edgeMint,

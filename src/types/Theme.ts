@@ -123,6 +123,10 @@ export interface Theme {
   cameraOverlayOpStart: number
   cameraOverlayOpEnd: number
 
+  // Login method toggle
+  loginToggleBackground: string
+  loginToggleSelected: string
+
   // Modal
   modal: string
   modalCloseIcon: string
