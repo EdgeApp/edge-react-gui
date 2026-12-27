@@ -41,7 +41,7 @@ export const STATUSES = {
   'wallet on hold': 409,
   'too large': 413,
   'refused by the engine': 502,
-  /** After a broadcast. A repeat, which sent nothing now, is 409. */
+  /** After a broadcast. A repeat or a `record`, which sent nothing, is 409. */
   unresolved: 502,
   busy: 503,
   'engine unavailable': 503,
