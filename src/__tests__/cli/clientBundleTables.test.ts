@@ -7,7 +7,7 @@ import de from '../../locales/strings/de.json'
 import ja from '../../locales/strings/ja.json'
 
 const ROOT = path.resolve(__dirname, '../../..')
-const CLIENT_BUNDLE = path.join(ROOT, 'lib/edgeCli.js')
+const CLIENT_BUNDLE = process.env.EDGE_CLI_BIN
 
 /**
  * The client ships no translation tables.
@@ -19,18 +19,19 @@ const CLIENT_BUNDLE = path.join(ROOT, 'lib/edgeCli.js')
  * shake a value `Object.keys` reads, so one client import of it would put
  * every table into `lib/edgeCli.js`.
  *
- * Skipped when the bundle is absent, like the other built-bundle checks:
- * `npm test` runs with no `lib/`, and `test:cli:offline:built` builds first.
+ * Skipped unless `EDGE_CLI_BIN` names the bundle, as it does for the offline
+ * suites. A `lib/` that is merely there may be old, or half written by a
+ * build running beside `npm test`. `verify:bundle` and `precommit:cli` each
+ * run this after a build of their own.
  */
 describe('the built client bundle', () => {
-  const built = fs.existsSync(CLIENT_BUNDLE)
-  const source = built ? fs.readFileSync(CLIENT_BUNDLE, 'utf8') : ''
+  const bundleIt = CLIENT_BUNDLE == null ? it.skip : it
 
-  it('carries no translation table', () => {
-    if (!built) {
-      console.log('lib/edgeCli.js absent, so the bundle check did not run')
-      return
-    }
+  bundleIt('carries no translation table', () => {
+    const source = fs.readFileSync(
+      path.resolve(ROOT, CLIENT_BUNDLE ?? ''),
+      'utf8'
+    )
     // A long, distinctive sentence from two different tables, so a match is
     // the table itself and not a coincidence.
     const samples = [

@@ -24,5 +24,8 @@ jobs:
         with:
           autosquash: ${{ true }}
           changelogResolver: ${{ true }}
+        # GitHub holds the checks of a push made with this token until someone
+        # with write access picks "Approve workflows to run" on the pull
+        # request. Until then the required `verify` does not start.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
