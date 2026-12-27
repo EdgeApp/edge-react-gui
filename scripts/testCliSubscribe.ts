@@ -72,7 +72,7 @@ function skip(label: string, why: string): void {
 }
 
 /**
- * One CLI invocation, with a deadline.
+ * One CLI invocation against the engine of `directory`, with a deadline.
  *
  * Two cases below invoke `subscribe`, a command that streams until the
  * engine closes the connection. They terminate only because the engine
@@ -83,11 +83,15 @@ function skip(label: string, why: string): void {
  * its external timeout instead of failing a check, which is the worst way
  * for a suite to report a regression.
  */
-function cli(...args: string[]): { status: number; out: string } {
-  const result = spawnSync('node', [...CLI, ...BASE, ...args], {
-    encoding: 'utf8',
-    timeout: 60_000
-  })
+function cliIn(
+  directory: string,
+  ...args: string[]
+): { status: number; out: string } {
+  const result = spawnSync(
+    'node',
+    [...CLI, '--fake', `--directory=${directory}`, ...args],
+    { encoding: 'utf8', timeout: 60_000 }
+  )
   const out = (result.stdout ?? '') + (result.stderr ?? '')
   if (result.error != null) {
     // A timeout arrives as an `error` with `status: null`, so without this a
@@ -98,6 +102,11 @@ function cli(...args: string[]): { status: number; out: string } {
     }
   }
   return { status: result.status ?? -1, out }
+}
+
+/** One CLI invocation against the suite's own engine. */
+function cli(...args: string[]): { status: number; out: string } {
+  return cliIn(DIR, ...args)
 }
 
 /**
@@ -191,12 +200,13 @@ async function engineLog(
 
 /**
  * The first `engine-status` that shows a subscriber holding the engine open,
- * or the last one after 30 seconds.
+ * or the last one once 30 seconds have passed.
  *
- * `idleShutdownAt` is null only while something holds the engine open, and no
- * case that calls this has an account logged in. Polled rather than slept
- * for, because how long a `subscribe` child takes to attach depends on what
- * else the machine is running.
+ * `idleShutdownAt` is null while something holds the engine open or when the
+ * idle timeout is 0, and no case that calls this has an account logged in or
+ * disables the timeout. Polled rather than slept for, because how long a
+ * `subscribe` child takes to attach depends on what else the machine is
+ * running.
  */
 async function statusOnceSubscribed(
   status: () => { out: string }
@@ -361,14 +371,7 @@ async function main(): Promise<void> {
   const liveDir = `${DIR}-live`
   registerEngine(liveDir)
   fs.mkdirSync(liveDir, { recursive: true })
-  const liveStatus = (): { out: string } => {
-    const result = spawnSync(
-      'node',
-      [...CLI, '--fake', `--directory=${liveDir}`, 'engine-status'],
-      { encoding: 'utf8', timeout: 60_000 }
-    )
-    return { out: (result.stdout ?? '') + (result.stderr ?? '') }
-  }
+  const liveStatus = (): { out: string } => cliIn(liveDir, 'engine-status')
   // Start the engine first, so the signal cannot land during a spawn.
   liveStatus()
   const live: ChildProcess = spawn(
@@ -456,17 +459,11 @@ async function main(): Promise<void> {
   const detachDir = `${DIR}-detach`
   registerEngine(detachDir)
   fs.mkdirSync(detachDir, { recursive: true })
-  const detachBase = ['--fake', `--directory=${detachDir}`]
-  const detachCli = (...args: string[]): { status: number; out: string } => {
-    const result = spawnSync('node', [...CLI, ...detachBase, ...args], {
-      encoding: 'utf8'
-    })
-    return { status: result.status ?? -1, out: result.stdout + result.stderr }
-  }
-  detachCli('engine-status')
+  const detachStatus = (): { out: string } => cliIn(detachDir, 'engine-status')
+  detachStatus()
   const detachSub: ChildProcess = spawn(
     'node',
-    [...CLI, ...detachBase, 'subscribe'],
+    [...CLI, '--fake', `--directory=${detachDir}`, 'subscribe'],
     { stdio: ['ignore', 'pipe', 'pipe'] }
   )
   registerChild(detachSub)
@@ -477,7 +474,7 @@ async function main(): Promise<void> {
       resolve(code ?? -1)
     })
   })
-  const whileHeld = await statusOnceSubscribed(() => detachCli('engine-status'))
+  const whileHeld = await statusOnceSubscribed(detachStatus)
   check(
     'the idle timer is disarmed while a subscriber is attached',
     whileHeld.attached,
@@ -488,13 +485,13 @@ async function main(): Promise<void> {
   detachSub.kill('SIGINT')
   await Promise.race([detachExit, sleep(8000)])
   await sleep(500)
-  const afterDetach = detachCli('engine-status')
+  const afterDetach = detachStatus()
   check(
     'the idle timer re-arms on the same engine when the last subscriber detaches',
     /"idleShutdownAt":\s*"/.test(afterDetach.out),
     afterDetach.out.slice(0, 200)
   )
-  detachCli('engine-stop')
+  cliIn(detachDir, 'engine-stop')
   fs.rmSync(detachDir, { recursive: true, force: true })
 
   // A fresh engine must re-arm its idle timer with no subscriber attached.
@@ -523,7 +520,8 @@ async function main(): Promise<void> {
     (viaUnix.stdout + viaUnix.stderr).slice(0, 200)
   )
   const boundPort = parseLeadingJson(viaUnix.stdout)?.tcpPort
-  // Without a port every request below fails its own check, as port 0 does.
+  // 0 when the engine gave no port. Node sends a request for port 0 to port
+  // 80, so nothing below makes a request until it has checked for that.
   const tcpPort: number = typeof boundPort === 'number' ? boundPort : 0
   check(
     'engine-status reports the TCP port the engine bound',
@@ -545,6 +543,7 @@ async function main(): Promise<void> {
     reqPath = '/engine/status',
     opts: { method?: string; body?: string } = {}
   ): Promise<{ status: number; raw: string }> => {
+    if (tcpPort === 0) return { status: 0, raw: 'ERROR no TCP port' }
     try {
       return await rawRequest(
         { host: '127.0.0.1', port: tcpPort },
@@ -702,6 +701,11 @@ async function main(): Promise<void> {
     skip(
       'the TCP listener is not reachable off-host',
       'this host has no external IPv4 address to probe'
+    )
+  } else if (tcpPort === 0) {
+    skip(
+      'the TCP listener is not reachable off-host',
+      'the engine gave no TCP port to probe'
     )
   } else {
     const external = addresses[0].address
