@@ -55,6 +55,7 @@ import { useIconColor } from '../../hooks/useIconColor'
 import { useMount } from '../../hooks/useMount'
 import { useUnmount } from '../../hooks/useUnmount'
 import { useWatch } from '../../hooks/useWatch'
+import { locale } from '../../locales/intl'
 import { lstrings } from '../../locales/strings'
 import { getExchangeDenom } from '../../selectors/DenominationSelectors'
 import {
@@ -2406,8 +2407,18 @@ const SendComponent: React.FC<Props> = props => {
       />
     ))
       .then(amount => {
-        if (amount == null || amount === '') return
-        setReceiveNativeAmount(mul(amount, destExchangeDenom.multiplier))
+        if (amount == null) return
+        // The decimal pad types a comma in some locales. Elsewhere a comma
+        // groups digits, and `mul` refuses the text rather than misread it:
+        const decimalAmount =
+          locale.decimalSeparator === ',' ? amount.replace(',', '.') : amount
+        const nativeAmount = toFixed(
+          mul(decimalAmount, destExchangeDenom.multiplier),
+          0,
+          0
+        )
+        if (zeroString(nativeAmount)) return
+        setReceiveNativeAmount(nativeAmount)
         replaceSwapQuote()
         setGuaranteedSide('receive')
       })

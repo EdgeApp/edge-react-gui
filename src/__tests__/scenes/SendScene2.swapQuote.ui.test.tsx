@@ -29,6 +29,7 @@ import { EdgeRow } from '../../components/rows/EdgeRow'
 import { SendScene2 } from '../../components/scenes/SendScene2'
 import { Airship } from '../../components/services/AirshipInstance'
 import { AddressTile2 } from '../../components/tiles/AddressTile2'
+import { EN_US_LOCALE, setIntlLocale } from '../../locales/intl'
 import { lstrings } from '../../locales/strings'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { avaxCurrencyInfo } from '../../util/fake/fakeAvaxInfo'
@@ -209,6 +210,7 @@ describe('SendScene2 swap quotes', () => {
     recipientAmount = '12'
     amountModals.length = 0
     recipientAsset = 'Ethereum'
+    setIntlLocale(EN_US_LOCALE)
     jest
       .spyOn(Airship, 'show')
       .mockImplementation(
@@ -413,7 +415,7 @@ describe('SendScene2 swap quotes', () => {
     scene.unmount()
   })
 
-  it.each([undefined, ''])(
+  it.each([undefined, '', '.', '0', 'abc', '1,234.5'])(
     'keeps the quote when the recipient text modal answers %p',
     async answer => {
       recipientAsset = 'Avalanche'
@@ -569,6 +571,23 @@ describe('SendScene2 swap quotes', () => {
       scene.unmount()
     }
   )
+
+  it('quotes a text amount typed with a decimal comma', async () => {
+    recipientAsset = 'Avalanche'
+    recipientAmount = '1,5'
+    setIntlLocale({
+      localeIdentifier: 'de_DE',
+      decimalSeparator: ',',
+      groupingSeparator: '.'
+    })
+    const scene = await renderSwapSend()
+    await scene.pressRow(lstrings.stealth_recipient_gets)
+    await settleUntil(() => scene.hasQuote())
+    expect(requests.map(request => request.nativeAmount)).toEqual([
+      '1500000000000000000'
+    ])
+    scene.unmount()
+  })
 
   it('has a quote after the same text amount is submitted again', async () => {
     // Without a wallet for the recipient asset, a plain text modal opens:
