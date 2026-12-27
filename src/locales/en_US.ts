@@ -946,6 +946,7 @@ const strings = {
   transaction_details_person_name: '%s Name',
   transaction_details_person_input: 'Choose a %s',
   transaction_details_crypto_amount: '%s Amount',
+  transaction_details_unknown_amount: 'unknown amount',
   transaction_details_amount_in_fiat: 'Amount in %s',
   transaction_details_amount_current_price: 'Amount at Current Price',
   transaction_details_view_advanced_data: 'View Advanced Transaction Data',
