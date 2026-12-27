@@ -3,13 +3,15 @@ import { describe, it } from 'node:test'
 
 import { dayCap } from './budget'
 import { EngineRefused } from './engineClient'
+import { PLUGIN_IDS } from './plugins'
 import type { HomeOrder, SpendRefused } from './spend'
 import type { Fault, PollKind } from './test/fakeEngine'
 import {
   broadcastFailed,
   closingPools,
   codeOf,
-  PLUGINS,
+  DAY,
+  NOON,
   type Pool,
   RUN,
   TOKENS
@@ -17,8 +19,6 @@ import {
 
 const SECONDS = 1000
 const MINUTES = 60 * SECONDS
-const NOON = '2026-12-10T12:00:00.000Z'
-const DAY = '2026-12-10'
 
 const openPool = closingPools()
 
@@ -173,8 +173,8 @@ describe('the fake engine with none of the rules', () => {
 
 describe('a payment', () => {
   it('is made on every chain, and entered line by line', async () => {
-    const pool = await poolOf(PLUGINS)
-    for (const pluginId of PLUGINS) {
+    const pool = await poolOf(PLUGIN_IDS)
+    for (const pluginId of PLUGIN_IDS) {
       const paid = await pool.clock.run(pool.pay(pluginId))
       assert.deepEqual(
         pool.sent(pluginId).map(({ txid }) => txid),
@@ -623,7 +623,7 @@ describe('the broadcast', () => {
   })
 
   it('is in the ledger once when a crash comes at its broadcast or save', async () => {
-    for (const pluginId of PLUGINS) {
+    for (const pluginId of PLUGIN_IDS) {
       for (const route of ['broadcastTx', 'saveTx'] as const) {
         const name = `${pluginId} ${route}`
         const pool = await poolOf([pluginId])
@@ -986,7 +986,7 @@ const RESTART_POLL: Record<string, PollKind | undefined> = {
 
 describe('what the engine has not read', () => {
   it('is waited for after a restart, on every chain', async () => {
-    assert.deepEqual(Object.keys(RESTART_POLL), PLUGINS)
+    assert.deepEqual(Object.keys(RESTART_POLL), PLUGIN_IDS)
     for (const [pluginId, poll] of Object.entries(RESTART_POLL)) {
       const pool = await poolOf([pluginId])
       const wallet = pool.funding(pluginId)
