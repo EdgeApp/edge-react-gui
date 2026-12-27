@@ -917,6 +917,38 @@ describe('POST /record', () => {
     assert.equal((await enter({ txid: 'other4' })).status, 200)
   })
 
+  it('is entered beside an open payment whose txid is known', async () => {
+    const service = await serve(['litecoin'])
+    const { pool } = service
+    pool.fake.next('broadcastTx', failed, failed, failed)
+    const { body } = await service.run('POST /fund', fundBody())
+    assert.equal(body.code, 'unresolved')
+    assert.equal(pool.ledger.state.open.size, 1)
+    const reply = await service.run('POST /record', recordBody())
+    assert.equal(reply.status, 200)
+  })
+
+  it('waits for a payment of the pool that is on its way', async () => {
+    const service = await serve(['solana'])
+    const { pool } = service
+    const same = { currency: 'solana', nativeAmount: '2000000' }
+    const enter = async (): Promise<[number, string]> =>
+      codeOf(await service.run('POST /record', recordBody(same)))
+    pool.fake.next('broadcastTx', { how: 'slow', ms: 40 * 1000 })
+    const paid = service.call('POST /fund', { body: fundBody(same) })
+    await pool.clock.pass(1000)
+    assert.deepEqual(pool.kinds(), ['intent'])
+    assert.deepEqual(await enter(), [503, 'busy'])
+    assert.equal((await pool.clock.run(paid)).status, 200)
+    assert.equal((await enter())[0], 200)
+    // One that is left open is not on its way, whatever else is:
+    const lost = broadcastFailed('work, then fail')
+    pool.fake.next('broadcastTx', lost, lost, lost)
+    const left = await service.run('POST /fund', fundBody(same))
+    assert.equal(left.body.code, 'unresolved')
+    assert.deepEqual(await enter(), [409, 'unresolved'])
+  })
+
   it('enters one of two at once', async () => {
     const service = await serve(['litecoin'])
     const { pool } = service
