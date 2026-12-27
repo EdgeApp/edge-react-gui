@@ -1428,6 +1428,21 @@ describe('a wallet’s whole balance', () => {
     assert.equal(pool.fake.count('resync'), 4)
   })
 
+  it('is read again for one that needs a newer view than the one under way', async () => {
+    const pool = await withSpendWallet('solana')
+    const wallet = pool.fake.wallet('spend')
+    wallet.held.add('balance')
+    const first = pool.spender.makeCurrent('spend')
+    await pool.clock.pass(10 * SECONDS)
+    const since = pool.clock.now().getTime()
+    const second = pool.spender.makeCurrent('spend', since)
+    wallet.held.clear()
+    assert.equal(pool.fake.count('resync'), 1)
+    await pool.clock.run(Promise.all([first, second]))
+    assert.equal(pool.fake.count('resync'), 2)
+    assert.ok((pool.spender.currentSince('spend') ?? 0) >= since)
+  })
+
   it('is refused when the engine restarted since it was read', async () => {
     const pool = await withSpendWallet('solana')
     pool.fake.next('broadcastTx', { how: 'slow', ms: 50 * SECONDS })
