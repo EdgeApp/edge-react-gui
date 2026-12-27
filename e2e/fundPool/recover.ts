@@ -422,14 +422,19 @@ export class Recoveries {
     const { state } = ledger
     const known = state.recoveries.get(keyHash)
     if (known == null) {
+      let askedAt = this.now()
       const { walletId, isNew } = await maker.make({
         walletType: chain.walletType,
         name: NAME + keyHash,
         imported: { pluginId: chain.pluginId, importText },
-        onTurn: checkTime
+        onTurn: () => {
+          checkTime()
+          askedAt = this.now()
+        }
       })
       job.walletId = walletId
-      if (isNew) made.set(walletId, this.now())
+      // It reads the chain long before the call that makes it is answered:
+      if (isNew) made.set(walletId, askedAt)
     } else {
       const { walletId } = known
       job.walletId = walletId
@@ -796,42 +801,102 @@ export class Recoveries {
   }
 
   /**
-   * Closes the wallets whose last look found nothing to send, each one by
-   * itself: one that reads for long would make the views of the others too old.
+   * Closes the wallets whose last look found nothing to send. Some can wait too
+   * long for their turn, and are read again in another round. It ends when a
+   * round that read them all closes none: the engine is too slow for the rule
+   * of `close`, and would be so again.
    */
   private async closeAll(
     jobs: Job[],
     checkTime: () => void,
     limitMs: number
   ): Promise<void> {
-    const ends = await Promise.allSettled(
-      jobs.map(async job => {
-        await this.attempt(job, async () => {
-          try {
-            await this.close(job, checkTime, limitMs)
-          } catch (error) {
-            // What a key has sent is home, so it is done with though its wallet
-            // stays. It is not when the wallet was just seen to hold more:
-            const isUndecided = job.left != null
-            if (
-              isUndecided &&
-              (!job.over || endsAll(error) || error instanceof CameIn)
-            ) {
-              throw error
-            }
-            this.logLeft(walletOf(job), error)
-          }
-        })
-      })
-    )
-    // What ends the call is told once no other wallet is worked on any more:
-    for (const end of ends) {
-      if (end.status === 'rejected') throw end.reason
+    for (let open = jobs; open.length > 0; ) {
+      const old = open.filter(job => !this.isFresh(job))
+      const again = await this.closeRound(open, old, checkTime, limitMs)
+      if (old.length === open.length && again.length === open.length) {
+        for (const job of again) {
+          await this.attemptClose(job, async () => {
+            throw loading('The engine took over a minute to show what was read')
+          })
+        }
+        return
+      }
+      open = again
     }
   }
 
   /**
-   * The one place where a wallet is called empty or dust, and archived.
+   * Reads the wallets whose views are too old, with one look for all of them,
+   * and closes each one as its own reading ends. That is for one wallet at a
+   * time, since an engine that is asked for all of them at once can be too slow
+   * for each. Answers those whose views were too old by then.
+   */
+  private async closeRound(
+    jobs: Job[],
+    old: Job[],
+    checkTime: () => void,
+    limitMs: number
+  ): Promise<Job[]> {
+    const order = { limitMs, endedSince: this.now() - FRESH_MS }
+    const reading = isInTime(checkTime) ? this.readAll(old, order) : undefined
+    let last: Promise<unknown> = Promise.resolve()
+    const again: Job[] = []
+    const ends = await Promise.allSettled([
+      reading,
+      ...jobs.map(async job => {
+        await this.attemptClose(job, async () => {
+          if (old.includes(job)) {
+            // Not after the reading, which would then be for nothing:
+            checkTime()
+            // It joins the reading that is under way:
+            const late = await this.readAll([job], order)
+            if (late.size > 0) throw late.get(walletOf(job))
+          }
+          const turn = last.then(async () => await this.close(job))
+          last = turn.catch(() => {})
+          if (!(await turn)) again.push(job)
+        })
+      })
+    ])
+    // What ends the call is told once no other wallet is worked on any more:
+    for (const end of ends) {
+      if (end.status === 'rejected') throw end.reason
+    }
+    return again
+  }
+
+  private async attemptClose(
+    job: Job,
+    work: () => Promise<void>
+  ): Promise<void> {
+    await this.attempt(job, async () => {
+      try {
+        await work()
+      } catch (error) {
+        // What a key has sent is home, so it is done with though its wallet
+        // stays. It is not when the wallet was just seen to hold more:
+        const isUndecided = job.left != null
+        if (
+          isUndecided &&
+          (!job.over || endsAll(error) || error instanceof CameIn)
+        ) {
+          throw error
+        }
+        this.logLeft(walletOf(job), error)
+      }
+    })
+  }
+
+  /** Whether a wallet's view can still say that it holds nothing to send. */
+  private isFresh(job: Job): boolean {
+    const since = this.now() - FRESH_MS
+    return this.parts.spender.isReadSince(walletOf(job), since)
+  }
+
+  /**
+   * The one place where a wallet is called empty or dust, and archived. Answers
+   * whether it was.
    *
    * Its view has to come from a reading that ended less than a minute ago. The
    * engine goes on showing an old view when its nodes are gone, so whatever a
@@ -841,44 +906,24 @@ export class Recoveries {
    * look of the upkeep, and nothing is sent from here.
    *
    * The minute begins at the end of a reading, so a slow one is not repeated
-   * for being slow. It is over right before the archive, so the engine's
-   * answers have to come within it too. A wallet is read once here: an engine
-   * that is too slow for that would be so again.
+   * for being slow. It is checked again right before the archive, so the
+   * engine's answers have to come within it too.
    */
-  private async close(
-    job: Job,
-    checkTime: () => void,
-    limitMs: number
-  ): Promise<void> {
-    const { holdings, spender } = this.parts
+  private async close(job: Job): Promise<boolean> {
     const { chain, coinLeft } = job
-    const walletId = walletOf(job)
     if (coinLeft == null) throw new Error('No last look at the wallet')
-    const isFresh = (): boolean =>
-      spender.isReadSince(walletId, this.now() - FRESH_MS)
-    const decide = (held: Balance[]): boolean => {
-      if (!isFresh()) return false
-      this.enterLeft(job, held)
-      job.over = true
-      return true
-    }
-    for (let isRead = false; ; isRead = true) {
-      checkTime()
-      if (
-        isFresh() &&
-        (await holdings.archive(chain, walletId, coinLeft, decide))
-      ) {
-        return
+    if (!this.isFresh(job)) return false
+    return await this.parts.holdings.archive(
+      chain,
+      walletOf(job),
+      coinLeft,
+      held => {
+        if (!this.isFresh(job)) return false
+        this.enterLeft(job, held)
+        job.over = true
+        return true
       }
-      if (isRead) {
-        throw loading('The engine took over a minute to show what was read')
-      }
-      const late = await this.readAll([job], {
-        limitMs,
-        endedSince: this.now() - FRESH_MS
-      })
-      if (late.has(walletId)) throw late.get(walletId)
-    }
+    )
   }
 
   private logLeft(walletId: string, error: unknown): void {

@@ -1444,6 +1444,35 @@ describe('a retirement', () => {
     assertRetired(pool, 'stellar')
   })
 
+  it('archives none that is not read any more when its turn comes', async () => {
+    const pool = await poolOf(['stellar'])
+    makeOld(pool, 'stellar')
+    const wallet = pool.fake.wallet('stellar-spend-1')
+    pool.startJobs()
+    await until(pool, () => entries(pool, 'replaced') > 0)
+    const archive = pool.engine.setArchived.bind(pool.engine)
+    pool.engine.setArchived = async (walletId, archived, onTurn) => {
+      pool.engine.setArchived = archive
+      // It waits behind another change, in which the engine starts again:
+      pool.addWallet('stellar', 'other', BigInt(0))
+      const other = archive('other', true, () => {
+        pool.fake.restart()
+        return true
+      })
+      const [isArchived] = await Promise.all([
+        archive(walletId, archived, onTurn),
+        other
+      ])
+      assert.equal(isArchived, false)
+      return isArchived
+    }
+    await until(pool, () => pool.logs.join().includes('not current any more'))
+    assert.equal(wallet.archived, false)
+    assert.equal(entries(pool, 'archived'), 0)
+    await pool.clock.pass(20 * MINUTES)
+    assertRetired(pool, 'stellar')
+  })
+
   it('resumes after a crash at any step, with one of each', async () => {
     const steps: Array<[FakeRoute, number]> = [
       // The return's payments, the creation, the activation and the archive:

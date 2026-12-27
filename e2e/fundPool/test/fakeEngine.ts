@@ -440,8 +440,13 @@ export type Fault =
   /** Does its work, and never answers. */
   | { how: 'work, then hang' }
   | { how: 'hang' }
-  /** Does its work and answers after this long. */
+  /** Waits this long, and then does its work and answers. */
   | { how: 'slow'; ms: number }
+  /** Does its work, and answers this long after it. */
+  | { how: 'work, then slow'; ms: number }
+
+/** How long core takes to write the wallet states. */
+const WRITE_MS = 10
 
 interface Call {
   route: FakeRoute
@@ -466,9 +471,12 @@ export class FakeEngine {
   readonly paperKeys = new Map<string, string>()
   /** Builds with the plugin's own fee, whatever fee it is told. */
   ignoresFeeRate = false
+  /** How long each call takes, one after another. Zero for all at once. */
+  callMs = 0
   token = randomUUID()
   sessionId = randomUUID()
 
+  private lastCall = Promise.resolve()
   private readonly server: Server
   private readonly faults = new Map<FakeRoute, Fault[]>()
   private readonly handles = new Map<string, Handle>()
@@ -773,8 +781,20 @@ export class FakeEngine {
     this.calls.push({ route, query, body })
     this.onCall(route)
 
-    const work = (): { status: number; body: unknown } => {
+    const callId = String(request.headers['x-test-call'])
+    const wait = async (ms: number): Promise<void> => {
+      this.onPark(callId, true)
+      await new Promise<void>(resolve => {
+        this.opts.clock.after(ms, resolve)
+      })
+      this.onPark(callId, false)
+    }
+    const work = async (): Promise<{ status: number; body: unknown }> => {
       try {
+        if (route === 'changeWalletStates') {
+          await this.changeStates(body.walletStates, wait)
+          return { status: 200, body: undefined }
+        }
         return {
           status: 200,
           body: this.work(route, { ...query, ...body }, objectId ?? '')
@@ -784,17 +804,24 @@ export class FakeEngine {
         throw error
       }
     }
-    const callId = String(request.headers['x-test-call'])
+    if (this.callMs > 0) {
+      this.onPark(callId, true)
+      const turn = this.lastCall.then(async () => {
+        await wait(this.callMs)
+      })
+      this.lastCall = turn
+      await turn
+    }
     const fault = this.faults.get(route)?.shift()
     switch (fault?.how) {
       case undefined:
-        return work()
+        return await work()
       case 'refuse':
         return failed(new FakeError(fault.status, fault.code, fault.message))
       case 'answer':
         return { status: 200, body: fault.body }
       case 'work, then fail': {
-        const done = work()
+        const done = await work()
         // The engine forgets that it sent it, so the next try sends the same
         // bytes again:
         const handle = this.handles.get(objectId ?? '')
@@ -804,7 +831,7 @@ export class FakeEngine {
           : done
       }
       case 'work, then hang':
-        work()
+        await work()
         this.onPark(callId, true)
         return
       case 'hang':
@@ -813,13 +840,14 @@ export class FakeEngine {
       case 'slow': {
         const handle = this.handles.get(objectId ?? '')
         if (handle != null) handle.busy = true
-        this.onPark(callId, true)
-        await new Promise<void>(resolve => {
-          this.opts.clock.after(fault.ms, resolve)
-        })
-        this.onPark(callId, false)
+        await wait(fault.ms)
         if (handle != null) handle.busy = false
-        return work()
+        return await work()
+      }
+      case 'work, then slow': {
+        const done = await work()
+        await wait(fault.ms)
+        return done
       }
     }
   }
@@ -855,7 +883,11 @@ export class FakeEngine {
     return wallet
   }
 
-  private work(route: FakeRoute, input: any, objectId: string): unknown {
+  private work(
+    route: Exclude<FakeRoute, 'changeWalletStates'>,
+    input: any,
+    objectId: string
+  ): unknown {
     switch (route) {
       case 'touch':
         return { sessionId: this.sessionId }
@@ -1007,13 +1039,6 @@ export class FakeEngine {
       case 'renameWallet':
         this.find(input.walletId).name = input.name
         return undefined
-      case 'changeWalletStates':
-        for (const [id, state] of Object.entries<any>(input.walletStates)) {
-          const wallet = this.wallet(id)
-          if (wallet.archived && state.archived === false) wallet.ratio = 0
-          wallet.archived = state.archived ?? wallet.archived
-        }
-        return undefined
       case 'changeEnabledTokenIds': {
         const wallet = this.find(input.walletId)
         wallet.enabledTokenIds = input.tokenIds
@@ -1024,6 +1049,32 @@ export class FakeEngine {
       }
       case 'getRawPrivateKey':
         return this.find(input.walletId).keys
+    }
+  }
+
+  /**
+   * As core does it (`changeWalletStates` in its account-files.js): it takes
+   * the states of all wallets as the call comes, writes its change, and then
+   * puts them all back with that change. So of two calls that overlap, the one
+   * that ends last undoes the other.
+   */
+  private async changeStates(
+    changes: Record<string, { archived: boolean }>,
+    wait: (ms: number) => Promise<void>
+  ): Promise<void> {
+    const states = new Map(
+      [...this.wallets.values()].map(({ id, archived }) => [id, archived])
+    )
+    const changed = Object.entries(changes).filter(
+      ([id, { archived }]) => this.wallet(id).archived !== archived
+    )
+    if (changed.length === 0) return
+    for (const [id, { archived }] of changed) states.set(id, archived)
+    await wait(WRITE_MS)
+    for (const [id, archived] of states) {
+      const wallet = this.wallet(id)
+      if (wallet.archived && !archived) wallet.ratio = 0
+      wallet.archived = archived
     }
   }
 

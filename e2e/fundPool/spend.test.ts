@@ -1893,20 +1893,19 @@ describe('a wallet’s whole balance', () => {
       pool.fake.onCall = route => {
         if (route !== 'resync') return
         const { body } = pool.fake.calls[pool.fake.calls.length - 1]
-        // The two are not looked at before this one is answered:
-        if (body.walletId === 'other') {
-          pool.fake.next('resync', { how: 'slow', ms: 55 * SECONDS })
-        }
+        // Both are read long before their calls are answered:
+        const ms = (body.walletId === 'other' ? 55 : 50) * SECONDS
+        pool.fake.next('resync', { how: 'work, then slow', ms })
       }
       return pool
     }
-    // By the answer to its resync, when the first look finds it read:
+    // By when its resync was asked for, when the first look finds it read:
     const pool = await withTwo()
     const isSince = await readBeside(pool)
     assert.ok(pool.clock.now().getTime() >= Date.parse(NOON) + 55 * SECONDS)
     assert.deepEqual([isSince(0), isSince(1)], [true, false])
 
-    // By when it was made, when it needs no resync:
+    // By when it was asked for, when it needs no resync:
     const added = await withTwo()
     const madeAt = added.clock.now().getTime()
     await added.clock.pass(2 * MINUTES)
@@ -1927,6 +1926,43 @@ describe('a wallet’s whole balance', () => {
     const took = (slow.clock.now().getTime() - Date.parse(NOON)) / SECONDS
     assert.ok(took >= 120 && took < 125, String(took))
     assert.deepEqual([isSlowSince(95), isSlowSince(96)], [true, false])
+  })
+
+  it('is as new as its last reading, also one that was kept before', async () => {
+    const pool = await withSpendWallet('litecoin')
+    const wallet = pool.fake.wallet('spend')
+    const chain = pool.fake.chain('litecoin')
+    const readAll = async (): Promise<number> => {
+      const late = await pool.clock.run(
+        pool.spender.makeAllCurrent({
+          walletIds: ['spend'],
+          made: new Map(),
+          limitMs: 10 * MINUTES,
+          prepare: async () => false
+        })
+      )
+      return late.size
+    }
+    wallet.held.add('balance')
+    assert.equal(await readAll(), 1)
+    wallet.held.clear()
+    await pool.clock.pass(2 * MINUTES)
+    // Another address turns up in the next look, with a payment to it that is
+    // in no block yet. So the wallet is read again, which takes five minutes:
+    chain.stalled = true
+    wallet.freshAddress = 'spendAddressx1'
+    await pool.clock.run(pool.pay('litecoin', { address: 'spendAddressx1' }))
+    wallet.freshAddress = 'spendAddressx1'
+    pool.fake.onCall = route => {
+      if (route === 'resync') wallet.slowPolls = 3 * 5
+    }
+    pool.clock.after(MINUTES, () => {
+      chain.stalled = false
+    })
+    assert.equal(await readAll(), 0)
+    assert.equal(pool.fake.count('resync'), 2)
+    const now = pool.clock.now().getTime()
+    assert.equal(pool.spender.isReadSince('spend', now - MINUTES), true)
   })
 
   it('is not read by a kept view until a look confirms that', async () => {

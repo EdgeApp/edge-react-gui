@@ -295,7 +295,7 @@ type Broadcast = { txid: string } | { txid: null; error: unknown }
 /** A wallet that is reading the chain. `awaitViews` has the rule. */
 interface Reading {
   walletId: string
-  /** When the wallet was made, if what it reads first is new. */
+  /** When the wallet was asked for, if what it reads first is new. */
   newSince?: number
   prepare?: ViewsOrder['prepare']
   view?: View
@@ -315,7 +315,10 @@ interface Reading {
 /** Several wallets whose views are made current in one wait. */
 export interface ViewsOrder {
   walletIds: Iterable<string>
-  /** Those just made, and when. Their first view is new, and not read again. */
+  /**
+   * Those just made, and when that was asked for. Their first view is new, and
+   * not read again.
+   */
   made: ReadonlyMap<string, number>
   /**
    * No view whose reading ended before this will do. Left out where a kept one
@@ -1616,12 +1619,14 @@ export class Spender {
     }
     const { enabledTokenIds } = await engine.wallet(walletId)
     if (this.isOver(reading)) return
+    // It can be read long before the call that began it is answered:
+    const askedAt = reading.newSince ?? this.now()
     if (reading.newSince == null) {
       view.resyncAt = this.now() + RESYNC_AGAIN_MS
       await engine.resync(walletId)
       view.resyncAt = 0
     }
-    view.endedAt = reading.newSince ?? this.now()
+    view.endedAt = askedAt
     view.kept = false
     reading.newSince = undefined
     view.addressCount = addressCount

@@ -831,7 +831,10 @@ export class Leases {
       return
     }
     const work = { chainName, walletId, leaseId: null, run: null, since }
-    await holdings.archive(chain, walletId, await this.bringHome(work))
+    const coinLeft = await this.bringHome(work)
+    if (!(await holdings.archive(chain, walletId, coinLeft))) {
+      throw loading("The wallet's balances are not current any more")
+    }
   }
 }
 

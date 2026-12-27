@@ -79,7 +79,10 @@ export class WalletMaker {
     const { engine, stopping } = this.parts
     await this.inTurn(async () => {
       await stopping.whileRunning(async () => {
-        await engine.setArchived(walletId, false)
+        await engine.setArchived(walletId, false, () => {
+          stopping.check()
+          return true
+        })
       })
     })
   }

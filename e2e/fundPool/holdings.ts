@@ -138,8 +138,9 @@ export class Holdings {
 
   /**
    * Archives a wallet that passes the test. Nobody looks at it after this. The
-   * last word is `decide`'s, which is told what the wallet still holds. No call
-   * to the engine comes between that and the archive.
+   * last word is `decide`'s, which is told what the wallet still holds. It is
+   * asked when the wallet's turn has come, and nothing comes between that and
+   * the archive. Answers whether it was archived.
    */
   async archive(
     chain: ChainConfig,
@@ -147,12 +148,15 @@ export class Holdings {
     coinLeft: string,
     decide: (held: Balance[]) => boolean = () => true
   ): Promise<boolean> {
-    const { engine, ledger, stopping } = this.parts
+    const { engine, ledger, spender, stopping } = this.parts
     const held = await this.checkEmptied(chain, walletId, coinLeft)
-    stopping.check()
-    if (!decide(held)) return false
-    await engine.setArchived(walletId, true)
-    ledger.append({ kind: 'archived', walletId })
-    return true
+    const isArchived = await engine.setArchived(walletId, true, () => {
+      stopping.check()
+      // A payment to it can have begun while it waited:
+      if (!spender.isClosed(walletId)) throw new CameIn()
+      return spender.isCurrent(walletId) && decide(held)
+    })
+    if (isArchived) ledger.append({ kind: 'archived', walletId })
+    return isArchived
   }
 }
