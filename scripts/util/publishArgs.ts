@@ -421,10 +421,13 @@ export function stagedManifestRefusal(opts: {
 
 /**
  * Why a publish to npm must stop once the shrinkwrap is final: it holds a git
- * source npm prepares, by installing that package's own dev tree. No lockfile
- * pins that tree, every install from npm would fetch it, and an install fails
- * when any of it does. Only install.sh can tell npm not to, so a stage or a
- * dry run, which put nothing on npm, are not refused.
+ * source npm 10 and 11 prepare, by installing that package's own dev tree. No
+ * lockfile pins that tree, every install from npm would fetch it, and an
+ * install fails when any of it does. Only install.sh can tell them not to, so
+ * a stage or a dry run, which put nothing on npm, are not refused.
+ *
+ * Passing this does not open the route to npm 12, which ignores a published
+ * package's shrinkwrap and refuses git dependencies by default.
  */
 export function preparedGitRefusal(opts: {
   flags: PublishFlags
@@ -435,10 +438,42 @@ export function preparedGitRefusal(opts: {
   if (flags.dryRun || flags.stageOnly != null || prepared.length === 0) return
   return (
     'Refusing to publish to npm: npm-shrinkwrap.json holds git sources that ' +
-    '`npm install -g` and `npx` would prepare, by installing the development ' +
-    `dependencies of each, which nothing pins: ${prepared.join(', ')}. ` +
+    '`npm install -g` and `npx` of npm 10 and 11 would prepare, by ' +
+    'installing the development dependencies of each, which nothing pins: ' +
+    `${prepared.join(', ')}. ` +
     "The GitHub release's install.sh prevents that, and npm offers a " +
     'package no way to. Nothing has been published.'
+  )
+}
+
+/** What docs/EDGE_CLI.md says while the CLI cannot be installed from npm. */
+const CLOSED_ROUTE_CLAIMS = [
+  'not open yet',
+  'once that route opens',
+  'refuses to publish to npm',
+  'Until it opens'
+]
+
+/**
+ * Why a publish to npm must stop over the guide it carries as its README:
+ * the guide still says the package cannot be installed from npm, which a
+ * published version would say for good. A stage and a dry run carry the guide
+ * as it is, because the GitHub release is made from one.
+ */
+export function closedRouteRefusal(opts: {
+  flags: PublishFlags
+  guide: string
+}): string | undefined {
+  const { flags, guide } = opts
+  if (flags.dryRun || flags.stageOnly != null) return
+  // The guide wraps its lines, so a claim can run over the end of one.
+  const text = guide.replace(/\s+/g, ' ')
+  const claims = CLOSED_ROUTE_CLAIMS.filter(claim => text.includes(claim))
+  if (claims.length === 0) return
+  return (
+    'Refusing to publish to npm: the README would still say the CLI cannot ' +
+    `be installed from there ("${claims.join('", "')}"). Rewrite those ` +
+    'passages of docs/EDGE_CLI.md. Nothing has been published.'
   )
 }
 

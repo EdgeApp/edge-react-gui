@@ -41,6 +41,7 @@ import {
 } from './cliShrinkwrap'
 import {
   type ApiKeyPair,
+  closedRouteRefusal,
   type HeadState,
   headStateOf,
   isSignedPublish,
@@ -375,7 +376,8 @@ if (leftoverLinks.length > 0) {
 
 // And the claim, because the README is the registry page: a guide saying the
 // package is not published would sit a few lines under a header telling the
-// reader to `npm install -g` it.
+// reader to `npm install -g` it. What the guide says of the closed npm route
+// is judged by closedRouteRefusal below, on a real publish only.
 const DENIALS = [
   'not yet',
   'Until a package is published',
@@ -444,15 +446,18 @@ fs.writeFileSync(
   JSON.stringify(manifest, null, 2) + '\n'
 )
 
-// The dependency tree, published as npm-shrinkwrap.json, which npm honors
-// in a published package (a package-lock.json it ignores): `npm install -g`
-// and `npx` then install this tree, and the release tarballs built from this
-// stage install it too. Only the release's install.sh keeps npm from also
-// installing the dev tree of a git source it prepares, so a real publish with
-// one is refused below. The tree is the app's: resolved from the app's
-// package-lock.json and overrides, never the registry's newest in range,
-// then checked entry by entry against that lock (scripts/cliShrinkwrap.ts),
-// which refuses anything the app's tests did not run on.
+// The dependency tree, published as npm-shrinkwrap.json, which npm 10 and 11
+// honor in a published package (a package-lock.json they ignore): their
+// `npm install -g` and `npx` then install this tree, and the release tarballs
+// built from this stage install it too, with the npm they carry. Only the
+// release's install.sh keeps that npm from also installing the dev tree of a
+// git source it prepares, so a real publish with one is refused below. npm 12
+// ignores a published package's shrinkwrap and refuses git dependencies by
+// default, so opening the npm route takes more than that. The tree is the
+// app's: resolved from the app's package-lock.json and overrides, never the
+// registry's newest in range, then checked entry by entry against that lock
+// (scripts/cliShrinkwrap.ts), which refuses anything the app's tests did not
+// run on.
 const APP_LOCK = path.join(ROOT, 'package-lock.json')
 for (const name of ['npm-shrinkwrap.json', 'package-lock.json'])
   fs.rmSync(path.join(stage, name), { force: true })
@@ -529,6 +534,9 @@ const preparedRefusal = preparedGitRefusal({
   )
 })
 if (preparedRefusal != null) throw new Error(preparedRefusal)
+// After it, so a publish the tree forbids is not answered with "fix the guide".
+const guideRefusal = closedRouteRefusal({ flags, guide })
+if (guideRefusal != null) throw new Error(guideRefusal)
 
 const publishArgs = ['publish']
 // A scoped package is restricted unless this says otherwise, and the first

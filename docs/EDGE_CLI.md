@@ -108,8 +108,8 @@ bash install.sh uninstall                 # remove it; ~/.edge-cli's data stays
 Never pipe `scripts/installCli.sh` from a branch into bash: a branch is not
 a release, and what runs would be whatever the branch holds that day.
 
-Other machines will install from npm. [Releases on GitHub](#releases-on-github)
-says how a release is made.
+Other machines have no release, and will install from npm once that route
+opens. [Releases on GitHub](#releases-on-github) says how a release is made.
 
 **From npm:** the route meant for anyone who is not working on this
 repository, not open yet, for the reason below. `@edgeapp/cli` is the package;
@@ -137,17 +137,23 @@ dependency tree. `--legacy-peer-deps` because the package carries an
 `npm-shrinkwrap.json`, the app's own tree from its `package-lock.json`,
 resolved with legacy peers as this repository's `.npmrc` resolves them.
 npm 11 installs it as it is either way, but strict peer resolution judges
-that tree invalid (`npm ci` refuses it), so the flag keeps any npm from
+that tree invalid (`npm ci` refuses it), so the flag keeps npm 10 and 11 from
 rewriting it away from the versions the app's tests ran on. `npx` resolves the
 same tree, so it takes all three flags too — before the package name, where
 npm reads its own options.
 
 This route does not have `install.sh`'s bound of one tarball per entry. npm
-prepares a git dependency that has a `build` or install script by first
-installing that package's own development dependencies, which no lockfile
-pins, and no flag stops it. The tree holds one such package today,
-`groestl-hash-js`, so `npm run publish:cli` refuses to publish to npm. Until
-that changes, install a [release from GitHub](#releases-on-github).
+10 and 11 prepare a git dependency that has a `build` or install script by
+first installing that package's own development dependencies, which no
+lockfile pins, and no flag stops them. The tree holds one such package today,
+`groestl-hash-js`, so `npm run publish:cli` refuses to publish to npm.
+
+npm 12 is closed for another reason. It ignores the `npm-shrinkwrap.json` of
+a package it installs, so it would resolve the dependencies' ranges afresh
+instead of installing the app's tree, and it refuses git dependencies unless
+its `allow-git` setting lets them in, so the command above fails there. The
+route therefore needs more than a tree without `groestl-hash-js`. Until it
+opens, install a [release from GitHub](#releases-on-github).
 
 Inside this checkout, `node lib/edgeCli.js` is the same program under a
 different name; `edge-cli` throughout this document means either. The app's
@@ -1065,9 +1071,10 @@ refused, as is one whose remote refs could not be refreshed, unless
 `--allow-unpushed` says the links may break. A feature branch does not
 count, since its next force-push drops the commit.
 
-So is a publish whose shrinkwrap holds a git dependency that npm would
-prepare, since every `npm install -g` and `npx` would then install that
-package's development dependencies as well, which nothing pins.
+So is a publish whose shrinkwrap holds a git dependency that npm 10 and 11
+would prepare, since their `npm install -g` and `npx` would then install that
+package's development dependencies as well, which nothing pins. And so is one
+whose README, which is this guide, still says that the npm route is closed.
 `--dry-run` and `--out` still work, and the GitHub release is not affected.
 
 A publish is also refused while the plugin check knows of a broken family

@@ -18,7 +18,8 @@
 # the package's dependencies from its lockfile. Without --version, the newest
 # cli-v release is installed, skipping development versions
 # (cli-v<version>-dev-<branch>, GitHub prereleases), which only --version
-# installs. Other machines install the CLI from npm.
+# installs. Other machines have no release yet, and the CLI cannot be
+# installed from npm yet either.
 #
 # Releases come from EDGE_CLI_REPO, public, so no token is needed or looked
 # for: the files come from the release's download links, and only finding
@@ -175,7 +176,7 @@ fi
 
 get SHA256SUMS
 tarball=$(awk '{print $2}' "$work/SHA256SUMS" | grep -E "^edge-cli-[0-9][^ ]*-$platform\\.tar\\.gz$" | head -1 || true)
-[[ -n $tarball ]] || fail "the release has no $platform tarball; install the Edge CLI from npm on this machine"
+[[ -n $tarball ]] || fail "the release has no $platform tarball: there is no Edge CLI for this kind of machine yet, and it cannot be installed from npm yet either"
 get "$tarball"
 
 release=${tarball#edge-cli-}

@@ -581,6 +581,27 @@ describe('installCli.sh', () => {
   )
 
   itInstalls(
+    'points a machine the release has no tarball for at no other route',
+    async () => {
+      const { release, env, prefix } = await setUp()
+      const sums = path.join(release, 'SHA256SUMS')
+      fs.writeFileSync(
+        sums,
+        fs.readFileSync(sums, 'utf8').replace(here, 'other-machine')
+      )
+      const result = await install(['--user'], {
+        ...env,
+        EDGE_CLI_RELEASE_DIR: release
+      })
+      expect(result.code).toBe(1)
+      expect(result.out).toContain(
+        `the release has no ${here} tarball: there is no Edge CLI for this kind of machine yet, and it cannot be installed from npm yet either`
+      )
+      expect(fs.existsSync(prefix)).toBe(false)
+    }
+  )
+
+  itInstalls(
     'refuses a release that is not the version asked for',
     async () => {
       const { release, env } = await setUp()

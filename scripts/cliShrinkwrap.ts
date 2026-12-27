@@ -415,12 +415,13 @@ const PREPARED_SCRIPTS = [
 ]
 
 /**
- * The shrinkwrap's git sources that npm prepares: before it packs one, it
- * installs that package's own dev tree, which no lockfile pins. install.sh
- * stops that, but nothing in a package can stop it for `npm install -g` or
- * `npx`. A lock does not record a package's scripts, so `readManifest` gives
- * the package.json installed at a path of the app's lock. A source with none
- * to read counts as prepared.
+ * The shrinkwrap's git sources that npm 10 and 11 prepare: before they pack
+ * one, they install that package's own dev tree, which no lockfile pins.
+ * install.sh stops that, but nothing in a package can stop it for their
+ * `npm install -g` or `npx`. (npm 12 installs a published package without its
+ * shrinkwrap, and refuses git dependencies by default.) A lock does not record
+ * a package's scripts, so `readManifest` gives the package.json installed at a
+ * path of the app's lock. A source with none to read counts as prepared.
  */
 export function preparedGitSources(
   app: Lockfile,

@@ -1,7 +1,10 @@
 import { describe, expect, it } from '@jest/globals'
 import { createHmac } from 'crypto'
+import fs from 'fs'
+import path from 'path'
 
 import {
+  closedRouteRefusal,
   flagValue,
   headStateOf,
   isSignedPublish,
@@ -34,6 +37,38 @@ const PACKAGE_FILES = ['edgeCli.js', 'edgeEngine.js', 'README.md', 'LICENSE']
 const SIGNER = 'edge_api_signer.node'
 
 const noFlags = parsePublishFlags([])
+
+describe('closedRouteRefusal', () => {
+  const closed = 'The npm route is not open\nyet, for a reason.'
+
+  it('refuses a real publish whose README says the npm route is closed', () => {
+    for (const argv of [[], ['--tag', 'next']])
+      expect(
+        closedRouteRefusal({ flags: parsePublishFlags(argv), guide: closed })
+      ).toMatch(/\("not open yet"\).*Nothing has been published/)
+  })
+
+  it('knows every passage of today’s guide that says so', () => {
+    // When the route opens, the guide loses these, and this test goes.
+    const guide = fs.readFileSync(
+      path.resolve(__dirname, '../../../docs/EDGE_CLI.md'),
+      'utf8'
+    )
+    expect(closedRouteRefusal({ flags: noFlags, guide })).toContain(
+      '("not open yet", "once that route opens", "refuses to publish to npm", "Until it opens")'
+    )
+  })
+
+  it('lets through a stage, a dry run, and a guide with no such claim', () => {
+    for (const argv of [['--dry-run'], ['--out', '/tmp/stage']])
+      expect(
+        closedRouteRefusal({ flags: parsePublishFlags(argv), guide: closed })
+      ).toBeUndefined()
+    expect(
+      closedRouteRefusal({ flags: noFlags, guide: 'Install it from npm.' })
+    ).toBeUndefined()
+  })
+})
 
 describe('preparedGitRefusal', () => {
   const source = 'git+ssh://git@github.com/o/r.git#0123'

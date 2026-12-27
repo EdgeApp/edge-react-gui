@@ -68,6 +68,12 @@ describe('publishCli delegates its decisions', () => {
       /preparedGitRefusal\(\{[\s\S]*preparedGitSources\([\s\S]*if \(preparedRefusal != null\) throw[\s\S]*run\('npm', publishArgs, stage\)/
     )
   })
+
+  it('then asks whether the README still says the npm route is closed', () => {
+    expect(source).toMatch(
+      /if \(preparedRefusal != null\) throw[\s\S]*closedRouteRefusal\(\{ flags, guide \}\)\nif \(guideRefusal != null\) throw[\s\S]*run\('npm', publishArgs, stage\)/
+    )
+  })
 })
 
 describe('the published package installs no code of its own choosing', () => {
