@@ -1,0 +1,1395 @@
+// The one path that money takes out of a wallet, whatever asked for it:
+//
+//   queue -> build -> price -> reserve -> sign -> intent -> broadcast -> sent
+//   -> save -> saved
+//
+//   - The intent is on disk before the broadcast, which is the only call that
+//     moves money. Until a payment is known to be sent and saved, its source is
+//     on hold and no other payment leaves it, so none is ever made twice.
+//   - The engine's view of a wallet lags the chain, and so do the sequence, the
+//     nonce or the block a plugin signs with. Nothing is broadcast until each
+//     of them is seen to be current: `makeCurrent` for balances, `NotYet` for
+//     the rest.
+
+import { randomUUID } from 'node:crypto'
+
+import type { Budget, Reservation } from './budget'
+import type { ChainConfig } from './config'
+import {
+  type Clock,
+  ENGINE_ROUTES,
+  type EngineClient,
+  EngineRefused,
+  type EngineTx,
+  EngineUnavailable,
+  type EngineWallet,
+  sleep,
+  type SpendInfo,
+  type StagedTx,
+  type WalletSummary
+} from './engineClient'
+import { OwnError, wordsOf } from './errors'
+import {
+  type IntentLine,
+  type IntentState,
+  type Ledger,
+  sameAddress,
+  sameTxid
+} from './ledger'
+import { asNativeAmount, feeMicros } from './money'
+import { leastPaid, rulesOf, signedNumber } from './plugins'
+import { multiplierOf, NoPrice, type Prices } from './prices'
+import {
+  type Payment,
+  type PaymentBody,
+  paymentOf,
+  replayPayment,
+  type Requests
+} from './requests'
+import { signedCoins } from './signedWith'
+import type { Stopping } from './stopping'
+
+const SECONDS = 1000
+const MINUTES = 60 * SECONDS
+
+/** Between two looks at a wallet that is not ready. */
+const POLL_MS = 5 * SECONDS
+/** The longest wait for a view to be current. */
+const VIEW_MS = 3 * MINUTES
+/** How long a wallet has to read the chain, also when nobody waits any more. */
+const READ_MS = 45 * MINUTES
+/** No try of a turn starts later than this into it, but the first. */
+const TRIES_MS = 3 * MINUTES
+const QUEUE_MS = 5 * MINUTES
+
+const BROADCAST_TRIES = 3
+const BROADCAST_PAUSE_MS = 10 * SECONDS
+/** All the tries together, inside the five minutes a handle lives. */
+const BROADCAST_MS = 4 * MINUTES
+
+/** How long a number past the next one must stay the same to be believed. */
+const JUMP_MS = 1 * MINUTES
+/** A send signed on a lane's phone can still land this long after. */
+const QUIET_MS = 2 * MINUTES
+/** A payment sent this lately must be confirmed before a view is current. */
+const RECENT_MS = 10 * MINUTES
+/** A transaction's own date can be before its intent. */
+const EARLIER_MS = 180 * MINUTES
+
+/** How near `largestOf` comes to the most a wallet can send, native. */
+const NEAR = BigInt(1000)
+
+/** The broadcast's handle is no more: no other try can send the same bytes. */
+const HANDLE_GONE = new Set([
+  'OBJECT_EXPIRED',
+  'OBJECT_NOT_FOUND',
+  'OBJECT_SESSION_MISMATCH'
+])
+
+export type SpendRefusedCode =
+  /** The funding wallet holds too little. */
+  | 'blocked: pool funds'
+  /** Waited too long in the queue, or came out as another payment's bytes. */
+  | 'busy'
+  /** A wallet's whole balance was asked for, and it has none to send. */
+  | 'nothing to send'
+  /** It was broadcast, and its end is not known. */
+  | 'unresolved'
+  /** An earlier payment out of the source is not closed. */
+  | 'wallet on hold'
+  /** The engine has not read the chain, or not lately enough. */
+  | 'wallets loading'
+
+/** A spend that was not made or, when `unresolved`, may have been. */
+export class SpendRefused extends OwnError {
+  constructor(
+    readonly code: SpendRefusedCode,
+    message: string,
+    /** The spend's own intent, when it is `unresolved`. */
+    readonly intentId?: string,
+    /** What was sent, when only its entry in the ledger failed. */
+    readonly sent?: Payment
+  ) {
+    super(message)
+  }
+}
+
+/** The codes of a balance that cannot pay, the engine's and this file's. */
+const CANNOT_PAY = new Set([
+  'DUST_SPEND',
+  'INSUFFICIENT_FUNDS',
+  'nothing to send'
+])
+
+const engineCodeOf = (error: unknown): string =>
+  error instanceof EngineRefused ? error.engineCode : ''
+
+/** Whether a spend failed because its wallet's balance cannot pay for it. */
+export const cannotPay = (error: unknown): boolean =>
+  CANNOT_PAY.has(
+    error instanceof SpendRefused ? error.code : engineCodeOf(error)
+  )
+
+/**
+ * Whether it says that its wallet holds nothing to send. A coin whose maximum
+ * the engine named and then refused is no such thing.
+ */
+export const hasNothing = (error: unknown): boolean =>
+  error instanceof SpendRefused && error.code === 'nothing to send'
+
+/** Whether a chain said that the receiver does not accept a token. */
+export const isNotAccepted = (pluginId: string, error: unknown): boolean =>
+  error instanceof EngineRefused &&
+  rulesOf(pluginId).isNotAccepted?.(error.engineMessage) === true
+
+/** What a spend is signed with may be old. The same spend is tried again. */
+class NotYet extends OwnError {
+  constructor(
+    reason: string,
+    /** The payments that may be the cause, when the wait never ends. */
+    readonly suspects: (
+      payments: readonly IntentState[]
+    ) => IntentState[] = () => []
+  ) {
+    super(reason)
+  }
+}
+
+type Run = IntentLine['run']
+
+/** A payment from a chain's funding wallet. */
+export interface PaymentOrder {
+  purpose: 'fund' | 'topUp' | 'activation' | 'feeCoinTopUp'
+  /** What it is for: it is made at most once for its key. */
+  key: string
+  leaseId: string | null
+  chain: string
+  currency: string
+  address: string
+  nativeAmount: string
+  run: Run
+}
+
+/** All of one asset, from a spend or recovery wallet to the funding wallet. */
+export interface HomeOrder {
+  purpose: 'return' | 'recovery'
+  leaseId: string | null
+  chain: string
+  currency: string
+  tokenId: string | null
+  walletId: string
+  run: Run
+}
+
+/** All that a private key holds, to the funding wallet. */
+export interface SweepOrder {
+  chain: string
+  currency: string
+  privateKeys: string[]
+  keyHash: string
+  run: Run
+}
+
+interface Order {
+  purpose: IntentLine['purpose']
+  key: string | null
+  leaseId: string | null
+  chainName: string
+  chain: ChainConfig
+  currency: string
+  tokenId: string | null
+  /** The wallet the money leaves, or the swept key's hash. */
+  source: string
+  /** The wallet that builds it, and whose transactions show it. */
+  walletId: string
+  /** Left out for the funding wallet's own. */
+  address?: string
+  /** Left out for all there is. */
+  nativeAmount?: string
+  privateKeys?: string[]
+  run: Run
+}
+
+/** A place in a funding wallet's queue. The first one has its turn. */
+interface Place {
+  order: Order
+  start: () => void
+}
+
+/** What one turn remembers from try to try. */
+interface Turn {
+  order: Order
+  /** Its intent is in the ledger, so it is finished even when all else stops. */
+  entered?: true
+  firstHeight?: number
+  /** A number past the next one, and when it was first read. */
+  jump?: { number: string; at: number }
+  confirmedSends?: number
+}
+
+/** One reading of a wallet's balances. */
+interface View {
+  /** The engine that made it. Another one starts with none. */
+  engine: number
+  /** When it was begun. */
+  at: number
+  /** Every payment was confirmed, and the wallet was then told to read. */
+  settled: boolean
+  /** How many addresses it had by then. */
+  addressCount: number
+  /** The tokens that it had by then. It shows no other one's balance. */
+  tokens: string
+  current: boolean
+}
+
+/** Tokens as one text, whatever their order. */
+const textOf = (tokenIds: readonly string[]): string =>
+  JSON.stringify([...tokenIds].sort())
+
+/** How a try to broadcast a payment ended. */
+type Broadcast = { txid: string } | { txid: null; error: unknown }
+
+/** One wait for a wallet's view. */
+interface Reading {
+  walletId: string
+  /** The wallet was just made, so what it reads first is new. */
+  isNew: boolean
+  view?: View
+  /** Why the last look at it failed. */
+  error?: unknown
+}
+
+export class Spender {
+  private readonly queues = new Map<string, Place[]>()
+  private readonly views = new Map<string, View>()
+  /** The readings that `makeCurrent` began, by wallet. */
+  private readonly readings = new Map<
+    string,
+    { work: Promise<void>; limit: { passed: boolean } }
+  >()
+
+  /** Every address that a wallet is known to have had, by its id. */
+  private readonly addresses = new Map<string, Set<string>>()
+  /** The intents whose turn is not over: the reconciler leaves them alone. */
+  private readonly sending = new Set<string>()
+  /** When a payment was last broadcast again, by its intent. */
+  private readonly sentAgainAt = new Map<string, number>()
+  private readonly waitingForEnd: Array<() => void> = []
+
+  constructor(
+    private readonly parts: {
+      chains: Map<string, ChainConfig>
+      engine: EngineClient
+      ledger: Ledger
+      budget: Budget
+      prices: Prices
+      requests: Requests
+      clock: Clock
+      stopping: Stopping
+      log: (line: string) => void
+    }
+  ) {}
+
+  /** Pays from a funding wallet, once for the order's key. */
+  async pay(order: PaymentOrder): Promise<Payment> {
+    const {
+      key,
+      chain: chainName,
+      currency,
+      address,
+      nativeAmount,
+      run
+    } = order
+    const chain = this.chainOf(chainName)
+    const asset = chain.assets.get(currency)
+    if (asset == null) throw new OwnError(`${chainName} has no such currency`)
+    const body: PaymentBody = {
+      chain: chainName,
+      currency,
+      address,
+      nativeAmount
+    }
+    // Another run's recovery may ask for the same top-up again:
+    if (order.purpose !== 'feeCoinTopUp') body.run = run
+    return await this.parts.requests.once(key, body, {
+      replay: () => replayPayment(this.parts.ledger.state, key, body),
+      make: async () =>
+        await this.takeTurn({
+          ...order,
+          chainName,
+          chain,
+          tokenId: asset.tokenId,
+          source: chain.fundingWalletId,
+          walletId: chain.fundingWalletId
+        }).catch((error: unknown) => {
+          if (
+            error instanceof EngineRefused &&
+            error.engineCode === 'INSUFFICIENT_FUNDS'
+          ) {
+            throw new SpendRefused(
+              'blocked: pool funds',
+              'The funding wallet holds too little'
+            )
+          }
+          throw error
+        })
+    })
+  }
+
+  /** Sends all of one asset home, once the wallet's view is current. */
+  async sendHome(order: HomeOrder): Promise<Payment> {
+    const chain = this.chainOf(order.chain)
+    this.refuseHold(order.walletId)
+    await this.makeCurrent(order.walletId)
+    return await this.takeTurn({
+      ...order,
+      key: null,
+      chainName: order.chain,
+      chain,
+      source: order.walletId
+    })
+  }
+
+  /**
+   * Sends all that a private key holds home. The hold is on the key, and does
+   * not keep the open sweep itself from being broadcast again.
+   */
+  async sweep(order: SweepOrder): Promise<Payment> {
+    const chain = this.chainOf(order.chain)
+    return await this.takeTurn({
+      ...order,
+      purpose: 'recovery',
+      key: null,
+      leaseId: null,
+      chainName: order.chain,
+      chain,
+      tokenId: null,
+      source: order.keyHash,
+      walletId: chain.fundingWalletId
+    })
+  }
+
+  /**
+   * Resolves when no payment that has an intent is under way. It comes after
+   * the stop, which lets no other one have an intent.
+   */
+  async finish(): Promise<void> {
+    if (this.sending.size === 0) return
+    await new Promise<void>(resolve => {
+      this.waitingForEnd.push(resolve)
+    })
+  }
+
+  private chainOf(name: string): ChainConfig {
+    const chain = this.parts.chains.get(name)
+    if (chain == null) throw new OwnError('The pool has no such chain')
+    return chain
+  }
+
+  private now(): number {
+    return this.parts.clock.now().getTime()
+  }
+
+  private refuseHold(source: string): void {
+    if (this.parts.ledger.state.holdOn(source) != null) {
+      throw new SpendRefused(
+        'wallet on hold',
+        'An earlier payment out of the wallet is not closed'
+      )
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // The queue
+
+  /**
+   * Waits for the funding wallet's queue and holds it for the whole turn. One
+   * that waited too long leaves with nothing sent.
+   */
+  private async takeTurn(order: Order): Promise<Payment> {
+    const { clock, stopping } = this.parts
+    const { fundingWalletId } = order.chain
+    const queue = this.queues.get(fundingWalletId) ?? []
+    this.queues.set(fundingWalletId, queue)
+    const place: Place = { order, start: () => {} }
+    queue.push(place)
+    const leave = (): void => {
+      const at = queue.indexOf(place)
+      if (at >= 0) queue.splice(at, 1)
+    }
+    if (queue.length > 1) {
+      const turnCame = async (): Promise<void> => {
+        await new Promise<void>((resolve, reject) => {
+          const cancel = clock.after(QUEUE_MS, () => {
+            leave()
+            reject(new SpendRefused('busy', 'The wallet has too much to send'))
+          })
+          place.start = () => {
+            cancel()
+            resolve()
+          }
+        })
+      }
+      try {
+        await stopping.whileRunning(turnCame)
+      } catch (error) {
+        leave()
+        throw error
+      }
+    }
+    try {
+      return await this.turn(order)
+    } finally {
+      queue.shift()
+      queue[0]?.start()
+    }
+  }
+
+  private async turn(order: Order): Promise<Payment> {
+    const { clock, stopping } = this.parts
+    // A sweep may be the held payment itself, which only its bytes can tell:
+    if (order.privateKeys == null) this.refuseHold(order.source)
+    const turn: Turn = { order }
+    // A sweep reads its key's coins afresh, so waiting would change nothing:
+    const lastStart = this.now() + (order.privateKeys == null ? TRIES_MS : 0)
+    for (;;) {
+      try {
+        const { line, objectId } = await stopping.whileRunning(
+          async () => await this.enter(turn),
+          () => turn.entered === true
+        )
+        return await this.send(line, objectId)
+      } catch (error) {
+        if (!(error instanceof NotYet)) throw error
+        if (this.now() + POLL_MS > lastStart) {
+          this.logWait(order, error)
+          throw new SpendRefused('wallets loading', error.message)
+        }
+      }
+      await stopping.whileRunning(async () => {
+        await sleep(clock, POLL_MS)
+      })
+    }
+  }
+
+  private logWait(order: Order, wait: NotYet): void {
+    const payments = this.parts.ledger.state
+      .paymentsFrom(order.source)
+      .filter(payment => !payment.void)
+    const suspects = wait.suspects(payments).map(({ line }) => line.id)
+    this.parts.log(
+      `A ${order.purpose} on ${order.chainName} was not signed: ${wait.message}` +
+        (suspects.length > 0
+          ? `. The chain may have dropped ${suspects.join(', ')}`
+          : '')
+    )
+  }
+
+  // -------------------------------------------------------------------------
+  // Up to the intent
+
+  /**
+   * One try: builds, prices, reserves and signs the spend, and enters its
+   * intent. Whatever ends it before the intent gives the reservation back.
+   */
+  private async enter(
+    turn: Turn
+  ): Promise<{ line: IntentLine; objectId: string }> {
+    const { order } = turn
+    const { chain, chainName } = order
+    const { pluginId, fundingWalletId } = chain
+    const { engine, ledger, stopping } = this.parts
+    const rules = rulesOf(pluginId)
+
+    const wallet = await engine.wallet(order.walletId)
+    if (order.privateKeys == null) this.checkWallet(turn, wallet)
+    const address =
+      order.address ?? (await engine.addresses(fundingWalletId))[0]
+    if (address == null) throw new NotYet('the wallet has no address yet')
+
+    const id = randomUUID()
+    const { staged, nativeAmount } = await this.build(order, address, id)
+    const feeNative = feeOf(staged.transaction, order.tokenId)
+    const micros = await this.price(pluginId, wallet, feeNative)
+    const reservation = this.reserve(order, micros)
+    try {
+      const { transaction } = await engine.sign(staged.objectId)
+      const signedWith =
+        rules.readNumber != null
+          ? await this.checkNumber(turn, signedNumber(pluginId, transaction))
+          : null
+
+      // From here to the end of the intent's line nothing else can run:
+      const txid =
+        rules.lateTxid === true || transaction.txid === ''
+          ? null
+          : transaction.txid
+      const owner =
+        txid == null ? undefined : ledger.state.ownerOfTxid(pluginId, txid)
+      if (owner != null) {
+        // One that spends the same coins again is the very payment that the
+        // chain dropped or never took: it is broadcast again, with no other
+        // entry and no other fee. One with a key belongs to its own request.
+        const line = ledger.state.intents.get(owner)?.line
+        const spendsCoins =
+          order.privateKeys != null || rules.isBitcoinLike === true
+        if (
+          !spendsCoins ||
+          order.key != null ||
+          line?.source !== order.source
+        ) {
+          throw sameBytes()
+        }
+        stopping.check()
+        turn.entered = true
+        this.sending.add(line.id)
+        this.dropViews(order.source, address)
+        return { line, objectId: staged.objectId }
+      }
+      const coins =
+        order.privateKeys == null
+          ? null
+          : this.checkSweep(order, transaction.signedTx)
+      stopping.check()
+      const amount = nativeAmount ?? sweptAmount(transaction, feeNative)
+      const least =
+        order.address == null ? rules.least ?? '1' : leastPaid(pluginId)
+      if (order.tokenId == null && BigInt(amount) < BigInt(least)) {
+        // Every node would refuse it, which looks like a lost answer:
+        throw new SpendRefused(
+          'nothing to send',
+          'The chain takes no payment as small as this'
+        )
+      }
+      const line = reservation.enter({
+        id,
+        purpose: order.purpose,
+        key: order.key,
+        leaseId: order.leaseId,
+        chain: chainName,
+        pluginId,
+        source: order.source,
+        walletId: order.walletId,
+        address,
+        currency: order.currency,
+        tokenId: order.tokenId,
+        nativeAmount: amount,
+        feeNative,
+        run: order.run,
+        txid,
+        signedWith,
+        coins
+      })
+      turn.entered = true
+      this.sending.add(id)
+      this.dropViews(order.source, address)
+      return { line, objectId: staged.objectId }
+    } finally {
+      reservation.release()
+    }
+  }
+
+  /**
+   * The coins that a new sweep spends. Refused while an earlier sweep of the
+   * key is open.
+   */
+  private checkSweep(order: Order, signedTx: string): string[] {
+    this.refuseHold(order.source)
+    const coins = signedCoins(signedTx)
+    if (coins == null) {
+      throw new EngineUnavailable('The engine gave a sweep that cannot be read')
+    }
+    return coins
+  }
+
+  /** The wallet itself: its balances, and the block it signs with. */
+  private checkWallet(turn: Turn, wallet: EngineWallet): void {
+    const { chain, walletId } = turn.order
+    if (walletId !== chain.fundingWalletId && !this.isCurrent(walletId)) {
+      throw new SpendRefused(
+        'wallets loading',
+        "The wallet's balances are not current any more"
+      )
+    }
+    if (wallet.syncStatus.totalRatio !== 1) {
+      throw new NotYet('the wallet is not synced')
+    }
+    if (rulesOf(chain.pluginId).signsWithBlock === true) {
+      turn.firstHeight ??= wallet.blockHeight
+      if (wallet.blockHeight <= turn.firstHeight) {
+        throw new NotYet('the wallet has read no new block')
+      }
+    }
+  }
+
+  private async build(
+    order: Order,
+    address: string,
+    id: string
+  ): Promise<{ staged: StagedTx; nativeAmount?: string }> {
+    const { engine } = this.parts
+    const { walletId, tokenId, privateKeys } = order
+    const { needsMemo, isUnread } = rulesOf(order.chain.pluginId)
+    try {
+      if (privateKeys != null) {
+        return { staged: await engine.sweep(walletId, privateKeys) }
+      }
+      const spendInfo = (nativeAmount?: string): SpendInfo => ({
+        tokenId,
+        spendTargets: [{ publicAddress: address, nativeAmount }],
+        memos: needsMemo === true ? [{ type: 'text', value: id }] : undefined
+      })
+      const nativeAmount =
+        order.nativeAmount ?? (await this.largestOf(order, spendInfo))
+      const staged = await engine.makeSpend(walletId, spendInfo(nativeAmount))
+      return { staged, nativeAmount }
+    } catch (error) {
+      if (!(error instanceof EngineRefused)) throw error
+      const { engineCode, engineMessage } = error
+      if (engineCode === 'PENDING_FUNDS') {
+        throw new NotYet(
+          "the wallet's last payment is not confirmed",
+          payments => payments.slice(-1)
+        )
+      }
+      if (
+        engineCode === 'INTERNAL_ERROR' &&
+        isUnread?.(engineMessage) === true
+      ) {
+        throw new NotYet('the wallet has not read what it signs with')
+      }
+      throw error
+    }
+  }
+
+  /**
+   * All that a wallet can send of an asset. Where a plugin has no maximum of
+   * its own, core tries amounts and takes any error for too much, so its
+   * answer can be too low, or zero, for a node that did not reply. So the
+   * engine must also say that the wallet cannot pay more than that. No wallet
+   * is taken for empty before it says that of the least payment.
+   */
+  private async largestOf(
+    { walletId, tokenId, chain }: Order,
+    spendInfo: (nativeAmount?: string) => SpendInfo
+  ): Promise<string> {
+    const { engine } = this.parts
+    const rules = rulesOf(chain.pluginId)
+    const least = BigInt(tokenId == null ? rules.least ?? '1' : '1')
+    const maximum = async (): Promise<string> => {
+      try {
+        return await engine.maxSpendable(walletId, spendInfo())
+      } catch (error) {
+        const isBelowFee =
+          error instanceof EngineRefused &&
+          error.engineCode === 'INTERNAL_ERROR' &&
+          rules.isBelowFee?.(error.engineMessage) === true
+        if (isBelowFee || cannotPay(error)) return '0'
+        throw error
+      }
+    }
+    const most = BigInt(await maximum())
+    const canPay = async (amount: bigint): Promise<boolean> => {
+      try {
+        await engine.makeSpend(walletId, spendInfo(amount.toString()))
+        return true
+      } catch (error) {
+        if (cannotPay(error)) return false
+        throw error
+      }
+    }
+    if (most >= least && rules.hasMaximum === true) return most.toString()
+    const more = most >= least ? most + BigInt(1) : least
+    if (!(await canPay(more))) {
+      if (most >= least) return most.toString()
+      throw new SpendRefused('nothing to send', 'The wallet can send nothing')
+    }
+    if (rules.needsSearch !== true || tokenId != null || most >= least) {
+      throw new NotYet('the wallet can send more than it says')
+    }
+    let low = least
+    let high = await this.balanceOf(walletId, tokenId)
+    while (high - low > NEAR) {
+      const middle = (low + high) / BigInt(2)
+      if (await canPay(middle)) low = middle
+      else high = middle
+    }
+    return low.toString()
+  }
+
+  private async balanceOf(
+    walletId: string,
+    tokenId: string | null
+  ): Promise<bigint> {
+    const balances = await this.parts.engine.balances(walletId)
+    const balance = balances.find(item => item.tokenId === tokenId)
+    return BigInt(balance?.nativeAmount ?? 0)
+  }
+
+  private async price(
+    pluginId: string,
+    wallet: EngineWallet,
+    nativeAmount: string
+  ): Promise<number> {
+    const rate = await this.parts.prices.rate({ pluginId, tokenId: null })
+    const multiplier = multiplierOf(wallet)
+    try {
+      if (multiplier != null) {
+        return feeMicros({ nativeAmount, multiplier, rate })
+      }
+    } catch {}
+    throw new NoPrice(`The fee on ${pluginId} cannot be priced`)
+  }
+
+  private reserve(order: Order, micros: number): Reservation {
+    const { purpose, currency } = order
+    const limit =
+      purpose === 'fund' || purpose === 'topUp'
+        ? order.chain.assets.get(currency)?.dailyFunds
+        : undefined
+    return this.parts.budget.reserve({
+      feeMicros: micros,
+      capped: purpose !== 'return' && purpose !== 'recovery',
+      ration: limit == null ? undefined : { currency, limit }
+    })
+  }
+
+  /**
+   * Checks that the number a payment was signed with is the wallet's next one,
+   * as the ledger's last payment and the wallet's own history tell it.
+   */
+  private async checkNumber(
+    turn: Turn,
+    number: string | undefined
+  ): Promise<string> {
+    const { source, walletId } = turn.order
+    const jump = turn.jump
+    turn.jump = undefined
+    if (number == null) {
+      throw new NotYet('the number it was signed with cannot be read')
+    }
+    const last = this.parts.ledger.state
+      .paymentsFrom(source)
+      .filter(payment => !payment.void)
+      .pop()?.line.signedWith
+
+    if (last == null) {
+      turn.confirmedSends ??= await this.countSends(walletId)
+      if (BigInt(number) < BigInt(turn.confirmedSends)) {
+        throw new NotYet('its number is below the count of its payments')
+      }
+      return number
+    }
+
+    const ahead = BigInt(number) - BigInt(last)
+    if (ahead < BigInt(1)) {
+      // An old read, or the chain dropped the payment that has this number:
+      throw new NotYet('its number is one that a payment has', payments =>
+        payments.filter(
+          ({ line }) =>
+            line.signedWith != null && BigInt(line.signedWith) >= BigInt(number)
+        )
+      )
+    }
+    if (ahead > BigInt(1)) {
+      // Somebody else spent from the wallet, or one payment is counted twice:
+      const at = jump?.number === number ? jump.at : this.now()
+      turn.jump = { number, at }
+      if (this.now() - at < JUMP_MS) {
+        throw new NotYet('its number is past the next one')
+      }
+    }
+    return number
+  }
+
+  /** A wallet's own confirmed sends, each of which used up a number. */
+  private async countSends(walletId: string): Promise<number> {
+    const read = await this.parts.engine.transactions({
+      walletId,
+      tokenId: null
+    })
+    return new Set(
+      read.filter(tx => tx.isSend && tx.blockHeight > 0).map(tx => tx.txid)
+    ).size
+  }
+
+  // -------------------------------------------------------------------------
+  // From the intent on
+
+  /** Broadcasts a payment that has its intent, and closes the intent. */
+  private async send(line: IntentLine, objectId: string): Promise<Payment> {
+    const { engine, ledger, log } = this.parts
+    const { id, pluginId } = line
+    // Looked up anew after every wait, since it can be closed meanwhile. One
+    // that is broadcast again is sent already, and it may be saved:
+    const known = (): Partial<IntentState> => ledger.state.intents.get(id) ?? {}
+    if (known().sentTxid != null) this.sentAgainAt.set(id, this.now())
+    let sent: Payment | undefined
+    try {
+      const answer = await this.broadcast(line, objectId)
+      if (answer.txid == null) {
+        // As when a node has it already. What became of it, the chain shows:
+        const { sentTxid } = known()
+        if (sentTxid != null) return paymentOf(line, sentTxid)
+        const txid = await this.shownTxid(line, answer.error)
+        sent = paymentOf(line, txid)
+        return this.close(line, txid)
+      }
+      const { txid } = answer
+      const owner = ledger.state.ownerOfTxid(pluginId, txid)
+      if (owner != null && owner !== id) {
+        ledger.append({ kind: 'void', intent: id, reason: 'repeated txid' })
+        throw sameBytes()
+      }
+      sent = paymentOf(line, txid)
+      if (known().sentTxid == null) {
+        ledger.append({ kind: 'sent', intent: id, txid })
+      }
+      if (known().saved === true) return sent
+
+      // The money moved, so nothing after this can fail the payment:
+      try {
+        await engine.save(objectId)
+        if (known().saved !== true) ledger.append({ kind: 'saved', intent: id })
+      } catch (error) {
+        log(`Payment ${id} was sent and not saved: ${wordsOf(error)}`)
+      }
+      return sent
+    } catch (error) {
+      if (error instanceof SpendRefused) throw error
+      if (sent != null) {
+        // The log is then the only place that has the txid:
+        const words = `was sent as ${sent.txid}, and the ledger does not have it`
+        log(`Payment ${id} ${words}: ${wordsOf(error)}`)
+        throw new SpendRefused('unresolved', `The payment ${words}`, id, sent)
+      }
+      log(`Payment ${id} is unresolved: ${wordsOf(error)}`)
+      throw new SpendRefused(
+        'unresolved',
+        'The payment was broadcast, and it is not known whether it was sent',
+        id
+      )
+    } finally {
+      this.sending.delete(id)
+      if (this.sending.size === 0) {
+        for (const end of this.waitingForEnd.splice(0)) end()
+      }
+    }
+  }
+
+  /**
+   * The txid, or the last try's error when no try is known to have worked. It
+   * can have worked all the same.
+   */
+  private async broadcast(
+    line: IntentLine,
+    objectId: string
+  ): Promise<Broadcast> {
+    const until = this.now() + BROADCAST_MS
+    let tries = 0
+    let last: unknown
+    for (;;) {
+      try {
+        const { transaction } = await this.parts.engine.broadcast(
+          objectId,
+          Math.min(ENGINE_ROUTES.broadcastTx.limitMs, until - this.now())
+        )
+        const txid = transaction.txid === '' ? line.txid : transaction.txid
+        if (txid != null) return { txid }
+        const error = new OwnError('the broadcast was answered with no txid')
+        return { txid, error }
+      } catch (error) {
+        const engineCode = engineCodeOf(error)
+        const isOver =
+          (error instanceof EngineUnavailable && error.sessionGone) ||
+          HANDLE_GONE.has(engineCode)
+        // The first refusal of the chain says more than what follows it, and
+        // any error says more than that there can be no other try:
+        if (
+          last == null ||
+          (!isOver && engineCodeOf(last) !== 'BROADCAST_FAILED')
+        ) {
+          last = error
+        }
+        if (isOver) return { txid: null, error: last }
+        // An earlier try that still runs in the engine is no try of its own:
+        if (engineCode !== 'OBJECT_IN_USE') tries += 1
+      }
+      if (
+        tries === BROADCAST_TRIES ||
+        this.now() + BROADCAST_PAUSE_MS >= until
+      ) {
+        return { txid: null, error: last }
+      }
+      await sleep(this.parts.clock, BROADCAST_PAUSE_MS)
+    }
+  }
+
+  /**
+   * The txid of a payment that was refused, when its wallet shows it all the
+   * same. Throws the refusal when it does not, or cannot be read.
+   */
+  private async shownTxid(line: IntentLine, refusal: unknown): Promise<string> {
+    const { walletId, tokenId, txid, at } = line
+    if (txid == null) throw refusal
+    const shown = await this.findTxs(walletId, tokenId, [{ txid, at }]).catch(
+      (error: unknown) => {
+        throw new OwnError(
+          `${wordsOf(refusal)}, and then its wallet was not read: ${wordsOf(
+            error
+          )}`
+        )
+      }
+    )
+    if (shown.size === 0) throw refusal
+    return txid
+  }
+
+  /** Enters that a wallet shows a payment: it is sent, and saved. */
+  private close(line: IntentLine, txid: string | null): Payment {
+    const { ledger } = this.parts
+    const { sentTxid, saved } = ledger.state.intents.get(line.id) ?? {}
+    const known = sentTxid ?? txid
+    if (known == null) throw new OwnError('The payment has no txid')
+    if (sentTxid == null) {
+      ledger.append({ kind: 'sent', intent: line.id, txid: known })
+    }
+    if (saved !== true) ledger.append({ kind: 'saved', intent: line.id })
+    return paymentOf(line, known)
+  }
+
+  /**
+   * Looks for payments in a wallet's transactions of one asset, with one paged
+   * read. Answers those it finds by `sameTxid`.
+   */
+  private async findTxs(
+    walletId: string,
+    tokenId: string | null,
+    payments: Array<{ txid: string; at: string }>
+  ): Promise<Map<string, EngineTx>> {
+    const wanted = new Set(payments.map(({ txid }) => sameTxid(txid)))
+    const oldest = Math.min(...payments.map(({ at }) => Date.parse(at)))
+    const pick = (read: readonly EngineTx[]): Map<string, EngineTx> =>
+      new Map(
+        read
+          .map((tx): [string, EngineTx] => [sameTxid(tx.txid), tx])
+          .filter(([txid]) => wanted.has(txid))
+      )
+    return pick(
+      await this.parts.engine.transactions({
+        walletId,
+        tokenId,
+        since: new Date(oldest - EARLIER_MS),
+        enough: read => pick(read).size === wanted.size
+      })
+    )
+  }
+
+  /**
+   * Closes every open intent whose transaction its wallet shows. It makes one
+   * read for each wallet and asset, all at the same time, and none when there
+   * is nothing to look for. It never broadcasts: an intent with no txid, or
+   * one that no wallet shows, waits for a person.
+   */
+  async reconcile(): Promise<void> {
+    const { ledger, log } = this.parts
+    const reads = new Map<string, Array<{ line: IntentLine; txid: string }>>()
+    for (const { line, sentTxid } of ledger.state.open.values()) {
+      const txid = sentTxid ?? line.txid
+      if (txid == null || this.sending.has(line.id)) continue
+      const asset = JSON.stringify([line.walletId, line.tokenId])
+      reads.set(asset, [...(reads.get(asset) ?? []), { line, txid }])
+    }
+    await Promise.all(
+      [...reads.values()].map(async intents => {
+        const { walletId, tokenId, chain } = intents[0].line
+        try {
+          const found = await this.findTxs(
+            walletId,
+            tokenId,
+            intents.map(({ line, txid }) => ({ txid, at: line.at }))
+          )
+          for (const { line, txid } of intents) {
+            // It can be closed, or under way again, since the read began:
+            const isWaiting =
+              ledger.state.open.has(line.id) && !this.sending.has(line.id)
+            if (isWaiting && found.has(sameTxid(txid))) this.close(line, txid)
+          }
+        } catch (error) {
+          log(`Open payments on ${chain} were not read: ${wordsOf(error)}`)
+        }
+      })
+    )
+  }
+
+  // -------------------------------------------------------------------------
+  // A current view
+
+  /**
+   * Has a spend or recovery wallet's balances read again, after every payment
+   * out of it and to it is confirmed. Every max-spend, and every decision that
+   * a wallet is empty, comes after this. The view stays current until the
+   * next payment, until the wallet has other tokens, or until the engine or
+   * the service restarts. One begun before `since` is not good enough.
+   *
+   * It waits three minutes and no more. The reading goes on without it, and
+   * the next one to ask joins it: a long history that is read from its start
+   * each time would never come to its end.
+   */
+  async makeCurrent(walletId: string, since = 0): Promise<void> {
+    const { clock, engine, ledger, stopping } = this.parts
+    await stopping.whileRunning(async () => {
+      // A lane can spend from a wallet it holds, and for a while after:
+      const lease = ledger.state.leaseOf(walletId)
+      const quietAt =
+        lease == null
+          ? since
+          : lease.returningAt == null
+          ? this.now()
+          : Math.max(since, Date.parse(lease.returningAt) + QUIET_MS)
+      if (quietAt > this.now()) await sleep(clock, quietAt - this.now())
+      if (
+        this.isSince(walletId, quietAt) &&
+        this.showsAll(await engine.wallet(walletId))
+      ) {
+        return
+      }
+      const wait = { passed: false }
+      await new Promise<void>((resolve, reject) => {
+        const cancel = clock.after(VIEW_MS, () => {
+          wait.passed = true
+          reject(tooSlow())
+        })
+        this.joinReading(walletId, quietAt, wait)
+          .then(resolve, reject)
+          .finally(cancel)
+      })
+    })
+  }
+
+  /** Waits for a wallet's reading, which it begins if there is none. */
+  private async joinReading(
+    walletId: string,
+    since: number,
+    wait: { passed: boolean }
+  ): Promise<void> {
+    const underWay = this.readings.get(walletId)
+    if (underWay != null) {
+      await underWay.work
+      if (wait.passed || this.isSince(walletId, since)) return
+      await this.joinReading(walletId, since, wait)
+      return
+    }
+    const limit = { passed: false }
+    const cancel = this.parts.clock.after(READ_MS, () => {
+      limit.passed = true
+    })
+    const work = this.pollView({ walletId, isNew: false }, limit).finally(
+      () => {
+        cancel()
+        this.endReading(walletId, limit)
+      }
+    )
+    this.readings.set(walletId, { work, limit })
+    await work
+  }
+
+  /** Ends a wallet's reading, or only that one with this limit. */
+  private endReading(walletId: string, limit?: { passed: boolean }): void {
+    const reading = this.readings.get(walletId)
+    if (reading == null || (limit ?? reading.limit) !== reading.limit) return
+    reading.limit.passed = true
+    this.readings.delete(walletId)
+  }
+
+  /**
+   * Every address that a wallet has had, as far as is known. A wallet of
+   * Bitcoin's kind gives another address once one is used, and a payment to
+   * the old one still comes in. Its own transactions name them all.
+   */
+  async addressesOf(wallet: {
+    walletId: string
+    pluginId: string
+  }): Promise<ReadonlySet<string>> {
+    const { engine } = this.parts
+    const { walletId, pluginId } = wallet
+    const [given, history] = await Promise.all([
+      engine.addresses(walletId),
+      rulesOf(pluginId).isBitcoinLike === true
+        ? engine.transactions({ walletId, tokenId: null })
+        : []
+    ])
+    const known = this.addresses.get(walletId) ?? new Set()
+    this.addresses.set(walletId, known)
+    for (const address of [
+      ...given,
+      ...history.flatMap(tx => tx.ourReceiveAddresses)
+    ]) {
+      known.add(sameAddress(address))
+    }
+    return known
+  }
+
+  /** Whether what the wallet shows is still what `makeCurrent` made it read. */
+  isCurrent(walletId: string): boolean {
+    const view = this.views.get(walletId)
+    return view?.current === true && view.engine === this.parts.engine.restarts
+  }
+
+  /**
+   * Whether a wallet's view is current, and has the balance of every token
+   * that the wallet has now. The engine shows zero for one that was enabled
+   * since then, and goes on saying that the wallet is synced.
+   */
+  showsAll(wallet: WalletSummary): boolean {
+    const { walletId, syncStatus, enabledTokenIds } = wallet
+    return (
+      syncStatus.totalRatio === 1 &&
+      this.isCurrent(walletId) &&
+      this.views.get(walletId)?.tokens === textOf(enabledTokenIds)
+    )
+  }
+
+  /** Whether a wallet's last view was not begun before a time. */
+  private isSince(walletId: string, since: number): boolean {
+    const view = this.views.get(walletId)
+    return view != null && view.at >= since
+  }
+
+  /** A payment leaves a wallet or goes to an address: both views are old. */
+  private dropViews(source: string, address: string): void {
+    for (const walletId of this.views.keys()) {
+      if (
+        walletId === source ||
+        this.addresses.get(walletId)?.has(sameAddress(address)) === true
+      ) {
+        this.views.delete(walletId)
+      }
+    }
+  }
+
+  private async pollView(
+    reading: Reading,
+    limit: { passed: boolean }
+  ): Promise<void> {
+    const { clock, engine, stopping } = this.parts
+    while (!limit.passed && !stopping.begun) {
+      await this.beginView(reading, limit)
+      if (this.isBegun(reading) && !limit.passed && !stopping.begun) {
+        const wallet = await engine.wallet(reading.walletId)
+        if (await this.finishView(reading, wallet, limit)) return
+      }
+      await sleep(clock, POLL_MS)
+    }
+    if (!stopping.begun) throw tooSlow()
+  }
+
+  /** Whether nothing happened to a view since it was begun. */
+  private isWhole({ walletId, view }: Reading): boolean {
+    return (
+      view != null &&
+      this.views.get(walletId) === view &&
+      view.engine === this.parts.engine.restarts
+    )
+  }
+
+  private isBegun(reading: Reading): boolean {
+    return this.isWhole(reading) && reading.view?.settled === true
+  }
+
+  /**
+   * Begins a view, or begins it again, and has the wallet read the chain once
+   * every payment out of it and to it is confirmed.
+   */
+  private async beginView(
+    reading: Reading,
+    limit: { passed: boolean }
+  ): Promise<void> {
+    const { engine } = this.parts
+    const { walletId } = reading
+    if ((this.addresses.get(walletId)?.size ?? 0) === 0) {
+      await this.addressesOf(await engine.wallet(walletId))
+    }
+    if (limit.passed) return
+    if (reading.view == null || !this.isWhole(reading)) {
+      reading.view = {
+        engine: engine.restarts,
+        at: this.now(),
+        settled: false,
+        addressCount: 0,
+        tokens: '',
+        current: false
+      }
+      // Entered first, so that a payment made meanwhile drops it:
+      this.views.set(walletId, reading.view)
+    }
+    const { view } = reading
+    if (view.settled) return
+    const addressCount = this.addresses.get(walletId)?.size ?? 0
+    if (!(await this.isSettled(walletId))) return
+    const { enabledTokenIds } = await engine.wallet(walletId)
+    if (limit.passed) return
+    if (!reading.isNew) await engine.resync(walletId)
+    reading.isNew = false
+    view.addressCount = addressCount
+    view.tokens = textOf(enabledTokenIds)
+    view.settled = true
+  }
+
+  /** Makes a settled view current, if the wallet has read all of the chain. */
+  private async finishView(
+    reading: Reading,
+    wallet: WalletSummary,
+    limit: { passed: boolean }
+  ): Promise<boolean> {
+    const { view, walletId } = reading
+    if (
+      view == null ||
+      wallet.syncStatus.totalRatio !== 1 ||
+      !this.isWhole(reading) ||
+      !this.isClosed(walletId)
+    ) {
+      return false
+    }
+    if (view.tokens !== textOf(wallet.enabledTokenIds)) {
+      this.views.delete(walletId)
+      return false
+    }
+    if (rulesOf(wallet.pluginId).isBitcoinLike === true) {
+      // Only now does it show every address that it has had. A payment to one
+      // that was not known may not be in what it read:
+      const { size } = await this.addressesOf(wallet)
+      if (size !== view.addressCount && !(await this.isSettled(walletId))) {
+        view.settled = false
+        return false
+      }
+    }
+    if (limit.passed || !this.isWhole(reading) || !this.isClosed(walletId)) {
+      return false
+    }
+    view.current = true
+    return true
+  }
+
+  /** Whether a payment to a wallet has yet to be made. */
+  private isAwaited(walletId: string): boolean {
+    const addresses = this.addresses.get(walletId)
+    return [...this.queues.values()].some(queue =>
+      queue.some(
+        ({ order }) =>
+          order.address != null &&
+          addresses?.has(sameAddress(order.address)) === true
+      )
+    )
+  }
+
+  /** The payments out of a wallet or to its addresses, but void ones. */
+  private paymentsOf(walletId: string): IntentState[] {
+    return [
+      ...this.parts.ledger.state
+        .paymentsFrom(walletId)
+        .filter(payment => !payment.void),
+      ...this.paymentsTo(walletId)
+    ]
+  }
+
+  /** The payments to a wallet's known addresses, but void ones. */
+  private paymentsTo(walletId: string): IntentState[] {
+    const { state } = this.parts.ledger
+    return [...(this.addresses.get(walletId) ?? [])]
+      .flatMap(address => state.paymentsTo(address))
+      .filter(payment => !payment.void)
+  }
+
+  /** Whether no payment out of a wallet or to it is queued or open. */
+  isClosed(walletId: string): boolean {
+    return (
+      !this.isAwaited(walletId) &&
+      this.paymentsOf(walletId).every(({ saved }) => saved)
+    )
+  }
+
+  /**
+   * Whether every payment out of a wallet and to it is closed, and the wallet
+   * shows each one sent lately as confirmed.
+   */
+  private async isSettled(walletId: string): Promise<boolean> {
+    if (!this.isClosed(walletId)) return false
+    const recent = this.paymentsOf(walletId).filter(({ line, sentAt }) => {
+      const at = this.sentAgainAt.get(line.id) ?? Date.parse(sentAt ?? line.at)
+      return this.now() - at <= RECENT_MS
+    })
+    return (await this.findUnlanded(walletId, recent)).length === 0
+  }
+
+  /** Those of a wallet's payments that it does not show in a block. */
+  private async findUnlanded(
+    walletId: string,
+    payments: readonly IntentState[]
+  ): Promise<IntentState[]> {
+    const heights = new Map<string, number>()
+    for (const token of new Set(payments.map(({ line }) => line.tokenId))) {
+      const sent = payments.flatMap(({ line, sentTxid }) =>
+        line.tokenId === token && sentTxid != null
+          ? [{ txid: sentTxid, at: line.at }]
+          : []
+      )
+      if (sent.length === 0) continue
+      const shown = await this.findTxs(walletId, token, sent)
+      for (const [txid, tx] of shown) heights.set(txid, tx.blockHeight)
+    }
+    return payments.filter(
+      ({ sentTxid }) =>
+        sentTxid == null || (heights.get(sameTxid(sentTxid)) ?? 0) <= 0
+    )
+  }
+}
+
+const tooSlow = (): SpendRefused =>
+  new SpendRefused(
+    'wallets loading',
+    'The wallet did not read the chain in time'
+  )
+
+const sameBytes = (): SpendRefused =>
+  new SpendRefused(
+    'busy',
+    'The payment came out as the same transaction as another one'
+  )
+
+/** A transaction's whole fee, in the chain's fee coin. */
+function feeOf(
+  transaction: StagedTx['transaction'],
+  tokenId: string | null
+): string {
+  const { networkFees, networkFee, parentNetworkFee } = transaction
+  const fees = [...networkFees]
+  if (fees.length === 0) {
+    if (networkFee != null) fees.push({ tokenId, nativeAmount: networkFee })
+    if (parentNetworkFee != null) {
+      fees.push({ tokenId: null, nativeAmount: parentNetworkFee })
+    }
+  }
+  try {
+    const inCoin = fees.filter(fee => fee.tokenId == null)
+    const inToken = fees.filter(fee => fee.tokenId != null)
+    if (inCoin.length > 0 && inToken.every(fee => fee.nativeAmount === '0')) {
+      return inCoin
+        .reduce(
+          (sum, fee) => sum + BigInt(asNativeAmount(fee.nativeAmount)),
+          BigInt(0)
+        )
+        .toString()
+    }
+  } catch {}
+  throw new EngineUnavailable('The engine gave no fee that can be counted')
+}
+
+/** What a sweep brings in: its whole amount, less the fee. */
+function sweptAmount(
+  transaction: StagedTx['transaction'],
+  feeNative: string
+): string {
+  const whole = asNativeAmount(transaction.nativeAmount.replace(/^-/, ''))
+  return (BigInt(whole) - BigInt(feeNative)).toString()
+}

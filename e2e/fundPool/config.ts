@@ -23,6 +23,7 @@ import {
 
 import { OwnError } from './errors'
 import { asNativeAmount, asPositiveAmount } from './money'
+import { leastPaid, PLUGIN_IDS } from './plugins'
 
 /** The settings, or a file they name, cannot be used. */
 export class ConfigError extends OwnError {}
@@ -92,7 +93,7 @@ class FieldError extends TypeError {
   }
 }
 
-function inField<T>(step: string, clean: () => T): T {
+export function inField<T>(step: string, clean: () => T): T {
   try {
     return clean()
   } catch (error) {
@@ -105,7 +106,8 @@ function inField<T>(step: string, clean: () => T): T {
   }
 }
 
-function asPlainObject(raw: unknown): Record<string, unknown> {
+/** Any object that is no list. */
+export function asPlainObject(raw: unknown): Record<string, unknown> {
   if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new TypeError('Expected an object')
   }
@@ -169,6 +171,15 @@ export const asPlain: Cleaner<string> = raw => {
     throw new TypeError('Expected letters and digits only')
   }
   return text
+}
+
+/** A plugin that the service has rules for. */
+const asPluginId: Cleaner<string> = raw => {
+  const pluginId = asString(raw)
+  if (!PLUGIN_IDS.includes(pluginId)) {
+    throw new TypeError(`Expected one of ${PLUGIN_IDS.join(', ')}`)
+  }
+  return pluginId
 }
 
 /** A map by name. A Map, so that no name is one every object already has. */
@@ -256,7 +267,7 @@ const asSpendWallet = asExact({
 })
 
 const asChain = asExact({
-  pluginId: asText,
+  pluginId: asPluginId,
   walletType: asText,
   fundingWalletId: asText,
   /** By currency name. */
@@ -339,6 +350,12 @@ function checkChains(chains: Map<string, ChainConfig>): void {
       throw new TypeError(
         `${where} needs spendWallets and activation together, or neither`
       )
+    }
+    const least = leastPaid(chain.pluginId)
+    for (const field of ['activation', 'feeCoinTopUp'] as const) {
+      if (BigInt(chain[field] ?? least) < BigInt(least)) {
+        throw new TypeError(`${where} needs ${least} or more at .${field}`)
+      }
     }
     // The coin that a wallet holds or is given must have a name:
     const needsCoin = (['spendWallets', 'feeCoinTopUp'] as const).find(
