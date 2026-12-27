@@ -854,7 +854,12 @@ export const moonpayRampPlugin: RampPluginFactory = (
                       if (transactionId == null || transactionStatus == null) {
                         return
                       }
-                      if (transactionStatus !== 'pending') {
+                      // A fast payment method can settle before the user
+                      // returns:
+                      if (
+                        transactionStatus !== 'pending' &&
+                        transactionStatus !== 'completed'
+                      ) {
                         return
                       }
 

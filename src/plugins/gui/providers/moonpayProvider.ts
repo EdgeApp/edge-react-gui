@@ -654,7 +654,13 @@ export const moonpayProvider: FiatProviderFactory = {
                 logUrl('Moonpay WebView launch buy success', uri ?? '')
                 const { transactionId, transactionStatus } = query ?? {}
                 if (transactionId == null || transactionStatus == null) return
-                if (transactionStatus !== 'pending') return
+                // A fast payment method can settle before the user returns:
+                if (
+                  transactionStatus !== 'pending' &&
+                  transactionStatus !== 'completed'
+                ) {
+                  return
+                }
                 await showUi.trackConversion('Buy_Success', {
                   conversionValues: {
                     conversionType: 'buy',
