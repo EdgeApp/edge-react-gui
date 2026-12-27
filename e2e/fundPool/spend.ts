@@ -36,7 +36,7 @@ import {
   sameTxid
 } from './ledger'
 import { asNativeAmount, feeMicros } from './money'
-import { rulesOf, signedNumber } from './plugins'
+import { leastPaid, rulesOf, signedNumber } from './plugins'
 import { multiplierOf, NoPrice, type Prices } from './prices'
 import {
   type Payment,
@@ -134,8 +134,7 @@ export const cannotPay = (error: unknown): boolean =>
  * the engine named and then refused is no such thing.
  */
 export const hasNothing = (error: unknown): boolean =>
-  cannotPay(error) &&
-  !(error instanceof EngineRefused && error.route !== 'getMaxSpendable')
+  error instanceof SpendRefused && error.code === 'nothing to send'
 
 /** Whether a chain said that the receiver does not accept a token. */
 export const isNotAccepted = (pluginId: string, error: unknown): boolean =>
@@ -535,7 +534,9 @@ export class Spender {
           : this.checkSweep(order, transaction.signedTx)
       stopping.check()
       const amount = nativeAmount ?? sweptAmount(transaction, feeNative)
-      if (order.tokenId == null && BigInt(amount) < BigInt(rules.least ?? 0)) {
+      const least =
+        order.address == null ? rules.least ?? '1' : leastPaid(pluginId)
+      if (order.tokenId == null && BigInt(amount) < BigInt(least)) {
         // Every node would refuse it, which looks like a lost answer:
         throw new SpendRefused(
           'nothing to send',
@@ -647,16 +648,29 @@ export class Spender {
    * All that a wallet can send of an asset. Where a plugin has no maximum of
    * its own, core tries amounts and takes any error for too much, so its
    * answer can be too low, or zero, for a node that did not reply. So the
-   * engine must also say that the wallet cannot pay more than that.
+   * engine must also say that the wallet cannot pay more than that. No wallet
+   * is taken for empty before it says that of the least payment.
    */
   private async largestOf(
     { walletId, tokenId, chain }: Order,
     spendInfo: (nativeAmount?: string) => SpendInfo
   ): Promise<string> {
     const { engine } = this.parts
-    const { hasMaximum, least: leastCoin = '1' } = rulesOf(chain.pluginId)
-    const least = BigInt(tokenId == null ? leastCoin : '1')
-    const most = BigInt(await engine.maxSpendable(walletId, spendInfo()))
+    const rules = rulesOf(chain.pluginId)
+    const least = BigInt(tokenId == null ? rules.least ?? '1' : '1')
+    const maximum = async (): Promise<string> => {
+      try {
+        return await engine.maxSpendable(walletId, spendInfo())
+      } catch (error) {
+        const isBelowFee =
+          error instanceof EngineRefused &&
+          error.engineCode === 'INTERNAL_ERROR' &&
+          rules.isBelowFee?.(error.engineMessage) === true
+        if (isBelowFee || cannotPay(error)) return '0'
+        throw error
+      }
+    }
+    const most = BigInt(await maximum())
     const canPay = async (amount: bigint): Promise<boolean> => {
       try {
         await engine.makeSpend(walletId, spendInfo(amount.toString()))
@@ -666,16 +680,15 @@ export class Spender {
         throw error
       }
     }
-    if (most >= least && hasMaximum === true) return most.toString()
+    if (most >= least && rules.hasMaximum === true) return most.toString()
     const more = most >= least ? most + BigInt(1) : least
     if (!(await canPay(more))) {
       if (most >= least) return most.toString()
       throw new SpendRefused('nothing to send', 'The wallet can send nothing')
     }
-    if (chain.pluginId !== 'cardano' || most >= least) {
+    if (rules.needsSearch !== true || most >= least) {
       throw new NotYet('the wallet can send more than it says')
     }
-    // Core begins at half the balance, which can be less than Cardano takes:
     let low = least
     let high = await this.balanceOf(walletId, tokenId)
     while (high - low > NEAR) {

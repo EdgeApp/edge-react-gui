@@ -185,7 +185,7 @@ describe('a payment', () => {
       assert.equal(intent.id, paid.id)
       assert.equal(intent.chain, pluginId)
       assert.deepEqual(intent.run, RUN)
-      assert.equal(intent.nativeAmount, '1000000')
+      assert.equal(intent.nativeAmount, '2000000')
       assert.equal(intent.feeNative, '1000')
       assert.equal(intent.feeMicros, paid.feeMicros)
       assert.deepEqual([sent.kind, sent.txid], ['sent', paid.txid])
@@ -1099,7 +1099,7 @@ describe('what the engine has not read', () => {
 })
 
 describe('one transaction for one payment', () => {
-  const equal = { address: 'payeeA', nativeAmount: '6000' }
+  const equal = { address: 'payeeA', nativeAmount: '1500000' }
 
   it('makes two equal payments two transactions', async () => {
     for (const pluginId of ['algorand', 'tron']) {
@@ -1111,7 +1111,7 @@ describe('one transaction for one payment', () => {
       assert.notEqual(one.txid, two.txid)
       assert.equal(
         pool.fake.chain(pluginId).balance('payeeA'),
-        BigInt(12000),
+        BigInt(3000000),
         pluginId
       )
     }
@@ -1287,6 +1287,49 @@ describe('a wallet’s whole balance', () => {
     assert.equal(await pool.clock.run(unread), 'refused by the engine')
   })
 
+  it('leaves nothing that Cardano takes for a fee uncounted', async () => {
+    const pool = await poolOf(['cardano'])
+    // It leaves less than an output can have, which goes to the fee:
+    const rest = 500000
+    pool.addWallet('cardano', 'small', BigInt(4e6))
+    const chain = pool.chains.get('cardano')
+    assert.ok(chain != null)
+    chain.fundingWalletId = 'small'
+    pool.fake.pollAll()
+    const nativeAmount = String(4e6 - 1000 - rest)
+    const paid = await pool.clock.run(pool.pay('cardano', { nativeAmount }))
+    assert.equal(paid.feeNative, String(1000 + rest))
+    const [intent] = pool.lines().filter(line => line.kind === 'intent')
+    assert.equal(intent.feeNative, paid.feeNative)
+    assert.equal(pool.budget.totals(DAY).day.spent, paid.feeMicros)
+
+    // One that the day has no room for is not sent:
+    pool.addWallet('cardano', 'next', BigInt(4e6))
+    chain.fundingWalletId = 'next'
+    pool.fake.pollAll()
+    pool.fake.rates.set('cardano', 1e3)
+    assert.equal(
+      await pool.clock.run(codeOf(pool.pay('cardano', { nativeAmount }))),
+      'blocked: pool budget'
+    )
+    assert.equal(pool.fake.count('broadcastTx'), 1)
+  })
+
+  it('is not begun with a payment that its receiver cannot have', async () => {
+    // These plugins refuse it as they sign it:
+    for (const pluginId of ['algorand', 'ripple', 'stellar']) {
+      const pool = await poolOf([pluginId])
+      pool.fake.chain(pluginId).reserve = BigInt(1e7)
+      assert.equal(
+        await pool.clock.run(codeOf(pool.pay(pluginId))),
+        'refused by the engine',
+        pluginId
+      )
+      assertUntouched(pool, pluginId)
+      assert.equal(pool.fake.count('broadcastTx'), 0)
+    }
+  })
+
   it('is never refused for the budget', async () => {
     const pool = await withSpendWallet('solana')
     pool.fake.rates.set('solana', 1e9)
@@ -1361,7 +1404,7 @@ describe('a wallet’s whole balance', () => {
   it('waits for a payment to it that is queued, open or unconfirmed', async () => {
     const pool = await withSpendWallet('solana')
     const chain = pool.fake.chain('solana')
-    const topUp = { address: 'spendAddress', nativeAmount: '500000' }
+    const topUp = { address: 'spendAddress', nativeAmount: '1500000' }
 
     // Queued behind a slow one, and then with no answer:
     pool.fake.next(
@@ -1382,7 +1425,7 @@ describe('a wallet’s whole balance', () => {
     assert.equal(pool.fake.count('resync'), 0)
     chain.stalled = false
     const paid = await pool.clock.run(work)
-    assert.equal(paid.nativeAmount, String(15e5 - 1000))
+    assert.equal(paid.nativeAmount, String(25e5 - 1000))
   })
 
   it('reads again when a payment comes in while it reads', async () => {
@@ -1392,9 +1435,7 @@ describe('a wallet’s whole balance', () => {
     const work = pool.spender.makeCurrent('spend')
     await pool.clock.pass(5 * SECONDS)
     assert.equal(pool.fake.count('resync'), 1)
-    await pool.clock.run(
-      pool.pay('solana', { address: 'spendAddress', nativeAmount: '5' })
-    )
+    await pool.clock.run(pool.pay('solana', { address: 'spendAddress' }))
     wallet.held.clear()
     await pool.clock.run(work)
     assert.equal(pool.fake.count('resync'), 2)

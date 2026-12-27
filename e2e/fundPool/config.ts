@@ -23,7 +23,7 @@ import {
 
 import { OwnError } from './errors'
 import { asNativeAmount, asPositiveAmount } from './money'
-import { PLUGIN_IDS, rulesOf } from './plugins'
+import { leastPaid, PLUGIN_IDS } from './plugins'
 
 /** The settings, or a file they name, cannot be used. */
 export class ConfigError extends OwnError {}
@@ -350,7 +350,7 @@ function checkChains(chains: Map<string, ChainConfig>): void {
         `${where} needs spendWallets and activation together, or neither`
       )
     }
-    const { least = '0' } = rulesOf(chain.pluginId)
+    const least = leastPaid(chain.pluginId)
     for (const field of ['activation', 'feeCoinTopUp'] as const) {
       if (BigInt(chain[field] ?? least) < BigInt(least)) {
         throw new TypeError(`${where} needs ${least} or more at .${field}`)

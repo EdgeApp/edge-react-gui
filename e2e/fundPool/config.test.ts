@@ -224,6 +224,14 @@ describe('config', () => {
         /Expected one of algorand, .*tron at \.chains\.base\.pluginId$/
       ],
       [
+        c => {
+          c.chains.base.pluginId = 'solana'
+          c.chains.base.activation = '1238880'
+          c.chains.base.feeCoinTopUp = '1238879'
+        },
+        /base needs 1238880 or more at \.feeCoinTopUp$/
+      ],
+      [
         c => (c.chains.bitcoin.feeCoinTopUp = '545'),
         /bitcoin needs 546 or more at \.feeCoinTopUp$/
       ],

@@ -15,13 +15,13 @@ const openPool = closingPools()
 const poolOf = async (...plugins: string[]): Promise<Pool> =>
   await openPool(undefined, plugins)
 
-const ORDER = { key: 'fund:one', address: 'payee', nativeAmount: '5000' }
+const ORDER = { key: 'fund:one', address: 'payee', nativeAmount: '1500000' }
 const FAILED = broadcastFailed()
 
 /** Every way that a body can differ. */
 const OTHERS = [
   { address: 'another' },
-  { nativeAmount: '5001' },
+  { nativeAmount: '1500001' },
   { currency: 'sol-usdc' },
   { run: null },
   { run: { ...RUN, runId: 'run-2' } },
