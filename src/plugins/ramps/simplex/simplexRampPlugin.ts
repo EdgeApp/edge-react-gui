@@ -15,6 +15,7 @@ import {
   validateExactRegion
 } from '../../gui/providers/common'
 import { addTokenToArray } from '../../gui/util/providerUtils'
+import { parseReturnLinkQuery } from '../../gui/util/returnLink'
 import { rampDeeplinkManager } from '../rampDeeplinkHandler'
 import type {
   ProviderToken,
@@ -693,10 +694,10 @@ export const simplexRampPlugin: RampPluginFactory = (
                 handler: async link => {
                   if (link.direction !== 'buy') return
 
-                  const orderId = link.query.orderId ?? 'unknown'
-                  const status = link.query.status?.replace('?', '')
+                  const query = parseReturnLinkQuery(link.query)
+                  const orderId = query.get('orderId')
 
-                  switch (status) {
+                  switch (query.get('status')) {
                     case 'success': {
                       onLogEvent('Buy_Success', {
                         conversionValues: {

@@ -21,6 +21,7 @@ import {
   type FiatProviderQuote
 } from '../fiatProviderTypes'
 import { addTokenToArray } from '../util/providerUtils'
+import { parseReturnLinkQuery } from '../util/returnLink'
 import {
   addExactRegion,
   getPublicAddress,
@@ -462,13 +463,10 @@ export const simplexProvider: FiatProviderFactory = {
             ): Promise<void> => {
               if (link.direction !== 'buy') return
 
-              const orderId = link.query.orderId ?? 'unknown'
-              // Simplex _may_ incorrectly add their query string parameters
-              // to the url with a simple concatenation of '?orderId=...'
-              // (like Banxa), and this will break our query string.
-              const status = link.query.status?.replace('?', '')
+              const query = parseReturnLinkQuery(link.query)
+              const orderId = query.get('orderId')
 
-              switch (status) {
+              switch (query.get('status')) {
                 case 'success': {
                   await showUi.trackConversion('Buy_Success', {
                     conversionValues: {
