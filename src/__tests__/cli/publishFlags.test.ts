@@ -123,7 +123,15 @@ describe('the published package installs no code of its own choosing', () => {
     // Seeded with the app's lock and overrides, locked with the release
     // build's arguments, then checked entry by entry against that lock.
     expect(source).toMatch(
-      /rmSync\(path\.join\(stage, name\)[\s\S]*copyFileSync\(APP_LOCK, path\.join\(stage, 'package-lock\.json'\)\)[\s\S]*manifest\.overrides = appOverrides[\s\S]*run\('npm', NPM_LOCK_ARGS, stage\)[\s\S]*renameSync[\s\S]*'scripts\/cliShrinkwrap\.ts', stage, APP_LOCK/
+      /rmSync\(path\.join\(stage, name\)[\s\S]*copyFileSync\(APP_LOCK, path\.join\(stage, 'package-lock\.json'\)\)[\s\S]*manifest\.overrides = appOverrides[\s\S]*run\('npm', NPM_LOCK_ARGS, stage\)[\s\S]*renameSync[\s\S]*\nwriteManifest\(\)\n[\s\S]*'scripts\/cliShrinkwrap\.ts', stage, APP_LOCK/
+    )
+    // Its last step tries the install, so the stage is packed as it left it.
+    const [, afterCheck] = source.split(
+      "'scripts/cliShrinkwrap.ts', stage, APP_LOCK"
+    )
+    expect(afterCheck).toContain("run('npm', publishArgs, stage)")
+    expect(afterCheck).not.toMatch(
+      /writeManifest|\b(?:write|append|copy|cp|rename|rm|unlink|truncate|chmod|mkdir|symlink|link|createWriteStream)\w*\(/
     )
     expect(NPM_LOCK_ARGS).toContain('--legacy-peer-deps')
   })
