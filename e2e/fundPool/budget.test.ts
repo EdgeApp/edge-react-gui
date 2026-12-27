@@ -80,6 +80,7 @@ const intent = (over: Partial<ReservedIntent> = {}): ReservedIntent => ({
   run: null,
   txid: null,
   signedWith: null,
+  coins: null,
   ...over
 })
 
@@ -173,8 +174,6 @@ describe('budget', () => {
     const reservation = bench.budget.reserve({ feeMicros: 70, capped: true })
     bench.time = '2027-01-01T00:00:00.000Z'
     const other = bench.budget.reserve({ feeMicros: 5, capped: true })
-    assert.equal(reservation.day, '2026-12-31')
-    assert.equal(other.day, '2027-01-01')
     assert.equal(bench.budget.totals('2027-01-01').month.reserved, 5)
     const line = reservation.enter(intent())
     assert.equal(line.day, '2026-12-31')

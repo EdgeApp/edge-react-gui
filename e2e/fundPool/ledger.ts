@@ -28,25 +28,34 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { asEither, asNull, asString, asValue, type Cleaner } from 'cleaners'
+import {
+  asEither,
+  asJSON,
+  asNull,
+  asString,
+  asValue,
+  type Cleaner
+} from 'cleaners'
 
 import {
   asCount,
   asDay,
   asExact,
+  asList,
   asText,
   PrivateFileError,
   readPrivateFile
 } from './config'
+import { OwnError } from './errors'
 import { asMicros, asNativeAmount } from './money'
 
 /** The ledger cannot be read or written, so nothing that needs it may happen. */
-export class LedgerUnavailable extends Error {
+export class LedgerUnavailable extends OwnError {
   readonly code = 'ledger unavailable'
 }
 
 /** An entry that the ledger's own state does not allow. Nothing was written. */
-export class LedgerRefusal extends Error {}
+export class LedgerRefusal extends OwnError {}
 
 /** The plugins of the chains that give each of a wallet's payments a number. */
 export const COUNTING_PLUGINS: ReadonlySet<string> = new Set([
@@ -68,7 +77,7 @@ export const monthOf = (day: string): string => day.slice(0, 7)
 // The lines
 
 /** `asValue` for strings, which keeps each one's own type inside a shape. */
-const oneOf = <T extends string>(...values: T[]): Cleaner<T> =>
+export const oneOf = <T extends string>(...values: T[]): Cleaner<T> =>
   asValue(...values)
 
 const asTime: Cleaner<string> = raw => {
@@ -147,7 +156,12 @@ const LINES = {
     /** Null where the chain learns it only at the broadcast. */
     txid: orNull(asText),
     /** The sequence or nonce it was signed with, where the chain has one. */
-    signedWith: orNull(asNativeAmount)
+    signedWith: orNull(asNativeAmount),
+    /**
+     * The coins a sweep spends, and null for any other payment. Of two sweeps
+     * that share one, only one can ever land.
+     */
+    coins: orNull(asList(asText))
   }),
   sent: asExact({
     ...asHead,
@@ -162,7 +176,7 @@ const LINES = {
     ...asHead,
     kind: oneOf('void'),
     intent: asText,
-    reason: oneOf('settled', 'repeated txid')
+    reason: oneOf('settled', 'repeated txid', 'coins spent')
   }),
 
   /** A transaction the service did not make. */
@@ -253,7 +267,6 @@ type EntryKind = Exclude<Kind, 'month' | 'next'>
 export type FileLine = LineOf<'month' | 'next'>
 export type IntentLine = LineOf<'intent'>
 export type LeaseLine = LineOf<'lease'>
-export type RecordLine = LineOf<'record'>
 /** Any line but the ones that chain the files. */
 export type Entry = { [K in EntryKind]: LineOf<K> }[EntryKind]
 
@@ -282,6 +295,8 @@ export interface IntentState {
   readonly line: IntentLine
   /** The txid it was sent with, once it is known to be sent. */
   sentTxid?: string
+  /** The time of its `sent` line. */
+  sentAt?: string
   saved: boolean
   void: boolean
 }
@@ -289,6 +304,8 @@ export interface IntentState {
 export interface LeaseState {
   readonly line: LeaseLine
   stage: 'held' | 'returning' | 'released'
+  /** The time of its `returning` line. */
+  returningAt?: string
 }
 
 export interface RetirementState {
@@ -304,15 +321,30 @@ export interface RecoveryWallet {
 }
 
 /** One txid, however it is written: hex goes without case or `0x`. */
-const sameTxid = (txid: string): string =>
+export const sameTxid = (txid: string): string =>
   /^(0x)?[0-9a-f]{64}$/i.test(txid)
     ? txid.replace(/^0x/i, '').toLowerCase()
     : txid
+
+/**
+ * One address, however it is written: hex has no case, and a bech32 one is the
+ * same in capitals. No other form in capitals has a 1 in it.
+ */
+export const sameAddress = (address: string): string =>
+  /^0x/i.test(address) || /^[A-Z]+1[A-Z0-9]+$/.test(address)
+    ? address.toLowerCase()
+    : address
 
 function found<T>(map: Map<string, T>, id: string): T {
   const item = map.get(id)
   if (item == null) throw new LedgerRefusal('The ledger has no such entry')
   return item
+}
+
+function push<T>(map: Map<string, T[]>, key: string, item: T): void {
+  const items = map.get(key)
+  if (items == null) map.set(key, [item])
+  else items.push(item)
 }
 
 /** What the ledger's lines add up to. */
@@ -331,6 +363,8 @@ export class LedgerState {
   private readonly ids = new Set<string>()
   private readonly byKey = new Map<string, string>()
   private readonly byTxid = new Map<string, string>()
+  private readonly bySource = new Map<string, IntentState[]>()
+  private readonly byAddress = new Map<string, IntentState[]>()
   private readonly heldWallets = new Map<string, string>()
   private readonly micros = new Map<string, number>()
   private readonly rations = new Map<string, number>()
@@ -370,6 +404,16 @@ export class LedgerState {
     for (const intent of this.open.values()) {
       if (intent.line.source === source) return intent
     }
+  }
+
+  /** Every payment out of a source, void ones too, oldest first. */
+  paymentsFrom(source: string): readonly IntentState[] {
+    return this.bySource.get(source) ?? []
+  }
+
+  /** Every payment to an address, void ones too, oldest first. */
+  paymentsTo(address: string): readonly IntentState[] {
+    return this.byAddress.get(sameAddress(address)) ?? []
   }
 
   /** The lease that has a wallet, until its return is over. */
@@ -461,6 +505,8 @@ export class LedgerState {
         const intent: IntentState = { line, saved: false, void: false }
         this.intents.set(line.id, intent)
         this.open.set(line.id, intent)
+        push(this.bySource, line.source, intent)
+        push(this.byAddress, sameAddress(line.address), intent)
         if (line.key != null) this.byKey.set(line.key, line.id)
         if (line.txid != null) this.own(line.pluginId, line.txid, line.id)
         this.count(intent.line, 1)
@@ -470,6 +516,7 @@ export class LedgerState {
       case 'sent': {
         const intent = found(this.intents, line.intent)
         intent.sentTxid = line.txid
+        intent.sentAt = line.at
         this.own(intent.line.pluginId, line.txid, line.intent)
         break
       }
@@ -502,9 +549,12 @@ export class LedgerState {
         this.heldWallets.set(line.walletId, line.id)
         this.noteRun(line.day, line.body)
         break
-      case 'returning':
-        found(this.leases, line.lease).stage = 'returning'
+      case 'returning': {
+        const lease = found(this.leases, line.lease)
+        lease.stage = 'returning'
+        lease.returningAt = line.at
         break
+      }
       case 'released': {
         const lease = found(this.leases, line.lease)
         lease.stage = 'released'
@@ -575,6 +625,11 @@ const LOCK_FILE = 'ledger.lock'
 const O_EXLOCK = 0x20
 
 const fileOf = (month: string): string => `${month}.jsonl`
+/** A month's file that `createMonthFile` has not finished. */
+const UNFINISHED = /^\d{4}-\d\d\.jsonl\.tmp$/
+
+/** The system's code for what went wrong, which holds no path. */
+const codeOf = (error: any): string => String(error?.code ?? 'unknown')
 
 /** One month's file as it was read. */
 interface MonthFile {
@@ -587,22 +642,27 @@ interface MonthFile {
 /**
  * Makes the ledger's directory and its first file. A directory that holds
  * anything is refused: it may be a ledger that will not load, and a new one
- * beside it would forget what was spent.
+ * beside it would forget what was spent. Only a first file that was never
+ * finished, as a full disk or a kill leaves one, is no ledger.
  */
 export function initLedger(dir: string, now: Date): void {
   try {
-    mkdirSync(dir, { mode: 0o700 })
-  } catch (error: any) {
-    if (error?.code !== 'EEXIST') {
-      throw new LedgerUnavailable('The ledger directory cannot be made')
+    if (lstatSync(dir, { throwIfNoEntry: false }) == null) {
+      mkdirSync(dir, { mode: 0o700 })
+    } else {
+      const names = lstatSync(dir).isDirectory() ? readdirSync(dir) : [dir]
+      if (!names.every(name => UNFINISHED.test(name)) || names.length > 1) {
+        throw new LedgerUnavailable('The ledger directory is in use already')
+      }
+      for (const name of names) rmSync(join(dir, name))
+      chmodSync(dir, 0o700)
     }
-    if (!lstatSync(dir).isDirectory() || readdirSync(dir).length > 0) {
-      throw new LedgerUnavailable('The ledger directory is in use already')
-    }
-    chmodSync(dir, 0o700)
+    createMonthFile(dir, monthOf(dayOf(now)), null, now)
+    syncDir(dirname(dir))
+  } catch (error) {
+    if (error instanceof LedgerUnavailable) throw error
+    throw new LedgerUnavailable(`The ledger cannot be made (${codeOf(error)})`)
   }
-  createMonthFile(dir, monthOf(dayOf(now)), null, now)
-  syncDir(dirname(dir))
 }
 
 /** The open ledger: its state in memory, and the only code that appends. */
@@ -708,10 +768,10 @@ export class Ledger {
   private durably(write: () => void): void {
     try {
       write()
-    } catch (error: any) {
+    } catch (error) {
       this.broken = true
       throw new LedgerUnavailable(
-        `The ledger could not be written (${String(error?.code ?? 'unknown')})`
+        `The ledger could not be written (${codeOf(error)})`
       )
     }
   }
@@ -798,7 +858,7 @@ function readMonth(dir: string, month: string): MonthFile {
     const number = i + 1
     let line: Entry | FileLine
     try {
-      line = asLine(JSON.parse(lineText))
+      line = asJSON(asLine)(lineText)
     } catch {
       // Neither the parser's message nor the cleaner's: both can quote it.
       throw badLine(month, number, 'is not a ledger line')
@@ -889,7 +949,7 @@ function takeLock(path: string): number {
     throw new LedgerUnavailable(
       error?.code === 'EAGAIN'
         ? 'The ledger is in use by another process'
-        : 'The ledger cannot be locked'
+        : `The ledger cannot be locked (${codeOf(error)})`
     )
   }
 }

@@ -3,6 +3,7 @@
 // requests at once can never both take the last of a cap. A reservation lives
 // in memory until its intent is in the ledger, which counts it from then on.
 
+import { OwnError } from './errors'
 import {
   dayOf,
   type IntentLine,
@@ -23,7 +24,7 @@ export function dayCap(day: string): number {
 }
 
 /** A payment the caps do not allow. */
-export class BudgetRefused extends Error {
+export class BudgetRefused extends OwnError {
   readonly code = 'blocked: pool budget'
 }
 
@@ -34,8 +35,6 @@ export interface Ration {
 }
 
 export interface Reservation {
-  /** The UTC day the spend counts on, however late it is sent. */
-  readonly day: string
   /** Appends the spend's intent, which takes the reservation's place. */
   enter: (intent: ReservedIntent) => IntentLine
   /** Gives the reservation back. After `enter`, or a second time, does nothing. */
@@ -111,7 +110,6 @@ export class Budget {
     const held: Held = { day, feeMicros, currency: ration?.currency }
     this.held.add(held)
     return {
-      day,
       enter: intent => {
         if (!this.held.has(held)) {
           throw new Error('The reservation was already given back or entered')

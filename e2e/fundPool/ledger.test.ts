@@ -106,6 +106,7 @@ const intent = (over: Partial<NewIntent> = {}): NewIntent => ({
   run,
   txid: null,
   signedWith: null,
+  coins: null,
   ...over
 })
 
@@ -362,6 +363,39 @@ describe('ledger files', () => {
     mkdirSync(empty, { mode: 0o755 })
     initLedger(empty, new Date())
     assert.equal(statSync(empty).mode & 0o777, 0o700)
+  })
+
+  it('can be made again after a failure or a crash in the middle', t => {
+    const dir = join(root, 'full-disk')
+    t.mock.method(fs, 'fsyncSync', () => {
+      throw Object.assign(new Error('planted'), { code: 'ENOSPC' })
+    })
+    assert.throws(
+      () => {
+        initLedger(dir, new Date())
+      },
+      (error: Error) =>
+        error instanceof LedgerUnavailable &&
+        error.message === 'The ledger cannot be made (ENOSPC)'
+    )
+    t.mock.restoreAll()
+    initLedger(dir, new Date())
+
+    // What a loss of power leaves. Beside anything else it is no new ledger:
+    const cut = join(root, 'cut')
+    mkdirSync(cut, { mode: 0o700 })
+    writeFileSync(join(cut, '2026-12.jsonl.tmp'), '{"at"', { mode: 0o600 })
+    writeFileSync(join(cut, '2026-11.jsonl'), '', { mode: 0o600 })
+    assert.throws(() => {
+      initLedger(cut, new Date())
+    }, /in use already/)
+    rmSync(join(cut, '2026-11.jsonl'))
+    initLedger(cut, new Date())
+    assert.equal(
+      readdirSync(cut).filter(name => name.endsWith('jsonl')).length,
+      1
+    )
+    new Ledger(cut, () => new Date()).close()
   })
 
   it('starts after init-ledger, on the first day of a month and after a month with no entries', () => {
@@ -623,6 +657,22 @@ describe('ledger files', () => {
     }
   })
 
+  it('knows an address in capitals, where it is the same one', () => {
+    const { state } = new Bench().open()
+    const bench = new Bench()
+    const ledger = bench.open()
+    for (const [paid, asked, isSame] of [
+      ['ltc1qpayee', 'LTC1QPAYEE', true],
+      ['0xAbCd', '0XABCD', true],
+      ['rPayee1', 'rpayee1', false]
+    ] as const) {
+      ledger.append(intent({ address: paid }))
+      const found = ledger.state.paymentsTo(asked).length
+      assert.equal(found, isSame ? 1 : 0, paid)
+    }
+    assert.equal(state.intents.size, 0)
+  })
+
   it('writes and syncs a line before it counts', t => {
     const bench = new Bench()
     const ledger = bench.open()
@@ -710,7 +760,9 @@ describe('ledger lock', () => {
     const child = spawn(
       process.execPath,
       ['-r', 'sucrase/register', HOLD, dir],
-      { stdio: ['ignore', 'pipe', 'inherit'] }
+      {
+        stdio: ['ignore', 'pipe', 'inherit']
+      }
     )
     const exited = once(child, 'exit')
     const [data] = await once(child.stdout, 'data')
@@ -776,6 +828,6 @@ describe('ledger lock', () => {
       if (platform != null) Object.defineProperty(process, 'platform', platform)
     }
     mkdirSync(join(bench.dir, 'ledger.lock'))
-    assert.equal(bench.refusal(), 'The ledger cannot be locked')
+    assert.equal(bench.refusal(), 'The ledger cannot be locked (EISDIR)')
   })
 })
