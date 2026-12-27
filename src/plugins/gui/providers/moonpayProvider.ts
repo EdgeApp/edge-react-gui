@@ -51,6 +51,7 @@ import {
   isReturnUrl,
   NOT_SUCCESS_TOAST_HIDE_MS,
   RETURN_URL_PAYMENT,
+  saveSentTxAction,
   validateExactRegion
 } from './common'
 import { signMoonpayUrl } from './moonpaySign'
@@ -838,7 +839,9 @@ export const moonpayProvider: FiatProviderFactory = {
                             assetActionType: 'sell'
                           }
                         }
-                        await showUi.saveTxAction(paramsSave)
+                        await saveSentTxAction(providerId, async () => {
+                          await showUi.saveTxAction(paramsSave)
+                        })
                       }
 
                       inPayment = false

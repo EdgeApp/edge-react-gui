@@ -1,5 +1,6 @@
 import { div } from 'biggystring'
 import {
+  asJSON,
   asNumber,
   asObject,
   asOptional,
@@ -37,7 +38,7 @@ import {
   type FiatProviderQuote
 } from '../fiatProviderTypes'
 import type { FiatPluginOpenWebViewParams } from '../scenes/FiatPluginWebView'
-import { getPublicAddress } from './common'
+import { getPublicAddress, saveSentTxAction } from './common'
 
 const GWEI = '1000000000'
 
@@ -266,10 +267,12 @@ const asSendTransactionParams = asObject({
 })
 
 // Define the expected structure of the entire object
-const asMessage = asObject({
-  request: asValue('getAddresses', 'sendTransaction', 'signPersonalMessage'),
-  params: asUnknown
-})
+const asMessage = asJSON(
+  asObject({
+    request: asValue('getAddresses', 'sendTransaction', 'signPersonalMessage'),
+    params: asUnknown
+  })
+)
 
 interface GetSourceQuoteParams {
   sourceAmount: number
@@ -544,10 +547,6 @@ export const mtpelerinProvider: FiatProviderFactory = {
             const { coreWallet, showUi } = approveParams
             const publicAddress = await getPublicAddress(coreWallet, tokenId)
 
-            const getAddress = async (): Promise<string> => {
-              return publicAddress
-            }
-
             const sendResponse = (
               eventName: string,
               response: unknown,
@@ -572,17 +571,20 @@ export const mtpelerinProvider: FiatProviderFactory = {
               eventMessage: string,
               injectJs
             ) => {
-              const message = asMessage(JSON.parse(eventMessage))
+              let message: ReturnType<typeof asMessage>
+              try {
+                message = asMessage(eventMessage)
+              } catch (e: unknown) {
+                // The widget may send messages that are not for the wallet:
+                if (ENV.DEBUG_VERBOSE_LOGGING) {
+                  console.log('Mt Pelerin sent an unknown message:', e)
+                }
+                return
+              }
               try {
                 switch (message.request) {
                   case 'getAddresses': {
-                    getAddress()
-                      .then(address => {
-                        sendResponse('onaddresses', [address], injectJs)
-                      })
-                      .catch((e: unknown) => {
-                        throw e
-                      })
+                    sendResponse('onaddresses', [publicAddress], injectJs)
                     break
                   }
                   case 'signPersonalMessage': {
@@ -703,6 +705,11 @@ export const mtpelerinProvider: FiatProviderFactory = {
                         }
                       }
                       const tx = await showUi.send(sendParams)
+
+                      // Tell the widget first, so it stops asking for payment:
+                      userFlowStatus = 'submitted-quote'
+                      sendResponse('onsenttransaction', tx.signedTx, injectJs)
+
                       await showUi.trackConversion('Sell_Success', {
                         conversionValues: {
                           conversionType: 'sell',
@@ -729,13 +736,10 @@ export const mtpelerinProvider: FiatProviderFactory = {
                             assetActionType: 'sell'
                           }
                         }
-                        await showUi.saveTxAction(params)
+                        await saveSentTxAction(providerId, async () => {
+                          await showUi.saveTxAction(params)
+                        })
                       }
-
-                      sendResponse('onsenttransaction', tx.signedTx, injectJs)
-
-                      // The user has signed and sent the transaction
-                      userFlowStatus = 'submitted-quote'
                     }
                     send().catch((e: unknown) => {
                       if (
@@ -752,7 +756,10 @@ export const mtpelerinProvider: FiatProviderFactory = {
                   default:
                     break
                 }
-              } catch (e) {}
+              } catch (e: unknown) {
+                console.warn(`Mt Pelerin ${message.request} failed:`, e)
+                showError(e)
+              }
             }
 
             // Does not need to be cryptographically secure

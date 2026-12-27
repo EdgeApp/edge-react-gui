@@ -44,6 +44,7 @@ import {
   isReturnUrl,
   NOT_SUCCESS_TOAST_HIDE_MS,
   RETURN_URL_PAYMENT,
+  saveSentTxAction,
   validateExactRegion
 } from '../../gui/providers/common'
 import { signMoonpayUrl } from '../../gui/providers/moonpaySign'
@@ -1143,11 +1144,8 @@ export const moonpayRampPlugin: RampPluginFactory = (
                                       assetActionType: 'sell'
                                     }
                                   }
-                                  await coreWallet.saveTxAction({
-                                    txid: params.txid,
-                                    tokenId: params.tokenId,
-                                    assetAction: params.assetAction,
-                                    savedAction: params.savedAction
+                                  await saveSentTxAction(pluginId, async () => {
+                                    await coreWallet.saveTxAction(params)
                                   })
                                 }
 

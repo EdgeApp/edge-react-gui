@@ -66,6 +66,7 @@ import {
   RETURN_URL_FAIL,
   RETURN_URL_PAYMENT,
   RETURN_URL_SUCCESS,
+  saveSentTxAction,
   validateRegion
 } from '../../gui/providers/common'
 import { addTokenToArray } from '../../gui/util/providerUtils'
@@ -1286,7 +1287,11 @@ export const paybisRampPlugin: RampPluginFactory = (
                         depositAddress,
                         destinationTag
                       } = asPaymentDetails(payDetails)
-                      const { tokenId } = PAYBIS_TO_EDGE_CURRENCY_MAP[assetId]
+                      const edgeAsset = PAYBIS_TO_EDGE_CURRENCY_MAP[assetId]
+                      if (edgeAsset == null) {
+                        throw new Error(`Paybis: Unknown asset ${assetId}`)
+                      }
+                      const { tokenId } = edgeAsset
 
                       const { multiplier } = getExchangeDenom(
                         coreWallet.currencyConfig,
@@ -1405,9 +1410,11 @@ export const paybisRampPlugin: RampPluginFactory = (
                             assetActionType: 'sell'
                           }
                         }
-                        await account.currencyWallets[
-                          coreWallet.id
-                        ].saveTxAction(params)
+                        await saveSentTxAction(pluginId, async () => {
+                          await account.currencyWallets[
+                            coreWallet.id
+                          ].saveTxAction(params)
+                        })
                       }
 
                       navigation.pop()

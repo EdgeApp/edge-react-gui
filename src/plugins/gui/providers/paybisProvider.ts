@@ -54,6 +54,7 @@ import {
   RETURN_URL_FAIL,
   RETURN_URL_PAYMENT,
   RETURN_URL_SUCCESS,
+  saveSentTxAction,
   validateRegion
 } from './common'
 const providerId = 'paybis'
@@ -932,7 +933,11 @@ export const paybisProvider: FiatProviderFactory = {
                     })
                     const { assetId, amount, depositAddress, destinationTag } =
                       asPaymentDetails(payDetails)
-                    const { tokenId } = PAYBIS_TO_EDGE_CURRENCY_MAP[assetId]
+                    const edgeAsset = PAYBIS_TO_EDGE_CURRENCY_MAP[assetId]
+                    if (edgeAsset == null) {
+                      throw new Error(`Paybis: Unknown asset ${assetId}`)
+                    }
+                    const { tokenId } = edgeAsset
 
                     const { multiplier } = getExchangeDenom(
                       coreWallet.currencyConfig,
@@ -1029,7 +1034,9 @@ export const paybisProvider: FiatProviderFactory = {
                           assetActionType: 'sell'
                         }
                       }
-                      await showUi.saveTxAction(params)
+                      await saveSentTxAction(providerId, async () => {
+                        await showUi.saveTxAction(params)
+                      })
                     }
 
                     // Route back to the original URL to show Paybis confirmation screen

@@ -1,6 +1,7 @@
 import { asObject, asString } from 'cleaners'
 import type { EdgeCurrencyWallet, EdgeTokenId } from 'edge-core-js'
 
+import { trackError } from '../../../util/tracking'
 import type { FiatPluginRegionCode } from '../fiatPluginTypes'
 import {
   FiatProviderError,
@@ -149,6 +150,23 @@ export const getPublicAddress = async (
     addresses[0]
   if (address == null) throw new Error('No addresses available')
   return address.publicAddress
+}
+
+/**
+ * Saves the details of a sell whose payment is already sent. A failure is
+ * reported instead of thrown, so the caller never treats a paid order as
+ * unpaid.
+ */
+export const saveSentTxAction = async (
+  providerId: string,
+  save: () => Promise<void>
+): Promise<void> => {
+  try {
+    await save()
+  } catch (error: unknown) {
+    console.warn(`Failed to save the ${providerId} sell details:`, error)
+    trackError(error, 'saveSentTxAction', { providerId })
+  }
 }
 
 export const asStandardApiKeys = asObject({

@@ -42,7 +42,7 @@ import {
   type FiatProviderGetQuoteParams,
   type FiatProviderQuote
 } from '../fiatProviderTypes'
-import { validateExactRegion } from './common'
+import { saveSentTxAction, validateExactRegion } from './common'
 const providerId = 'kado'
 const storeId = 'money.kado'
 const partnerIcon = 'kado.png'
@@ -989,7 +989,9 @@ export const kadoProvider: FiatProviderFactory = {
                           assetActionType: 'sell'
                         }
                       }
-                      await showUi.saveTxAction(params)
+                      await saveSentTxAction(providerId, async () => {
+                        await showUi.saveTxAction(params)
+                      })
                     }
                   } catch (e: unknown) {
                     if (
