@@ -11,35 +11,45 @@
 //     nowhere else.
 
 import { remember } from '../runner/redact'
-import type { Budget } from './budget'
-import type { AssetConfig, ChainConfig } from './config'
+import { type Budget, BudgetRefused } from './budget'
+import type { ChainConfig } from './config'
 import {
   type Clock,
   type CurrencyWallets,
   type EngineClient,
   EngineRefused,
-  EngineUnavailable
+  EngineUnavailable,
+  isArchivedIn
 } from './engineClient'
+import { OwnError, wordsOf } from './errors'
+import { currencyOf, type Holdings, isRest } from './holdings'
 import {
   dayOf,
   type IntentLine,
   type LeaseLine,
   type LeaseState,
   type Ledger,
-  type RetirementState,
-  sameAddress
+  LedgerUnavailable,
+  type RetirementState
 } from './ledger'
 import {
   checkSameBody,
   type Payment,
+  paymentMade,
   paymentOf,
   type Requests
 } from './requests'
 import { Refusal } from './server'
-import { messageOf, type Spender, SpendRefused } from './spend'
-import type { Stopping } from './stopping'
+import {
+  cannotPay,
+  hasNothing,
+  isNotAccepted,
+  type Spender,
+  SpendRefused
+} from './spend'
+import { Stopped, type Stopping } from './stopping'
 import type { Upkeep } from './upkeep'
-import { WalletMaker } from './walletMaker'
+import { importTextOf, type WalletMaker } from './walletMaker'
 
 const MINUTES = 60 * 1000
 const DAYS = 24 * 60 * MINUTES
@@ -111,13 +121,14 @@ export class Leases {
       budget: Budget
       requests: Requests
       spender: Spender
+      holdings: Holdings
+      /** The one of the whole service. */
+      maker: WalletMaker
       clock: Clock
       stopping: Stopping
       log: (line: string) => void
     }
-  ) {
-    this.maker = new WalletMaker(parts)
-  }
+  ) {}
 
   /** Times the leases of an earlier service, and starts each chain's job. */
   start(upkeep: Upkeep): void {
@@ -140,7 +151,7 @@ export class Leases {
 
   private chainOf(name: string): ChainConfig {
     const chain = this.parts.chains.get(name)
-    if (chain == null) throw new Error('The pool has no such chain')
+    if (chain == null) throw new OwnError('The pool has no such chain')
     return chain
   }
 
@@ -398,7 +409,7 @@ export class Leases {
   }
 
   private logStop(what: string, error: unknown): void {
-    this.parts.log(`${what} stopped: ${messageOf(error)}`)
+    this.parts.log(`${what} stopped: ${wordsOf(error)}`)
   }
 
   /** Begins a lease's return, goes on with it, or joins the one under way. */
@@ -439,8 +450,8 @@ export class Leases {
    * answers how many payments that took. `done` runs in the same tick as the
    * check that nothing is on its way out of the wallet or to it.
    */
-  private async bringHome(work: HomeWork, done?: () => void): Promise<number> {
-    const { engine, ledger, spender, stopping } = this.parts
+  private async bringHome(work: HomeWork, done?: () => void): Promise<void> {
+    const { engine, holdings, ledger, spender, stopping } = this.parts
     const { chainName, walletId } = work
     const chain = this.chainOf(chainName)
     const { state } = ledger
@@ -450,33 +461,39 @@ export class Leases {
         'An earlier payment out of the wallet is not closed'
       )
     }
-    const { addresses, enabled } = await stopping.whileRunning(async () => ({
-      enabled: await this.enableTokens(chain, walletId),
-      addresses: new Set((await engine.addresses(walletId)).map(sameAddress))
-    }))
+    const { addresses, enabled } = await stopping.whileRunning(async () => {
+      const wallet = await engine.wallet(walletId)
+      return {
+        enabled: await holdings.enableTokens(chain, wallet),
+        addresses: await spender.addressesOf(wallet)
+      }
+    })
     if (enabled || work.afresh === true) {
       await spender.makeCurrent(walletId, this.now())
     }
     const paidIn = (): number =>
       [...addresses].reduce((sum, to) => sum + state.paymentsTo(to).length, 0)
 
-    // The coin last, since it pays for the tokens:
-    const assets = [...chain.assets].sort(
-      ([, a], [, b]) => Number(a.tokenId == null) - Number(b.tokenId == null)
-    )
-    let sent = 0
+    const tokens: TokensHome = {
+      sent: new Set(),
+      rests: new Set(),
+      refused: new Map()
+    }
     for (;;) {
       const before = paidIn()
-      for (const [currency, asset] of assets) {
-        if (await this.sendHome(work, currency, asset)) sent += 1
-      }
+      await this.sendTokens(work, tokens)
+      // The coin last, since it pays for the tokens. What it leaves is seen
+      // only by another look, as its amount can have been too low:
+      if (await this.sendCoin(work)) continue
+      const [refusal]: unknown[] = [...tokens.refused.values()]
+      if (tokens.refused.size > 0) throw refusal
       this.stranded.delete(walletId)
-      // The upkeep counts it too, so this may fail:
+      // The upkeep counts it too, and logs why it cannot:
       await this.count(chain, walletId).catch(() => {})
       // A payment that came in since may have been missed, so look again:
-      if (spender.isClosed(walletId, addresses) && paidIn() === before) {
+      if (spender.isClosed(walletId) && paidIn() === before) {
         done?.()
-        return sent
+        return
       }
     }
   }
@@ -493,61 +510,43 @@ export class Leases {
       if (spender.isCurrent(walletId)) return false
       throw loading("The wallet's balances are not current any more")
     }
-    await spender.makeCurrent(walletId)
-    if (tokenId != null) {
-      const balances = await engine.balances(walletId)
-      const balance = balances.find(item => item.tokenId === tokenId)
-      if (balance == null) throw loading('The wallet shows no such token yet')
-      if (balance.nativeAmount === '0') return nothing()
-    }
-    try {
-      await spender.sendHome({
-        purpose: 'return',
-        leaseId,
-        chain: chainName,
-        currency,
-        tokenId,
-        walletId,
-        run
-      })
-      return true
-    } catch (error) {
-      const code =
-        error instanceof EngineRefused
-          ? error.engineCode
-          : error instanceof SpendRefused
-          ? error.code
-          : ''
-      if (!CANNOT_PAY.has(code)) throw error
-      nothing()
-      if (tokenId == null) return false
-      this.stranded.add(walletId)
-      log(
-        `The ${currency} of wallet ${walletId} cannot be sent home: its coin does not pay the fee. Send it some with fund`
-      )
-      throw new Refusal(
-        'blocked: pool funds',
-        `The wallet has too little of its coin to send its ${currency} home`
-      )
+    for (const error of refused.values()) {
+      if (!isNotAccepted(chain.pluginId, error)) throw error
     }
   }
 
-  /**
-   * Enables the chain's tokens, since one that is not has no balance to see.
-   * Answers whether there were any to enable.
-   */
-  private async enableTokens(
-    chain: ChainConfig,
-    walletId: string
-  ): Promise<boolean> {
-    const { engine } = this.parts
-    const { enabledTokenIds } = await engine.wallet(walletId)
-    const missing = [...chain.assets.values()].flatMap(({ tokenId }) =>
-      tokenId == null || enabledTokenIds.includes(tokenId) ? [] : [tokenId]
-    )
-    if (missing.length === 0) return false
-    await engine.enableTokens(walletId, [...enabledTokenIds, ...missing])
-    return true
+  /** Sends a wallet's coin home. Answers false when it has none to send. */
+  private async sendCoin(work: HomeWork): Promise<boolean> {
+    try {
+      await this.sendHome(work, null)
+      return true
+    } catch (error) {
+      if (!hasNothing(error)) throw error
+      this.checkCurrent(work.walletId)
+      return false
+    }
+  }
+
+  private checkCurrent(walletId: string): void {
+    if (!this.parts.spender.isCurrent(walletId)) {
+      throw loading("The wallet's balances are not current any more")
+    }
+  }
+
+  /** Sends one asset of a wallet home. */
+  private async sendHome(
+    { chainName, walletId, leaseId, run }: HomeWork,
+    tokenId: string | null
+  ): Promise<void> {
+    await this.parts.spender.sendHome({
+      purpose: 'return',
+      leaseId,
+      chain: chainName,
+      currency: currencyOf(chainName, this.chainOf(chainName), tokenId),
+      tokenId,
+      walletId,
+      run
+    })
   }
 
   // -------------------------------------------------------------------------
