@@ -196,6 +196,13 @@ function cosmosSequence(raw: Bytes): string | undefined {
 // ---------------------------------------------------------------------------
 // Bitcoin and the chains made from it: version, inputs, outputs
 
+/** The chains whose payments spend coins, so that no two can have one txid. */
+export const COIN_PLUGINS: ReadonlySet<string> = new Set([
+  'bitcoin',
+  'dogecoin',
+  'litecoin'
+])
+
 /** The coins a signed transaction spends, or undefined when unreadable. */
 export function signedCoins(signedTx: string): string[] | undefined {
   try {
