@@ -11,6 +11,7 @@ import { lstrings } from '../locales/strings'
 import type { DeepLink } from '../types/DeepLinkTypes'
 import type { GetState, ThunkAction } from '../types/reduxTypes'
 import type { NavigationBase } from '../types/routerTypes'
+import { isKeysOnlyPlugin } from '../util/CurrencyInfoHelpers'
 import { parseDeepLink } from '../util/DeepLinkParser'
 import { logActivity } from '../util/logger'
 import { getUniqueWalletName } from './CreateWalletActions'
@@ -101,12 +102,14 @@ const getFirstCurrencyAddress = async (params: {
     } else if (currencyCode != null) {
       pluginId = Object.keys(currencyConfig).find(
         pluginId =>
-          currencyConfig[pluginId].currencyInfo.currencyCode === currencyCode
+          currencyConfig[pluginId].currencyInfo.currencyCode === currencyCode &&
+          !isKeysOnlyPlugin(pluginId)
       )
     }
   } catch (e) {}
 
-  if (pluginId == null || currencyCode == null) {
+  // A keys-only wallet never syncs, so a payment sent to it would not show up:
+  if (pluginId == null || currencyCode == null || isKeysOnlyPlugin(pluginId)) {
     throw new Error(lstrings.wallet_list_referral_link_currency_invalid)
   }
 
