@@ -242,6 +242,8 @@ type Broadcast = { txid: string } | { txid: null; error: unknown }
 /** One wait for a wallet's view. */
 interface Reading {
   walletId: string
+  /** An earlier view is not good enough. */
+  since: number
   /** The wallet was just made, so what it reads first is new. */
   isNew: boolean
   view?: View
@@ -1115,20 +1117,20 @@ export class Spender {
           )
         )
       })
-      this.pollView(walletId, limit).then(resolve, reject).finally(cancel)
+      const reading: Reading = { walletId, since: quietAt, isNew: false }
+      this.pollView(reading, limit).then(resolve, reject).finally(cancel)
     })
   }
 
   private async pollView(
-    walletId: string,
+    reading: Reading,
     limit: { passed: boolean }
   ): Promise<void> {
     const { clock, engine, stopping } = this.parts
-    const reading: Reading = { walletId, isNew: false }
     while (!limit.passed && !stopping.begun) {
       await this.beginView(reading, limit)
       if (this.isBegun(reading) && !limit.passed && !stopping.begun) {
-        const wallet = await engine.wallet(walletId)
+        const wallet = await engine.wallet(reading.walletId)
         if (await this.finishView(reading, wallet, limit)) return
       }
       await sleep(clock, POLL_MS)
@@ -1150,7 +1152,9 @@ export class Spender {
 
   /**
    * Begins a view, or begins it again, and has the wallet read the chain once
-   * every payment out of it and to it is confirmed.
+   * every payment out of it and to it is confirmed. When an earlier wait ended
+   * before the wallet had read it all, this one goes on with the same view: a
+   * long history that is read from its start each time never comes to its end.
    */
   private async beginView(
     reading: Reading,
@@ -1163,12 +1167,20 @@ export class Spender {
     }
     if (limit.passed) return
     if (reading.view == null || !this.isWhole(reading)) {
-      reading.view = {
-        engine: engine.restarts,
-        at: this.now(),
-        settled: false,
-        current: false
-      }
+      const left = this.views.get(walletId)
+      const goesOn =
+        left?.settled === true &&
+        !left.current &&
+        left.engine === engine.restarts &&
+        left.at >= reading.since
+      reading.view = goesOn
+        ? left
+        : {
+            engine: engine.restarts,
+            at: this.now(),
+            settled: false,
+            current: false
+          }
       // Entered first, so that a payment made meanwhile drops it:
       this.views.set(walletId, reading.view)
     }
