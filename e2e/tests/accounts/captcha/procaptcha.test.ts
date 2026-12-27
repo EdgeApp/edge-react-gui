@@ -254,3 +254,93 @@ describe("the Procaptcha spec's refusal", () => {
     )
   })
 })
+
+describe("the Procaptcha spec's widget golden", () => {
+  /** How long Prosopo's widget shows its spinner in place of the checkbox. */
+  const LOAD_MS = 3000
+
+  /**
+   * Runs `passes` up to its `widget` checkpoint, on a phone whose widget
+   * lists its label at once and its checkbox only once it has loaded, and
+   * answers whether the widget had loaded when the checkpoint was taken.
+   */
+  async function widgetAt(): Promise<boolean> {
+    let openedAt = Infinity
+    const device = makeFakeDevice({
+      screen: [
+        WELCOME_TEXT,
+        SIGN_IN_TEXT,
+        'Create account',
+        'undefined.clearIcon',
+        'undefined.textInput'
+      ],
+      boundsOf: {
+        [CHALLENGE_TITLE]: { x: 20, y: 160, width: 200, height: 30 },
+        [LABEL]: { x: 243, y: 247, width: 50, height: 42 }
+      },
+      tapMoves: {
+        'Create account': screen => {
+          openedAt = Date.now()
+          show(...MODAL)(screen)
+        }
+      }
+    })
+    const isLoaded = (): boolean => Date.now() - openedAt >= LOAD_MS
+    const { hierarchy } = device
+    device.hierarchy = async () => {
+      await new Promise(resolve => setTimeout(resolve, READ_MS))
+      const tree = await hierarchy()
+      // The label is listed from the first read, the checkbox once loaded:
+      const page: HierarchyNode = {
+        type: 'WebView',
+        bounds: { x: 18, y: 214, width: 357, height: 319 },
+        children: [
+          { text: 'form', bounds: { x: 38, y: 234, width: 317, height: 162 } },
+          ...(isLoaded()
+            ? [{ type: 'CheckBox', text: LABEL, bounds: CHECKBOX }]
+            : [])
+        ]
+      }
+      return { ...tree, children: [...(tree.children ?? []), page] }
+    }
+
+    const modes = captchaFixture()
+    let settings: CouchDoc = { ...settingsFixture(), ...modes.off }
+    const control = makeFakeControl({
+      find: async db => (db === 'login-settings' ? [settings] : []),
+      putDocs: async (_, [doc]) => {
+        settings = doc
+      },
+      captcha: async mode => {
+        settings = { ...settings, ...modes[mode] }
+      },
+      serverLog: fakeServerLog(() => '')
+    })
+    let loaded: boolean | undefined
+    const ctx = {
+      ...contextOf(device),
+      stack: { name: 'e2e-stack', hosts: {}, control },
+      newCredentials: () => ({ username: 'bob', password: 'pw', pin: '3690' }),
+      checkpoint: async (id: string) => {
+        if (id !== 'widget') return
+        // The capture is taken here; the rest of the scenario is not tested:
+        loaded = isLoaded()
+        throw new Error('widget taken')
+      }
+    } as unknown as EdgeE2eContext
+
+    const error = await settle(
+      spec.scenarios
+        .passes(ctx)
+        .then(() => undefined)
+        .catch((error: unknown) => error)
+    )
+    expect(error).toEqual(new Error('widget taken'))
+    if (loaded == null) throw new Error('No widget checkpoint')
+    return loaded
+  }
+
+  it('waits for the loaded checkbox, not the label of a loading widget', async () => {
+    expect(await widgetAt()).toBe(true)
+  })
+})

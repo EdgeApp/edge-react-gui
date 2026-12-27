@@ -523,6 +523,19 @@ async function waitForCheckbox(
   )
 }
 
+/**
+ * Waits until Procaptcha's widget has loaded: its checkbox is there to tap.
+ * Prosopo draws its label while the widget still loads, with a spinner
+ * where the checkbox goes, so `widgetText` alone says nothing of that. A
+ * golden of the widget is taken after this.
+ */
+export async function waitForProcaptcha(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  await waitForCheckbox(ctx, role)
+}
+
 /** How many of a page's texts a failure quotes. */
 const LISTED_TEXTS = 8
 

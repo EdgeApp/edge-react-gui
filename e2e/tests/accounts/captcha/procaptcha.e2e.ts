@@ -16,6 +16,7 @@ import {
   tapRefusedWidget,
   tapWidget,
   waitForChallenge,
+  waitForProcaptcha,
   whileHeld,
   widgetRegions,
   widgetText,
@@ -71,6 +72,9 @@ export default defineHarness({
         // widget checked:
         const held = await holdChallenge(ctx, 'procaptcha-pass', 'procaptcha')
         await openChallenge(ctx, 'phone')
+        // Its label is up before the widget has loaded, and the golden is of
+        // the loaded widget:
+        await waitForProcaptcha(ctx, 'phone')
         await ctx.checkpoint('widget', {
           on: 'phone',
           expect: [
