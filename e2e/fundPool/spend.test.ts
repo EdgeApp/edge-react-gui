@@ -1195,6 +1195,41 @@ describe('a wallet’s whole balance', () => {
     }
   })
 
+  it('is no zero that comes of a node that did not answer', async () => {
+    const pool = await withSpendWallet('stellar')
+    const most = (nativeAmount: string): Fault => ({
+      how: 'answer',
+      body: { nativeAmount }
+    })
+    pool.fake.next('getMaxSpendable', most('0'))
+    pool.fake.next('makeSpend', failed('NETWORK_ERROR'))
+    const send = async (): Promise<any> =>
+      await pool.clock.run(pool.spender.sendHome(home('stellar', null)))
+    assert.equal(await codeOf(send()), 'refused by the engine')
+    assertUntouched(pool, 'stellar')
+    // Nor is one that is only too low the whole balance:
+    pool.fake.next('getMaxSpendable', most('0'), most('400000'))
+    assert.equal((await send()).nativeAmount, '999000')
+  })
+
+  it('goes home from Cardano down to its smallest payment', async () => {
+    // Core's own search begins at half of it, which is less than that:
+    for (const coin of [1200000, 1500000, 2500000]) {
+      const pool = await withSpendWallet('cardano', BigInt(coin))
+      const work = pool.spender.sendHome(home('cardano', null))
+      const { nativeAmount } = await pool.clock.run(work)
+      const left = coin - 1000 - Number(nativeAmount)
+      assert.ok(left >= 0 && left <= 1000, `${coin} left ${left}`)
+    }
+    const pool = await withSpendWallet('cardano', BigInt(500000))
+    const work = codeOf(pool.spender.sendHome(home('cardano', null)))
+    assert.equal(await pool.clock.run(work), 'nothing to send')
+    pool.fake.pollAll()
+    pool.fake.next('makeSpend', failed('NETWORK_ERROR'))
+    const unread = codeOf(pool.spender.sendHome(home('cardano', null)))
+    assert.equal(await pool.clock.run(unread), 'refused by the engine')
+  })
+
   it('is never refused for the budget', async () => {
     const pool = await withSpendWallet('solana')
     pool.fake.rates.set('solana', 1e9)
