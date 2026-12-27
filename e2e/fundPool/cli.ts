@@ -13,17 +13,19 @@ import {
   openSync,
   readFileSync,
   renameSync,
-  writeSync
+  rmSync,
+  writeFileSync
 } from 'node:fs'
 import { createSecureContext } from 'node:tls'
 import { parseArgs } from 'node:util'
 
 import { hide } from '../runner/redact'
 import { Budget } from './budget'
-import { asClientName, ClientKeys, hashKey } from './clientKeys'
+import { ClientKeys } from './clientKeys'
 import {
+  asName,
+  asPlain,
   type ChainConfig,
-  ConfigError,
   type PoolConfig,
   readPoolConfig,
   readPrivateFile,
@@ -33,27 +35,25 @@ import {
   type Clock,
   type CurrencyWallets,
   EngineClient,
-  EngineRefused,
-  EngineUnavailable,
   realClock
 } from './engineClient'
+import { OwnError, unforeseen, wordsOf } from './errors'
 import { Holdings } from './holdings'
 import { Leases } from './leases'
 import {
-  COUNTING_PLUGINS,
+  canVoidSaved,
   initLedger,
+  type IntentLine,
   Ledger,
   LedgerInUse,
-  LedgerRefusal,
-  LedgerUnavailable,
   sameTxid
 } from './ledger'
-import { checkOf } from './neverLands'
+import { IS_ABSENT, type LandingCheck, rulesOf } from './plugins'
 import { Prices } from './prices'
 import { Recoveries } from './recover'
 import { Requests } from './requests'
 import { poolRoutes } from './routes'
-import { hidingLog, pinOf, PoolServer, unforeseen } from './server'
+import { hidingLog, pinOf, PoolServer } from './server'
 import { Spender } from './spend'
 import { Stopping } from './stopping'
 import { SessionKeeper, Upkeep } from './upkeep'
@@ -68,10 +68,10 @@ const USAGE = `Usage: node -r sucrase/register e2e/fundPool/cli.ts <command> --c
   settle <intent id> --not-sent     enters that a payment can never land`
 
 /** The command line is not one of the commands. */
-class UsageError extends Error {}
+class UsageError extends OwnError {}
 
 /** A command cannot do what it was asked. */
-class CommandError extends Error {}
+class CommandError extends OwnError {}
 
 export interface CliDeps {
   print: (line: string) => void
@@ -109,8 +109,9 @@ function parseCommand(argv: string[]): { configPath: string; run: Command } {
         'not-sent': { type: 'boolean' }
       }
     })
-  } catch (error) {
-    throw new UsageError(messageOf(error))
+  } catch (error: any) {
+    // Node's own words, which name the option:
+    throw new UsageError(String(error?.message))
   }
   const { values, positionals } = parsed
   const { config: configPath, sent, 'not-sent': notSent = false } = values
@@ -192,15 +193,30 @@ async function serve(config: PoolConfig, deps: CliDeps): Promise<number> {
     const prices = new Prices(engine)
     const requests = new Requests()
     const spender = new Spender({
-      ...{ chains, engine, ledger, budget, prices, requests },
-      ...{ clock, stopping, log }
+      chains,
+      engine,
+      ledger,
+      budget,
+      prices,
+      requests,
+      clock,
+      stopping,
+      log
     })
     const holdings = new Holdings({ engine, spender, clock, stopping })
     // One maker for both, since its creations must run one at a time:
     const maker = new WalletMaker({ engine, clock, stopping })
     const shared = {
-      ...{ chains, engine, ledger, requests, spender, holdings },
-      ...{ maker, clock, stopping, log }
+      chains,
+      engine,
+      ledger,
+      requests,
+      spender,
+      holdings,
+      maker,
+      clock,
+      stopping,
+      log
     }
     const leases = new Leases({ ...shared, budget })
     const recoveries = new Recoveries(shared)
@@ -209,10 +225,23 @@ async function serve(config: PoolConfig, deps: CliDeps): Promise<number> {
       tls: { cert, key },
       clients: clientKeys,
       routes: poolRoutes({
-        ...{ chains, engine, ledger, budget, prices, spender },
-        ...{ leases, recoveries, maxLeaseMinutes, keeper, clock, stopping }
+        chains,
+        engine,
+        ledger,
+        budget,
+        prices,
+        spender,
+        leases,
+        recoveries,
+        maxLeaseMinutes,
+        keeper,
+        clock,
+        stopping,
+        log
       }),
-      ...{ clock, log, stopping },
+      clock,
+      log,
+      stopping,
       finish: async () => {
         await spender.finish()
       }
@@ -243,6 +272,7 @@ async function serve(config: PoolConfig, deps: CliDeps): Promise<number> {
     log('The service is stopping')
     const stopped = server.stop()
     upkeep.stop()
+    leases.stop()
     await stopped
     log('The service has stopped')
     return code
@@ -402,26 +432,20 @@ function mintKey(
   { print }: CliDeps
 ): number {
   try {
-    asClientName(name)
-  } catch (error) {
-    throw new UsageError(messageOf(error))
+    asName(name)
+  } catch (error: any) {
+    throw new UsageError(String(error?.message))
   }
-  let entries: object[] = []
+  let clients: ClientKeys | undefined
   if (lstatSync(path, { throwIfNoEntry: false }) != null) {
-    const text = readPrivateFile(path)
-    if (new ClientKeys(text).names.includes(name)) {
+    clients = new ClientKeys(readPrivateFile(path))
+    if (clients.names.includes(name)) {
       throw new CommandError('There is a client of this name already')
     }
-    entries = JSON.parse(text)
   }
   const key = randomBytes(32).toString('base64url')
-  const text = JSON.stringify(
-    [...entries, { name, sha256: hashKey(key) }],
-    null,
-    2
-  )
   try {
-    replaceFile(path, text + '\n')
+    replaceFile(path, ClientKeys.add(clients, name, key))
   } catch (error: any) {
     throw new CommandError(
       `The clients' file cannot be written (${String(error?.code)})`
@@ -436,12 +460,26 @@ function replaceFile(path: string, text: string): void {
   const unfinished = `${path}.${process.pid}.tmp`
   const fd = openSync(unfinished, 'wx', 0o600)
   try {
-    writeSync(fd, text)
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
+    try {
+      writeFileSync(fd, text)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    renameSync(unfinished, path)
+  } catch (error) {
+    rmSync(unfinished, { force: true })
+    throw error
   }
-  renameSync(unfinished, path)
+}
+
+/** What `settle --not-sent` asks of a payment. */
+function checkOf({ pluginId, purpose }: IntentLine): LandingCheck {
+  const { neverLands } = rulesOf(pluginId)
+  // These two go to the pool itself, so that they pay nobody twice:
+  return purpose === 'return' || purpose === 'recovery'
+    ? { ...neverLands, words: IS_ABSENT }
+    : neverLands
 }
 
 /** Closes a payment by what a person saw on its chain. */
@@ -450,8 +488,12 @@ function settle(
   { intentId, sentTxid: given }: Settlement,
   { clock, print }: CliDeps
 ): number {
-  if (given != null && !/^[a-z0-9]{1,200}$/i.test(given)) {
-    throw new UsageError('A txid has letters and digits only')
+  if (given != null) {
+    try {
+      asPlain(given)
+    } catch {
+      throw new UsageError('A txid has letters and digits only')
+    }
   }
   // The lock keeps the service out, which has its own copy of the state:
   const ledger = new Ledger(config.ledgerDir, clock.now)
@@ -467,7 +509,7 @@ function settle(
       const until = Date.parse(line.at) + waitMs
       // The ledger refuses these whatever the time is, and says so:
       const isOver =
-        payment.void || (payment.saved && !COUNTING_PLUGINS.has(line.pluginId))
+        payment.void || (payment.saved && !canVoidSaved(line.pluginId))
       if (!isOver && clock.now().getTime() < until) {
         throw new CommandError(
           `The chain can still take this payment. Say so again after ${new Date(
@@ -502,24 +544,6 @@ function settle(
 const countOf = (count: number, what: string): string =>
   `${count} ${what}${count === 1 ? '' : 's'}`
 
-const messageOf = (error: unknown): string =>
-  String((error as { message?: unknown } | undefined)?.message)
-
-/** The errors whose words are this service's own, with no value in them. */
-const FORESEEN = [
-  CommandError,
-  ConfigError,
-  EngineRefused,
-  EngineUnavailable,
-  LedgerRefusal,
-  LedgerUnavailable
-]
-
-const wordsOf = (error: unknown): string =>
-  FORESEEN.some(kind => error instanceof kind)
-    ? messageOf(error)
-    : unforeseen(error)
-
 /** Runs one command. Answers the code to exit with. */
 export async function main(
   argv: string[],
@@ -544,7 +568,7 @@ if (require.main === module) {
   for (const stream of [process.stdout, process.stderr]) {
     stream.on('error', () => {})
   }
-  // The timers of leases are still set after a stop, so the end is explicit:
+  // A call to the engine can still be out after a stop, so the end is explicit:
   main(process.argv.slice(2)).then(
     code => process.exit(code),
     () => process.exit(1)
