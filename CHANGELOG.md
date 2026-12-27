@@ -23,6 +23,7 @@
 - fixed: Tapping a wallet with insufficient funds during migration opens the options to add funds
 - fixed: Tapping a key sweep that cannot pay its fee says the private key needs more funds
 - fixed: Wallet migration shows an error when a wallet cannot be priced, instead of loading forever
+- fixed: Private key sweeps no longer get stuck on "Searching for balances"
 
 ## 4.53.2 (staging)
 
