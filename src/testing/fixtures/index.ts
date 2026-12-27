@@ -7,7 +7,11 @@ import * as React from 'react'
  * this registry evaluates no fixture.
  */
 export const componentFixtures = {
-  'text-inputs': React.lazy(async () => await import('./TextInputsFixture'))
+  'text-inputs': React.lazy(async () => await import('./TextInputsFixture')),
+  // THROWAWAY, for the lost-text measurement:
+  'text-inputs-measure': React.lazy(
+    async () => await import('./TextInputsMeasureFixture')
+  )
 }
 
 export type ComponentFixtureName = keyof typeof componentFixtures

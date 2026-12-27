@@ -29,7 +29,7 @@ export const SLOW_RENDER_MS = 300
 const SHORT_LENGTH = 10
 const SAMPLE_TEXT = 'from the app'
 
-interface FieldProps {
+export interface FieldProps {
   id: string
   text: string
   onChangeText: (text: string) => void
@@ -39,11 +39,11 @@ interface AppFieldProps extends FieldProps {
   disabled: boolean
 }
 
-interface SpinnerFieldProps extends AppFieldProps {
+export interface SpinnerFieldProps extends AppFieldProps {
   spinner: boolean
 }
 
-interface Section {
+export interface Section {
   id: string
   title: string
   Field: React.FC<SpinnerFieldProps>
@@ -185,11 +185,12 @@ const sections: Section[] = [
   { id: 'loginFilled', title: 'Login form field', Field: LoginFilledField }
 ]
 
-const mountedTexts: Record<string, string> = Object.fromEntries(
-  sections.map(({ id, mountedText = '' }) => [id, mountedText])
-)
+const mountedTextsOf = (sections: Section[]): Record<string, string> =>
+  Object.fromEntries(
+    sections.map(({ id, mountedText = '' }) => [id, mountedText])
+  )
 
-type RenderFields = () => React.ReactNode
+export type RenderFields = () => React.ReactNode
 
 /**
  * The text fields of the app and of the login UI, given their text the way
@@ -216,13 +217,19 @@ const TextInputsFixture: React.FC = () => {
         value={slow}
         onPress={handleSlow}
       />
-      <SlowScreen slow={slow} onRenderFields={handleRenderFields} />
+      <SlowScreen
+        sections={sections}
+        slow={slow}
+        onRenderFields={handleRenderFields}
+      />
       {renderFields()}
     </>
   )
 }
 
 interface SlowScreenProps {
+  /** The fields to show; the same list for as long as it is mounted. */
+  sections: Section[]
   slow: boolean
   onRenderFields: (render: RenderFields) => void
 }
@@ -232,8 +239,8 @@ interface SlowScreenProps {
  * it is memoized so that showing the fields does not render it again.
  */
 const SlowScreenComponent: React.FC<SlowScreenProps> = props => {
-  const { slow, onRenderFields } = props
-  const [texts, setTexts] = React.useState(mountedTexts)
+  const { sections, slow, onRenderFields } = props
+  const [texts, setTexts] = React.useState(() => mountedTextsOf(sections))
   const [disabled, setDisabled] = React.useState(false)
   const [spinner, setSpinner] = React.useState(false)
 
@@ -276,7 +283,15 @@ const SlowScreenComponent: React.FC<SlowScreenProps> = props => {
         </SectionView>
       </>
     ),
-    [disabled, handleDisabled, handleSpinner, handleText, spinner, texts]
+    [
+      disabled,
+      handleDisabled,
+      handleSpinner,
+      handleText,
+      sections,
+      spinner,
+      texts
+    ]
   )
 
   // As `PortalSceneFooter` does with a scene's footer:
@@ -286,7 +301,7 @@ const SlowScreenComponent: React.FC<SlowScreenProps> = props => {
 
   return null
 }
-const SlowScreen = React.memo(SlowScreenComponent)
+export const SlowScreen = React.memo(SlowScreenComponent)
 
 interface FieldSectionProps {
   disabled: boolean

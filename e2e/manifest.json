@@ -97,6 +97,393 @@
       "file": "e2e/tests/components/textInputs/launch.e2e.ts"
     },
     {
+      "id": "components/textInputs/measure#appTexts",
+      "title": "Counts the letters each form of the text fields loses",
+      "kind": "integration",
+      "covers": [
+        "src/testing/measure/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/measure",
+      "file": "e2e/tests/components/textInputs/measure.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/measure#lookSet",
+      "title": "Counts the letters each form of the text fields loses",
+      "kind": "integration",
+      "covers": [
+        "src/testing/measure/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/measure",
+      "file": "e2e/tests/components/textInputs/measure.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/measure#lookTyped",
+      "title": "Counts the letters each form of the text fields loses",
+      "kind": "integration",
+      "covers": [
+        "src/testing/measure/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/measure",
+      "file": "e2e/tests/components/textInputs/measure.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/measure#middle",
+      "title": "Counts the letters each form of the text fields loses",
+      "kind": "integration",
+      "covers": [
+        "src/testing/measure/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/measure",
+      "file": "e2e/tests/components/textInputs/measure.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/measure#numbers",
+      "title": "Counts the letters each form of the text fields loses",
+      "kind": "integration",
+      "covers": [
+        "src/testing/measure/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/measure",
+      "file": "e2e/tests/components/textInputs/measure.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/measure#setup1",
+      "title": "Counts the letters each form of the text fields loses",
+      "kind": "integration",
+      "covers": [
+        "src/testing/measure/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/measure",
+      "file": "e2e/tests/components/textInputs/measure.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/measure#typing1",
+      "title": "Counts the letters each form of the text fields loses",
+      "kind": "integration",
+      "covers": [
+        "src/testing/measure/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/measure",
+      "file": "e2e/tests/components/textInputs/measure.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/measure#typing2",
+      "title": "Counts the letters each form of the text fields loses",
+      "kind": "integration",
+      "covers": [
+        "src/testing/measure/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/measure",
+      "file": "e2e/tests/components/textInputs/measure.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/measure#typing3",
+      "title": "Counts the letters each form of the text fields loses",
+      "kind": "integration",
+      "covers": [
+        "src/testing/measure/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/measure",
+      "file": "e2e/tests/components/textInputs/measure.e2e.ts"
+    },
+    {
       "id": "platform/devices/largePhone#walletList",
       "title": "The wallet list on the larger iPhone",
       "kind": "e2e",
