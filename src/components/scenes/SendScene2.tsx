@@ -1969,7 +1969,7 @@ const SendComponent: React.FC<Props> = props => {
       backgroundGradientStart={theme.assetBackgroundGradientStart}
       overrideDots={theme.backgroundDots.assetOverrideDots}
     >
-      {({ insetStyle }) => {
+      {({ insetStyle, undoInsetStyle }) => {
         // We only need a bit more room under the slider when it's against
         // the bottom edge of the screen to improve usability — things
         // close to the edges of the screen are hard to access. When
@@ -1981,7 +1981,10 @@ const SendComponent: React.FC<Props> = props => {
         return (
           <>
             <KeyboardAwareScrollView
-              style={styles.keyboardAwareScrollView}
+              style={{
+                ...undoInsetStyle,
+                marginTop: theme.rem(0.5)
+              }}
               innerRef={ref => {
                 const kbRef: KeyboardAwareScrollView | null = ref as any
                 scrollViewRef.current = kbRef
@@ -1989,7 +1992,9 @@ const SendComponent: React.FC<Props> = props => {
               contentContainerStyle={{
                 ...insetStyle,
                 paddingTop: 0,
-                paddingBottom: theme.rem(5)
+                paddingRight: insetStyle.paddingRight + theme.rem(0.5),
+                paddingBottom: insetStyle.paddingBottom + theme.rem(5),
+                paddingLeft: insetStyle.paddingLeft + theme.rem(0.5)
               }}
               extraScrollHeight={theme.rem(2.75)}
               enableOnAndroid
@@ -2053,10 +2058,6 @@ const SendComponent: React.FC<Props> = props => {
 export const SendScene2 = React.memo(SendComponent)
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  keyboardAwareScrollView: {
-    margin: theme.rem(0.5),
-    marginBottom: 0
-  },
   sliderView: {
     width: '100%',
     justifyContent: 'center',

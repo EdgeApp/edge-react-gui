@@ -32,6 +32,7 @@
 - fixed: Hide the send scene's MAX button once a send has more than one recipient, and hide "Add another address" once MAX has been applied, so the two can no longer combine into an insufficient-funds transaction.
 - fixed: (iOS) Debug builds crashing on text-input measurement when entering an amount on the Buy scene
 - fixed: Transaction details show the network fee in the asset that paid it
+- fixed: Long send forms cut off above the bottom edge of the screen
 - fixed: Unstake showing a bare "Insufficient funds" instead of naming the balance needed for the network fee
 - fixed: Broken explorer links when sharing Liberland transactions from the transaction list
 - fixed: Migrate and sweep showing a failure after moving tokens from a wallet with no parent currency

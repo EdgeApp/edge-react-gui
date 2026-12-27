@@ -190,8 +190,8 @@ exports[`SendScene2 1 spendTarget 1`] = `
     contentContainerStyle={
       {
         "paddingBottom": 112,
-        "paddingLeft": 0,
-        "paddingRight": 0,
+        "paddingLeft": 11,
+        "paddingRight": 11,
         "paddingTop": 0,
       }
     }
@@ -205,8 +205,11 @@ exports[`SendScene2 1 spendTarget 1`] = `
     }
     style={
       {
-        "margin": 11,
-        "marginBottom": 0,
+        "flex": 1,
+        "marginBottom": -0,
+        "marginLeft": -0,
+        "marginRight": -0,
+        "marginTop": 11,
       }
     }
   >
@@ -1968,8 +1971,8 @@ exports[`SendScene2 1 spendTarget with info tiles 1`] = `
     contentContainerStyle={
       {
         "paddingBottom": 112,
-        "paddingLeft": 0,
-        "paddingRight": 0,
+        "paddingLeft": 11,
+        "paddingRight": 11,
         "paddingTop": 0,
       }
     }
@@ -1983,8 +1986,11 @@ exports[`SendScene2 1 spendTarget with info tiles 1`] = `
     }
     style={
       {
-        "margin": 11,
-        "marginBottom": 0,
+        "flex": 1,
+        "marginBottom": -0,
+        "marginLeft": -0,
+        "marginRight": -0,
+        "marginTop": 11,
       }
     }
   >
@@ -3978,8 +3984,8 @@ exports[`SendScene2 2 spendTargets 1`] = `
     contentContainerStyle={
       {
         "paddingBottom": 112,
-        "paddingLeft": 0,
-        "paddingRight": 0,
+        "paddingLeft": 11,
+        "paddingRight": 11,
         "paddingTop": 0,
       }
     }
@@ -3993,8 +3999,11 @@ exports[`SendScene2 2 spendTargets 1`] = `
     }
     style={
       {
-        "margin": 11,
-        "marginBottom": 0,
+        "flex": 1,
+        "marginBottom": -0,
+        "marginLeft": -0,
+        "marginRight": -0,
+        "marginTop": 11,
       }
     }
   >
@@ -5988,8 +5997,8 @@ exports[`SendScene2 2 spendTargets hide tiles 1`] = `
     contentContainerStyle={
       {
         "paddingBottom": 112,
-        "paddingLeft": 0,
-        "paddingRight": 0,
+        "paddingLeft": 11,
+        "paddingRight": 11,
         "paddingTop": 0,
       }
     }
@@ -6003,8 +6012,11 @@ exports[`SendScene2 2 spendTargets hide tiles 1`] = `
     }
     style={
       {
-        "margin": 11,
-        "marginBottom": 0,
+        "flex": 1,
+        "marginBottom": -0,
+        "marginLeft": -0,
+        "marginRight": -0,
+        "marginTop": 11,
       }
     }
   >
@@ -7579,8 +7591,8 @@ exports[`SendScene2 2 spendTargets hide tiles 2`] = `
     contentContainerStyle={
       {
         "paddingBottom": 112,
-        "paddingLeft": 0,
-        "paddingRight": 0,
+        "paddingLeft": 11,
+        "paddingRight": 11,
         "paddingTop": 0,
       }
     }
@@ -7594,8 +7606,11 @@ exports[`SendScene2 2 spendTargets hide tiles 2`] = `
     }
     style={
       {
-        "margin": 11,
-        "marginBottom": 0,
+        "flex": 1,
+        "marginBottom": -0,
+        "marginLeft": -0,
+        "marginRight": -0,
+        "marginTop": 11,
       }
     }
   >
@@ -9150,8 +9165,8 @@ exports[`SendScene2 2 spendTargets hide tiles 3`] = `
     contentContainerStyle={
       {
         "paddingBottom": 112,
-        "paddingLeft": 0,
-        "paddingRight": 0,
+        "paddingLeft": 11,
+        "paddingRight": 11,
         "paddingTop": 0,
       }
     }
@@ -9165,8 +9180,11 @@ exports[`SendScene2 2 spendTargets hide tiles 3`] = `
     }
     style={
       {
-        "margin": 11,
-        "marginBottom": 0,
+        "flex": 1,
+        "marginBottom": -0,
+        "marginLeft": -0,
+        "marginRight": -0,
+        "marginTop": 11,
       }
     }
   >
@@ -10488,8 +10506,8 @@ exports[`SendScene2 2 spendTargets lock tiles 1`] = `
     contentContainerStyle={
       {
         "paddingBottom": 112,
-        "paddingLeft": 0,
-        "paddingRight": 0,
+        "paddingLeft": 11,
+        "paddingRight": 11,
         "paddingTop": 0,
       }
     }
@@ -10503,8 +10521,11 @@ exports[`SendScene2 2 spendTargets lock tiles 1`] = `
     }
     style={
       {
-        "margin": 11,
-        "marginBottom": 0,
+        "flex": 1,
+        "marginBottom": -0,
+        "marginLeft": -0,
+        "marginRight": -0,
+        "marginTop": 11,
       }
     }
   >
@@ -12239,8 +12260,8 @@ exports[`SendScene2 2 spendTargets lock tiles 2`] = `
     contentContainerStyle={
       {
         "paddingBottom": 112,
-        "paddingLeft": 0,
-        "paddingRight": 0,
+        "paddingLeft": 11,
+        "paddingRight": 11,
         "paddingTop": 0,
       }
     }
@@ -12254,8 +12275,11 @@ exports[`SendScene2 2 spendTargets lock tiles 2`] = `
     }
     style={
       {
-        "margin": 11,
-        "marginBottom": 0,
+        "flex": 1,
+        "marginBottom": -0,
+        "marginLeft": -0,
+        "marginRight": -0,
+        "marginTop": 11,
       }
     }
   >
@@ -13941,8 +13965,8 @@ exports[`SendScene2 2 spendTargets lock tiles 3`] = `
     contentContainerStyle={
       {
         "paddingBottom": 112,
-        "paddingLeft": 0,
-        "paddingRight": 0,
+        "paddingLeft": 11,
+        "paddingRight": 11,
         "paddingTop": 0,
       }
     }
@@ -13956,8 +13980,11 @@ exports[`SendScene2 2 spendTargets lock tiles 3`] = `
     }
     style={
       {
-        "margin": 11,
-        "marginBottom": 0,
+        "flex": 1,
+        "marginBottom": -0,
+        "marginLeft": -0,
+        "marginRight": -0,
+        "marginTop": 11,
       }
     }
   >
@@ -15570,8 +15597,8 @@ exports[`SendScene2 Render SendScene 1`] = `
     contentContainerStyle={
       {
         "paddingBottom": 112,
-        "paddingLeft": 0,
-        "paddingRight": 0,
+        "paddingLeft": 11,
+        "paddingRight": 11,
         "paddingTop": 0,
       }
     }
@@ -15585,8 +15612,11 @@ exports[`SendScene2 Render SendScene 1`] = `
     }
     style={
       {
-        "margin": 11,
-        "marginBottom": 0,
+        "flex": 1,
+        "marginBottom": -0,
+        "marginLeft": -0,
+        "marginRight": -0,
+        "marginTop": 11,
       }
     }
   >
