@@ -19,14 +19,22 @@ import {
   type Clock,
   type EngineClient,
   EngineRefused,
-  isArchivedIn
+  isArchivedIn,
+  type PrivateKeys
 } from './engineClient'
 import { OwnError, wordsOf } from './errors'
 import { currencyOf, type Holdings, isRest } from './holdings'
 import { type IntentLine, type Ledger, LedgerUnavailable } from './ledger'
-import type { Payment, Requests } from './requests'
+import { KEY_IS_EMPTY } from './plugins'
+import { type Payment, paymentMade, type Requests } from './requests'
 import { Refusal, refusalOf } from './server'
-import { cannotPay, messageOf, type Spender, SpendRefused } from './spend'
+import {
+  cannotPay,
+  hasNothing,
+  isNotAccepted,
+  type Spender,
+  SpendRefused
+} from './spend'
 import { Stopped, type Stopping } from './stopping'
 import type { Upkeep } from './upkeep'
 import { importTextOf, type WalletMaker } from './walletMaker'
@@ -51,7 +59,7 @@ export interface KeyFile {
   name: string
   walletType: string
   /** A wallet's private keys, as its plugin keeps them. */
-  privateKeys?: Record<string, unknown>
+  privateKeys?: PrivateKeys
   /** One address's private key, of a chain with coins. */
   wif?: string
 }
@@ -73,7 +81,7 @@ export interface KeyResult {
 }
 
 /** What a key failed for, when it is this file that says so. */
-class KeyFailed extends Error {}
+class KeyFailed extends OwnError {}
 
 const outOfTime = (): KeyFailed => new KeyFailed('out of time')
 
@@ -178,26 +186,35 @@ export class Recoveries {
       return (): KeyResult => resultOf(key.name, first ?? job, first != null)
     })
 
-    const claimed: Job[] = []
-    try {
-      for (const job of jobs.values()) {
-        if (this.busy.has(job.keyHash)) {
-          job.reason = 'busy'
-        } else {
-          this.busy.add(job.keyHash)
-          claimed.push(job)
-        }
+    // One key can be here with several formats, of which one is its wallet's.
+    // They share that wallet, so each has a round of its own:
+    const claimed = new Map<string, Job[]>()
+    for (const job of jobs.values()) {
+      if (this.busy.has(job.keyHash)) {
+        job.reason = 'busy'
+      } else {
+        const same = claimed.get(job.keyHash) ?? []
+        claimed.set(job.keyHash, [...same, job])
       }
-      await this.work(claimed, checkTime)
+    }
+    for (const keyHash of claimed.keys()) this.busy.add(keyHash)
+    const all = [...claimed.values()]
+    try {
+      for (let round = 0; all.some(same => same.length > round); ++round) {
+        await this.work(
+          all.flatMap(same => same.slice(round, round + 1)),
+          checkTime
+        )
+      }
     } catch (error) {
-      // What was sent before the stop has to be told:
-      const hasSent = claimed.some(({ sent }) => sent.length > 0)
-      if (!(error instanceof Stopped) || !hasSent) throw error
-      for (const job of claimed) {
+      // What was sent before the end has to be told:
+      const hasSent = all.flat().some(({ sent }) => sent.length > 0)
+      if (!endsAll(error) || !hasSent) throw error
+      for (const job of all.flat()) {
         if (!job.over) job.reason ??= error.code
       }
     } finally {
-      for (const { keyHash } of claimed) this.busy.delete(keyHash)
+      for (const keyHash of claimed.keys()) this.busy.delete(keyHash)
     }
     return results.map(result => result())
   }
@@ -258,8 +275,9 @@ export class Recoveries {
       })
     }
     const ready = waiting.filter(({ reason }) => reason == null)
+    let errors = new Map<string, unknown>()
     if (ready.length > 0) {
-      await spender.makeAllCurrent({
+      errors = await spender.makeAllCurrent({
         walletIds: ready.map(walletOf),
         made,
         limitMs: WAIT_MS,
@@ -280,7 +298,11 @@ export class Recoveries {
         } else if (read.has(job)) {
           await this.bringHome(job, checkTime)
         } else {
-          throw loading('The wallet did not read the chain in time')
+          const { walletId = '' } = job
+          const error: unknown = errors.has(walletId)
+            ? errors.get(walletId)
+            : loading('The wallet did not read the chain in time')
+          throw error
         }
         job.over = true
       })
@@ -297,21 +319,24 @@ export class Recoveries {
     try {
       await work()
     } catch (error) {
-      // These two end the whole call:
-      if (error instanceof Stopped || error instanceof LedgerUnavailable) {
-        throw error
+      // The ledger may lack a payment that was made, so the caller is told:
+      if (error instanceof SpendRefused && error.sent != null) {
+        const { id, ...paid } = error.sent
+        // Not a top-up, which came to the key's wallet:
+        if (job.sending != null) {
+          job.sent.push({ currency: job.sending, ...paid })
+        }
       }
+      if (endsAll(error)) throw error
       const refusal = error instanceof KeyFailed ? undefined : refusalOf(error)
       job.reason =
         error instanceof KeyFailed
           ? error.message
           : refusal?.code ?? 'internal error'
-      // Not the words of an error that nobody foresaw: they can quote a value.
-      const words = refusal == null ? job.reason : messageOf(error)
       this.parts.log(
         `A recovery on ${job.chainName} failed${
           job.walletId == null ? '' : ` for wallet ${job.walletId}`
-        }: ${words}`
+        }: ${wordsOf(error)}`
       )
     }
   }
@@ -329,7 +354,7 @@ export class Recoveries {
     made: Set<string>,
     checkTime: () => void
   ): Promise<void> {
-    const { engine, ledger, maker, stopping } = this.parts
+    const { engine, ledger, maker } = this.parts
     const { chainName, chain, keyHash } = job
     const { state } = ledger
     const known = state.recoveries.get(keyHash)
@@ -347,9 +372,7 @@ export class Recoveries {
       job.walletId = walletId
       this.refuseHold(walletId)
       // Also when no entry says that it is archived: a crash can come between.
-      await stopping.whileRunning(async () => {
-        await engine.setArchived(walletId, false)
-      })
+      await maker.unarchive(walletId)
     }
     const walletId = walletOf(job)
     if (known == null || state.archived.has(walletId)) {
@@ -392,9 +415,13 @@ export class Recoveries {
     this.refuseHold(walletOf(job))
   }
 
-  private enterDust(job: Job, nativeAmount: string | null): void {
+  private enterDust(
+    job: Job,
+    tokenId: string | null,
+    nativeAmount: string | null
+  ): void {
     const { chainName, walletId, keyHash, run } = job
-    const currency = this.currencyOf(job, null)
+    const currency = this.currencyOf(job, tokenId)
     this.parts.stopping.check()
     this.parts.ledger.append({
       kind: 'dust',
@@ -656,7 +683,7 @@ export class Recoveries {
   }
 
   private logLeft(walletId: string, error: unknown): void {
-    this.parts.log(`Wallet ${walletId} is not archived: ${messageOf(error)}`)
+    this.parts.log(`Wallet ${walletId} is not archived: ${wordsOf(error)}`)
   }
 
   /**
@@ -703,7 +730,10 @@ export class Recoveries {
       this.lookAgainAt.set(walletId, this.now() + LOOK_AGAIN_MS)
       const chain = chains.get(chainName)
       if (chain == null) {
-        this.logLeft(walletId, new Error(`The settings have no ${chainName}`))
+        this.logLeft(
+          walletId,
+          new OwnError(`The settings have no ${chainName}`)
+        )
       } else if (isArchivedIn(list, walletId, chain.fundingWalletId)) {
         // A crash came before its entry:
         ledger.append({ kind: 'archived', walletId })
@@ -732,6 +762,10 @@ export class Recoveries {
   }
 }
 
+/** Whether an error ends the whole call, and not only its key. */
+const endsAll = (error: unknown): error is Stopped | LedgerUnavailable =>
+  error instanceof Stopped || error instanceof LedgerUnavailable
+
 const loading = (message: string): SpendRefused =>
   new SpendRefused('wallets loading', message)
 
@@ -741,11 +775,12 @@ function walletOf({ walletId }: Job): string {
 }
 
 /** What decides a UTXO wallet's addresses beside its seed. */
-const formatOf = (
-  keys: Record<string, unknown> = {}
-): { format: unknown; coinType: unknown } => ({
-  format: keys.format ?? null,
-  coinType: keys.coinType ?? null
+const formatOf = ({ format, coinType }: Partial<PrivateKeys> = {}): Pick<
+  PrivateKeys,
+  'format' | 'coinType'
+> => ({
+  format,
+  coinType
 })
 
 /** A key with no coin type has the chain's own, as every import has. */
