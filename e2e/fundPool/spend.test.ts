@@ -344,7 +344,10 @@ describe('a payment', () => {
     }
     pool.fake.ignoresFeeRate = true
     const refused = pool.pay('bitcoin', order)
-    assert.equal(await pool.clock.run(codeOf(refused)), 'busy')
+    assert.equal(
+      await pool.clock.run(codeOf(refused)),
+      'blocked: payment amount'
+    )
     assertUntouched(pool, 'bitcoin')
     assert.equal(pool.fake.count('broadcastTx'), 0)
     pool.fake.ignoresFeeRate = false
@@ -1294,7 +1297,7 @@ describe('one transaction for one payment', () => {
     const order = { ...equal, key: 'fund:second' }
     assert.equal(
       await pool.clock.run(codeOf(pool.pay('solana', order))),
-      'busy'
+      'blocked: payment amount'
     )
     assert.deepEqual(pool.kinds(), [
       'intent',
@@ -1330,7 +1333,7 @@ describe('one transaction for one payment', () => {
     const order = { ...equal, key: 'fund:second' }
     assert.equal(
       await pool.clock.run(codeOf(pool.pay('litecoin', order))),
-      'busy'
+      'blocked: payment amount'
     )
     assertUntouched(pool, 'litecoin', 1)
     assert.equal(pool.fake.count('broadcastTx'), 1)
@@ -2002,7 +2005,10 @@ describe('a swept key', () => {
     const { txid } = await pool.clock.run(sweep(pool, 'one'))
     chain.drop(txid)
     pool.fake.paperKeys.set('two', 'oneAddress')
-    assert.equal(await pool.clock.run(codeOf(sweep(pool, 'two'))), 'busy')
+    assert.equal(
+      await pool.clock.run(codeOf(sweep(pool, 'two'))),
+      'blocked: payment amount'
+    )
     assert.deepEqual(pool.kinds(), ['intent', 'sent', 'saved'])
   })
 
