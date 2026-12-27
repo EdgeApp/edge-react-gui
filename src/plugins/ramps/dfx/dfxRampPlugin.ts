@@ -19,11 +19,45 @@ import { asInitOptions } from './dfxRampTypes'
 import { openDfxSell } from './dfxSell'
 import { DFX_SESSION_CHAINS, fetchDfxSessionQuery } from './dfxSession'
 
-// DFX settles SEPA bank transfers within a few business days.
+// Ordinary bank transfers take up to a few business days. This covers sells,
+// CHF, and buys from outside the euro area.
 const SETTLEMENT_ONE_TO_THREE_DAYS: SettlementRange = {
   min: { value: 1, unit: 'days' },
   max: { value: 3, unit: 'days' }
 }
+
+// A SEPA Instant transfer arrives in seconds, and DFX's FAQ gives about 10
+// minutes to process it.
+const SETTLEMENT_TEN_TO_THIRTY_MINUTES: SettlementRange = {
+  min: { value: 10, unit: 'minutes' },
+  max: { value: 30, unit: 'minutes' }
+}
+
+// The euro area, where Regulation (EU) 2024/886 requires banks to offer
+// sending instant euro transfers. The rest of the EU has until July 2027.
+const SEPA_INSTANT_COUNTRIES = new Set([
+  'AT',
+  'BE',
+  'BG',
+  'CY',
+  'DE',
+  'EE',
+  'ES',
+  'FI',
+  'FR',
+  'GR',
+  'HR',
+  'IE',
+  'IT',
+  'LT',
+  'LU',
+  'LV',
+  'MT',
+  'NL',
+  'PT',
+  'SI',
+  'SK'
+])
 
 // EEA countries plus Switzerland where DFX accepts bank transfers: its
 // country list (api.dfx.swiss/v1/country) allows IBAN, bank and KYC there.
@@ -167,7 +201,7 @@ export const dfxRampPlugin: RampPluginFactory = config => {
     countries: DFX_COUNTRIES,
     fiatCurrencyCodes: DFX_FIAT_CURRENCY_CODES,
     cryptoAssets: DFX_CRYPTO_ASSETS,
-    settlementRange: SETTLEMENT_ONE_TO_THREE_DAYS,
+    settlementRange: getDfxSettlementRange,
     deepQuery: { wallet: initOptions.wallet }
   }
 
@@ -253,4 +287,24 @@ export const dfxRampPlugin: RampPluginFactory = config => {
       }))
     }
   }
+}
+
+/**
+ * DFX takes SEPA Instant only for the EUR it receives, which is a buy. Its
+ * currency list (api.dfx.swiss/v1/fiat) names this from the fiat's side: EUR
+ * has `instantSellable: true`, for a crypto buy paid in EUR, and
+ * `instantBuyable: false`, for a crypto sell paid out in EUR.
+ *
+ * The short range is an estimate, not a check of the user's order. Edge opens
+ * DFX's ordinary bank transfer page, and DFX's FAQ limits SEPA Instant to
+ * users with completed KYC, so a first buy can take longer.
+ */
+function getDfxSettlementRange(request: RampQuoteRequest): SettlementRange {
+  const isInstant =
+    request.direction === 'buy' &&
+    normalizeFiatCode(request.fiatCurrencyCode) === 'EUR' &&
+    SEPA_INSTANT_COUNTRIES.has(request.regionCode.countryCode)
+  return isInstant
+    ? SETTLEMENT_TEN_TO_THIRTY_MINUTES
+    : SETTLEMENT_ONE_TO_THREE_DAYS
 }
