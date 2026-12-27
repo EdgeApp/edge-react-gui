@@ -378,7 +378,9 @@ describe('cliShrinkwrap, git dependencies', () => {
     }
   })
 
-  /** `parent` asks for `g` as a git repository the app's lock has no source of. */
+  /**
+   * `parent` asks for `g` as a git repository the app's lock has no source of.
+   */
   async function unsourced(
     key: string,
     field: 'dependencies' | 'optionalDependencies',
@@ -716,7 +718,8 @@ describe('finishShrinkwrap', () => {
   afterEach(() => {
     global.fetch = realFetch
     process.env.PATH = realPath
-    // jestSetup.js makes console's functions mocks, whose calls a restore keeps.
+    // jestSetup.js makes console's functions mocks, whose calls a restore
+    // keeps.
     jest.clearAllMocks()
     jest.restoreAllMocks()
     for (const dir of dirs.splice(0))

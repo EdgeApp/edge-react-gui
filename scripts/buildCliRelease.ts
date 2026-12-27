@@ -10,9 +10,8 @@
  *     the version `CLI_NODE` pins, refused unless it has the digest pinned
  *     there;
  *   - `package/`: the package `npm run publish:cli -- --out <dir>` staged,
- *     with the `npm-shrinkwrap.json` it resolved, the same tree npm installs
- *     of the package get (or a `package-lock.json` resolved here, for a
- *     package without one);
+ *     with the `npm-shrinkwrap.json` it resolved (or a `package-lock.json`
+ *     resolved here, for a package without one);
  *   - `bin/edge-cli`: a launcher that runs the package with that runtime.
  *
  * The dependencies are not in the tarball. `install.sh` installs them on the
@@ -258,7 +257,7 @@ export async function buildCliRelease(
   try {
     // The package and its lockfile, once for every platform. A staged
     // package brings its npm-shrinkwrap.json, which npm ci reads as it reads
-    // a package-lock.json, so a release installs the same tree as npm does.
+    // a package-lock.json, so a release installs the tree it holds.
     const staged = path.join(work, 'package')
     fs.cpSync(options.packageDir, staged, { recursive: true })
     if (fs.existsSync(path.join(staged, 'npm-shrinkwrap.json'))) {
