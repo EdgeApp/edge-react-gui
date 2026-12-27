@@ -91,7 +91,11 @@ export interface SpendWalletReport {
   /** Of its coin and its chain's tokens; null while it is not known. */
   transactions: number | null
   leased: boolean
-  /** Out of service, with a token that its coin cannot pay to send home. */
+  /**
+   * It holds a token that cannot be sent home, since its coin does not pay the
+   * fee or the funding wallet does not accept the token. It is not free until
+   * a person has mended that.
+   */
   stranded: boolean
 }
 
@@ -105,13 +109,26 @@ interface HomeWork {
   afresh?: true
 }
 
+/** What became of a wallet's tokens in one try to empty it. */
+interface TokensHome {
+  sent: Set<string>
+  /** Sent, and back as next to nothing, which stays. */
+  rests: Set<string>
+  /** Why one could not be sent. */
+  refused: Map<string, unknown>
+}
+
+/** What a lane needs to use a wallet. */
+type Opened = Pick<Lease, 'address' | 'importText'>
+
 export class Leases {
-  private readonly maker: WalletMaker
   /** The returns under way, by lease. */
   private readonly returns = new Map<string, Promise<void>>()
   /** Each wallet's transactions, as last counted. */
   private readonly counts = new Map<string, number>()
   private readonly stranded = new Set<string>()
+  /** What takes back each lease's timer, by lease. */
+  private readonly timers = new Map<string, () => void>()
 
   constructor(
     private readonly parts: {
@@ -140,6 +157,12 @@ export class Leases {
         await this.tend(chainName)
       })
     }
+  }
+
+  /** Takes back every timer. What stops the service ends the work itself. */
+  stop(): void {
+    for (const cancel of this.timers.values()) cancel()
+    this.timers.clear()
   }
 
   // -------------------------------------------------------------------------
@@ -266,16 +289,16 @@ export class Leases {
     const { chain: chainName, currency, nativeAmount } = body
     const chain = this.chainOf(chainName)
 
-    let lease = ledger.state.leaseFor(key)
-    let opened: { address: string; importText: string }
-    do {
-      const walletId = lease?.line.walletId ?? this.pick(chainName)
-      opened = await stopping.whileRunning(
-        async () => await this.open(chain, walletId)
-      )
-      // From here to the top-up's place in the queue nothing else can run:
-      lease ??= this.claim(key, body, walletId)
-    } while (lease == null)
+    const known = ledger.state.leaseFor(key)
+    const { lease, opened } =
+      known == null
+        ? await this.openFree(key, body)
+        : {
+            lease: known,
+            opened: await stopping.whileRunning(
+              async () => await this.open(chain, known.line.walletId)
+            )
+          }
     this.refuseOver(lease)
 
     const { id: leaseId, expiresAt } = lease.line
@@ -304,6 +327,53 @@ export class Leases {
     return { leaseId, walletType, ...opened, expiresAt, topUp }
   }
 
+  /**
+   * Enters a lease of the first free wallet that can be opened. One that cannot
+   * must not keep the others from being lent.
+   */
+  private async openFree(
+    key: string,
+    body: LeaseLine['body']
+  ): Promise<{ lease: LeaseState; opened: Opened }> {
+    const { log, stopping } = this.parts
+    const chain = this.chainOf(body.chain)
+    const tokenId = chain.assets.get(body.currency ?? '')?.tokenId ?? null
+    const failures = new Map<string, unknown>()
+    for (;;) {
+      const walletId = this.pick(body.chain, failures)
+      try {
+        const opened = await stopping.whileRunning(async () => {
+          if (tokenId != null) await this.checkAccepts(walletId, body, tokenId)
+          return await this.open(chain, walletId)
+        })
+        // From here to the top-up's place in the queue nothing else can run:
+        const lease = this.claim(key, body, walletId)
+        if (lease != null) return { lease, opened }
+      } catch (error) {
+        if (error instanceof Stopped) throw error
+        // A refusal of the claim is about the pool, and not this wallet:
+        if (error instanceof BudgetRefused) throw error
+        if (error instanceof LedgerUnavailable) throw error
+        failures.set(walletId, error)
+        log(`Wallet ${walletId} cannot be lent: ${wordsOf(error)}`)
+      }
+    }
+  }
+
+  /** On some chains a wallet must say on the chain that it takes a token. */
+  private async checkAccepts(
+    walletId: string,
+    { chain, currency }: LeaseLine['body'],
+    tokenId: string
+  ): Promise<void> {
+    const wallet = await this.parts.engine.wallet(walletId)
+    if (!wallet.unactivatedTokenIds.includes(tokenId)) return
+    throw new Refusal(
+      'blocked: no free spend wallet',
+      `A free spend wallet on ${chain} does not accept ${currency} yet. A person must activate the token in it`
+    )
+  }
+
   /** A lane has a wallet until its return begins, and no longer. */
   private refuseOver({ line, stage }: LeaseState): void {
     if (stage !== 'held' || Date.parse(line.expiresAt) <= this.now()) {
@@ -311,11 +381,19 @@ export class Leases {
     }
   }
 
-  private pick(chainName: string): string {
+  /** The first free wallet but for those that failed, whose first error it is. */
+  private pick(chainName: string, failures: Map<string, unknown>): string {
     for (const walletId of this.live(chainName).keys()) {
-      if (this.isFree(chainName, walletId) && !this.isDue(chainName, walletId))
+      if (
+        !failures.has(walletId) &&
+        this.isFree(chainName, walletId) &&
+        !this.isDue(chainName, walletId)
+      ) {
         return walletId
+      }
     }
+    const [failure]: unknown[] = [...failures.values()]
+    if (failures.size > 0) throw failure
     throw new Refusal(
       'blocked: no free spend wallet',
       `Every spend wallet on ${chainName} is in use or due to be replaced`
@@ -323,19 +401,15 @@ export class Leases {
   }
 
   /** Reads what a lane needs to use a wallet, and counts the wallet. */
-  private async open(
-    chain: ChainConfig,
-    walletId: string
-  ): Promise<{ address: string; importText: string }> {
+  private async open(chain: ChainConfig, walletId: string): Promise<Opened> {
     const { engine } = this.parts
     const [addresses, keys] = await Promise.all([
       engine.addresses(walletId),
       engine.rawPrivateKey(walletId),
       this.count(chain, walletId)
     ])
-    const { pluginId } = chain
-    const importText = keys[`${pluginId}Mnemonic`] ?? keys[`${pluginId}Key`]
-    if (typeof importText !== 'string' || importText === '') {
+    const importText = importTextOf(chain.pluginId, keys)
+    if (importText == null) {
       throw new EngineUnavailable('The engine gave no key to import')
     }
     remember(importText)
@@ -373,10 +447,12 @@ export class Leases {
       return
     }
     // A day at most, since a timer cannot count a month:
-    this.parts.clock.after(Math.min(left, DAYS), () => {
+    const cancel = this.parts.clock.after(Math.min(left, DAYS), () => {
+      this.timers.delete(line.id)
       const lease = this.parts.ledger.state.leases.get(line.id)
       if (lease?.stage === 'held') this.time(lease)
     })
+    this.timers.set(line.id, cancel)
   }
 
   // -------------------------------------------------------------------------
@@ -498,17 +574,70 @@ export class Leases {
     }
   }
 
-  /** Sends one asset home. Answers false when there is none to send. */
-  private async sendHome(
-    { chainName, walletId, leaseId, run }: HomeWork,
-    currency: string,
-    { tokenId }: AssetConfig
-  ): Promise<boolean> {
-    const { engine, log, spender } = this.parts
-    /** Only a current view can say that there is nothing. */
-    const nothing = (): false => {
-      if (spender.isCurrent(walletId)) return false
-      throw loading("The wallet's balances are not current any more")
+  /**
+   * Sends each token of a wallet home, once. One that cannot be sent holds up
+   * no other token. It holds up the coin, which may have to pay for it later,
+   * unless the funding wallet does not accept it.
+   */
+  private async sendTokens(work: HomeWork, tokens: TokensHome): Promise<void> {
+    const { holdings, ledger, log, stopping } = this.parts
+    const { chainName, walletId, run } = work
+    const chain = this.chainOf(chainName)
+    const { sent, rests, refused } = tokens
+    for (;;) {
+      const held = await holdings.read(chain, walletId)
+      const next = held.find(
+        ({ tokenId }) =>
+          tokenId != null && !rests.has(tokenId) && !refused.has(tokenId)
+      )
+      if (next?.tokenId == null) break
+      const { tokenId, nativeAmount } = next
+      const currency = currencyOf(chainName, chain, tokenId)
+      if (sent.has(tokenId)) {
+        if (!isRest(ledger.state, walletId, next)) {
+          throw loading('The wallet still shows a token that was sent')
+        }
+        stopping.check()
+        ledger.append({
+          kind: 'dust',
+          chain: chainName,
+          currency,
+          nativeAmount,
+          source: walletId,
+          run
+        })
+        rests.add(tokenId)
+        continue
+      }
+      try {
+        await this.sendHome(work, tokenId)
+        sent.add(tokenId)
+      } catch (error) {
+        const isFee = cannotPay(error)
+        const isRefused = isNotAccepted(chain.pluginId, error)
+        if (!isFee && !(error instanceof EngineRefused)) throw error
+        // Only a current view can say that a balance cannot pay:
+        if (isFee) this.checkCurrent(walletId)
+        if (isFee || isRefused) {
+          this.stranded.add(walletId)
+          log(
+            `The ${currency} of wallet ${walletId} cannot be sent home: ${
+              isFee
+                ? 'its coin does not pay the fee. Send it some with fund'
+                : 'the funding wallet does not accept it. Activate the token there'
+            }`
+          )
+        }
+        refused.set(
+          tokenId,
+          isFee
+            ? new Refusal(
+                'blocked: pool funds',
+                `The wallet has too little of its coin to send its ${currency} home`
+              )
+            : error
+        )
+      }
     }
     for (const error of refused.values()) {
       if (!isNotAccepted(chain.pluginId, error)) throw error
