@@ -23,19 +23,8 @@ import {
   type Cleaner
 } from 'cleaners'
 
-import {
-  REQUEST_BUDGET_HEADER,
-  requestBudgetFor
-} from '../../src/cli/requestBudget'
-import { hide, remember } from '../runner/redact'
-import {
-  asPlainObject,
-  asText,
-  inField,
-  PrivateFileError,
-  readPrivateFile
-} from './config'
-import { OwnError } from './errors'
+import { remember } from '../runner/redact'
+import { asText, readPrivateFile } from './config'
 import { asNativeAmount } from './money'
 
 /** The time and its timers, so that no test waits for a real one. */
