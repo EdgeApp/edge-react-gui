@@ -27,8 +27,14 @@ import {
   REQUEST_BUDGET_HEADER,
   requestBudgetFor
 } from '../../src/cli/requestBudget'
-import { remember } from '../runner/redact'
-import { asText, PrivateFileError, readPrivateFile } from './config'
+import { hide, remember } from '../runner/redact'
+import {
+  asPlainObject,
+  asText,
+  inField,
+  PrivateFileError,
+  readPrivateFile
+} from './config'
 import { OwnError } from './errors'
 import { asNativeAmount } from './money'
 
@@ -290,7 +296,14 @@ const asFormat = asObject({
   format: asOptional(asString),
   coinType: asOptional(asNumber)
 })
-export const asPrivateKeys: Cleaner<PrivateKeys> = asFormat.withRest
+export const asPrivateKeys: Cleaner<PrivateKeys> = raw => {
+  const keys = asPlainObject(raw)
+  for (const name of ['format', 'coinType'] as const) {
+    // One at a time, so that an error names it:
+    inField(`.${name}`, () => asFormat.shape[name](keys[name]))
+  }
+  return asFormat.withRest(keys)
+}
 
 export type WalletSummary = ReturnType<typeof asWalletSummary>
 export type EngineWallet = ReturnType<typeof asWallet>
@@ -619,15 +632,7 @@ export class EngineClient {
           SESSION_GONE_CODES.has(error.code)
         )
       }
-      throw new EngineRefused(
-        name,
-        error.code,
-        error.message
-          .split(token)
-          .join('<hidden>')
-          .split(sessionId)
-          .join('<hidden>')
-      )
+      throw new EngineRefused(name, error.code, hide(error.message))
     }
     try {
       return text === '' ? answer(undefined) : asJSON(answer)(text)

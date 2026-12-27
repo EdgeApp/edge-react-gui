@@ -93,7 +93,7 @@ class FieldError extends TypeError {
   }
 }
 
-function inField<T>(step: string, clean: () => T): T {
+export function inField<T>(step: string, clean: () => T): T {
   try {
     return clean()
   } catch (error) {
@@ -106,7 +106,8 @@ function inField<T>(step: string, clean: () => T): T {
   }
 }
 
-function asPlainObject(raw: unknown): Record<string, unknown> {
+/** Any object that is no list. */
+export function asPlainObject(raw: unknown): Record<string, unknown> {
   if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new TypeError('Expected an object')
   }
