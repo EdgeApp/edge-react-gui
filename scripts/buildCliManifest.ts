@@ -208,8 +208,8 @@ const bundles = ['lib/edgeCli.js', 'lib/edgeEngine.js'].map(f =>
 )
 // Only under `--require-bundles`, and that flag is the whole gate. A `lib/`
 // that is merely *present* says nothing: it is gitignored, `precommit:cli`
-// builds it only after this check, `verify` builds it at the same time, and
-// what is there is whatever some earlier build left. Reading it anyway would
+// builds it only after this check, and `verify` builds it at the same time, so
+// it may be half written or left by an earlier build. Reading it anyway would
 // make the `required − declared` direction a trap: drop the last import of a
 // package and the fresh manifest correctly stops declaring it while the old
 // bundle still `require`s it, so a correct commit fails with no message saying
