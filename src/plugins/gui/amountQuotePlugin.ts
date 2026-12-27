@@ -490,6 +490,7 @@ export const amountQuoteFiatPlugin: FiatPluginFactory = async (
                   textType: 'error'
                 }
               })
+              return
             }
             const maxAmount = await coreWallet.getMaxSpendable({
               tokenId,

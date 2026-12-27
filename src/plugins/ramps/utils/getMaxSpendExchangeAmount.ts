@@ -33,7 +33,8 @@ export async function getMaxSpendExchangeAmount(
       return dummyPublicAddress
     }
     const addresses = await wallet.getAddresses({ tokenId: null })
-    return addresses.length > 0 ? addresses[0].publicAddress : ''
+    if (addresses.length === 0) throw new Error('No address to price')
+    return addresses[0].publicAddress
   }
   // Sell providers lock the deposit amount, and the send happens minutes
   // later at the standard fee. Pricing the max at the high fee leaves a

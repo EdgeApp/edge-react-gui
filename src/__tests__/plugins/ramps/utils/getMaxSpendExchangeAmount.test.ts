@@ -15,14 +15,13 @@ const OWN_ADDRESS = '0x0d73358506663d484945BA85D0cd435ad610B0A0'
 
 const makeFakeWallet = (
   currencyInfo: EdgeCurrencyInfo,
-  maxAmount: string
+  maxAmount: string,
+  addresses = [{ addressType: 'publicAddress', publicAddress: OWN_ADDRESS }]
 ): { wallet: EdgeCurrencyWallet; spends: EdgeSpendInfo[] } => {
   const spends: EdgeSpendInfo[] = []
   const wallet: unknown = {
     currencyInfo,
-    getAddresses: async () => [
-      { addressType: 'publicAddress', publicAddress: OWN_ADDRESS }
-    ],
+    getAddresses: async () => addresses,
     getMaxSpendable: async (spendInfo: EdgeSpendInfo) => {
       spends.push(spendInfo)
       return maxAmount
@@ -65,5 +64,51 @@ describe('getMaxSpendExchangeAmount', () => {
     expect(spends.map(spend => spend.spendTargets)).toEqual([
       [{ publicAddress: dummyPublicAddress ?? OWN_ADDRESS }]
     ])
+  })
+
+  it('prices zcash against its transparent address', async () => {
+    const { wallet, spends } = makeFakeWallet(
+      { ...btcCurrencyInfo, pluginId: 'zcash' },
+      '150000000',
+      [
+        { addressType: 'unifiedAddress', publicAddress: 'u1fake' },
+        { addressType: 'transparentAddress', publicAddress: 't1fake' }
+      ]
+    )
+    await getMaxSpendExchangeAmount(
+      wallet,
+      null,
+      btcCurrencyInfo.denominations[0]
+    )
+    expect(spends[0].spendTargets).toEqual([{ publicAddress: 't1fake' }])
+  })
+
+  it('uses the fixed address of a chain that has one', async () => {
+    const { wallet, spends } = makeFakeWallet(
+      { ...btcCurrencyInfo, pluginId: 'abstract' },
+      '150000000'
+    )
+    await getMaxSpendExchangeAmount(
+      wallet,
+      null,
+      btcCurrencyInfo.denominations[0]
+    )
+    const { dummyPublicAddress } = getSpecialCurrencyInfo('abstract')
+    expect(dummyPublicAddress).toBeDefined()
+    expect(spends[0].spendTargets).toEqual([
+      { publicAddress: dummyPublicAddress }
+    ])
+  })
+
+  it('fails when there is no address to price', async () => {
+    const { wallet, spends } = makeFakeWallet(
+      { ...btcCurrencyInfo, pluginId: 'chainWithoutDummyAddress' },
+      '150000000',
+      []
+    )
+    await expect(
+      getMaxSpendExchangeAmount(wallet, null, btcCurrencyInfo.denominations[0])
+    ).rejects.toThrow('No address to price')
+    expect(spends).toEqual([])
   })
 })

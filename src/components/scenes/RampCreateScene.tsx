@@ -909,12 +909,9 @@ export const RampCreateScene: React.FC<Props> = (props: Props) => {
         setPendingMaxNav(false)
         showError(error)
       } finally {
-        // Always clear the computing spinner: only one max computes at a time
-        // (the entry guard + disabled button prevent overlap), so there is no
-        // newer compute whose spinner this could wrongly clear. An unconditional
-        // clear also prevents a stuck spinner when a wallet/fiat switch bumps the
-        // request id mid-await (that path never resets isComputingMax itself).
-        setIsComputingMax(false)
+        // A cancelled request already cleared its spinner, and the one showing
+        // now may belong to a newer max:
+        if (maxRequestIdRef.current === maxRequestId) setIsComputingMax(false)
       }
     } else {
       setAmountQuery({
