@@ -350,21 +350,12 @@ function checkChains(chains: Map<string, ChainConfig>): void {
         `${where} needs spendWallets and activation together, or neither`
       )
     }
-    const { least = '0' } = rulesOf(chain.pluginId)
-    for (const field of ['activation', 'feeCoinTopUp'] as const) {
-      if (BigInt(chain[field] ?? least) < BigInt(least)) {
-        throw new TypeError(`${where} needs ${least} or more at .${field}`)
-      }
-    }
-    // The coin that a wallet holds or is given must have a name:
-    const needsCoin = (['spendWallets', 'feeCoinTopUp'] as const).find(
-      field => chain[field] != null
-    )
+    // What a spend wallet holds beside its tokens must have a name:
     if (
-      needsCoin != null &&
+      chain.spendWallets != null &&
       [...chain.assets.values()].every(({ tokenId }) => tokenId != null)
     ) {
-      throw new TypeError(`${where} needs its own coin beside ${needsCoin}`)
+      throw new TypeError(`${where} needs its own coin beside spendWallets`)
     }
   }
 }
