@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-import { NPM_CI_ARGS } from '../../../scripts/buildCliRelease'
+import { CLI_NODE, NPM_CI_ARGS } from '../../../scripts/buildCliRelease'
 import {
   dropUninstalled,
   fillFromRegistry,
@@ -787,7 +787,7 @@ describe('finishShrinkwrap', () => {
     })
     expect(lines).toEqual([
       "npm-shrinkwrap.json: 4 entries, each the app's (1 sources filled from the registry)",
-      "npm ci --dry-run: the staged package installs with install.sh's flags"
+      "npm ci --dry-run: the staged package installs with install.sh's npm version and flags"
     ])
     expect(code).toBe(0)
     // Once, on the file as it stays.
@@ -843,22 +843,57 @@ describe('finishShrinkwrap', () => {
 
   it('tries the installer’s npm ci in the stage, as a dry run', async () => {
     const { stage } = stageOf(groestlLock(), groestlLock())
-    standInNpm('pwd -P > ran; echo "$@" >> ran')
+    standInNpm('pwd -P >> ran; echo "$@" >> ran')
     await npmCiDryRun(stage)
+    const cwd = fs.realpathSync(stage)
+    const npm = `exec --yes -- npm@${CLI_NODE.npm}`
     expect(fs.readFileSync(path.join(stage, 'ran'), 'utf8')).toBe(
-      `${fs.realpathSync(stage)}\n${NPM_CI_ARGS.join(' ')} --dry-run\n`
+      `${cwd}\n${npm} --version\n${cwd}\n${npm} ${NPM_CI_ARGS.join(
+        ' '
+      )} --dry-run\n`
     )
   })
 
+  /** Shell that runs only for the `npm ci`, not for the `--version` before. */
+  const onCi = (script: string): string =>
+    `case "$*" in *--version) exit 0 ;; esac; ${script}`
+
   it('gives npm’s output when the npm ci fails', async () => {
     const { stage } = stageOf(groestlLock(), groestlLock())
-    standInNpm('echo "on stdout"; echo "npm error code EUSAGE" >&2; exit 1')
-    await expect(npmCiDryRun(stage)).rejects.toThrow(
-      /failed in the staged package[^]*on stdout\nnpm error code EUSAGE$/
+    standInNpm(
+      onCi('echo "on stdout"; echo "npm error code EUSAGE" >&2; exit 1')
     )
-    // One that cannot start has no output.
+    await expect(npmCiDryRun(stage)).rejects.toThrow(
+      /failed in the staged package \(exit code 1\), so no release of it would install\non stdout\nnpm error code EUSAGE$/
+    )
+  })
+
+  it('does not blame the package when npm is stopped or never starts', async () => {
+    const { stage } = stageOf(groestlLock(), groestlLock())
+    const failure = async (): Promise<Error & { cause?: unknown }> =>
+      await npmCiDryRun(stage).then(
+        () => {
+          throw new Error('npm ci passed')
+        },
+        (error: unknown) => error as Error
+      )
+    standInNpm(onCi('echo "npm warn something harmless"; kill -9 $$'))
+    const killed = await failure()
+    expect(killed.message).toMatch(
+      /\(killed by SIGKILL\), before npm could judge it\nnpm warn something harmless$/
+    )
+    expect(killed.cause).toMatchObject({ signal: 'SIGKILL' })
+
+    // The runtime's npm cannot be fetched.
+    standInNpm('echo "npm error code ENOTFOUND" >&2; exit 1')
+    const { message } = await failure()
+    expect(message).toMatch(
+      /^Could not run npm@.* \(exit code 1\)\nnpm error code ENOTFOUND$/
+    )
+    expect(message).not.toContain('no release')
+
     process.env.PATH = path.join(stage, 'nowhere')
-    await expect(npmCiDryRun(stage)).rejects.toThrow('spawn npm ENOENT')
+    expect((await failure()).message).toMatch(/\(spawn npm ENOENT\)$/)
   })
 
   it('refuses a git source whose prepare script would run, or is unknown', async () => {

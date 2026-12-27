@@ -23,6 +23,7 @@ const run = promisify(execFile)
 const ROOT = path.resolve(__dirname, '../../..')
 const INSTALLER = path.join(ROOT, 'scripts/installCli.sh')
 const NODE = '9.9.9'
+const NPM = '8.8.8'
 const SOURCE = 'https://nodejs.example/dist'
 
 /**
@@ -83,6 +84,10 @@ function fakeNodeSource(
       recursive: true
     })
     fs.writeFileSync(path.join(tree, 'lib/node_modules/npm/bin/npm-cli.js'), '')
+    fs.writeFileSync(
+      path.join(tree, 'lib/node_modules/npm/package.json'),
+      JSON.stringify({ version: NPM })
+    )
     if (pacoteGit != null) {
       const file = path.join(tree, PACOTE_GIT)
       fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -103,7 +108,7 @@ function fakeNodeSource(
 
 /** The runtime pin for a fake nodejs.org's files, as `CLI_NODE` pins one. */
 function pinned(files: Map<string, Buffer>): CliNodeRuntime {
-  const runtime: CliNodeRuntime = { version: NODE, sha256: {} }
+  const runtime: CliNodeRuntime = { version: NODE, npm: NPM, sha256: {} }
   for (const platform of PLATFORMS) {
     const bytes = files.get(
       `${SOURCE}/v${NODE}/node-v${NODE}-${platform}.tar.gz`
@@ -323,7 +328,7 @@ describe('buildCliRelease', () => {
     await expect(
       build(dir, {
         files,
-        node: { version: NODE, sha256: {} },
+        node: { version: NODE, npm: NPM, sha256: {} },
         platforms: ['linux-arm64']
       })
     ).rejects.toThrow(
@@ -344,7 +349,20 @@ describe('buildCliRelease', () => {
     }
   })
 
+  it('refuses a runtime that carries another npm than its pin names', async () => {
+    const dir = tempDir()
+    const files = fakeNodeSource(dir)
+    await expect(
+      build(dir, {
+        files,
+        node: { ...pinned(files), npm: '7.7.7' },
+        platforms: ['linux-x64']
+      })
+    ).rejects.toThrow(`The runtime carries npm ${NPM}, not the pinned 7.7.7`)
+  })
+
   it('pins a Node.js runtime for every platform', () => {
+    expect(CLI_NODE.npm).toMatch(/^\d+\.\d+\.\d+$/)
     expect(CLI_NODE.version).toMatch(/^\d+\.\d+\.\d+$/)
     for (const platform of PLATFORMS)
       expect(CLI_NODE.sha256[platform]).toMatch(/^[0-9a-f]{64}$/)

@@ -50,6 +50,8 @@ const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 /** A Node.js release, and the SHA-256 of each platform's tarball of it. */
 export interface CliNodeRuntime {
   version: string
+  /** The npm it carries, which install.sh runs. */
+  npm: string
   sha256: Partial<Record<CliPlatform, string>>
 }
 
@@ -60,7 +62,8 @@ export interface CliNodeRuntime {
  * refused. To move to another version, take the digests from that
  * release's SHASUMS256.txt.asc only after verifying its signature with a
  * key from https://github.com/nodejs/release-keys (`gpg --verify`), and
- * change them here in a reviewed commit. Then install a release built with
+ * change them here in a reviewed commit, with the version of npm it
+ * carries, which cliShrinkwrap.ts tries the staged package with. Then install a release built with
  * it and check that npm logs one tarball fetch per shrinkwrap entry and
  * starts no second npm: install.sh relies on npm's internal
  * `_PACOTE_NO_PREPARE_`, and a runtime whose npm lacks it is refused.
@@ -69,6 +72,7 @@ export interface CliNodeRuntime {
  */
 export const CLI_NODE: CliNodeRuntime = {
   version: '22.24.0',
+  npm: '10.9.9',
   sha256: {
     'darwin-arm64':
       '3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b',
@@ -97,6 +101,18 @@ function checkPacote(node: string): void {
     throw new Error(
       `The runtime's ${PACOTE_GIT} does not read _PACOTE_NO_PREPARE_, which ` +
         "scripts/installCli.sh sets so npm installs no git dependency's dev tree"
+    )
+  }
+}
+
+/** Refuses a runtime that carries another npm than its pin names. */
+function checkNpm(node: string, expected: string): void {
+  const file = path.join(node, 'lib/node_modules/npm/package.json')
+  const { version } = JSON.parse(fs.readFileSync(file, 'utf8'))
+  if (version !== expected) {
+    throw new Error(
+      `The runtime carries npm ${String(version)}, not the pinned ` +
+        `${expected}, which scripts/cliShrinkwrap.ts tries the package with`
     )
   }
 }
@@ -198,7 +214,8 @@ export const NPM_LOCK_ARGS = [
 /**
  * npm's arguments for installing a release's dependencies, as
  * scripts/installCli.sh passes them. scripts/cliShrinkwrap.ts tries the
- * staged package with the same ones before it is packed.
+ * staged package with the same ones, and the same version of npm, before it
+ * is packed.
  */
 export const NPM_CI_ARGS = [
   'ci',
@@ -276,6 +293,7 @@ export async function buildCliRelease(
       const node = path.join(root, 'node')
       fs.mkdirSync(node)
       await run('tar', ['-xzf', archive, '-C', node, '--strip-components', '1'])
+      checkNpm(node, pin.npm)
       checkPacote(node)
       // npm stays: install.sh installs the dependencies with it. The headers
       // and manuals do not, since no dependency is compiled on install.
