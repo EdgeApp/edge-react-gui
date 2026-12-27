@@ -272,8 +272,8 @@ export class Pool {
       spender: this.spender,
       holdings: new Holdings({
         engine,
+        ledger: this.ledger,
         spender: this.spender,
-        clock,
         stopping
       }),
       maker: new WalletMaker({ engine, clock, stopping }),

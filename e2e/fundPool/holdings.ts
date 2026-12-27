@@ -1,15 +1,11 @@
 // What a wallet that is to be emptied holds: its coin, the chain's tokens, and
 // any token that somebody sent it and the settings do not name. No balance is
-// answered but from a view that is current all the while.
+// answered but from a view that is current all the while. Every wallet that is
+// archived is archived here, after one and the same test.
 
 import type { ChainConfig } from './config'
-import type {
-  Balance,
-  Clock,
-  EngineClient,
-  WalletSummary
-} from './engineClient'
-import type { LedgerState } from './ledger'
+import type { Balance, EngineClient, WalletSummary } from './engineClient'
+import type { Ledger, LedgerState } from './ledger'
 import { type Spender, SpendRefused } from './spend'
 import type { Stopping } from './stopping'
 
@@ -45,12 +41,15 @@ export function isRest(
     )
 }
 
+/** How often tokens can turn up while a wallet is read. */
+const MAX_READS = 5
+
 export class Holdings {
   constructor(
     private readonly parts: {
       engine: EngineClient
+      ledger: Ledger
       spender: Spender
-      clock: Clock
       stopping: Stopping
     }
   ) {}
@@ -77,8 +76,8 @@ export class Holdings {
 
   /** Every balance of a wallet that is not zero. */
   async read(chain: ChainConfig, walletId: string): Promise<Balance[]> {
-    const { clock, engine, spender, stopping } = this.parts
-    for (;;) {
+    const { engine, spender, stopping } = this.parts
+    for (let tries = 1; ; ++tries) {
       await spender.makeCurrent(walletId)
       const read = await stopping.whileRunning(async () => {
         const balances = await engine.balances(walletId)
@@ -86,15 +85,13 @@ export class Holdings {
         const enabled = await this.enableTokens(chain, wallet)
         return { balances, wallet, enabled }
       })
-      if (read.enabled) {
-        await spender.makeCurrent(walletId, clock.now().getTime())
-        continue
-      }
+      // The view does not have those tokens, so the wallet is read again:
+      if (read.enabled && tries < MAX_READS) continue
       const { balances, wallet } = read
       const shown = new Set(balances.map(({ tokenId }) => tokenId))
       if (
-        wallet.syncStatus.totalRatio !== 1 ||
-        !spender.isCurrent(walletId) ||
+        read.enabled ||
+        !spender.showsAll(wallet) ||
         ![null, ...wallet.enabledTokenIds].every(id => shown.has(id))
       ) {
         throw new SpendRefused(
@@ -104,5 +101,45 @@ export class Holdings {
       }
       return balances.filter(({ nativeAmount }) => nativeAmount !== '0')
     }
+  }
+
+  /**
+   * The one test that a wallet has nothing to bring home. No payment out of it
+   * or to it is open or in no block. A view that was begun after all of them,
+   * and after its tokens last changed, shows only the rests of tokens and what
+   * the engine just said its coin cannot pay with.
+   */
+  async checkEmptied(
+    chain: ChainConfig,
+    walletId: string,
+    coinLeft: string
+  ): Promise<void> {
+    const { ledger, spender } = this.parts
+    await spender.checkLanded(walletId)
+    const held = await this.read(chain, walletId)
+    const isEmptied = held.every(balance =>
+      balance.tokenId == null
+        ? balance.nativeAmount === coinLeft
+        : isRest(ledger.state, walletId, balance)
+    )
+    if (!isEmptied || !spender.isClosed(walletId)) {
+      throw new SpendRefused(
+        'wallets loading',
+        'Something came in to the wallet since it was emptied'
+      )
+    }
+  }
+
+  /** Archives a wallet that passes the test. Nobody looks at it after this. */
+  async archive(
+    chain: ChainConfig,
+    walletId: string,
+    coinLeft: string
+  ): Promise<void> {
+    const { engine, ledger, stopping } = this.parts
+    await this.checkEmptied(chain, walletId, coinLeft)
+    stopping.check()
+    await engine.setArchived(walletId, true)
+    ledger.append({ kind: 'archived', walletId })
   }
 }
