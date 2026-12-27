@@ -37,8 +37,10 @@ import {
   EngineUnavailable,
   realClock
 } from './engineClient'
+import { Holdings } from './holdings'
 import { Leases } from './leases'
 import {
+  COUNTING_PLUGINS,
   initLedger,
   Ledger,
   LedgerInUse,
@@ -46,6 +48,7 @@ import {
   LedgerUnavailable,
   sameTxid
 } from './ledger'
+import { checkOf } from './neverLands'
 import { Prices } from './prices'
 import { Recoveries } from './recover'
 import { Requests } from './requests'
@@ -154,7 +157,13 @@ async function serve(config: PoolConfig, deps: CliDeps): Promise<number> {
   const { clock, print, signals } = deps
   const { cert, key, clients } = readStartFiles(config)
   const clientKeys = new ClientKeys(clients)
-  const log = hidingLog(print, clock)
+  const write = hidingLog(print, clock)
+  // Nothing may end or fail because its line cannot be written:
+  const log = (line: string): void => {
+    try {
+      write(line)
+    } catch {}
+  }
   const ledger = new Ledger(config.ledgerDir, clock.now)
 
   // Listened to from here on, so that no signal ends it halfway:
@@ -165,6 +174,8 @@ async function serve(config: PoolConfig, deps: CliDeps): Promise<number> {
   // It cannot be trusted after that, but a payment under way still ends well:
   let code = 0
   const fail = (error: unknown): void => {
+    // Once is enough: what the stop itself causes must not log without end.
+    if (code !== 0) return
     code = 1
     log(unforeseen(error))
     stop()
@@ -184,11 +195,12 @@ async function serve(config: PoolConfig, deps: CliDeps): Promise<number> {
       ...{ chains, engine, ledger, budget, prices, requests },
       ...{ clock, stopping, log }
     })
+    const holdings = new Holdings({ engine, spender, clock, stopping })
     // One maker for both, since its creations must run one at a time:
     const maker = new WalletMaker({ engine, clock, stopping })
     const shared = {
-      ...{ chains, engine, ledger, requests, spender, maker },
-      ...{ clock, stopping, log }
+      ...{ chains, engine, ledger, requests, spender, holdings },
+      ...{ maker, clock, stopping, log }
     }
     const leases = new Leases({ ...shared, budget })
     const recoveries = new Recoveries(shared)
@@ -451,8 +463,23 @@ function settle(
     const { line } = payment
     const what = `The ${line.purpose} of ${line.nativeAmount} ${line.currency}`
     if (given == null) {
+      const { waitMs, words } = checkOf(line)
+      const until = Date.parse(line.at) + waitMs
+      // The ledger refuses these whatever the time is, and says so:
+      const isOver =
+        payment.void || (payment.saved && !COUNTING_PLUGINS.has(line.pluginId))
+      if (!isOver && clock.now().getTime() < until) {
+        throw new CommandError(
+          `The chain can still take this payment. Say so again after ${new Date(
+            until
+          ).toISOString()}, and only when this is true. ${words}`
+        )
+      }
       ledger.append({ kind: 'void', intent: intentId, reason: 'settled' })
       print(`${what} is entered as not sent, and its fee is given back`)
+      print(
+        `This must be true, or the payment can be made twice. ${words}. If it is not, leave the service stopped and ask for help`
+      )
       return 0
     }
     const known = payment.sentTxid ?? line.txid
@@ -512,6 +539,11 @@ export async function main(
 }
 
 if (require.main === module) {
+  // A pipe whose reader is gone, or a full disk, fails after the write, and
+  // with nobody listening that is an uncaught exception:
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on('error', () => {})
+  }
   // The timers of leases are still set after a stop, so the end is explicit:
   main(process.argv.slice(2)).then(
     code => process.exit(code),

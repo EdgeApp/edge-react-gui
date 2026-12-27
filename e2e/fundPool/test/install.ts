@@ -74,3 +74,9 @@ export function installPool(
   writePrivate(configPath, settings)
   return { dir, configPath, clients, ledgerDir, engineRunDir, settings }
 }
+
+/** How a test starts a TypeScript file as a process that ends with it. */
+export const TS_CHILD = [
+  ...['-r', 'sucrase/register'],
+  ...['-r', join(__dirname, 'endWithParent.ts')]
+]
