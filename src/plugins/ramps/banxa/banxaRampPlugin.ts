@@ -52,6 +52,7 @@ import {
   validateExactRegion
 } from '../../gui/providers/common'
 import { addTokenToArray } from '../../gui/util/providerUtils'
+import { parseReturnLinkQuery } from '../../gui/util/returnLink'
 import { rampDeeplinkManager } from '../rampDeeplinkHandler'
 import type {
   RampApproveQuoteParams,
@@ -1330,10 +1331,9 @@ export const banxaRampPlugin: RampPluginFactory = (
                         apiKey
                       })
                       const order = asBanxaOrderResponse(orderResponse)
-                      // Banxa will incorrectly add their query string parameters
-                      // to the url with a simple concatenation of '?orderId=...',
-                      // and this will break our query string.
-                      const status = link.query.status?.replace('?', '')
+                      const status = parseReturnLinkQuery(link.query).get(
+                        'status'
+                      )
 
                       switch (status) {
                         case 'success': {

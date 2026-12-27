@@ -112,8 +112,8 @@ const expectedEvent = {
   })
 }
 
-// Revolut may append its order id:
-const appendedForms = ['', '&orderId=order-uuid']
+// Revolut may append its order id with either separator:
+const appendedForms = ['', '&orderId=order-uuid', '?orderId=order-uuid']
 
 const fetchRampQuotes = async (onLogEvent: jest.Mock): Promise<RampQuote[]> => {
   const plugin = revolutRampPlugin({

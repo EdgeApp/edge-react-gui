@@ -28,6 +28,7 @@ import {
   type RevolutCrypto,
   type RevolutFiat
 } from '../util/fetchRevolut'
+import { parseReturnLinkQuery } from '../util/returnLink'
 import { makeCheckDue } from './common'
 import { ProviderSupportStore } from './ProviderSupportStore'
 
@@ -168,7 +169,9 @@ export const revolutProvider: FiatProviderFactory = {
                   errorType: 'paymentUnsupported'
                 })
               }
-              const { transactionStatus } = link.query
+              const transactionStatus = parseReturnLinkQuery(link.query).get(
+                'transactionStatus'
+              )
               if (transactionStatus === 'success') {
                 await showUi.trackConversion('Buy_Success', {
                   conversionValues: {

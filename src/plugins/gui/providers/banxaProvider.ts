@@ -36,6 +36,7 @@ import {
   type FiatProviderQuote
 } from '../fiatProviderTypes'
 import { addTokenToArray } from '../util/providerUtils'
+import { parseReturnLinkQuery } from '../util/returnLink'
 import {
   addExactRegion,
   isDailyCheckDue,
@@ -784,10 +785,7 @@ export const banxaProvider: FiatProviderFactory = {
                   apiKey
                 })
                 const order = asBanxaOrderResponse(orderResponse)
-                // Banxa will incorrectly add their query string parameters
-                // to the url with a simple concatenation of '?orderId=...',
-                // and this will break our query string.
-                const status = link.query.status?.replace('?', '')
+                const status = parseReturnLinkQuery(link.query).get('status')
 
                 switch (status) {
                   case 'success': {

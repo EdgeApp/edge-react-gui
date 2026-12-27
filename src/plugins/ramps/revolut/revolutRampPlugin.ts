@@ -10,6 +10,7 @@ import { findTokenIdByNetworkLocation } from '../../../util/CurrencyInfoHelpers'
 import { makeUuid } from '../../../util/rnUtils'
 import { FiatProviderError } from '../../gui/fiatProviderTypes'
 import { ProviderSupportStore } from '../../gui/providers/ProviderSupportStore'
+import { parseReturnLinkQuery } from '../../gui/util/returnLink'
 import { rampDeeplinkManager } from '../rampDeeplinkHandler'
 import type {
   RampApproveQuoteParams,
@@ -407,7 +408,9 @@ export const revolutRampPlugin: RampPluginFactory = (
                     errorType: 'paymentUnsupported'
                   })
                 }
-                const { transactionStatus } = link.query
+                const transactionStatus = parseReturnLinkQuery(link.query).get(
+                  'transactionStatus'
+                )
                 if (transactionStatus === 'success') {
                   onLogEvent('Buy_Success', {
                     conversionValues: {
