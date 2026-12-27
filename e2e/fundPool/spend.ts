@@ -73,6 +73,8 @@ const JUMP_MS = 1 * MINUTES
 const QUIET_MS = 2 * MINUTES
 /** A payment sent this lately must be confirmed before a view is current. */
 const RECENT_MS = 10 * MINUTES
+/** After this long no chain still takes a payment that it did not take. */
+const LANDS_MS = 14 * 24 * 60 * MINUTES
 /** A transaction's own date can be before its intent. */
 const EARLIER_MS = 180 * MINUTES
 
@@ -1023,28 +1025,29 @@ export class Spender {
   }
 
   /**
-   * Comes before a wallet is archived for being empty. Cardano's plugin does
-   * not show a coin that a dropped payment spent, until the engine restarts.
-   * So the last payment out of the wallet must be in a block.
+   * Refuses a wallet that a payment may still leave or come to, whatever it
+   * shows. Cardano's plugin does not show a coin that a dropped payment spent,
+   * until the engine restarts. So the last payment out of the wallet must be
+   * in a block, and so must each one to it that can still land.
    */
   async checkLanded(walletId: string): Promise<void> {
-    const { ledger, stopping } = this.parts
-    const last = ledger.state
+    const { state } = this.parts.ledger
+    const since = this.now() - LANDS_MS
+    const last = state
       .paymentsFrom(walletId)
       .filter(payment => !payment.void)
-      .pop()
-    if (last == null) return
-    const { line, sentTxid: txid } = last
-    if (txid != null) {
-      const shown = await stopping.whileRunning(
-        async () =>
-          await this.findTxs(walletId, line.tokenId, [{ txid, at: line.at }])
-      )
-      if ((shown.get(sameTxid(txid))?.blockHeight ?? 0) > 0) return
-    }
+      .slice(-1)
+    const paidIn = this.paymentsTo(walletId).filter(
+      ({ line }) => Date.parse(line.at) > since
+    )
+    const [left] = await this.parts.stopping.whileRunning(
+      async () => await this.findUnlanded(walletId, [...last, ...paidIn])
+    )
+    if (left == null) return
+    const what = last.includes(left) ? 'Its last payment' : 'A payment to it'
     throw new SpendRefused(
       'wallets loading',
-      `Its last payment is in no block. The chain may have dropped ${line.id}`
+      `${what} is in no block. The chain may have dropped ${left.line.id}`
     )
   }
 

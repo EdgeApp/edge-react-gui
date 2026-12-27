@@ -865,8 +865,9 @@ describe('a return', () => {
       await pool.clock.run(codeOf(pool.leases.release(leaseId)))
     assert.equal(await release(), 'wallets loading')
     const [{ txid }] = chain.txs
-    await pool.clock.pass(11 * MINUTES)
+    await pool.clock.pass(5 * MINUTES)
     chain.drop(txid)
+    await pool.clock.pass(6 * MINUTES)
     // Sent again as the same payment, which is in no block:
     assert.equal(await release(), 'wallets loading')
     assert.equal(pool.fake.count('broadcastTx'), 2)
@@ -989,6 +990,18 @@ describe('a return', () => {
       'other',
       'sol-usdcId'
     ])
+  })
+
+  it('is not over while a token that it holds is not enabled', async () => {
+    const pool = await poolOf(['base'])
+    const { leaseId, address } = await lend(pool, 'base')
+    pool.fake.chain('base').add(address, 'odd', BigInt(4242))
+    // The engine takes the call, and does nothing:
+    const nothing = { how: 'answer', body: { enabledTokenIds: [] } } as const
+    pool.fake.next('changeEnabledTokenIds', ...Array(50).fill(nothing))
+    const work = codeOf(pool.leases.release(leaseId))
+    assert.equal(await pool.clock.run(work), 'wallets loading')
+    assert.equal(leaseOf(pool, 'base-spend-1'), 'returning')
   })
 
   it('sends a token home that the settings do not name', async () => {
@@ -1257,6 +1270,58 @@ describe('a retirement', () => {
     pool.fake.restart()
     await pool.clock.pass(40 * MINUTES)
     assertRetired(pool, 'cardano')
+  })
+
+  it('archives nothing while a payment to it is in no block', async () => {
+    const pool = await poolOf(['stellar'])
+    makeOld(pool, 'stellar')
+    pool.startJobs()
+    await until(pool, () => entries(pool, 'replaced') > 0)
+    const chain = pool.fake.chain('stellar')
+    const { address, archived } = pool.fake.wallet('stellar-spend-1')
+    assert.equal(archived, false)
+    chain.stalled = true
+    const order = { address, nativeAmount: '1500000' }
+    const { id, txid } = await pool.clock.run(pool.pay('stellar', order))
+    // Nothing shows it now, and a node may still have it. This is much longer
+    // than a view waits for it:
+    chain.drop(txid)
+    await pool.clock.pass(3 * HOURS)
+    assert.equal(pool.fake.wallet('stellar-spend-1').archived, false)
+    assert.ok(
+      pool.logs.some(line =>
+        line.includes(`A payment to it is in no block. The chain may have`)
+      )
+    )
+    assert.ok(pool.logs.some(line => line.includes(`dropped ${id}`)))
+    // As `settle --not-sent` does:
+    chain.stalled = false
+    pool.ledger.append({ kind: 'void', intent: id, reason: 'settled' })
+    await pool.clock.pass(70 * MINUTES)
+    assertRetired(pool, 'stellar')
+  })
+
+  it('archives nothing when money came in since it found nothing', async () => {
+    const pool = await poolOf(['stellar'])
+    makeOld(pool, 'stellar')
+    pool.startJobs()
+    await until(pool, () => entries(pool, 'replaced') > 0)
+    const wallet = pool.fake.wallet('stellar-spend-1')
+    let isLate = false
+    pool.fake.onCall = route => {
+      // The count after the last look, before the wallet is archived:
+      if (route !== 'getNumTransactions' || isLate) return
+      const { query } = pool.fake.calls[pool.fake.calls.length - 1]
+      if (query.walletId !== wallet.id) return
+      isLate = true
+      pool.fake.chain('stellar').add(wallet.address, null, BigInt(80000))
+      pool.fake.pollAll()
+    }
+    await until(pool, () => isLate)
+    await pool.clock.pass(MINUTES)
+    assert.equal(wallet.archived, false)
+    await pool.clock.pass(70 * MINUTES)
+    assertRetired(pool, 'stellar')
   })
 
   it('looks again for a token it had to enable first', async () => {
