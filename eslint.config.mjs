@@ -155,10 +155,10 @@ export default [
     }
   },
 
-  // The end-to-end runner's tests run on node:test, which awaits the
-  // promises its describe and it return:
+  // The tests of the end-to-end runner and the fund pool's service run on
+  // node:test, which awaits the promises its describe and it return:
   {
-    files: ['e2e/runner/**/*.test.ts'],
+    files: ['e2e/runner/**/*.test.ts', 'e2e/fundPool/**/*.test.ts'],
     rules: {
       '@typescript-eslint/no-floating-promises': [
         'error',
