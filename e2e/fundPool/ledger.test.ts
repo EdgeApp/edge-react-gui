@@ -25,6 +25,8 @@ import {
   LedgerUnavailable,
   type NewEntry
 } from './ledger'
+import { DAY } from './test/helpers'
+import { TS_CHILD } from './test/install'
 
 const root = mkdtempSync(join(tmpdir(), 'fund-pool-ledger-'))
 const opened: Ledger[] = []
@@ -144,8 +146,6 @@ const lease = (walletId: string): NewEntry => ({
   walletId,
   expiresAt: '2026-12-10T12:30:00.000Z'
 })
-
-const DAY = '2026-12-10'
 
 after(() => {
   for (const ledger of opened) ledger.close()
@@ -801,13 +801,9 @@ describe('ledger lock', () => {
   const hold = async (
     dir: string
   ): Promise<{ said: string; kill: () => Promise<void> }> => {
-    const child = spawn(
-      process.execPath,
-      ['-r', 'sucrase/register', HOLD, dir],
-      {
-        stdio: ['ignore', 'pipe', 'inherit']
-      }
-    )
+    const child = spawn(process.execPath, [...TS_CHILD, HOLD, dir], {
+      stdio: ['ignore', 'pipe', 'inherit']
+    })
     const exited = once(child, 'exit')
     const [data] = await once(child.stdout, 'data')
     return {
@@ -831,6 +827,27 @@ describe('ledger lock', () => {
     assert.equal(bench.refusal(), 'loaded')
     const path = join(bench.dir, 'ledger.lock')
     assert.equal(statSync(path).mode & 0o777, 0o600)
+  })
+
+  it('is let go by a test’s process whose test was killed', async () => {
+    const bench = new Bench()
+    // Stands for the test: it starts a holder, and says when that holds it.
+    const test = spawn(process.execPath, [
+      '-e',
+      `const { spawn } = require('node:child_process')
+       const args = JSON.parse(process.argv[1])
+       spawn(process.execPath, args, { stdio: 'inherit' })`,
+      JSON.stringify([...TS_CHILD, HOLD, bench.dir])
+    ])
+    const ended = once(test, 'exit')
+    const [data] = await once(test.stdout, 'data')
+    assert.equal(String(data).trim(), 'held')
+    test.kill('SIGKILL')
+    await ended
+    for (let i = 0; i < 50 && bench.refusal() !== 'loaded'; ++i) {
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    assert.equal(bench.refusal(), 'loaded')
   })
 
   it('is free when its file names a live process that does not hold it', () => {

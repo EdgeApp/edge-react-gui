@@ -55,6 +55,9 @@ export class LedgerUnavailable extends OwnError {
   readonly code = 'ledger unavailable'
 }
 
+/** Another process has the ledger, as the service does while it runs. */
+export class LedgerInUse extends LedgerUnavailable {}
+
 /** An entry that the ledger's own state does not allow. Nothing was written. */
 export class LedgerRefusal extends OwnError {}
 
@@ -1008,10 +1011,11 @@ function takeLock(path: string): number {
       0o600
     )
   } catch (error: any) {
+    if (error?.code === 'EAGAIN') {
+      throw new LedgerInUse('The ledger is in use by another process')
+    }
     throw new LedgerUnavailable(
-      error?.code === 'EAGAIN'
-        ? 'The ledger is in use by another process'
-        : `The ledger cannot be locked (${codeOf(error)})`
+      `The ledger cannot be locked (${codeOf(error)})`
     )
   }
 }

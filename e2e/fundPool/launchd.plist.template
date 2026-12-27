@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The fund pool's service, as launchd runs it. README.md says how to fill in
+     the four names between @ signs, and how to load it. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>app.edge.fund-pool</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@NODE@</string>
+    <string>-r</string>
+    <string>sucrase/register</string>
+    <string>e2e/fundPool/cli.ts</string>
+    <string>serve</string>
+    <string>--config</string>
+    <string>@CONFIG@</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>@CHECKOUT@</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- Started again whenever it exits, however it exits. -->
+  <key>KeepAlive</key>
+  <true/>
+  <!-- In seconds. The service gives a payment under way 6 minutes to end. -->
+  <key>ExitTimeOut</key>
+  <integer>400</integer>
+  <!-- 077: whatever it makes is its owner's alone. -->
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>StandardOutPath</key>
+  <string>@LOG@</string>
+  <key>StandardErrorPath</key>
+  <string>@LOG@</string>
+</dict>
+</plist>

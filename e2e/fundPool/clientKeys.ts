@@ -60,6 +60,23 @@ export class ClientKeys {
     }))
   }
 
+  get names(): string[] {
+    return this.clients.map(({ name }) => name)
+  }
+
+  /** The clients' file with one more key. */
+  static add(
+    before: ClientKeys | undefined,
+    name: string,
+    key: string
+  ): string {
+    const entries: ClientEntry[] = [
+      ...(before?.entries ?? []),
+      { name, sha256: hashKey(key) }
+    ]
+    return JSON.stringify(entries, null, 2) + '\n'
+  }
+
   /**
    * The name of a key's client, or undefined. It compares with every stored
    * hash and never stops at a match, so its time does not tell which matched.
