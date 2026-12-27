@@ -282,6 +282,8 @@ export interface IntentState {
   readonly line: IntentLine
   /** The txid it was sent with, once it is known to be sent. */
   sentTxid?: string
+  /** The time of its `sent` line. */
+  sentAt?: string
   saved: boolean
   void: boolean
 }
@@ -289,6 +291,8 @@ export interface IntentState {
 export interface LeaseState {
   readonly line: LeaseLine
   stage: 'held' | 'returning' | 'released'
+  /** The time of its `returning` line. */
+  returningAt?: string
 }
 
 export interface RetirementState {
@@ -304,15 +308,25 @@ export interface RecoveryWallet {
 }
 
 /** One txid, however it is written: hex goes without case or `0x`. */
-const sameTxid = (txid: string): string =>
+export const sameTxid = (txid: string): string =>
   /^(0x)?[0-9a-f]{64}$/i.test(txid)
     ? txid.replace(/^0x/i, '').toLowerCase()
     : txid
+
+/** One address, however it is written: only hex has no case. */
+export const sameAddress = (address: string): string =>
+  /^0x/i.test(address) ? address.toLowerCase() : address
 
 function found<T>(map: Map<string, T>, id: string): T {
   const item = map.get(id)
   if (item == null) throw new LedgerRefusal('The ledger has no such entry')
   return item
+}
+
+function push<T>(map: Map<string, T[]>, key: string, item: T): void {
+  const items = map.get(key)
+  if (items == null) map.set(key, [item])
+  else items.push(item)
 }
 
 /** What the ledger's lines add up to. */
@@ -331,6 +345,8 @@ export class LedgerState {
   private readonly ids = new Set<string>()
   private readonly byKey = new Map<string, string>()
   private readonly byTxid = new Map<string, string>()
+  private readonly bySource = new Map<string, IntentState[]>()
+  private readonly byAddress = new Map<string, IntentState[]>()
   private readonly heldWallets = new Map<string, string>()
   private readonly micros = new Map<string, number>()
   private readonly rations = new Map<string, number>()
@@ -370,6 +386,16 @@ export class LedgerState {
     for (const intent of this.open.values()) {
       if (intent.line.source === source) return intent
     }
+  }
+
+  /** Every payment out of a source, void ones too, oldest first. */
+  paymentsFrom(source: string): readonly IntentState[] {
+    return this.bySource.get(source) ?? []
+  }
+
+  /** Every payment to an address, void ones too, oldest first. */
+  paymentsTo(address: string): readonly IntentState[] {
+    return this.byAddress.get(sameAddress(address)) ?? []
   }
 
   /** The lease that has a wallet, until its return is over. */
@@ -461,6 +487,8 @@ export class LedgerState {
         const intent: IntentState = { line, saved: false, void: false }
         this.intents.set(line.id, intent)
         this.open.set(line.id, intent)
+        push(this.bySource, line.source, intent)
+        push(this.byAddress, sameAddress(line.address), intent)
         if (line.key != null) this.byKey.set(line.key, line.id)
         if (line.txid != null) this.own(line.pluginId, line.txid, line.id)
         this.count(intent.line, 1)
@@ -470,6 +498,7 @@ export class LedgerState {
       case 'sent': {
         const intent = found(this.intents, line.intent)
         intent.sentTxid = line.txid
+        intent.sentAt = line.at
         this.own(intent.line.pluginId, line.txid, line.intent)
         break
       }
@@ -502,9 +531,12 @@ export class LedgerState {
         this.heldWallets.set(line.walletId, line.id)
         this.noteRun(line.day, line.body)
         break
-      case 'returning':
-        found(this.leases, line.lease).stage = 'returning'
+      case 'returning': {
+        const lease = found(this.leases, line.lease)
+        lease.stage = 'returning'
+        lease.returningAt = line.at
         break
+      }
       case 'released': {
         const lease = found(this.leases, line.lease)
         lease.stage = 'released'
