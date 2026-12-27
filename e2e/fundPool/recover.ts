@@ -6,7 +6,8 @@
 //   - The caller deletes a key once it hears `recovered`, `empty` or `dust`. So
 //     each of them needs a current view and one of the engine's exact answers.
 //     Anything else is `failed`, and the next call goes on with the same key.
-//     A key that sent nothing passes the test of the archive besides.
+//     A key that sent nothing passes the test of the archive besides, in a view
+//     that was begun in the same call.
 //   - Nobody else has a lone WIF, so it is `recovered` only when its sweep is
 //     in a block. The account keeps every wallet's key, so a payment out of
 //     one that never lands is found again before the wallet is archived.
@@ -34,6 +35,7 @@ import {
   cannotPay,
   hasNothing,
   isNotAccepted,
+  READ_MS,
   type Spender,
   SpendRefused
 } from './spend'
@@ -46,8 +48,13 @@ const DAYS = 24 * 60 * MINUTES
 
 /** No step of a call starts later than this into it. */
 const STEPS_MS = 30 * MINUTES
-/** The one wait for all the folder's wallets. */
+/** The one wait for all the folder's wallets, made twice at most. */
 const WAIT_MS = 10 * MINUTES
+/**
+ * The same for a pass of the upkeep, which nobody waits for. So it can wait
+ * twice for the longest reading there is, and is not late after that.
+ */
+const TIDY_MS = 2 * READ_MS + STEPS_MS
 /** A day more than the caller goes on trying. */
 const ARCHIVE_AFTER_MS = 4 * DAYS
 /** Until the upkeep looks again at a wallet that it could not archive. */
@@ -87,6 +94,8 @@ interface Job {
   /** What its wallet is imported from, when it may not have one yet. */
   source?: { importText: string; format: ReturnType<typeof formatOf> }
   keyHash: string
+  /** When the call or the upkeep's pass began. */
+  begunAt: number
   /** Its wallet, once it has one. */
   walletId?: string
   /** The tokens whose fee it was given the coin for. */
@@ -159,8 +168,8 @@ export class Recoveries {
   // The folder
 
   /** Comes before every step, each of which has a limit of its own. */
-  private timeLimit(): () => void {
-    const lastStart = this.now() + STEPS_MS
+  private timeLimit(limitMs = STEPS_MS): () => void {
+    const lastStart = this.now() + limitMs
     return () => {
       if (this.now() > lastStart) throw outOfTime()
     }
@@ -241,6 +250,7 @@ export class Recoveries {
           ? { importText: secret, format: formatOf(privateKeys) }
           : undefined,
       keyHash,
+      begunAt: this.now(),
       toppedUp: new Set(),
       rests: new Set(),
       sent: [],
@@ -255,8 +265,11 @@ export class Recoveries {
     )
   }
 
-  private async work(jobs: Job[], checkTime: () => void): Promise<void> {
-    const { holdings, spender } = this.parts
+  private async work(
+    jobs: Job[],
+    checkTime: () => void,
+    limitMs = WAIT_MS
+  ): Promise<void> {
     const made = new Set<string>()
     const wallets = jobs.filter(({ wif }) => wif == null)
     for (const job of wallets) {
@@ -268,7 +281,33 @@ export class Recoveries {
       })
     }
 
-    const waiting = wallets.filter(({ reason }) => reason == null)
+    // What an earlier call began to read will do to send money home. That there
+    // is none takes a view that was begun in this one:
+    const old = await this.empty(jobs, made, checkTime, limitMs)
+    if (old.length > 0) {
+      await this.empty(old, made, checkTime, limitMs, old[0].begunAt)
+    }
+    await this.archiveAll(
+      wallets.filter(({ reason }) => reason == null),
+      checkTime
+    )
+  }
+
+  /**
+   * Has the wallets read in one wait, and brings home what each key holds.
+   * Answers those that show nothing in a view that is older than the call.
+   */
+  private async empty(
+    jobs: Job[],
+    made: ReadonlySet<string>,
+    checkTime: () => void,
+    limitMs: number,
+    since?: number
+  ): Promise<Job[]> {
+    const { holdings, spender } = this.parts
+    const waiting = jobs.filter(
+      ({ wif, reason }) => wif == null && reason == null
+    )
     for (const job of waiting) {
       await this.attempt(job, async () => {
         checkTime()
@@ -280,7 +319,8 @@ export class Recoveries {
       errors = await spender.makeAllCurrent({
         walletIds: ready.map(walletOf),
         made,
-        limitMs: WAIT_MS,
+        since,
+        limitMs,
         prepare: async wallet => {
           const job = ready.find(({ walletId }) => walletId === wallet.walletId)
           return job != null && (await holdings.enableTokens(job.chain, wallet))
@@ -289,6 +329,7 @@ export class Recoveries {
     }
     // One whose view is lost after this is read again at its turn:
     const read = new Set(ready.filter(job => spender.isCurrent(walletOf(job))))
+    const old: Job[] = []
 
     for (const job of jobs) {
       await this.attempt(job, async () => {
@@ -299,6 +340,10 @@ export class Recoveries {
           await this.bringHome(job, checkTime)
           // With nothing sent, the answer is that the key holds nothing:
           if (job.sent.length === 0 && job.coinLeft != null) {
+            if (!this.isFresh(job)) {
+              old.push(job)
+              return
+            }
             await holdings.checkEmptied(job.chain, walletOf(job), job.coinLeft)
           }
         } else {
@@ -311,10 +356,12 @@ export class Recoveries {
         job.over = true
       })
     }
-    await this.archiveAll(
-      wallets.filter(({ reason }) => reason == null),
-      checkTime
-    )
+    return old
+  }
+
+  /** Whether a key's wallet shows what it held since the call began. */
+  private isFresh(job: Job): boolean {
+    return this.parts.spender.isSince(walletOf(job), job.begunAt)
   }
 
   /** Works on a key that has not failed. Its failure stops no other key. */
@@ -541,7 +588,10 @@ export class Recoveries {
           if (!hasNothing(error)) throw error
           this.checkCurrent(walletId)
           // What a coin leaves behind, as a chain's reserve, is no news:
-          if (job.sent.every(payment => payment.currency !== currency)) {
+          if (
+            this.isFresh(job) &&
+            job.sent.every(payment => payment.currency !== currency)
+          ) {
             this.enterDust(job, null, nativeAmount)
           }
           job.coinLeft = nativeAmount
@@ -746,6 +796,7 @@ export class Recoveries {
           chain,
           run: null,
           keyHash,
+          begunAt: this.now(),
           walletId,
           toppedUp: new Set(),
           rests: new Set(),
@@ -758,7 +809,7 @@ export class Recoveries {
     // So that no call works on them meanwhile:
     for (const { keyHash } of due) this.busy.add(keyHash)
     try {
-      await this.work(due, this.timeLimit())
+      await this.work(due, this.timeLimit(TIDY_MS), READ_MS)
     } finally {
       for (const { keyHash } of due) this.busy.delete(keyHash)
     }
