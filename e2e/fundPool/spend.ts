@@ -121,14 +121,13 @@ const CANNOT_PAY = new Set([
   'nothing to send'
 ])
 
+const engineCodeOf = (error: unknown): string =>
+  error instanceof EngineRefused ? error.engineCode : ''
+
 /** Whether a spend failed because its wallet's balance cannot pay for it. */
 export const cannotPay = (error: unknown): boolean =>
   CANNOT_PAY.has(
-    error instanceof EngineRefused
-      ? error.engineCode
-      : error instanceof SpendRefused
-      ? error.code
-      : ''
+    error instanceof SpendRefused ? error.code : engineCodeOf(error)
   )
 
 /**
@@ -900,13 +899,18 @@ export class Spender {
         const error = new OwnError('the broadcast was answered with no txid')
         return { txid, error }
       } catch (error) {
-        // The first refusal of the chain says more than what follows it:
-        const engineCode =
-          error instanceof EngineRefused ? error.engineCode : undefined
+        const engineCode = engineCodeOf(error)
         const isOver =
           (error instanceof EngineUnavailable && error.sessionGone) ||
-          (engineCode != null && HANDLE_GONE.has(engineCode))
-        last = isOver ? last ?? error : error
+          HANDLE_GONE.has(engineCode)
+        // The first refusal of the chain says more than what follows it, and
+        // any error says more than that there can be no other try:
+        if (
+          last == null ||
+          (!isOver && engineCodeOf(last) !== 'BROADCAST_FAILED')
+        ) {
+          last = error
+        }
         if (isOver) return { txid: null, error: last }
         // An earlier try that still runs in the engine is no try of its own:
         if (engineCode !== 'OBJECT_IN_USE') tries += 1
