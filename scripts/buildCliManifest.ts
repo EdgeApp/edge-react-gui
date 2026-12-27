@@ -54,9 +54,10 @@ import { writeIfChanged } from './writeIfChanged'
 /**
  * Refuse to finish without the built bundles.
  *
- * `publishCli.ts` passes it, after `build:cli:all` rather than before, so
- * the require cross-check runs against the bundles that are about to be
- * published instead of against whatever `lib/` happened to hold.
+ * `publishCli.ts` and `verify:bundle` pass it, each after a build rather than
+ * before, so the require cross-check runs against the bundles that build made
+ * instead of against whatever `lib/` happened to hold. It also makes an
+ * off-registry pin fatal; see `offRegistryIsFatal`.
  */
 const REQUIRE_BUNDLES = process.argv.includes('--require-bundles')
 

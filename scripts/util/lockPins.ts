@@ -48,10 +48,11 @@ export function lockedVersion(
 /**
  * Whether off-registry pins stop the build.
  *
- * Fatal only where a package is about to be published (`--require-bundles`).
- * A development tree pins tarballs routinely — that is the
- * pack-dependencies workflow — and `npm run prepare` runs the manifest
- * build too.
+ * Fatal only under `--require-bundles`, which `publishCli.ts` passes before it
+ * publishes and `verify:bundle` passes in `npm run verify`. A development tree
+ * pins tarballs routinely — that is the pack-dependencies workflow — so
+ * `npm run prepare` and `cli:manifest:check` only report them, while `verify`,
+ * and with it CI, fails until the pins name published versions again.
  */
 export function offRegistryIsFatal(
   offRegistry: readonly string[],
