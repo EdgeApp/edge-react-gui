@@ -31,6 +31,13 @@ const scaleOf = (pluginId: string): number => (pluginId === 'cardano' ? 5 : 1)
 
 const services: Service[] = []
 
+afterEach(async () => {
+  for (const { server, pool } of services.splice(0)) {
+    await pool.clock.run(server.stop())
+  }
+})
+const openPool = closingPools()
+
 /** A pool with this many spend wallets on each chain, a week in service. */
 async function poolOf(plugins: string[], wallets = 1): Promise<Pool> {
   const pool = await openPool(NOON, plugins)
@@ -46,13 +53,6 @@ async function poolOf(plugins: string[], wallets = 1): Promise<Pool> {
   pool.fake.pollAll()
   return pool
 }
-
-afterEach(async () => {
-  for (const { server, pool } of services.splice(0)) {
-    await pool.clock.run(server.stop())
-  }
-  for (const pool of open.splice(0)) await pool.close()
-})
 
 let counter = 0
 
@@ -192,6 +192,39 @@ describe('a lease', () => {
     assert.equal(await codeOf(lend(pool, 'ripple')), 'wallets loading')
     assert.deepEqual(pool.kinds(), [])
     await lend(pool, 'ripple')
+  })
+
+  it('is of the next free wallet when one cannot be opened', async () => {
+    const pool = await poolOf(['ripple'], 2)
+    pool.fake.wallet('ripple-spend-1').loaded = false
+    const { address } = await lend(pool, 'ripple')
+    assert.equal(address, 'ripple-spend-2Address')
+    assert.match(pool.logs.join(), /Wallet ripple-spend-1 cannot be lent/)
+    // With none left the first one's own reason is told:
+    await assert.rejects(lend(pool, 'ripple'), {
+      engineCode: 'WALLET_NOT_FOUND'
+    })
+    assert.equal(entries(pool, 'lease'), 1)
+  })
+
+  it('has no top-up of a token that its wallet does not accept', async () => {
+    const pool = await poolOf(['ripple'])
+    const [wallet] = pool.chains.get('ripple')?.spendWallets ?? []
+    wallet.inServiceSince = '2026-01-01'
+    pool.startJobs()
+    await until(pool, () => entries(pool, 'replaced') > 0)
+    const token = { currency: 'xrp-rlusd', nativeAmount: '70000' }
+    await assert.rejects(lend(pool, 'ripple', token), {
+      code: 'blocked: no free spend wallet',
+      message: /does not accept xrp-rlusd yet/
+    })
+    assert.equal(entries(pool, 'lease'), 0)
+    // It can be lent without it, and with it once a person activated it:
+    const { leaseId, address } = await lend(pool, 'ripple')
+    await pool.clock.run(pool.leases.release(leaseId))
+    pool.fake.chain('ripple').add(address, 'xrp-rlusdId', BigInt(0))
+    const lease = await lend(pool, 'ripple', token)
+    assert.equal(lease.topUp?.nativeAmount, '70000')
   })
 
   it('is refused past the caps, and its top-up at them', async () => {
@@ -687,6 +720,119 @@ describe('a return', () => {
     )
   })
 
+  it('takes no zero for empty when a node did not answer', async () => {
+    const pool = await poolOf(['stellar'])
+    const { leaseId } = await lend(pool, 'stellar')
+    const zero = { how: 'answer', body: { nativeAmount: '0' } } as const
+    pool.fake.next('getMaxSpendable', zero)
+    pool.fake.next('makeSpend', { ...refused, code: 'NETWORK_ERROR' })
+    const release = async (): Promise<string> =>
+      await pool.clock.run(codeOf(pool.leases.release(leaseId)))
+    assert.equal(await release(), 'refused by the engine')
+    assert.equal(leaseOf(pool, 'stellar-spend-1'), 'returning')
+    assert.equal(await release(), 'done')
+    assert.equal(balanceOf(pool, 'stellar', 'stellar-spend-1'), 0)
+  })
+
+  it('takes no coin for sent that was named and then refused', async () => {
+    for (const route of ['makeSpend', 'signTx'] as const) {
+      const pool = await poolOf(['solana'])
+      const { leaseId } = await lend(pool, 'solana')
+      const { address } = pool.fake.wallet('solana-spend-1')
+      const chain = pool.fake.chain('solana')
+      chain.pay({
+        from: address,
+        to: 'lane',
+        tokenId: `${TOKENS.solana}Id`,
+        amount: BigInt(1e9)
+      })
+      chain.mine()
+      pool.fake.next(route, { ...refused, code: 'INSUFFICIENT_FUNDS' })
+      const work = codeOf(pool.leases.release(leaseId))
+      assert.equal(await pool.clock.run(work), 'refused by the engine', route)
+      assert.equal(leaseOf(pool, 'solana-spend-1'), 'returning')
+      await pool.clock.run(pool.leases.release(leaseId))
+      assert.equal(balanceOf(pool, 'solana', 'solana-spend-1'), 0)
+    }
+  })
+
+  it('looks once more after the coin went, for what came in', async () => {
+    const pool = await poolOf(['stellar'])
+    const { leaseId, address } = await lend(pool, 'stellar')
+    let late = 1
+    pool.fake.onCall = route => {
+      if (route !== 'saveTx' || late-- !== 1) return
+      pool.fake.chain('stellar').add(address, null, BigInt(80000))
+    }
+    const returned = await pool.clock.run(pool.leases.release(leaseId))
+    assert.deepEqual(
+      returned.map(({ nativeAmount }) => nativeAmount),
+      ['999000', '79000']
+    )
+  })
+
+  it('sends all the rest when the pool does not accept a token', async () => {
+    const pool = await poolOf(['ripple'])
+    const chain = pool.fake.chain('ripple')
+    const { leaseId, address } = await lend(pool, 'ripple')
+    chain.add(address, 'issued', BigInt(5))
+    const work = codeOf(pool.leases.release(leaseId))
+    assert.equal(await pool.clock.run(work), 'refused by the engine')
+    assert.deepEqual(
+      intentsOf(pool, 'return').map(({ currency }) => currency),
+      ['xrp-rlusd', 'ripple']
+    )
+    assert.equal(leaseOf(pool, 'ripple-spend-1'), 'returning')
+    const [report] = await pool.clock.run(pool.leases.report())
+    assert.equal(report.stranded, true)
+    assert.match(pool.logs.join(), /ripple\/issued .* does not accept it/)
+
+    // A person has the pool accept it, and gives the wallet its fee:
+    chain.add(pool.funding('ripple').address, 'issued', BigInt(0))
+    await pool.clock.run(pool.pay('ripple', { address }))
+    pool.startJobs()
+    await pool.clock.pass(10 * MINUTES)
+    assert.equal(leaseOf(pool, 'ripple-spend-1'), undefined)
+    assert.deepEqual(chain.tokensOf(address), [])
+    const [after] = await pool.clock.run(pool.leases.report())
+    assert.equal(after.stranded, false)
+  })
+
+  it('ends for a token that grows by itself, and not for new money', async () => {
+    const tokenId = `${TOKENS.solana}Id`
+    for (const [rest, code] of [
+      [1, 'done'],
+      [1e8, 'wallets loading']
+    ] as const) {
+      const pool = await poolOf(['solana'])
+      const { leaseId, address } = await lend(pool, 'solana')
+      pool.fake.onCall = route => {
+        if (route !== 'saveTx') return
+        pool.fake.chain('solana').add(address, tokenId, BigInt(rest))
+      }
+      const work = codeOf(pool.leases.release(leaseId))
+      assert.equal(await pool.clock.run(work), code)
+      const tokens = intentsOf(pool, 'return').filter(
+        ({ tokenId }) => tokenId != null
+      )
+      assert.equal(tokens.length, 1)
+      assert.equal(entries(pool, 'dust'), rest === 1 ? 1 : 0)
+      assert.equal(entries(pool, 'released'), rest === 1 ? 1 : 0)
+      pool.fake.onCall = () => {}
+      await pool.clock.run(pool.leases.release(leaseId))
+      assert.equal(entries(pool, 'released'), 1)
+    }
+  })
+
+  it('leaves no timer after a stop', async () => {
+    const pool = await poolOf(['ripple'])
+    await lend(pool, 'ripple')
+    pool.stopping.begin()
+    pool.leases.stop()
+    await pool.clock.pass(20 * MINUTES)
+    assert.deepEqual(pool.logs, [])
+  })
+
   it('leaves a coin too small to pay its own fee', async () => {
     for (const code of [null, 'INSUFFICIENT_FUNDS', 'DUST_SPEND']) {
       const pool = await poolOf(['stellar'])
@@ -738,6 +884,46 @@ describe('a return', () => {
       'other',
       'sol-usdcId'
     ])
+  })
+
+  it('sends a token home that the settings do not name', async () => {
+    const pool = await poolOf(['base'])
+    const { leaseId, address } = await lend(pool, 'base')
+    pool.fake.chain('base').add(address, 'odd', BigInt(4242))
+    const returned = await pool.clock.run(pool.leases.release(leaseId))
+    assert.deepEqual(returned.map(({ currency }) => currency).sort(), [
+      'base',
+      'base-usdc',
+      'base/odd'
+    ])
+    assert.equal(returned[2].currency, 'base')
+    assert.deepEqual(pool.fake.chain('base').tokensOf(address), [])
+  })
+
+  it('never ends while such a token cannot leave', async () => {
+    const pool = await poolOf(['base'])
+    pool.startJobs()
+    const { leaseId, address } = await lend(pool, 'base')
+    const chain = pool.fake.chain('base')
+    chain.pay({
+      from: address,
+      to: 'lane',
+      amount: BigInt(1e9),
+      tokenId: 'base-usdcId'
+    })
+    chain.pay({ from: address, to: 'lane', amount: BigInt(COIN - 2000 - 400) })
+    chain.add(address, 'odd', BigInt(4242))
+    assert.equal(
+      await pool.clock.run(codeOf(pool.leases.release(leaseId))),
+      'blocked: pool funds'
+    )
+    assert.match(pool.logs.join(), /base\/odd of wallet base-spend-1 cannot/)
+    await pool.clock.pass(20 * MINUTES)
+    assert.equal(leaseOf(pool, 'base-spend-1'), 'returning')
+    assert.equal(
+      await codeOf(lend(pool, 'base')),
+      'blocked: no free spend wallet'
+    )
   })
 })
 
