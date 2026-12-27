@@ -12,12 +12,12 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, before, describe, it } from 'node:test'
+import { after, afterEach, before, describe, it } from 'node:test'
 
 import { main } from './cli'
 import { ClientKeys, hashKey } from './clientKeys'
 import { readPoolConfig } from './config'
-import { realClock } from './engineClient'
+import { type Clock, realClock } from './engineClient'
 import { COUNTING_PLUGINS, Ledger, type NewEntry } from './ledger'
 import { pinOf } from './server'
 import { FakeEngine } from './test/fakeEngine'
@@ -31,12 +31,26 @@ import {
 } from './test/install'
 import { TLS } from './test/service'
 
+const MINUTES = 60 * 1000
+const HOURS = 60 * MINUTES
+
 const root = mkdtempSync(join(tmpdir(), 'fund-pool-cli-'))
 let counter = 0
 const place = (): string => join(root, `install-${++counter}`)
 
 after(() => {
   rmSync(root, { recursive: true, force: true })
+})
+
+/** The real clock, set ahead by as long as a test lets pass at once. */
+let aheadMs = 0
+const clock: Clock = {
+  now: () => new Date(Date.now() + aheadMs),
+  after: realClock.after
+}
+
+afterEach(() => {
+  aheadMs = 0
 })
 
 /** Runs a command as a person types it, and answers its code and its words. */
@@ -47,7 +61,7 @@ async function type(
   const lines: string[] = []
   const code = await main([...argv, '--config', pool.configPath], {
     print: line => lines.push(line),
-    clock: realClock,
+    clock,
     signals: new EventEmitter()
   })
   return { code, text: lines.join('\n') }
@@ -61,7 +75,7 @@ const ledgerText = ({ ledgerDir }: Install): string =>
 
 /** Enters lines as the service would, and answers the ledger's state after. */
 function enter(pool: Install, ...entries: NewEntry[]): Ledger['state'] {
-  const ledger = new Ledger(pool.ledgerDir, () => new Date())
+  const ledger = new Ledger(pool.ledgerDir, clock.now)
   for (const entry of entries) ledger.append(entry)
   ledger.close()
   return ledger.state
@@ -91,7 +105,8 @@ const intent = (
   feeMicros: 7,
   run: { runId: 'r', lane: 'l', scenario: 's', surface: 'p' },
   txid: txid ?? null,
-  signedWith: COUNTING_PLUGINS.has(pluginId) ? '4' : null
+  signedWith: COUNTING_PLUGINS.has(pluginId) ? '4' : null,
+  coins: null
 })
 
 describe('the command line', () => {
@@ -338,6 +353,68 @@ describe('check', () => {
 })
 
 describe('settle', () => {
+  /** Past every chain's wait. */
+  const LONG = 3 * HOURS + MINUTES
+
+  it('takes no payment for never sent while the chain can take it', async () => {
+    for (const [pluginId, waitMs, words] of [
+      ['ripple', 10 * MINUTES, 'not be on the chain'],
+      ['solana', 10 * MINUTES, 'more than 150 blocks'],
+      ['tron', 10 * MINUTES, 'not be on the chain'],
+      ['algorand', 3 * HOURS, 'more than 1,000 rounds'],
+      ['cardano', 3 * HOURS, 'not be on the chain'],
+      // One that a later version may add:
+      ['monero', 3 * HOURS, 'no check yet']
+    ] as const) {
+      const pool = installPool(place())
+      const { intents } = enter(pool, intent('one', pluginId))
+      const at = Date.parse(intents.get('one')?.line.at ?? '')
+      const before = ledgerText(pool)
+      const settleAt = async (now: number): Promise<[number, string]> => {
+        const lines: string[] = []
+        const code = await main(
+          ['settle', 'one', '--not-sent', '--config', pool.configPath],
+          {
+            print: line => lines.push(line),
+            clock: { now: () => new Date(now), after: realClock.after },
+            signals: new EventEmitter()
+          }
+        )
+        return [code, lines.join()]
+      }
+      const until = at + waitMs
+      const [early, refusal] = await settleAt(until - 1)
+      assert.equal(early, 1, pluginId)
+      assert.ok(refusal.includes(new Date(until).toISOString()), refusal)
+      assert.ok(refusal.includes(words), refusal)
+      assert.equal(ledgerText(pool), before)
+      const [code, text] = await settleAt(until)
+      assert.equal(code, 0, pluginId)
+      assert.ok(text.includes(words), text)
+    }
+  })
+
+  it('says what must be true where time proves nothing', async () => {
+    for (const [pluginId, words] of [
+      ['base', "with the payment's number"],
+      ['litecoin', 'Every coin that the wallet had']
+    ]) {
+      const pool = installPool(place())
+      enter(pool, intent('one', pluginId))
+      const { code, text } = await type(pool, 'settle', 'one', '--not-sent')
+      assert.equal(code, 0)
+      assert.ok(text.includes(words), text)
+      assert.match(text, /never runs out of time/)
+    }
+    // The pool pays nobody but itself here, so to be absent is enough:
+    const pool = installPool(place())
+    const home = { ...intent('one', 'base'), purpose: 'return', key: null }
+    enter(pool, home as NewEntry)
+    const { code, text } = await type(pool, 'settle', 'one', '--not-sent')
+    assert.equal(code, 0)
+    assert.match(text, /It must not be on the chain\. If it is not/)
+  })
+
   it('enters an open payment as sent', async () => {
     const pool = installPool(place())
     enter(pool, intent('one', 'tron'))
@@ -375,9 +452,11 @@ describe('settle', () => {
   it('enters an open payment as never sent, and frees its fee and its key', async () => {
     const pool = installPool(place())
     const [line] = enter(pool, intent('one', 'solana')).intents.values()
+    aheadMs = LONG
     const { code, text } = await type(pool, 'settle', 'one', '--not-sent')
     assert.equal(code, 0)
     assert.match(text, /entered as not sent, and its fee is given back/)
+    assert.match(text, /more than 150 blocks since then/)
     const state = enter(pool)
     assert.equal(state.open.size, 0)
     assert.equal(state.spentMicros(line.line.day), 0)
@@ -402,6 +481,7 @@ describe('settle', () => {
 
   it('takes back a saved payment on each chain that counts, and on no other', async () => {
     for (const pluginId of PLUGINS) {
+      aheadMs = 0
       const pool = installPool(place())
       enter(
         pool,
@@ -409,8 +489,10 @@ describe('settle', () => {
         { kind: 'sent', intent: 'one', txid: 'tx1' },
         { kind: 'saved', intent: 'one' }
       )
-      const { code, text } = await type(pool, 'settle', 'one', '--not-sent')
       const counts = COUNTING_PLUGINS.has(pluginId)
+      // One that nothing can take back is refused for that, at any time:
+      aheadMs = counts ? LONG : 0
+      const { code, text } = await type(pool, 'settle', 'one', '--not-sent')
       assert.equal(code, counts ? 0 : 1, pluginId)
       if (!counts) assert.match(text, /does not allow/)
       // It loads afterwards, either way:
@@ -465,6 +547,22 @@ describe('serve', () => {
     assert.match(text, /An unforeseen Error at [\w.]+:\d+/)
     assert.match(text, /The service has stopped$/)
     assert.ok(!text.includes('a secret value'))
+    enter(pool)
+  })
+
+  it('goes on and stops when its log cannot be written', async () => {
+    const pool = installPool(place(), { port: await freePort() })
+    const signals = new EventEmitter()
+    let failures = 0
+    const print = (line: string): void => {
+      if (line.includes('An unforeseen')) failures += 1
+      // As the process does for an error of the write that comes later:
+      if (failures < 5) signals.emit('uncaughtException', new Error('EPIPE'))
+      throw new Error('EPIPE')
+    }
+    const deps = { print, clock: realClock, signals }
+    assert.equal(await main(['serve', '--config', pool.configPath], deps), 1)
+    assert.equal(failures, 1)
     enter(pool)
   })
 
