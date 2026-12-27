@@ -22,7 +22,7 @@ import { SceneWrapper } from '../common/SceneWrapper'
 import { SectionHeader } from '../common/SectionHeader'
 import { PasswordReminderModal } from '../modals/PasswordReminderModal'
 import { NotificationCenterRow } from '../notification/NotificationCenterCard'
-import { Airship } from '../services/AirshipInstance'
+import { Airship, showError } from '../services/AirshipInstance'
 import { updateNotificationInfo } from '../services/NotificationService.ts'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { EdgeText } from '../themed/EdgeText.tsx'
@@ -196,12 +196,8 @@ export const NotificationCenterScene: React.FC<Props> = props => {
             const { params } = notifState[key]
             if (params == null) return null
             const { walletId } = params
-            if (walletId == null || wallets[walletId] == null) {
-              console.warn(
-                `newToken notification display failed with unknown walletId: ${walletId}`
-              )
-              return null
-            }
+            // The wallet may have been removed since the tokens were found:
+            if (walletId == null || wallets[walletId] == null) return null
             const { name, currencyInfo } = wallets[walletId]
 
             const handleCloseNewToken = async (): Promise<void> => {
@@ -282,7 +278,7 @@ export const NotificationCenterScene: React.FC<Props> = props => {
                 // raises would otherwise retire the promo unread.
                 if (followed) await completeNotif(key)()
               } catch (error) {
-                console.error('Error handling promo card press:', error)
+                showError(error)
                 // Still mark as completed even if there was an error
                 await completeNotif(key)()
               }
