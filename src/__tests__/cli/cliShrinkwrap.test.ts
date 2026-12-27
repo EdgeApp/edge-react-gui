@@ -1,11 +1,21 @@
-import { describe, expect, it } from '@jest/globals'
+import { afterEach, describe, expect, it, jest } from '@jest/globals'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
 
 import {
   dropUninstalled,
   fillFromRegistry,
+  finishShrinkwrap,
+  isGitSpec,
+  isPinnedGit,
+  isTarballGit,
+  type LockEntry,
   type Lockfile,
+  main,
   packageName,
-  shrinkwrapRefusals
+  shrinkwrapRefusals,
+  type StageManifest
 } from '../../../scripts/cliShrinkwrap'
 
 const tgz = (name: string, version: string): string =>
@@ -139,5 +149,453 @@ describe('cliShrinkwrap', () => {
     }
     dropUninstalled(wrap)
     expect(Object.keys(wrap.packages)).toEqual(['', 'node_modules/kept'])
+  })
+})
+
+const BS58 = 'ab5b5e509f1754cb4764496df89d49bccfd48753'
+const GROESTL = 'ef6a04f1c4d2f0448f0882b5f213ef7a0659baee'
+const bs58Key = 'node_modules/wifgrs/node_modules/bs58grscheck'
+const groestlKey = 'node_modules/groestl-hash-js'
+const bs58Git = `git+ssh://git@github.com/Groestlcoin/bs58grscheck.git#${BS58}`
+const groestlGit = `git+ssh://git@github.com/Groestlcoin/groestl-hash-js.git#${GROESTL}`
+
+/** The Groestlcoin packages, as npm locks them from the app's lock. */
+const groestlLock = (): Lockfile => ({
+  packages: {
+    '': { name: '@edgeapp/cli' },
+    'node_modules/wifgrs': {
+      version: '2.0.6',
+      resolved: tgz('wifgrs', '2.0.6'),
+      integrity: 'sha512-wifgrs',
+      dependencies: {
+        bs58grscheck: 'https://github.com/Groestlcoin/bs58grscheck.git'
+      }
+    },
+    [bs58Key]: {
+      version: '3.0.1',
+      resolved: bs58Git,
+      dependencies: {
+        'groestl-hash-js':
+          'https://github.com/Groestlcoin/groestl-hash-js.git#master'
+      }
+    },
+    [groestlKey]: { version: '1.0.0', resolved: groestlGit }
+  }
+})
+
+/** A registry that has every version it is asked for. */
+function registry(): {
+  asked: string[]
+  fetchJson: (url: string) => Promise<any>
+} {
+  const asked: string[] = []
+  return {
+    asked,
+    fetchJson: async url => {
+      asked.push(url)
+      const [name, version] = url
+        .replace('https://registry.npmjs.org/', '')
+        .replace('%2f', '~')
+        .split('/')
+      return {
+        dist: {
+          tarball: tgz(name.replace('~', '/'), version),
+          integrity: `sha512-registry-${name}`
+        }
+      }
+    }
+  }
+}
+
+describe('cliShrinkwrap, git dependencies', () => {
+  it('keeps the commit a git dependency is pinned to, asking the registry nothing', async () => {
+    const wrap = groestlLock()
+    const { asked, fetchJson } = registry()
+    expect(await fillFromRegistry(wrap, fetchJson)).toBe(0)
+    expect(asked).toEqual([])
+    expect(JSON.stringify(wrap)).toBe(JSON.stringify(groestlLock()))
+    expect(shrinkwrapRefusals(groestlLock(), wrap)).toEqual([])
+  })
+
+  it('keeps every git entry of the app’s own lock', async () => {
+    const real: Lockfile = JSON.parse(
+      fs.readFileSync(
+        path.resolve(__dirname, '../../../package-lock.json'),
+        'utf8'
+      )
+    )
+    const git = Object.entries(real.packages).filter(([, entry]) =>
+      /^git[+:]/.test(entry.resolved ?? '')
+    )
+    expect(git.map(([key]) => key)).toEqual(
+      expect.arrayContaining([bs58Key, groestlKey])
+    )
+    const wrap: Lockfile = {
+      packages: Object.fromEntries(git.map(([key, e]) => [key, { ...e }]))
+    }
+    const { asked, fetchJson } = registry()
+    expect(await fillFromRegistry(wrap, fetchJson)).toBe(0)
+    expect(asked).toEqual([])
+    expect(wrap.packages).toEqual(Object.fromEntries(git))
+    for (const [, entry] of git)
+      expect(isPinnedGit(entry.resolved ?? '')).toBe(true)
+    expect(shrinkwrapRefusals(real, wrap)).toEqual([])
+  })
+
+  it('refuses the registry’s tarball in place of a pinned git source, once', () => {
+    const wrap = groestlLock()
+    for (const [key, name, version] of [
+      [bs58Key, 'bs58grscheck', '3.0.1'],
+      [groestlKey, 'groestl-hash-js', '1.0.0']
+    ])
+      Object.assign(wrap.packages[key], {
+        resolved: tgz(name, version),
+        integrity: 'sha512-registry'
+      })
+    expect(shrinkwrapRefusals(groestlLock(), wrap)).toEqual([
+      `${bs58Key} (bs58grscheck@3.0.1): ${tgz(
+        'bs58grscheck',
+        '3.0.1'
+      )} is not the source the app's lock records`,
+      `${groestlKey} (groestl-hash-js@1.0.0): ${tgz(
+        'groestl-hash-js',
+        '1.0.0'
+      )} is not the source the app's lock records`
+    ])
+  })
+
+  /** The refusals of one entry, given what the app's lock records for it. */
+  const judge = (ours: LockEntry, theirs: LockEntry): string[] =>
+    shrinkwrapRefusals(
+      { packages: { 'node_modules/g': { version: '1.0.0', ...theirs } } },
+      { packages: { 'node_modules/g': { version: '1.0.0', ...ours } } }
+    ).map(refusal => refusal.replace('node_modules/g (g@1.0.0): ', ''))
+
+  it('refuses a git source with no full commit, or another than the app’s', () => {
+    const repo = 'git+ssh://git@github.com/o/r.git'
+    for (const resolved of [repo, `${repo}#main`, `${repo}#ab5b5e5`])
+      expect(judge({ resolved }, { resolved })).toEqual([
+        `${resolved} is a git address with no pinned commit`
+      ])
+    const resolved = `${repo}#${BS58}`
+    const other = `${repo}#${GROESTL}`
+    expect(judge({ resolved: other }, { resolved })).toEqual([
+      `${other} is not the source the app's lock records`
+    ])
+    // Accepted with the same integrity on both sides, or on neither.
+    const integrity = 'sha512-g'
+    expect(judge({ resolved }, { resolved })).toEqual([])
+    expect(judge({ resolved, integrity }, { resolved, integrity })).toEqual([])
+    const refused = [`${resolved} is not the source the app's lock records`]
+    expect(
+      judge({ resolved, integrity }, { resolved, integrity: 'sha512-h' })
+    ).toEqual(refused)
+    expect(judge({ resolved }, { resolved, integrity })).toEqual(refused)
+    expect(judge({ resolved, integrity }, { resolved })).toEqual(refused)
+  })
+
+  it('refuses a pin npm would need git to fetch, even the app’s own', () => {
+    for (const resolved of [
+      `git+ssh://git@git.example.com/o/r.git#${BS58}`,
+      `git+https://github.com/o/r.git#${BS58}`,
+      `git://github.com/o/r.git#${BS58}`,
+      `git+ssh://git@github.com/o/r#${BS58}`,
+      `git+ssh://git@github.com/o/r.git#${'a'.repeat(64)}`
+    ]) {
+      expect(isPinnedGit(resolved)).toBe(true)
+      expect(isTarballGit(resolved)).toBe(false)
+      expect(judge({ resolved }, { resolved })).toEqual([
+        `${resolved} is not in the form npm installs without git`
+      ])
+    }
+    for (const repo of [
+      'github.com/o/r',
+      'gist.github.com/0123abcd',
+      'gitlab.com/group/sub/r',
+      'bitbucket.org/o/r',
+      'git.sr.ht/~u/r'
+    ]) {
+      const resolved = `git+ssh://git@${repo}.git#${BS58}`
+      expect(isTarballGit(resolved)).toBe(true)
+      expect(judge({ resolved }, { resolved })).toEqual([])
+    }
+  })
+
+  /** `parent` asks for `g` as a git repository the app's lock has no source of. */
+  async function unsourced(
+    key: string,
+    field: 'dependencies' | 'optionalDependencies',
+    manifest?: StageManifest,
+    entry: LockEntry = {}
+  ): Promise<string[]> {
+    const lock = (): Lockfile => ({
+      packages: {
+        '': { name: '@edgeapp/cli' },
+        'node_modules/parent': {
+          version: '2.0.0',
+          resolved: tgz('parent', '2.0.0'),
+          integrity: 'sha512-parent',
+          [field]: { g: 'github:o/g', unplaced: 'github:o/unplaced' }
+        },
+        [key]: { version: '1.0.0', ...entry }
+      }
+    })
+    const wrap = lock()
+    await fillFromRegistry(wrap, registry().fetchJson)
+    return shrinkwrapRefusals(lock(), wrap, manifest)
+  }
+  const hoisted = 'node_modules/g'
+  const nested = 'node_modules/parent/node_modules/g'
+
+  it('refuses a git dependency whose entry the app’s lock records no source of', async () => {
+    for (const field of ['dependencies', 'optionalDependencies'] as const)
+      for (const key of [hoisted, nested])
+        expect(await unsourced(key, field)).toEqual([
+          `${key} (g@1.0.0): asked for by node_modules/parent as github:o/g, and pinned to no commit`
+        ])
+    // The package's own dependency, too.
+    const lock: Lockfile = {
+      packages: {
+        '': { dependencies: { g: 'o/g' } },
+        [hoisted]: {
+          version: '1.0.0',
+          resolved: tgz('g', '1.0.0'),
+          integrity: 'sha512-g'
+        }
+      }
+    }
+    expect(shrinkwrapRefusals(lock, lock)).toEqual([
+      `${hoisted} (g@1.0.0): asked for by the package as o/g, and pinned to no commit`
+    ])
+  })
+
+  it('judges the range an override puts in a git dependency’s place', async () => {
+    const field = 'dependencies'
+    expect(
+      await unsourced(hoisted, field, { overrides: { g: '1.0.0' } })
+    ).toEqual([])
+    expect(
+      await unsourced(hoisted, field, {
+        dependencies: { g: '^1.0.0' },
+        overrides: { g: '$g' }
+      })
+    ).toEqual([])
+    expect(
+      await unsourced(hoisted, field, { overrides: { g: 'github:fork/g' } })
+    ).toEqual([
+      `${hoisted} (g@1.0.0): asked for by node_modules/parent as github:fork/g, and pinned to no commit`
+    ])
+    // Forms that are not followed leave the package's own range.
+    for (const g of ['$missing', { '.': '1.0.0' }])
+      expect(
+        await unsourced(hoisted, field, { overrides: { g } })
+      ).toHaveLength(1)
+  })
+
+  it('accepts a git dependency bundled in its parent, which npm does not fetch', async () => {
+    expect(
+      await unsourced(nested, 'dependencies', undefined, { inBundle: true })
+    ).toEqual([])
+  })
+
+  it('tells a git repository from every other range', () => {
+    const git = [
+      'git://example.com/o/r',
+      'git+ssh://git@example.com/o/r.git',
+      'git+https://example.com/r.git',
+      'git+file:///x/y',
+      'ssh://git@github.com/o/r.git',
+      'git@github.com:o/r.git',
+      'o/r',
+      'o/r#semver:^1',
+      'github:o/r',
+      'gitlab:o/r',
+      'bitbucket:o/r',
+      'gist:0123abcd',
+      'sourcehut:~u/r',
+      'http://github.com/o/r',
+      'https://github.com/o/r',
+      'https://github.com/o/r/',
+      'https://github.com/o/r/tree/main',
+      'https://www.github.com/o/r.git#main',
+      'https://gitlab.com/group/sub/r',
+      'https://bitbucket.org/o/r',
+      'https://gist.github.com/u/0123abcd',
+      'https://git.sr.ht/~u/r',
+      // Unreadable, so not known to be anything else.
+      'https://['
+    ]
+    const notGit = [
+      '',
+      '*',
+      'latest',
+      '^1.0.0',
+      '>=1 <2 || 3.x',
+      'npm:a@1',
+      'npm:@a/b@^1.0.0',
+      'file:../x',
+      './x',
+      '../x.tgz',
+      '/x/y',
+      '~/x',
+      'C:\\x',
+      'c:/x',
+      'https://github.com/o/r/releases/download/v1/a.tgz',
+      'https://github.com/o/r/archive/main.tar.gz',
+      'https://github.com/o/r/tarball/main',
+      'https://gitlab.com/g/r/-/archive/main/r.tar.gz',
+      'https://gitlab.com/g/r/repository/archive.tar.gz?ref=main',
+      'https://bitbucket.org/o/r/get/main.tar.gz',
+      'https://gist.github.com/u/0123abcd/raw/a.tgz',
+      'https://git.sr.ht/~u/r/archive/main.tar.gz',
+      'https://codeload.github.com/o/r/tar.gz/main',
+      'https://balls.edge.app/a.tgz'
+    ]
+    expect(git.filter(spec => !isGitSpec(spec))).toEqual([])
+    expect(notGit.filter(isGitSpec)).toEqual([])
+  })
+
+  it('gives an integrity to a registry source only', async () => {
+    const lock = (): Lockfile => ({
+      packages: {
+        'node_modules/a': { version: '1.0.0', resolved: tgz('a', '1.0.0') },
+        'node_modules/b': {
+          version: '1.0.0',
+          resolved: 'https://example.invalid/b.tgz'
+        }
+      }
+    })
+    const wrap = lock()
+    const { asked, fetchJson } = registry()
+    expect(await fillFromRegistry(wrap, fetchJson)).toBe(1)
+    expect(asked).toEqual(['https://registry.npmjs.org/a/1.0.0'])
+    expect(wrap.packages['node_modules/a']).toEqual({
+      version: '1.0.0',
+      resolved: tgz('a', '1.0.0'),
+      integrity: 'sha512-registry-a'
+    })
+    expect(shrinkwrapRefusals(lock(), wrap)).toEqual([
+      'node_modules/b (b@1.0.0): no resolved URL and integrity'
+    ])
+    // Not where the app's lock records another URL.
+    const app = lock()
+    app.packages['node_modules/a'].resolved = tgz('a', '1.0.0-other')
+    expect(shrinkwrapRefusals(app, wrap)[0]).toContain(
+      "is not the source the app's lock records"
+    )
+  })
+})
+
+describe('finishShrinkwrap', () => {
+  const dirs: string[] = []
+  const realFetch = global.fetch
+  afterEach(() => {
+    global.fetch = realFetch
+    jest.restoreAllMocks()
+    for (const dir of dirs.splice(0))
+      fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** A stage holding `wrap`, and the app's lock beside it. */
+  function stageOf(
+    wrap: Lockfile,
+    appLock: Lockfile
+  ): { stage: string; appLockFile: string; read: () => Lockfile } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-shrinkwrap-'))
+    dirs.push(dir)
+    const file = path.join(dir, 'npm-shrinkwrap.json')
+    const appLockFile = path.join(dir, 'app-lock.json')
+    fs.writeFileSync(file, JSON.stringify(wrap))
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}')
+    fs.writeFileSync(appLockFile, JSON.stringify(appLock))
+    return {
+      stage: dir,
+      appLockFile,
+      read: () => JSON.parse(fs.readFileSync(file, 'utf8'))
+    }
+  }
+
+  /** The Groestlcoin packages, and one the app's lock has no source of. */
+  const lockWithElliptic = (): Lockfile => {
+    const lock = groestlLock()
+    lock.packages['node_modules/elliptic'] = { version: '6.5.4' }
+    return lock
+  }
+
+  it('writes the filled shrinkwrap', async () => {
+    const { stage, appLockFile, read } = stageOf(
+      lockWithElliptic(),
+      lockWithElliptic()
+    )
+    const lines: string[] = []
+    const code = await finishShrinkwrap(stage, appLockFile, {
+      fetchJson: registry().fetchJson,
+      log: text => lines.push(text),
+      error: text => lines.push(text)
+    })
+    expect(lines).toEqual([
+      "npm-shrinkwrap.json: 4 entries, each the app's (1 sources filled from the registry)"
+    ])
+    expect(code).toBe(0)
+    const { packages } = read()
+    expect(packages[bs58Key].resolved).toBe(bs58Git)
+    expect(packages[groestlKey]).toEqual({
+      version: '1.0.0',
+      resolved: groestlGit
+    })
+    expect(packages['node_modules/elliptic'].resolved).toBe(
+      tgz('elliptic', '6.5.4')
+    )
+  })
+
+  it('names each entry it refuses', async () => {
+    const wrap = groestlLock()
+    wrap.packages[bs58Key].resolved = bs58Git.replace(/#.*/, '')
+    wrap.packages[groestlKey].version = '2.0.0'
+    const { stage, appLockFile } = stageOf(wrap, groestlLock())
+    const errors: string[] = []
+    const code = await finishShrinkwrap(stage, appLockFile, {
+      fetchJson: registry().fetchJson,
+      error: text => errors.push(text)
+    })
+    expect(code).toBe(1)
+    expect(errors[0]).toContain('npm-shrinkwrap.json holds 2 entries')
+    expect(errors.slice(1)).toEqual([
+      `  ${bs58Key} (bs58grscheck@3.0.1): git+ssh://git@github.com/Groestlcoin/bs58grscheck.git is a git address with no pinned commit`,
+      `  ${groestlKey} (groestl-hash-js@2.0.0): not a version the app's lock holds`
+    ])
+  })
+
+  it('retries the registry twice, then fails', async () => {
+    const { stage, appLockFile } = stageOf(
+      lockWithElliptic(),
+      lockWithElliptic()
+    )
+    jest.spyOn(console, 'log').mockImplementation(() => {})
+    let calls = 0
+    const answer = (failures: number): void => {
+      calls = 0
+      global.fetch = (async (url: string) => {
+        if (++calls <= failures) return { ok: false, status: 503 }
+        return { ok: true, json: async () => await registry().fetchJson(url) }
+      }) as any
+    }
+    answer(3)
+    await expect(main([stage, appLockFile])).rejects.toThrow(
+      'https://registry.npmjs.org/elliptic/6.5.4: HTTP 503'
+    )
+    expect(calls).toBe(3)
+    answer(2)
+    expect(await main([stage, appLockFile])).toBe(0)
+    expect(calls).toBe(3)
+  })
+
+  it('needs a stage and the app’s lock', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await main([])).toBe(2)
+    expect(await main(['stage'])).toBe(2)
+    expect(error).toHaveBeenCalledWith(
+      'usage: cliShrinkwrap.ts <stage> <app package-lock.json>'
+    )
   })
 })
