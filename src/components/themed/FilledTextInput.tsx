@@ -29,6 +29,7 @@ import Animated, {
   withDelay,
   withTiming
 } from 'react-native-reanimated'
+import { runOnJS } from 'react-native-worklets'
 
 import { getDeviceSettings } from '../../actions/DeviceSettingsActions'
 import { useHandler } from '../../hooks/useHandler'
@@ -37,6 +38,7 @@ import {
   type LayoutStyleProps,
   useLayoutStyle
 } from '../../hooks/useLayoutStyle'
+import { useMount } from '../../hooks/useMount'
 import { useTextInputSync } from '../../hooks/useTextInputSync'
 import {
   formatNumberInput,
@@ -335,7 +337,17 @@ export const FilledTextInput = React.forwardRef<
   // animating everything back to their original positions.
   const animationDelay = 0.4 * DEFAULT_ANIMATION_DURATION_MS
 
+  // Whether the focus alone holds the label at its raised place:
+  const isFocusedRef = React.useRef(false)
+  const [isRaisedByFocus, setIsRaisedByFocus] = React.useState(false)
+  const handleFocusEnd = useHandler(() => {
+    // The call can arrive after a blur:
+    if (isFocusedRef.current) setIsRaisedByFocus(true)
+  })
+
   const handleBlur = useHandler(() => {
+    isFocusedRef.current = false
+    setIsRaisedByFocus(false)
     focusAnimation.value = withDelay(
       animationDelay,
       withTiming(0, textInputTiming),
@@ -370,7 +382,11 @@ export const FilledTextInput = React.forwardRef<
     clear()
   })
   const handleFocus = useHandler(() => {
-    focusAnimation.value = withTiming(1, textInputTiming)
+    isFocusedRef.current = true
+    focusAnimation.value = withTiming(1, textInputTiming, finished => {
+      'worklet'
+      if (finished === true) runOnJS(handleFocusEnd)()
+    })
     if (autoSelect) {
       setNativeProps({
         selectTextOnFocus: true
@@ -382,6 +398,24 @@ export const FilledTextInput = React.forwardRef<
   const handleSubmitEditing = useHandler(() => {
     if (onSubmitEditing != null) onSubmitEditing()
   })
+
+  // A label that is not raised yet would cross a text that arrives. So the
+  // commit that brings the text swaps it for one that fades in at its raised
+  // place:
+  const hasText = textProps.defaultValue !== ''
+  const [arrivals, setArrivals] = React.useState({ count: 0, hasText })
+  if (hasText !== arrivals.hasText) {
+    const isCrossing = hasText && !isRaisedByFocus
+    setArrivals({ count: arrivals.count + (isCrossing ? 1 : 0), hasText })
+  }
+  // The label's own progress, which only travels when a text leaves:
+  const labelTextProgress = useSharedValue(hasText ? 1 : 0)
+  React.useLayoutEffect(() => {
+    labelTextProgress.value = hasText ? 1 : withTiming(0, textInputTiming)
+  }, [hasText, labelTextProgress])
+  const labelProgress = useDerivedValue(() =>
+    Math.max(focusAnimation.value, labelTextProgress.value)
+  )
 
   // The label, the prefix and the side icons make way for the focus, and for a
   // text in a field without focus. Under Reduce Motion they do it in one step,
@@ -475,20 +509,17 @@ export const FilledTextInput = React.forwardRef<
             hasPlaceholder={placeholder != null}
           >
             {placeholder == null ? null : (
-              <Placeholder fade={usedOpacity} shift={usedSize}>
-                <PlaceholderText
-                  allowFontScaling={false}
-                  disableAnimation={disableAnimation}
-                  ellipsizeMode="tail"
-                  focusAnimation={focusAnimation}
-                  numberOfLines={1}
-                  scale={scale}
-                  shift={usedSize}
-                  textsizeRem={textsizeRem}
-                >
-                  {placeholder}
-                </PlaceholderText>
-              </Placeholder>
+              <Label
+                key={arrivals.count}
+                disableAnimation={disableAnimation}
+                fade={usedOpacity}
+                focusAnimation={focusAnimation}
+                isArriving={arrivals.count > 0}
+                progress={labelProgress}
+                scale={scale}
+                text={placeholder}
+                textsizeRem={textsizeRem}
+              />
             )}
 
             {prefix == null ? null : (
@@ -594,6 +625,66 @@ export const FilledTextInput = React.forwardRef<
     </OuterContainer>
   )
 })
+
+interface LabelProps {
+  disableAnimation: SharedValue<number>
+  /** The opacity of what moves with the line of text. */
+  fade: SharedValue<number>
+  focusAnimation: SharedValue<number>
+  /** Fades in as it mounts, for a text that takes its place. */
+  isArriving: boolean
+  /** From its place inside the field, at 0, to its raised one, at 1. */
+  progress: SharedValue<number>
+  scale: SharedValue<number>
+  text: string
+  textsizeRem?: number
+}
+
+const Label: React.FC<LabelProps> = props => {
+  const {
+    disableAnimation,
+    fade,
+    focusAnimation,
+    isArriving,
+    progress,
+    scale,
+    text,
+    textsizeRem
+  } = props
+  const isReducedMotion = useReducedMotion()
+
+  const arrival = useSharedValue(isArriving ? 0 : 1)
+  useMount(() => {
+    arrival.value = withTiming(1, textInputTiming)
+  })
+
+  const shift = useDerivedValue(() => sizeAt(progress.value, isReducedMotion))
+  const opacity = useDerivedValue(() =>
+    Math.min(
+      // Under Reduce Motion the line of text it sits on moves halfway:
+      sizeAt(arrival.value, isReducedMotion),
+      opacityAt(progress.value, isReducedMotion),
+      fade.value
+    )
+  )
+
+  return (
+    <Placeholder fade={opacity} shift={shift}>
+      <PlaceholderText
+        allowFontScaling={false}
+        disableAnimation={disableAnimation}
+        ellipsizeMode="tail"
+        focusAnimation={focusAnimation}
+        numberOfLines={1}
+        scale={scale}
+        shift={shift}
+        textsizeRem={textsizeRem}
+      >
+        {text}
+      </PlaceholderText>
+    </Placeholder>
+  )
+}
 
 interface EyeGlyphsProps {
   color: SharedValue<string>

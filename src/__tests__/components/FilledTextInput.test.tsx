@@ -635,40 +635,143 @@ describe('FilledTextInput', () => {
         (frame, i) => i > 0 && frame[part].size !== all[i - 1][part].size
       ).length
 
-    it('moves the label and the icons when a text comes or goes', () => {
+    /** The label's place in a settled field, by whether it is raised. */
+    const labelSizes = (): { inside: number; raised: number } => {
+      render(<Screen {...full} />)
+      const inside = frame().label.size
+      screen.unmount()
+      render(<Screen {...full} text="500" />)
+      const raised = frame().label.size
+      screen.unmount()
+      expect(raised).toBeLessThan(inside)
+      return { inside, raised }
+    }
+    const expectNoCrossing = (all: Frame[], raised: number): void => {
+      for (const { label } of all) {
+        if (label.size !== raised) expect(label.opacity).toBe(0)
+      }
+    }
+    const opacities = (all: Frame[]): number[] =>
+      all.map(frame => frame.label.opacity)
+    const expectFadeIn = (all: Frame[], raised: number): void => {
+      expectNoCrossing(all, raised)
+      expect(all[0].label.opacity).toBe(0)
+      expect(last(all).label).toEqual({ opacity: 1, size: raised })
+      expect(opacities(all)).toEqual([...opacities(all)].sort((a, b) => a - b))
+    }
+    const setText = (text: string): void => {
+      screen.rerender(<Screen {...full} text={text} />)
+    }
+
+    it('moves the icons when a text comes, and fades the label in', () => {
+      const { raised } = labelSizes()
       render(<Screen {...full} />)
       const empty = frame()
       expect(empty.clear.size).toBe(0)
       expect(empty.left.size).toBeGreaterThan(0)
-      screen.rerender(<Screen {...full} text="set" />)
+      setText('set')
       const coming = frames(frame)
       for (const part of partNames) {
+        if (part === 'label') continue
         expect(steps(coming, part)).toBeGreaterThan(10)
       }
-      for (const { label, others, text } of coming) {
-        expect([label.opacity, text.opacity, ...others]).toEqual([
-          1, 1, 1, 1, 1
-        ])
+      for (const { others, text } of coming) {
+        expect([text.opacity, ...others]).toEqual([1, 1, 1, 1])
       }
+      expectFadeIn(coming, raised)
+      expect(new Set(opacities(coming)).size).toBeGreaterThan(10)
       const filled = last(coming)
       expect(filled.clear.size).toBeCloseTo(empty.left.size)
       expect(filled.left.size).toBe(0)
-      expect(filled.label.size).toBeLessThan(empty.label.size)
 
-      // The same place as with the focus:
+      // Nothing is in the label's way back:
       press('field.clearIcon')
-      expect(last(frames(frame))).toEqual(empty)
+      const going = frames(frame)
+      expect(steps(going, 'label')).toBeGreaterThan(10)
+      expect(new Set(opacities(going))).toEqual(new Set([1]))
+      expect(last(going)).toEqual(empty)
+      // Nor when it travels with the focus, to the same place:
       focus()
-      expect(last(frames(frame))).toEqual(filled)
+      const focusing = frames(frame)
+      expect(steps(focusing, 'label')).toBeGreaterThan(10)
+      expect(new Set(opacities(focusing))).toEqual(new Set([1]))
+      expect(last(focusing)).toEqual(filled)
       blur()
       expect(last(frames(frame))).toEqual(empty)
     })
 
+    describe.each([false, true])(
+      'a text that arrives, with Reduce Motion %s',
+      reduced => {
+        let raised = 0
+        beforeEach(() => {
+          setReducedMotion(reduced)
+          raised = labelSizes().raised
+        })
+
+        it('while the field gains and loses the focus', () => {
+          render(<Screen {...full} />)
+          setText('set')
+          const all = frames(frame, 100)
+          focus()
+          all.push(...frames(frame, 100))
+          blur()
+          all.push(...frames(frame))
+          expectFadeIn(all, raised)
+        })
+
+        it('while the label travels with the focus', () => {
+          for (const travel of [focus, blur]) {
+            render(<Screen {...full} />)
+            if (travel === blur) {
+              focus()
+              advance(400)
+            }
+            travel()
+            advance(travel === blur ? 270 : 150)
+            setText('set')
+            expectFadeIn(frames(frame), raised)
+            screen.unmount()
+          }
+        })
+
+        it('and is cleared before the label is back', () => {
+          render(<Screen {...full} />)
+          const empty = frame()
+          setText('set')
+          const coming = frames(frame, 100)
+          expectNoCrossing(coming, raised)
+          setText('')
+          const going = frames(frame)
+          expect(steps(going, 'label')).toBeGreaterThanOrEqual(1)
+          // It leaves from its raised place, and fades on from where it was:
+          expect(going[0].label).toEqual(last(coming).label)
+          expect(last(going)).toEqual(empty)
+          setText('again')
+          expectFadeIn(frames(frame), raised)
+        })
+      }
+    )
+
+    it('leaves the raised label alone while a focused field is typed in', () => {
+      render(<Screen {...full} />)
+      focus()
+      advance(400)
+      const settled = frame()
+      for (const text of ['a', '', 'b']) {
+        type(text)
+        for (const now of frames(frame, 320)) expect(now).toEqual(settled)
+      }
+    })
+
     it('starts with the layout of the text it mounts with', () => {
+      const { raised } = labelSizes()
       render(<Screen {...full} text="500" />)
-      const { clear, left } = frame()
-      expect(clear.size).toBeGreaterThan(0)
-      expect(left.size).toBe(0)
+      const all = frames(frame, 400)
+      for (const now of all) expect(now).toEqual(all[0])
+      expect(all[0].clear.size).toBeGreaterThan(0)
+      expect(all[0].left.size).toBe(0)
+      expect(all[0].label).toEqual({ opacity: 1, size: raised })
     })
 
     it('has no clear icon without clearIcon', () => {
@@ -699,6 +802,14 @@ describe('FilledTextInput', () => {
           const [before, after] = [all[i - 1], all[i]]
           if (partNames.every(part => before[part].size === after[part].size))
             continue
+          // A label that a text replaced took its raised place unseen:
+          if (
+            before.text.size === after.text.size &&
+            before.label.size !== after.label.size
+          ) {
+            expect([before.label.opacity, after.label.opacity]).toEqual([0, 0])
+            continue
+          }
           for (const frame of [before, after]) {
             for (const part of partNames) expect(frame[part].opacity).toBe(0)
             expect(frame.others).toEqual([0, 0, 0])
@@ -724,12 +835,16 @@ describe('FilledTextInput', () => {
 
       it('a text set and cleared', () => {
         render(<Screen {...full} />)
-        screen.rerender(<Screen {...full} text="set" />)
-        for (let i = 0; i < 2; ++i) {
-          const all = frames(frame)
-          expectNoVisibleMove(all)
-          for (const part of partNames) expect(steps(all, part)).toBe(1)
-          if (i === 0) press('field.clearIcon')
+        setText('set')
+        const coming = frames(frame)
+        expectNoVisibleMove(coming)
+        press('field.clearIcon')
+        const going = frames(frame)
+        expectNoVisibleMove(going)
+        for (const part of partNames) {
+          expect(steps(going, part)).toBe(1)
+          // The label is raised at once, before the others move:
+          if (part !== 'label') expect(steps(coming, part)).toBe(1)
         }
       })
 
