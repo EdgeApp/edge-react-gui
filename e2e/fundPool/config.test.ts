@@ -192,6 +192,12 @@ describe('config', () => {
     }, /needs spendWallets and activation together/)
   })
 
+  it('needs the chain’s own coin beside spendWallets', () => {
+    refused(config => {
+      delete config.chains.base.assets.base
+    }, /chains\.base needs its own coin beside spendWallets/)
+  })
+
   it('refuses a value of the wrong form, naming its place and not the value', () => {
     const cases: Array<[(config: any) => void, RegExp]> = [
       [c => delete c.ledgerDir, /Expected a string at \.ledgerDir$/],

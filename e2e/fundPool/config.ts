@@ -355,6 +355,13 @@ function checkChains(chains: Map<string, ChainConfig>): void {
         `${where} needs spendWallets and activation together, or neither`
       )
     }
+    // What a spend wallet holds beside its tokens must have a name:
+    if (
+      chain.spendWallets != null &&
+      [...chain.assets.values()].every(({ tokenId }) => tokenId != null)
+    ) {
+      throw new TypeError(`${where} needs its own coin beside spendWallets`)
+    }
   }
 }
 
