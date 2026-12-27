@@ -670,6 +670,37 @@ describe('the broadcast', () => {
     assert.match(pool.logs.join(), /unresolved: .* answered BROADCAST_FAILED/)
   })
 
+  it('logs it also when the wallet cannot be read after that', async () => {
+    const pool = await poolOf(['litecoin'])
+    const gone = failed('INVALID_SESSION')
+    pool.fake.next('broadcastTx', failed(), gone)
+    pool.fake.next('getTransactions', failed('NETWORK_ERROR'))
+    const work = codeOf(pool.pay('litecoin'))
+    assert.equal(await pool.clock.run(work), 'unresolved')
+    assert.match(
+      pool.logs.join(),
+      /unresolved: .* answered BROADCAST_FAILED, and then .* NETWORK_ERROR/
+    )
+  })
+
+  it('is told as sent when the wallet shows it and the ledger is gone', async () => {
+    const pool = await poolOf(['litecoin'])
+    pool.fake.next('broadcastTx', broadcastFailed('work, then fail'))
+    pool.fake.onCall = route => {
+      if (route !== 'getTransactions') return
+      pool.fake.pollAll()
+      pool.ledger.close()
+    }
+    const work = pool.clock.run(pool.pay('litecoin'))
+    await assert.rejects(work, (error: SpendRefused) => {
+      const [{ txid }] = pool.sent('litecoin')
+      assert.equal(error.code, 'unresolved')
+      assert.equal(error.sent?.txid, txid)
+      assert.ok(pool.logs.join().includes(`was sent as ${txid}`))
+      return true
+    })
+  })
+
   it('counts on the day it was reserved, however late it is sent', async () => {
     const pool = await poolOf(['litecoin'], '2026-12-31T23:59:50.000Z')
     pool.fake.next('broadcastTx', { how: 'slow', ms: 30 * SECONDS })
