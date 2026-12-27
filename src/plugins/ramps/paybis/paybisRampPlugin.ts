@@ -1219,8 +1219,12 @@ export const paybisRampPlugin: RampPluginFactory = (
                     depositAddress,
                     destinationTag
                   } = asPaymentDetails(payDetails)
-                  const { pluginId: assetPluginId, tokenId } =
+                  const edgeAsset: ExtendedTokenId | undefined =
                     PAYBIS_TO_EDGE_CURRENCY_MAP[assetId]
+                  if (edgeAsset == null) {
+                    throw new Error(`Unknown Paybis asset ${assetId}`)
+                  }
+                  const { pluginId: assetPluginId, tokenId } = edgeAsset
 
                   console.log(`Creating Paybis payment`)
                   console.log(`  amount: ${amount}`)

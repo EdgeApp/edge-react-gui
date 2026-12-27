@@ -941,8 +941,12 @@ export const paybisProvider: FiatProviderFactory = {
                       depositAddress,
                       destinationTag
                     } = asPaymentDetails(payDetails)
-                    const { pluginId, tokenId } =
+                    const edgeAsset: ExtendedTokenId | undefined =
                       PAYBIS_TO_EDGE_CURRENCY_MAP[assetId]
+                    if (edgeAsset == null) {
+                      throw new Error(`Unknown Paybis asset ${assetId}`)
+                    }
+                    const { pluginId, tokenId } = edgeAsset
 
                     console.log(`Creating Paybis payment`)
                     console.log(`  amount: ${amount}`)

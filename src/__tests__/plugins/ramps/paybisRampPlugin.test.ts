@@ -35,7 +35,8 @@ import type {
 import { getSettlementRange } from '../../../plugins/ramps/utils/getSettlementRange'
 import {
   type FakeFetchCall,
-  installFakeFetch
+  installFakeFetch,
+  makeTextResponse
 } from '../../../util/fake/fakeFetch'
 import {
   type FakePaybisBuyMethod,
@@ -134,18 +135,12 @@ let errorMessages: Partial<Record<string, string>> = {}
  * IDs, in place of the requested one.
  */
 let replyIds: Partial<Record<string, string>> = {}
+/** The asset the fake API's payment-details reply names. */
+let paymentAssetId = 'BTC'
 /** The fake API's payment-details reply waits for this to settle. */
 let paymentDetailsHeld: Promise<void> = Promise.resolve()
 /** The fake API's quote reply for a method ID waits for this to settle. */
 let quoteReplyHeld: (methodId: string) => Promise<void> = async () => {}
-
-/** A reply with the json() that paybisFetch reads, unlike makeTextResponse. */
-const jsonResponse = (body: unknown): Response =>
-  ({
-    ok: true,
-    json: async () => body,
-    text: async () => JSON.stringify(body)
-  } as unknown as Response)
 
 const quoteMethod = (body: QuoteBody): object => {
   const amount = { amount: body.amount, currencyCode: 'USD' }
@@ -207,26 +202,29 @@ const quoteResponse = (body: QuoteBody): object => {
 const fakePaybisApi = async (call: FakeFetchCall): Promise<Response> => {
   const { pathname } = new URL(call.url)
   if (pathname.endsWith('/currency/pairs/buy-crypto')) {
-    return jsonResponse({ data: buyMethods })
+    return makeTextResponse(200, { data: buyMethods })
   }
   if (pathname.endsWith('/currency/pairs/sell-crypto')) {
-    return jsonResponse({ data: sellMethods })
+    return makeTextResponse(200, { data: sellMethods })
   }
   if (pathname.endsWith('/status')) {
-    return jsonResponse({ hasTransactions: true })
+    return makeTextResponse(200, { hasTransactions: true })
   }
   if (pathname.endsWith('/quote')) {
     const body = call.body as QuoteBody
     await quoteReplyHeld(body.paymentMethod ?? body.payoutMethod ?? '')
-    return jsonResponse(quoteResponse(body))
+    return makeTextResponse(200, quoteResponse(body))
   }
   if (pathname.endsWith('/v2/public/request')) {
-    return jsonResponse({ requestId: 'request-id', oneTimeToken: 'ott' })
+    return makeTextResponse(200, {
+      requestId: 'request-id',
+      oneTimeToken: 'ott'
+    })
   }
   if (pathname.endsWith('/payment-details')) {
     await paymentDetailsHeld
-    return jsonResponse({
-      assetId: 'BTC',
+    return makeTextResponse(200, {
+      assetId: paymentAssetId,
       blockchain: 'bitcoin',
       network: 'mainnet',
       depositAddress: 'deposit-address',
@@ -403,6 +401,7 @@ beforeEach(() => {
   answeredIds = [CREDIT_BUY, CREDIT_SELL]
   errorMessages = {}
   replyIds = {}
+  paymentAssetId = 'BTC'
   paymentDetailsHeld = Promise.resolve()
   quoteReplyHeld = async () => {}
   fakeFetch = installFakeFetch(fakePaybisApi)
@@ -623,6 +622,22 @@ describe('paybisRampPlugin sell payment redirect', () => {
     sends[0].onBack?.()
     await settle()
     expectClosedOnce()
+  })
+
+  it('names the asset when Paybis asks for one Edge does not map', async () => {
+    paymentAssetId = 'NEWCOIN'
+    const webView = await openWidget()
+
+    expect(webView.onShouldStartLoad?.(paymentUrl)).toBe(false)
+    await settle()
+
+    expect(paramsFor('send2')).toHaveLength(0)
+    expectClosedOnce()
+    expect(showError).toHaveBeenCalledWith(
+      new Error('Unknown Paybis asset NEWCOIN')
+    )
+    // Expected here, so the shared check below stays quiet:
+    jest.mocked(showError).mockClear()
   })
 
   it('opens nothing when the user leaves the widget during the payment-details fetch', async () => {
