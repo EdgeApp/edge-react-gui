@@ -112,8 +112,6 @@ interface TokensHome {
   sent: Set<string>
   /** Sent, and back as next to nothing, which stays. */
   rests: Set<string>
-  /** Why one could not be sent. */
-  refused: Map<string, unknown>
 }
 
 /** What a lane needs to use a wallet. */
@@ -559,19 +557,13 @@ export class Leases {
     const paidIn = (): number =>
       [...addresses].reduce((sum, to) => sum + state.paymentsTo(to).length, 0)
 
-    const tokens: TokensHome = {
-      sent: new Set(),
-      rests: new Set(),
-      refused: new Map()
-    }
+    const tokens: TokensHome = { sent: new Set(), rests: new Set() }
     for (;;) {
       const before = paidIn()
       await this.sendTokens(work, tokens)
       // The coin last, since it pays for the tokens. What it leaves is seen
       // only by another look, as its amount can have been too low:
       if (await this.sendCoin(work)) continue
-      const [refusal]: unknown[] = [...tokens.refused.values()]
-      if (tokens.refused.size > 0) throw refusal
       this.stranded.delete(walletId)
       // The upkeep counts it too, and logs why it cannot:
       await this.count(chain, walletId).catch(() => {})
@@ -585,14 +577,14 @@ export class Leases {
 
   /**
    * Sends each token of a wallet home, once. One that cannot be sent holds up
-   * no other token. It holds up the coin, which may have to pay for it later,
-   * unless the funding wallet does not accept it.
+   * no other token. It holds up the coin, which has to pay for it later.
    */
   private async sendTokens(work: HomeWork, tokens: TokensHome): Promise<void> {
     const { holdings, ledger, log, stopping } = this.parts
     const { chainName, walletId, run } = work
     const chain = this.chainOf(chainName)
-    const { sent, rests, refused } = tokens
+    const { sent, rests } = tokens
+    const refused = new Map<string, unknown>()
     for (;;) {
       const held = await holdings.read(chain, walletId)
       const next = held.find(
@@ -607,8 +599,7 @@ export class Leases {
           throw loading('The wallet still shows a token that was sent')
         }
         stopping.check()
-        ledger.append({
-          kind: 'dust',
+        ledger.appendDust({
           chain: chainName,
           currency,
           nativeAmount,
@@ -648,9 +639,8 @@ export class Leases {
         )
       }
     }
-    for (const error of refused.values()) {
-      if (!isNotAccepted(chain.pluginId, error)) throw error
-    }
+    const [refusal]: unknown[] = [...refused.values()]
+    if (refused.size > 0) throw refusal
   }
 
   /** Sends a wallet's coin home. Answers false when it has none to send. */

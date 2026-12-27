@@ -7,7 +7,7 @@ import { hide } from '../runner/redact'
 import { dayCap } from './budget'
 import type { Lease } from './leases'
 import type { LeaseLine } from './ledger'
-import type { FakeRoute } from './test/fakeEngine'
+import type { FakeRoute, FakeWallet } from './test/fakeEngine'
 import {
   broadcastFailed,
   closingPools,
@@ -125,6 +125,13 @@ function addHistory(
   }
   chain.mine()
   pool.fake.pollAll()
+}
+
+/** Has a wallet need four minutes for its history each time it reads it. */
+function readSlowly(pool: Pool, wallet: FakeWallet): void {
+  pool.fake.onCall = route => {
+    if (route === 'resync') wallet.slowPolls = 12
+  }
 }
 
 /** Runs the jobs up to a crash with the activation sent and not `replaced`. */
@@ -451,13 +458,13 @@ describe('a return', () => {
       },
       {
         currency: 'ripple',
-        nativeAmount: String(COIN + 70000 - 200000 - 2000),
+        // Its own fee comes out of the reserve:
+        nativeAmount: String(COIN + 70000 - 200000 - 1000),
         txid: sent[1].txid,
         feeMicros: 1000
       }
     ])
-    // The chain's reserve stays:
-    assert.equal(balanceOf(pool, 'ripple', 'ripple-spend-1'), 200000)
+    assert.equal(balanceOf(pool, 'ripple', 'ripple-spend-1'), 199000)
     for (const { run, leaseId: of } of sent) {
       assert.deepEqual([run, of], [RUN, leaseId])
     }
@@ -635,7 +642,7 @@ describe('a return', () => {
   it('looks again when a payment came in behind it', async () => {
     const pool = await poolOf(['solana'])
     const { leaseId, address } = await lend(pool, 'solana')
-    const order = { address, nativeAmount: '50000' }
+    const order = { address, nativeAmount: '1500000' }
     let paid: Promise<any> | undefined
     // It is asked for while the coin is sent, and waits behind that:
     pool.fake.onCall = route => {
@@ -647,7 +654,7 @@ describe('a return', () => {
     await paid
     assert.deepEqual(
       returned.map(({ nativeAmount }) => nativeAmount),
-      ['1000000000', String(COIN - 2000), '49000']
+      ['1000000000', String(COIN - 2000), '1499000']
     )
     assert.equal(pool.kinds().pop(), 'released')
     assert.equal(balanceOf(pool, 'solana', 'solana-spend-1'), 0)
@@ -656,7 +663,7 @@ describe('a return', () => {
   it('looks again also when that payment was over in the meantime', async () => {
     const pool = await poolOf(['solana'])
     const { leaseId, address } = await lend(pool, 'solana')
-    const order = { address, nativeAmount: '50000' }
+    const order = { address, nativeAmount: '1500000' }
     let paid: Promise<any> | undefined
     pool.fake.onCall = route => {
       if (paid != null || intentsOf(pool, 'return').length < 2) return
@@ -803,31 +810,95 @@ describe('a return', () => {
     )
   })
 
-  it('sends all the rest when the pool does not accept a token', async () => {
-    const pool = await poolOf(['ripple'])
-    const chain = pool.fake.chain('ripple')
-    const { leaseId, address } = await lend(pool, 'ripple')
-    chain.add(address, 'issued', BigInt(5))
-    const work = codeOf(pool.leases.release(leaseId))
-    assert.equal(await pool.clock.run(work), 'refused by the engine')
-    assert.deepEqual(
-      intentsOf(pool, 'return').map(({ currency }) => currency),
-      ['xrp-rlusd', 'ripple']
-    )
-    assert.equal(leaseOf(pool, 'ripple-spend-1'), 'returning')
-    const [report] = await pool.clock.run(pool.leases.report())
-    assert.equal(report.stranded, true)
-    assert.match(pool.logs.join(), /ripple\/issued .* does not accept it/)
+  it('keeps the coin until the pool accepts every token', async () => {
+    for (const pluginId of ['ripple', 'algorand']) {
+      const pool = await poolOf([pluginId])
+      const chain = pool.fake.chain(pluginId)
+      // Algorand takes no token's fee out of it:
+      chain.reserve = BigInt(200000)
+      const { leaseId, address } = await lend(pool, pluginId)
+      chain.add(address, 'issued', BigInt(5))
+      pool.startJobs()
+      const work = codeOf(pool.leases.release(leaseId))
+      assert.equal(await pool.clock.run(work), 'refused by the engine')
+      await pool.clock.pass(20 * MINUTES)
+      const sent = (): string[] =>
+        intentsOf(pool, 'return').map(({ currency }) => currency)
+      assert.deepEqual(sent(), [TOKENS[pluginId]])
+      assert.equal(leaseOf(pool, `${pluginId}-spend-1`), 'returning')
+      const [report] = await pool.clock.run(pool.leases.report())
+      assert.equal(report.stranded, true)
+      assert.match(pool.logs.join(), /\/issued .* does not accept it/)
+      assert.ok(!pool.logs.join().includes('does not pay the fee'))
 
-    // A person has the pool accept it, and gives the wallet its fee:
-    chain.add(pool.funding('ripple').address, 'issued', BigInt(0))
-    await pool.clock.run(pool.pay('ripple', { address }))
+      // All that a person does is to have the pool accept it:
+      chain.add(pool.funding(pluginId).address, 'issued', BigInt(0))
+      await pool.clock.pass(10 * MINUTES)
+      assert.deepEqual(sent(), [
+        TOKENS[pluginId],
+        `${pluginId}/issued`,
+        pluginId
+      ])
+      assert.equal(leaseOf(pool, `${pluginId}-spend-1`), undefined)
+      assert.deepEqual(chain.tokensOf(address), [])
+      const [after] = await pool.clock.run(pool.leases.report())
+      assert.equal(after.stranded, false)
+    }
+  })
+
+  it('ends on Base with less than one fee, and with nothing', async () => {
+    for (const left of [400, 0]) {
+      const pool = await poolOf(['base'])
+      const { leaseId, address } = await lend(pool, 'base')
+      const chain = pool.fake.chain('base')
+      const tokenId = 'base-usdcId'
+      chain.pay({ from: address, to: 'lane', amount: BigInt(1e9), tokenId })
+      const amount = BigInt(COIN - 2000 - left)
+      chain.pay({ from: address, to: 'lane', amount })
+      const returned = await pool.clock.run(pool.leases.release(leaseId))
+      assert.deepEqual(returned, [])
+      assert.equal(pool.kinds().pop(), 'released')
+      assert.equal(balanceOf(pool, 'base', 'base-spend-1'), left)
+    }
+  })
+
+  it('is not over while the chain has dropped its payment again', async () => {
+    const pool = await poolOf(['litecoin'])
+    const chain = pool.fake.chain('litecoin')
+    const { leaseId } = await lend(pool, 'litecoin')
+    chain.stalled = true
+    const release = async (): Promise<string> =>
+      await pool.clock.run(codeOf(pool.leases.release(leaseId)))
+    assert.equal(await release(), 'wallets loading')
+    const [{ txid }] = chain.txs
+    await pool.clock.pass(11 * MINUTES)
+    chain.drop(txid)
+    // Sent again as the same payment, which is in no block:
+    assert.equal(await release(), 'wallets loading')
+    assert.equal(pool.fake.count('broadcastTx'), 2)
+    assert.equal(entries(pool, 'intent'), 1)
+    assert.deepEqual(
+      chain.txs.map(tx => tx.txid),
+      [txid]
+    )
+    assert.equal(leaseOf(pool, 'litecoin-spend-1'), 'returning')
+    chain.stalled = false
+    assert.equal(await release(), 'done')
+    assert.equal(balanceOf(pool, 'litecoin', 'litecoin-spend-1'), 0)
+  })
+
+  it('is over for a history that takes longer to read than one try', async () => {
+    const pool = await poolOf(['stellar'])
+    const wallet = pool.fake.wallet('stellar-spend-1')
+    readSlowly(pool, wallet)
+    const { leaseId } = await lend(pool, 'stellar')
+    const work = codeOf(pool.leases.release(leaseId))
+    assert.equal(await pool.clock.run(work), 'wallets loading')
     pool.startJobs()
-    await pool.clock.pass(10 * MINUTES)
-    assert.equal(leaseOf(pool, 'ripple-spend-1'), undefined)
-    assert.deepEqual(chain.tokensOf(address), [])
-    const [after] = await pool.clock.run(pool.leases.report())
-    assert.equal(after.stranded, false)
+    await pool.clock.pass(30 * MINUTES)
+    assert.equal(entries(pool, 'released'), 1)
+    // Once before the coin is sent, and once after it:
+    assert.equal(pool.fake.count('resync'), 2)
   })
 
   it('ends for a token that grows by itself, and not for new money', async () => {
@@ -885,20 +956,28 @@ describe('a return', () => {
 
   it('takes no balance for empty that the engine has not read', async () => {
     // It starts again between the reading and the look at what was read:
-    for (const route of ['balanceMap', 'getMaxSpendable'] as const) {
+    for (const [route, nth] of [
+      ['balanceMap', 1],
+      ['getMaxSpendable', 1],
+      // The coin's, after the token's:
+      ['getMaxSpendable', 2]
+    ] as const) {
       const pool = await poolOf(['solana'])
       const { leaseId } = await lend(pool, 'solana')
-      let restarted = false
+      let calls = 0
       pool.fake.onCall = called => {
-        if (called !== route || restarted) return
-        restarted = true
+        if (called !== route || ++calls !== nth) return
         pool.fake.wallet('solana-spend-1').balances = new Map()
         pool.fake.wallet('solana-spend-1').ratio = 0
         // The answer is the new engine's, so its credentials are too:
         pool.engine.restarts += 1
       }
       const work = codeOf(pool.leases.release(leaseId))
-      assert.equal(await pool.clock.run(work), 'wallets loading', route)
+      assert.equal(
+        await pool.clock.run(work),
+        'wallets loading',
+        `${route} ${nth}`
+      )
       assert.equal(leaseOf(pool, 'solana-spend-1'), 'returning')
       await pool.clock.run(pool.leases.release(leaseId))
       assert.equal(balanceOf(pool, 'solana', 'solana-spend-1'), 0)
@@ -1307,7 +1386,7 @@ describe('a retirement', () => {
     await pool.clock.pass(6 * HOURS)
     const looks = reads() - before
     assert.ok(looks >= 4 && looks <= 7, String(looks))
-    await pool.clock.run(pool.pay('base', { address, nativeAmount: '50000' }))
+    await pool.clock.run(pool.pay('base', { address, nativeAmount: '1500000' }))
     await pool.clock.pass(15 * MINUTES)
     assertRetired(pool, 'base')
   })
