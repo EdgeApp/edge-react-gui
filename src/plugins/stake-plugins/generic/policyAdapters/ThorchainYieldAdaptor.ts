@@ -10,6 +10,7 @@ import { sprintf } from 'sprintf-js'
 
 import { lstrings } from '../../../../locales/strings'
 import type { StringMap } from '../../../../types/types'
+import { getMainnetFee } from '../../../../util/getMainnetFee'
 import { fetchWaterfall, infoServerData } from '../../../../util/network'
 import type {
   ChangeQuote,
@@ -136,8 +137,7 @@ export const makeThorchainYieldAdapter = (
         notes: `Stake ${metadataPoolAssetName}`
       }
 
-      const networkFee =
-        edgeTx.networkFees.find(fee => fee.tokenId == null)?.nativeAmount ?? '0'
+      const networkFee = getMainnetFee(edgeTx)
       const runeBalance = wallet.balanceMap.get(null) ?? '0'
       if (gt(networkFee, runeBalance)) {
         throw new Error(sprintf(lstrings.stake_error_insufficient_s, 'RUNE'))
@@ -217,8 +217,7 @@ export const makeThorchainYieldAdapter = (
         notes: `Unstake ${metadataPoolAssetName}`
       }
 
-      const networkFee =
-        edgeTx.networkFees.find(fee => fee.tokenId == null)?.nativeAmount ?? '0'
+      const networkFee = getMainnetFee(edgeTx)
       const runeBalance = wallet.balanceMap.get(null) ?? '0'
       if (gt(networkFee, runeBalance)) {
         throw new Error(sprintf(lstrings.stake_error_insufficient_s, 'RUNE'))

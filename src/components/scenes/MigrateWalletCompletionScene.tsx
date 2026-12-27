@@ -23,6 +23,7 @@ import { lstrings } from '../../locales/strings'
 import { useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps } from '../../types/routerTypes'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
+import { getMainnetFee } from '../../util/getMainnetFee'
 import { convertNativeToDenomination } from '../../util/utils'
 import { SceneButtons } from '../buttons/SceneButtons'
 import { SceneWrapper } from '../common/SceneWrapper'
@@ -113,6 +114,17 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
       viewPosition: 0.5
     })
   }
+
+  // Rows can be unmeasured or out of range. Without this handler the scroll
+  // throws, and a sent transaction would be marked as failed:
+  const handleScrollToIndexFailed = useHandler(
+    (info: { averageItemLength: number; index: number }) => {
+      flatListRef.current?.scrollToOffset({
+        animated: true,
+        offset: info.averageItemLength * info.index
+      })
+    }
+  )
 
   // Create the wallets and enable the tokens
   useAsyncEffect(
@@ -232,7 +244,7 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
 
           // Send tokens
           let feeTotal = '0'
-          const hasError = false
+          let hasError = false
           const successfullyTransferredTokenIds: string[] = []
           for (const item of tokenItems) {
             let tokenSpendInfo: EdgeSpendInfo = {
@@ -253,11 +265,13 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
                 tokenSpendInfo
               )
               successfullyTransferredTokenIds.push(item.tokenId)
-              const txFee = tx.parentNetworkFee ?? tx.networkFee
-              feeTotal = add(feeTotal, txFee)
+              feeTotal = add(feeTotal, getMainnetFee(tx))
 
               handleItemStatus(item, 'complete')
-            } catch (e: any) {
+            } catch (error: unknown) {
+              // Keep the mainnet balance, which the token needs for its fee:
+              hasError = true
+              showError(error)
               handleItemStatus(item, 'error')
             }
           }
@@ -427,6 +441,7 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
             extraData={itemStatus}
             fadingEdgeLength={10}
             keyExtractor={keyExtractor}
+            onScrollToIndexFailed={handleScrollToIndexFailed}
             ref={flatListRef}
             renderItem={renderRow}
             scrollEnabled={done}

@@ -12,9 +12,12 @@ import {
   render,
   type RenderResult
 } from '@testing-library/react-native'
-import type { EdgeCurrencyWallet, EdgeSpendInfo } from 'edge-core-js'
+import type {
+  EdgeCurrencyWallet,
+  EdgeSpendInfo,
+  EdgeTokenId
+} from 'edge-core-js'
 import * as React from 'react'
-import type * as ReactNative from 'react-native'
 
 import { showInsufficientFeesModal } from '../../components/modals/InsufficientFeesModal'
 import { MigrateWalletCalculateFeeScene } from '../../components/scenes/MigrateWalletCalculateFeeScene'
@@ -25,6 +28,7 @@ import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeRootState } from '../../util/fake/fakeRootState'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
+import { makeBridgedError } from '../../util/fake/makeBridgedError'
 import { getNewAccountAddress } from '../../util/newAccountAddress'
 
 jest.mock('../../components/services/AirshipInstance', () => ({
@@ -38,21 +42,9 @@ jest.mock('../../components/modals/InsufficientFeesModal', () => ({
   showInsufficientFeesModal: jest.fn()
 }))
 
-// The row reads far more of the account than the fee routine under test. Like
-// the real row, it ignores taps when it has no press handler:
-jest.mock('../../components/themed/CreateWalletSelectCryptoRow', () => {
-  const { TouchableOpacity } =
-    jest.requireActual<typeof ReactNative>('react-native')
-  return {
-    CreateWalletSelectCryptoRow: (props: { onPress?: () => void }) => (
-      <TouchableOpacity
-        testID="walletRow"
-        disabled={props.onPress == null}
-        onPress={props.onPress}
-      />
-    )
-  }
-})
+jest.mock('../../components/themed/CreateWalletSelectCryptoRow', () =>
+  jest.requireActual('../../util/fake/fakeWalletRow')
+)
 
 const OWN_ADDRESS = '0x0d73358506663d484945BA85D0cd435ad610B0A0'
 const WALLET_ID = 'fakeWallet'
@@ -74,10 +66,9 @@ const makeFakeWallet = (
       spends.push(spendInfo)
       return '900000'
     },
-    getReceiveAddress: async () => ({ publicAddress: OWN_ADDRESS }),
     makeSpend: async (spendInfo: EdgeSpendInfo) => {
       spends.push(spendInfo)
-      return { networkFee: '100000' }
+      return { networkFees: [{ tokenId: null, nativeAmount: '100000' }] }
     },
     otherMethods: {},
     syncRatio: 1,
@@ -88,21 +79,22 @@ const makeFakeWallet = (
 
 /** Opens the fee screen for one wallet and waits for it to price the move. */
 const priceMigration = async (
-  wallet: EdgeCurrencyWallet
+  wallet: EdgeCurrencyWallet,
+  tokenIds: EdgeTokenId[] = [null]
 ): Promise<RenderResult> => {
   const { currencyCode, displayName, pluginId, walletType } =
     wallet.currencyInfo
-  const item: MigrateWalletItem = {
+  const items = tokenIds.map<MigrateWalletItem>(tokenId => ({
     type: 'create',
-    key: `create-${pluginId}`,
+    key: `create-${pluginId}-${String(tokenId)}`,
     createWalletId: WALLET_ID,
     createWalletIds: [WALLET_ID],
     currencyCode,
     displayName,
     pluginId,
-    tokenId: null,
+    tokenId,
     walletType
-  }
+  }))
   const account = {
     currencyWallets: { [WALLET_ID]: wallet },
     watch: () => () => {}
@@ -116,7 +108,7 @@ const priceMigration = async (
     <FakeProviders initialState={initialState}>
       <MigrateWalletCalculateFeeScene
         {...fakeEdgeAppSceneProps('migrateWalletCalculateFee', {
-          migrateWalletList: [item]
+          migrateWalletList: items
         })}
       />
     </FakeProviders>
@@ -128,13 +120,6 @@ const priceMigration = async (
   return rendered
 }
 
-/** An error as the app receives it: the core bridge keeps only the name. */
-const makeBridgedError = (name: string): Error => {
-  const error = new Error('Insufficient funds')
-  error.name = name
-  return error
-}
-
 describe('MigrateWalletCalculateFeeScene', () => {
   beforeEach(() => {
     jest.mocked(showInsufficientFeesModal).mockClear()
@@ -143,6 +128,7 @@ describe('MigrateWalletCalculateFeeScene', () => {
 
   afterEach(() => {
     jest.useRealTimers()
+    jest.restoreAllMocks()
   })
 
   it('prices an ethereum move against an address with no account', async () => {
@@ -167,7 +153,10 @@ describe('MigrateWalletCalculateFeeScene', () => {
   })
 
   it('offers more options for a wallet that cannot pay the fee', async () => {
-    const coreError = makeBridgedError('InsufficientFundsError')
+    const coreError = makeBridgedError(
+      'InsufficientFundsError',
+      'Insufficient funds'
+    )
     const { wallet } = makeFakeWallet(ethCurrencyInfo, coreError)
     const rendered = await priceMigration(wallet)
 
@@ -180,16 +169,119 @@ describe('MigrateWalletCalculateFeeScene', () => {
     )
   })
 
-  it('offers nothing to press for other errors', async () => {
-    const { wallet } = makeFakeWallet(
-      ethCurrencyInfo,
-      makeBridgedError('Error')
+  it('offers more options for a wallet with nothing to spend', async () => {
+    const { wallet, spends } = makeFakeWallet(ethCurrencyInfo)
+    jest.spyOn(wallet, 'getMaxSpendable').mockResolvedValue('0')
+    const rendered = await priceMigration(wallet)
+
+    expect(spends).toEqual([])
+    await act(async () => {
+      fireEvent.press(rendered.getByTestId('walletRow'))
+    })
+    expect(showInsufficientFeesModal).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails when the fees of all assets exceed the balance', async () => {
+    const { wallet } = makeFakeWallet(ethCurrencyInfo)
+    wallet.balanceMap.set(null, '150000')
+    const rendered = await priceMigration(wallet, [
+      null,
+      'a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
+    ])
+
+    await act(async () => {
+      fireEvent.press(rendered.getAllByTestId('walletRow')[0])
+    })
+    expect(showInsufficientFeesModal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        coreError: expect.objectContaining({ networkFee: '200000' })
+      })
     )
+  })
+
+  it('prices all assets at once when the wallet can send them together', async () => {
+    const { wallet, spends } = makeFakeWallet(ethCurrencyInfo)
+    const makeMaxSpend = jest.fn(async (params: unknown) => ({
+      networkFees: [{ tokenId: null, nativeAmount: '100000' }]
+    }))
+    const tokenId = 'a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
+    await priceMigration({ ...wallet, otherMethods: { makeMaxSpend } }, [
+      null,
+      tokenId
+    ])
+
+    expect(spends).toEqual([])
+    expect(makeMaxSpend).toHaveBeenCalledTimes(1)
+    expect(makeMaxSpend).toHaveBeenCalledWith({
+      tokenIds: [tokenId, null],
+      spendTargets: [{ publicAddress: await getNewAccountAddress(wallet) }]
+    })
+  })
+
+  it('logs other errors and offers nothing to press', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const coreError = new Error('Server unreachable')
+    const { wallet } = makeFakeWallet(ethCurrencyInfo, coreError)
     const rendered = await priceMigration(wallet)
 
     await act(async () => {
       fireEvent.press(rendered.getByTestId('walletRow'))
     })
     expect(showInsufficientFeesModal).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith(expect.any(String), coreError)
+  })
+
+  it('stops the spinner when the wallet has no address to give', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const { wallet, spends } = makeFakeWallet(ethCurrencyInfo)
+    jest
+      .spyOn(wallet, 'getAddresses')
+      .mockRejectedValue(new Error('Engine is gone'))
+    const rendered = await priceMigration(wallet)
+
+    expect(spends).toEqual([])
+    rendered.getByText('Engine is gone')
+  })
+
+  it('looks up the destination once for all assets of a wallet', async () => {
+    const { wallet, spends } = makeFakeWallet(ethCurrencyInfo)
+    const getAddresses = jest.spyOn(wallet, 'getAddresses')
+    await priceMigration(wallet, [
+      null,
+      'a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
+    ])
+
+    expect(spends).toHaveLength(4)
+    expect(getAddresses).toHaveBeenCalledTimes(1)
+  })
+
+  // Moving the ETH would strand a token whose fee it has to pay:
+  it('stops at the first asset that fails', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const { wallet, spends } = makeFakeWallet(ethCurrencyInfo)
+    jest
+      .spyOn(wallet, 'getMaxSpendable')
+      .mockRejectedValueOnce(new Error('Token is paused'))
+    const rendered = await priceMigration(wallet, [
+      null,
+      'a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
+    ])
+
+    expect(spends).toEqual([])
+    expect(rendered.getAllByText('Token is paused')).toHaveLength(2)
+  })
+
+  it('forgets the settling delay when the screen closes', async () => {
+    const { wallet, spends } = makeFakeWallet(ethCurrencyInfo)
+    const clearTimer = jest.spyOn(global, 'clearTimeout')
+    const setTimer = jest.spyOn(global, 'setTimeout')
+    const rendered = await priceMigration(wallet)
+    const settleIndex = setTimer.mock.calls.findIndex(call => call[1] === 5000)
+
+    rendered.unmount()
+    expect(clearTimer).toHaveBeenCalledWith(
+      setTimer.mock.results[settleIndex].value
+    )
+    expect(spends).toHaveLength(2)
   })
 })
