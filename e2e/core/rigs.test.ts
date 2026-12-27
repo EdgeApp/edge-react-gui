@@ -2,6 +2,13 @@ import { MasonError } from '@edge.app/mason'
 import { describe, expect, it } from '@jest/globals'
 import { asBoolean, asObject } from 'cleaners'
 
+import {
+  COMPONENT_LAUNCH_MS,
+  launchComponent,
+  SECTION_DRAGS,
+  showEverySection,
+  waitForFieldText
+} from '../rigs/component'
 import { cliOk, cliRequirePlugins, cliWalletNames } from '../rigs/edgeCli'
 import {
   launchOffStack,
@@ -21,6 +28,7 @@ import {
 } from '../rigs/swap'
 import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
 import { callCli, type CliOptions, type CliRunner } from './cliCalls'
+import { componentLinkOf, componentTitleOf } from './componentLink'
 import type { EdgeE2eContext } from './context'
 import { CheckpointFailure, HarnessError } from './result'
 
@@ -107,6 +115,251 @@ describe('launchOffStack', () => {
       device.steps().filter(step => step.startsWith('launchApp'))
     ).toHaveLength(OFF_STACK_TRIES)
     expect(sleeps).toHaveLength(OFF_STACK_TRIES - 1)
+  })
+})
+
+describe('launchComponent', () => {
+  const LINK = 'edge://e2e/component?name=text-inputs'
+  const TITLE = 'Component test: text-inputs'
+  const request = (host: string, userAgent: string): string =>
+    JSON.stringify({
+      request: {
+        host,
+        method: 'GET',
+        uri: '/',
+        headers: { 'User-Agent': [userAgent] }
+      }
+    }) + '\n'
+
+  /**
+   * A phone and a stack whose access log starts with `before`. Opening the
+   * link adds `lines`, one to a read of the log.
+   */
+  function setup(
+    before: string,
+    lines: string[],
+    screen = [TITLE]
+  ): { ctx: EdgeE2eContext; device: FakeDevice } {
+    const device = makeFakeDevice({ screen })
+    let log = before
+    const ctx = {
+      ...contextOf(device),
+      stack: {
+        name: 'p07',
+        hosts: {
+          login: 'https://login.p07.example.com',
+          info: 'https://info.p07.example.com',
+          sync: 'https://sync.p07.example.com'
+        },
+        control: {
+          serverLog: async (unit: string, since: number | 'end') => {
+            device.log.push({
+              command: `serverLog ${unit}`,
+              params: { text: since }
+            })
+            if (since === 'end') return { to: log.length, text: '' }
+            log += lines.shift() ?? ''
+            return { to: log.length, text: log.slice(since) }
+          }
+        }
+      }
+    } as unknown as EdgeE2eContext
+    return { ctx, device }
+  }
+
+  it('spells the link and the title', () => {
+    expect(componentLinkOf('text-inputs')).toBe(LINK)
+    expect(componentLinkOf('a b&c')).toBe('edge://e2e/component?name=a%20b%26c')
+    expect(componentTitleOf('text-inputs')).toBe(TITLE)
+  })
+
+  it('closes the app, marks the log, opens the link, then waits for its request', async () => {
+    const { ctx, device } = setup('', [
+      '',
+      request('info.p07.example.com', 'Edge/1')
+    ])
+    const sleeps: number[] = []
+    await launchComponent(ctx, 'text-inputs', 'phone', async ms => {
+      sleeps.push(ms)
+    })
+    expect(device.steps()).toEqual([
+      `killApp ${APP}`,
+      'serverLog caddy end',
+      `openLink ${LINK}`,
+      'tapOn Just once',
+      `assertVisible ${TITLE}`,
+      'serverLog caddy 0',
+      'serverLog caddy 0'
+    ])
+    expect(device.log[3].params).toMatchObject({
+      optional: true,
+      platform: 'android'
+    })
+    expect(device.log[4].params).toMatchObject({ timeout: COMPONENT_LAUNCH_MS })
+    expect(sleeps).toEqual([2000])
+  })
+
+  it('fails when the only request is older than the launch, or is from Node', async () => {
+    const older = request('info.p07.example.com', 'Edge/1')
+    const fromNode = request('info.p07.example.com', 'node-fetch/1.0')
+    const otherHost = request('info.p08.example.com', 'Edge/1')
+    for (const lines of [[], [fromNode], [otherHost]]) {
+      const { ctx } = setup(older, lines)
+      let waited = 0
+      await expect(
+        launchComponent(ctx, 'text-inputs', 'phone', async ms => {
+          waited += ms
+        })
+      ).rejects.toThrow(
+        new CheckpointFailure(
+          'No request to the stack from the component launch within 30 s'
+        )
+      )
+      expect(waited).toBe(30000)
+    }
+  })
+
+  it('fails as the step does when the fixture never shows', async () => {
+    const { ctx } = setup('', [], [])
+    await expect(
+      launchComponent(ctx, 'text-inputs', 'phone', async () => {})
+    ).rejects.toMatchObject({ code: 'COMMAND_FAILED' })
+  })
+})
+
+describe('showEverySection', () => {
+  const TITLES = ['one', 'two', 'three', 'four']
+  const SCREEN = { x: 0, y: 0, width: 500, height: 1000 }
+
+  const dragsOf = (device: FakeDevice): unknown[] =>
+    device.log
+      .filter(({ command }) => command === 'swipe')
+      .map(({ params }) => params)
+
+  /**
+   * A phone 1000 high over a list that each drag moves, with its titles at
+   * `tops`. As Mason does, it cuts bounds off at the screen's edges.
+   */
+  function listDevice(tops: number[]): FakeDevice {
+    let offset = 0
+    const device = makeFakeDevice({ bounds: SCREEN })
+    device.hierarchy = async () => ({
+      children: tops.flatMap((top, i) => {
+        const y = Math.max(0, top - offset)
+        const bottom = Math.min(1000, top - offset + 40)
+        return bottom <= y
+          ? []
+          : [
+              {
+                text: TITLES[i],
+                bounds: { x: 20, y, width: 100, height: bottom - y }
+              }
+            ]
+      })
+    })
+    const swipe = device.swipe.bind(device)
+    device.swipe = async params => {
+      const { startY, endY } = params as { startY: number; endY: number }
+      offset += startY - endY
+      return await swipe(params)
+    }
+    return device
+  }
+
+  it('drags by the lowest title in reach until each one has shown', async () => {
+    const device = listDevice([100, 500, 900, 1200])
+    await showEverySection(contextOf(device), TITLES, 'phone')
+    // The third title is on screen, but too low to drag by:
+    expect(dragsOf(device)).toEqual([
+      { startX: 70, startY: 520, endX: 70, endY: 150, duration: 1000 }
+    ])
+  })
+
+  it('neither counts nor drags by a title cut off at the bottom', async () => {
+    const device = listDevice([300, 600, 700, 992])
+    await showEverySection(contextOf(device), TITLES, 'phone')
+    expect(dragsOf(device)).toEqual([
+      { startX: 70, startY: 720, endX: 70, endY: 150, duration: 1000 }
+    ])
+  })
+
+  it('drags by the gutter when the only title is near the top', async () => {
+    const device = listDevice([20, 60, 130, 1300])
+    await showEverySection(contextOf(device), TITLES, 'phone')
+    expect(dragsOf(device)).toEqual([
+      { startX: 13, startY: 800, endX: 13, endY: 150, duration: 1000 }
+    ])
+  })
+
+  it('names the titles that never show', async () => {
+    const device = listDevice([100, 500])
+    await expect(
+      showEverySection(contextOf(device), TITLES, 'phone')
+    ).rejects.toThrow(
+      new CheckpointFailure('The component screen never showed three, four')
+    )
+    expect(dragsOf(device)).toHaveLength(SECTION_DRAGS)
+  })
+
+  it('says so when a drag left the app', async () => {
+    const device = listDevice([100, 500, 900, 1300])
+    const swipe = device.swipe.bind(device)
+    device.swipe = async params => {
+      device.hierarchy = async () => ({ children: [] })
+      device.foregroundApp = async () => 'test.launcher'
+      return await swipe(params)
+    }
+    await expect(
+      showEverySection(contextOf(device), TITLES, 'phone')
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        'The app was left while dragging down the component screen: test.launcher is in front'
+      )
+    )
+    expect(dragsOf(device)).toHaveLength(1)
+  })
+
+  it('needs the screen size', async () => {
+    await expect(
+      showEverySection(contextOf(makeFakeDevice()), TITLES, 'phone')
+    ).rejects.toThrow(new HarnessError('The device gave no screen size'))
+  })
+})
+
+describe('waitForFieldText', () => {
+  const screenOf = (field: string, held: string): FakeDevice =>
+    makeFakeDevice({
+      elements: [
+        { id: 'appSimple.held', text: held },
+        { id: 'appSimple.textInput', text: field }
+      ]
+    })
+
+  it('passes once the field and the app hold the text', async () => {
+    const device = screenOf('abc', '[abc]')
+    await waitForFieldText(contextOf(device), 'appSimple', 'abc', 'phone')
+    expect(device.steps()).toEqual(['hierarchy'])
+  })
+
+  it('fails with what each holds when one lacks a letter', async () => {
+    for (const [field, held] of [
+      ['ab', '[abc]'],
+      ['abc', '[ab]']
+    ]) {
+      await expect(
+        waitForFieldText(
+          contextOf(screenOf(field, held)),
+          'appSimple',
+          'abc',
+          'phone',
+          async () => {}
+        )
+      ).rejects.toThrow(
+        new CheckpointFailure(
+          `No appSimple with the text "abc" within 14 s: the field shows "${field}" and the app holds "${held}"`
+        )
+      )
+    }
   })
 })
 

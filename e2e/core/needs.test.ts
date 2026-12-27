@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
 import hello from '../tests/accounts/login/wallets.e2e'
+import textInputsLaunch from '../tests/components/textInputs/launch.e2e'
 import largePhone from '../tests/platform/devices/largePhone.e2e'
 import tour from '../tests/platform/devices/tour.e2e'
 import servers from '../tests/platform/stack/servers.e2e'
@@ -56,6 +57,10 @@ const SPECS = [
   {
     file: join(E2E_DIR, 'tests/platform/devices/largePhone.e2e.ts'),
     spec: largePhone
+  },
+  {
+    file: join(E2E_DIR, 'tests/components/textInputs/launch.e2e.ts'),
+    spec: textInputsLaunch
   }
 ]
 
@@ -568,6 +573,7 @@ describe('manifest', () => {
     })
     expect(parsed.scenarios.map((s: { id: string }) => s.id)).toEqual([
       'accounts/login/wallets#hello',
+      'components/textInputs/launch#opens',
       'platform/devices/largePhone#walletList',
       'platform/devices/tour#tour',
       'platform/stack/servers#helpStack',
