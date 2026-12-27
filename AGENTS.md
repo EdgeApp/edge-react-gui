@@ -14,10 +14,11 @@
 - `npm test` - Run Jest tests (single run)
 - `npm run watch` - Run Jest tests in watch mode
 - `npm test -- --testNamePattern="test name"` - Run specific test by name
-- `npm run verify` - Full verification: lint, typechain, tsc, the five
-  documentation gates, the published CLI manifest check, the plugin-package
-  check, the Node-safety smoke test, Jest, and the CLI's offline suites
-  against both the sources and the built bundle
+- `npm run verify` - Everything CI checks: `prepare`, then, four at a time,
+  lint, tsc, Jest, the five documentation gates, the committed-artifact check,
+  the published CLI manifest check, the plugin-package check, the Node-safety
+  smoke test, and the CLI's offline suites against both the sources and the
+  built bundle
 - `npm run precommit` - Pre-commit check: localize, update-eslint-warnings,
   lint-staged, tsc and Jest on every commit. The documentation gates, the
   manifest check, the plugin-package check, the Node-safety smoke test and
