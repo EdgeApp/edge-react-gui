@@ -7,7 +7,7 @@ import { afterEach, describe, it } from 'node:test'
 
 import { dayCap, MONTH_CAP } from './budget'
 import type { Fault } from './test/fakeEngine'
-import { Pool, RUN } from './test/helpers'
+import { broadcastFailed, Pool, RUN } from './test/helpers'
 import { type Reply, Service } from './test/service'
 
 const MINUTES = 60 * 1000
@@ -72,12 +72,7 @@ const codeOf = ({ status, body }: Reply): [number, string] => [
 const statusesOf = (replies: Reply[]): string[] =>
   replies.map(({ status }) => String(status)).sort((a, b) => (a < b ? -1 : 1))
 
-const failed: Fault = {
-  how: 'refuse',
-  status: 502,
-  code: 'BROADCAST_FAILED',
-  message: 'It failed'
-}
+const failed = broadcastFailed()
 
 /** Fees and spreads of the past, in micro-dollars. */
 function spend(pool: Pool, micros: number, day = DAY): void {
@@ -177,6 +172,46 @@ describe('POST /fund', () => {
     })
     assert.match(more.body.error, /"memo"/)
     assert.equal(service.pool.fake.calls.length, 0)
+  })
+
+  it('takes the chain’s least, and not one unit less', async () => {
+    for (const [pluginId, least] of [
+      ['bitcoin', 546],
+      ['litecoin', 5460],
+      ['dogecoin', 1000000],
+      ['cardano', 1000000]
+    ] as const) {
+      const service = await serve([pluginId])
+      const asset = service.pool.chains.get(pluginId)?.assets.get(pluginId)
+      assert.ok(asset != null)
+      asset.maxFund = '1000000'
+      const ask = async (amount: number): Promise<Reply> =>
+        await service.run(
+          'POST /fund',
+          fundBody({
+            requestId: String(amount),
+            currency: pluginId,
+            nativeAmount: String(amount)
+          })
+        )
+      const under = await ask(least - 1)
+      assert.deepEqual(codeOf(under), [400, 'bad request'])
+      assert.match(under.body.error, new RegExp(`${least} at least at `))
+      assertNothingSent(service.pool)
+      assert.equal((await ask(least)).status, 200)
+    }
+  })
+
+  it('tells an engine that gave no answer from one with no price', async () => {
+    const service = await serve(['litecoin'])
+    const { fake } = service.pool
+    fake.next('ratesQuery', { how: 'hang' })
+    const hung = await service.run('POST /fund', fundBody())
+    assert.deepEqual(codeOf(hung), [503, 'engine unavailable'])
+    fake.rates.delete('litecoin')
+    const none = await service.run('POST /fund', fundBody())
+    assert.deepEqual(codeOf(none), [503, 'no price'])
+    assertNothingSent(service.pool)
   })
 
   it('sends up to the currency’s most, and not one unit more', async () => {
@@ -279,7 +314,9 @@ describe('POST /fund', () => {
       Promise.all(
         ['litecoin', 'dogecoin'].map(
           async currency =>
-            await service.call('POST /fund', { body: fundBody({ currency }) })
+            await service.call('POST /fund', {
+              body: fundBody({ currency, nativeAmount: '1000000' })
+            })
         )
       )
     )
@@ -558,6 +595,22 @@ describe('GET /budget', () => {
       join(pool.dir, 'engine', 'gone')
     )
     assert.deepEqual(await read(), ['unavailable', []])
+  })
+
+  it('logs why it has no balance or no price', async () => {
+    const service = await serve(['litecoin'])
+    const { pool } = service
+    pool.fake.next('balanceMap', failed)
+    pool.fake.next('ratesQuery', failed)
+    const { status, body } = await service.run('GET /budget')
+    assert.equal(status, 200)
+    assert.deepEqual(
+      [body.balances[0].nativeAmount, body.balances[0].usd],
+      [null, null]
+    )
+    const text = pool.logs.join()
+    assert.match(text, /The budget has no litecoin: .* answered/)
+    assert.match(text, /The budget has no prices: .* answered/)
   })
 
   it('has a null value for a price or an amount it cannot count with', async () => {
