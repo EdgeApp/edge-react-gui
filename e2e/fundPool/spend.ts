@@ -705,7 +705,7 @@ export class Spender {
       if (most >= least) return most.toString()
       throw new SpendRefused('nothing to send', 'The wallet can send nothing')
     }
-    if (rules.needsSearch !== true || most >= least) {
+    if (rules.needsSearch !== true || tokenId != null || most >= least) {
       throw new NotYet('the wallet can send more than it says')
     }
     let low = least
