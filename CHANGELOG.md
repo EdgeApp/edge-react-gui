@@ -3,6 +3,7 @@
 ## Unreleased (develop)
 
 - added: TRX staking explains the 14 day reclaim delay on first unstake and on taps of the disabled Reclaim TRX button
+- fixed: Dates shown in English for some device languages
 - fixed: Exchange info, gift card info, Houdini chain, and Zcash migration status refreshes running twice per interval
 
 ## 4.53.0 (staging)

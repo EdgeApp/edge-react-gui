@@ -239,16 +239,8 @@ export function formatDate(
   date: Date,
   dateFormat: string = DEFAULT_DATE_FMT
 ): string {
-  const { localeIdentifier } = locale
-
   try {
-    // TODO: Determine the purpose of this replace() and mapping...
-    const dateFormattingLocale =
-      // @ts-expect-error - locales is a dynamic import map without proper typing
-      locales[localeIdentifier.replace('_', '-')] ??
-      // @ts-expect-error - locales is a dynamic import map without proper typing
-      locales[localeIdentifier.split('-')?.[0]]
-    return format(date, dateFormat, { locale: dateFormattingLocale })
+    return format(date, dateFormat, { locale: getDateFnsLocale() })
   } catch (e: unknown) {
     //
   }
@@ -259,13 +251,12 @@ export function formatDate(
  * Returns h:mm am/pm time string depending on locale
  */
 export function formatTime(date: Date): string {
-  const { localeIdentifier } = locale
+  const languageTag = locale.localeIdentifier.replace(/_/g, '-')
 
   try {
-    return format(date, 'p', {
-      // @ts-expect-error - locales is a dynamic import map without proper typing
-      locale: locales[localeIdentifier.replace('_', '-')]
-    })
+    // Needs the exact tag, since regions that share a language can differ in
+    // their use of a 12-hour or 24-hour clock:
+    return format(date, 'p', { locale: localeMap[languageTag] })
   } catch (e: unknown) {
     //
   }
@@ -296,13 +287,14 @@ export function formatTimeLeft(durationMs: number): string {
   )
 }
 
+const localeMap: Record<string, Locale | undefined> = locales
+
 /**
  * Finds the date-fns locale for the user's language, or undefined for English.
  */
 const getDateFnsLocale = (): Locale | undefined => {
   const languageTag = locale.localeIdentifier.replace(/_/g, '-')
   const [language] = languageTag.split('-')
-  const localeMap: Record<string, Locale | undefined> = locales
 
   // Chinese tags can name a script, a region, or both, such as zh-Hans-HK.
   // The region only matters if there is no script:

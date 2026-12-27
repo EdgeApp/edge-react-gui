@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, test } from '@jest/globals'
 import {
   formatNumber,
   formatNumberInput,
+  formatTimeDate,
   formatTimeLeft,
   type IntlLocaleType,
   isValidInput,
@@ -484,6 +485,27 @@ describe('formatNumber de_DE locale', function () {
       const actual = formatNumber(input, options)
       expect(actual).toBe(expected)
     })
+  })
+})
+
+describe('formatTimeDate', () => {
+  afterAll(() => {
+    setIntlLocale(EN_US_LOCALE)
+  })
+
+  test.each([
+    ['en_US', '3:05 PM, January 2nd, 2026'],
+    ['en-AU', '3:05 PM, January 2nd, 2026'],
+    ['en-GB', '15:05, 2 January 2026'],
+    ['de', '15:05, 2. Januar 2026'],
+    ['de_DE', '3:05 PM, 2. Januar 2026'],
+    ['es-US', '3:05 PM, 2 de enero de 2026'],
+    ['zh-Hans-CN', '3:05 PM, 2026年1月2日'],
+    ['zh-Hant-TW', '3:05 PM, 2026年1月2日'],
+    ['nl-NL', '3:05 PM, January 2nd, 2026']
+  ])('language %s', (localeIdentifier, expected) => {
+    setIntlLocale({ ...EN_US_LOCALE, localeIdentifier })
+    expect(formatTimeDate(new Date(2026, 0, 2, 15, 5))).toBe(expected)
   })
 })
 
