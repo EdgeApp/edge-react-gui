@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
+import { spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -1045,6 +1046,36 @@ describe('finishShrinkwrap', () => {
     await expect(main([stage, appLockFile])).rejects.toThrow(
       `${url}: Unexpected token`
     )
+  })
+
+  it('exits 1 when it refuses a stage or cannot read one', () => {
+    // publish:cli reads nothing but this status before it packs the stage.
+    const exec = (stage: string, appLockFile: string): [unknown, string] => {
+      const { status, stderr } = spawnSync(
+        process.execPath,
+        [
+          '-r',
+          'sucrase/register',
+          'scripts/cliShrinkwrap.ts',
+          stage,
+          appLockFile
+        ],
+        { cwd: path.resolve(__dirname, '../../..'), encoding: 'utf8' }
+      )
+      return [status, stderr]
+    }
+    const wrap = groestlLock()
+    wrap.packages[groestlKey].version = '2.0.0'
+    const { stage, appLockFile } = stageOf(wrap, groestlLock())
+    expect(exec(stage, appLockFile)).toEqual([
+      1,
+      expect.stringContaining('(1 refused)')
+    ])
+    fs.rmSync(path.join(stage, 'npm-shrinkwrap.json'))
+    expect(exec(stage, appLockFile)).toEqual([
+      1,
+      expect.stringContaining('ENOENT')
+    ])
   })
 
   it('needs a stage and the app’s lock', async () => {
