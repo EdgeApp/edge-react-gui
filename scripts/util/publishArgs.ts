@@ -419,6 +419,29 @@ export function stagedManifestRefusal(opts: {
   return undefined
 }
 
+/**
+ * Why a publish to npm must stop once the shrinkwrap is final: it holds a git
+ * source npm prepares, by installing that package's own dev tree. No lockfile
+ * pins that tree, every install from npm would fetch it, and an install fails
+ * when any of it does. Only install.sh can tell npm not to, so a stage or a
+ * dry run, which put nothing on npm, are not refused.
+ */
+export function preparedGitRefusal(opts: {
+  flags: PublishFlags
+  /** From `preparedGitSources` in scripts/cliShrinkwrap.ts. */
+  prepared: readonly string[]
+}): string | undefined {
+  const { flags, prepared } = opts
+  if (flags.dryRun || flags.stageOnly != null || prepared.length === 0) return
+  return (
+    'Refusing to publish to npm: npm-shrinkwrap.json holds git sources that ' +
+    '`npm install -g` and `npx` would prepare, by installing the development ' +
+    `dependencies of each, which nothing pins: ${prepared.join(', ')}. ` +
+    "The GitHub release's install.sh prevents that, and npm offers a " +
+    'package no way to. Nothing has been published.'
+  )
+}
+
 /** An `apiKey` / `apiSecret` pair, as the key files hold it. */
 export interface ApiKeyPair {
   apiKey: string

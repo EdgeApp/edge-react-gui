@@ -8,6 +8,7 @@ import {
   packedFilesFor,
   parsePublishFlags,
   preBuildRefusal,
+  preparedGitRefusal,
   sharesKey,
   SIGNER_PROBE,
   stagedManifestRefusal,
@@ -33,6 +34,31 @@ const PACKAGE_FILES = ['edgeCli.js', 'edgeEngine.js', 'README.md', 'LICENSE']
 const SIGNER = 'edge_api_signer.node'
 
 const noFlags = parsePublishFlags([])
+
+describe('preparedGitRefusal', () => {
+  const source = 'git+ssh://git@github.com/o/r.git#0123'
+
+  it('refuses a real publish that holds a git source npm prepares', () => {
+    for (const argv of [[], ['--tag', 'next'], ['--allow-dirty']])
+      expect(
+        preparedGitRefusal({
+          flags: parsePublishFlags(argv),
+          prepared: [source]
+        })
+      ).toMatch(/Refusing to publish to npm: .*#0123\. .*Nothing has been/)
+  })
+
+  it('lets through a stage, a dry run, and a tree with none', () => {
+    for (const argv of [['--dry-run'], ['--out', '/tmp/stage']])
+      expect(
+        preparedGitRefusal({
+          flags: parsePublishFlags(argv),
+          prepared: [source]
+        })
+      ).toBeUndefined()
+    expect(preparedGitRefusal({ flags: noFlags, prepared: [] })).toBeUndefined()
+  })
+})
 
 describe('flagValue', () => {
   it('refuses a flag whose value is missing', () => {
