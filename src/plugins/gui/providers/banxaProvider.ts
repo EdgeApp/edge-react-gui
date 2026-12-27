@@ -60,7 +60,6 @@ const partnerIcon = 'banxa.png'
 const pluginDisplayName = 'Banxa'
 
 const TESTNET_ADDRESS = 'bc1qv752cnr3rcht3yyfq2nn6nv7zwczqjmcm80y6w'
-let testnet = false
 
 type AllowedPaymentTypes = Record<
   FiatDirection,
@@ -368,6 +367,7 @@ export const banxaProvider: FiatProviderFactory = {
       io: { makeUuid, store }
     } = params
     const { apiKey, hmacUser, partnerUrl: url } = asBanxaApiKeys(apiKeys)
+    let testnet = false
     if (url.includes('sandbox')) {
       testnet = true
       CURRENCY_PLUGINID_MAP.BTC = 'bitcointestnet'
