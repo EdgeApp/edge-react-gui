@@ -788,17 +788,30 @@ to look at. It prints what that is.
 | Chain | The payment can never land when |
 | --- | --- |
 | Base, Stellar, Cosmos Hub, THORChain, Osmosis | another transaction of the same wallet is confirmed with the payment's number, its `signedWith`. These payments never run out of time |
-| XRP Ledger | it is not on the chain 10 minutes after its `at` |
+| XRP Ledger | it is not on the chain 10 minutes after its `at`, **and** the ledger has validated more than 20 ledgers since then |
 | Solana | it is not on the chain 10 minutes after its `at`, **and** the chain has made more than 150 blocks since then |
-| Tron | it is not on the chain 10 minutes after its `at` |
+| Tron | it is not on the chain 10 minutes after its `at`, **and** the chain has a block that is dated more than 10 minutes after its `at` |
 | Algorand | it is not on the chain 3 hours after its `at`, **and** the chain has made more than 1,000 rounds since then |
 | Cardano | it is not on the chain 3 hours after its `at` |
 | Litecoin, Dogecoin, Bitcoin | every coin that the wallet had has been spent by another transaction, and that is confirmed |
 
-- **On Solana and Algorand, time alone proves nothing.** A chain that is slow
-  or halted can still take the payment when it goes on. Compare the chain's
-  height now with its height at `at`. Until enough blocks have passed, the
-  payment stays open.
+- **On the XRP Ledger, Solana, Tron and Algorand, time alone proves nothing.** A
+  chain that is slow or halted can still take the payment when it goes on.
+  Compare the chain's height now with its height at `at`, or on Tron look at the
+  date of its newest block. Until that is enough, the payment stays open.
+- **On the XRP Ledger**, ask an XRP node, such as one of the
+  [public ones](https://xrpl.org/docs/tutorials/public-servers), when the ledger
+  30 before its newest validated one was closed:
+
+  ```sh
+  XRP='<the https address of an XRP node>'
+  NEWEST=$(curl -sS "$XRP" -d '{"method":"ledger","params":[{"ledger_index":"validated"}]}' | jq .result.ledger_index)
+  curl -sS "$XRP" -d '{"method":"ledger","params":[{"ledger_index":'$((NEWEST - 30))'}]}' | jq -r .result.ledger.close_time_iso
+  ```
+
+  When it prints a time that is **later** than the payment's `at`, enough
+  ledgers have passed. With an earlier time, `null` or an error they have not,
+  as far as you know: try again later.
 - **On the first row's chains, when no payment has used the number yet**, use it
   yourself: [a payment the chain dropped](#a-payment-the-chain-dropped).
 - **On Litecoin, Dogecoin and Bitcoin, when the coins are not spent yet**, spend
@@ -831,8 +844,10 @@ Do these steps for each of those ids that is not on the chain, **the lowest
 1. Read its `intent` line, as in step 2 of [an open payment](#an-open-payment),
    and look for its `txid` in a block explorer. If it is confirmed, it was not
    dropped. Leave it, and go on with the next id.
-2. **On the XRP Ledger**, wait until 10 minutes after its `at`, look once more,
-   and go to step 8. The number stays free, and the next payment takes it.
+2. **On the XRP Ledger**, wait until 10 minutes after its `at` and until more
+   than 20 ledgers are validated since then, as
+   [the chain's check](#the-check-for-each-chain) shows. Look once more, and go
+   to step 8. The number stays free, and the next payment takes it.
 3. On the other chains, look in the explorer whether another confirmed payment
    of the wallet has the number `signedWith`. If so, go to step 8.
 4. With the service stopped, have the engine read the wallet again. Wait until
@@ -1157,9 +1172,12 @@ address needs a destination tag, or has no trust line for the token. So look the
 answer has `"validated": true` and its `meta.TransactionResult` is
 `tesSUCCESS`. With `"validated": true` and any other result it never will: mend
 the cause, and ask with a new `requestId`. When the node does not know it, or
-has not validated it, ask the node again until 10 minutes after the 200. If it
-is still not validated then, it never will be, and the pool's wallet pays nobody
-until a person has mended that. Tell a person, who does the steps of
+has not validated it, ask the node again until 10 minutes after the 200 **and**
+until it has validated more than 20 ledgers since then, as
+[the chain's check](#the-check-for-each-chain) shows. A ledger that stood still
+can take the payment when it goes on. If it is still not validated after both, it
+never will be, and the pool's wallet pays nobody until a person has mended that.
+Tell a person, who does the steps of
 [a payment the chain dropped](#a-payment-the-chain-dropped). Ask with a new
 `requestId` only after that, and **never send the old one again**: it would pay
 a second time.
