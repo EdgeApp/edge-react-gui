@@ -441,6 +441,9 @@ const SendComponent: React.FC<Props> = props => {
   // only the newest is allowed to write state. Without this a slow response
   // for a superseded amount lands last and wins.
   const swapQuoteGeneration = React.useRef<number>(0)
+  // Set on unmount. A quote run queued behind a slow request still starts once
+  // that request settles, even if the scene has closed by then.
+  const isUnmountedRef = React.useRef<boolean>(false)
   // The live quote, for the one read that resumes after an await. The slider
   // awaits the PIN check before approving, and every term the quote was priced
   // against retires it meanwhile, so the closed-over `swapQuote` can still name
@@ -2326,6 +2329,8 @@ const SendComponent: React.FC<Props> = props => {
         // until the refetch lands, which would keep the slider armed against
         // an amount the user just replaced.
         setSwapQuote(undefined)
+        // Submitting the same amount again must fetch a quote to replace it:
+        setSwapQuoteNonce(nonce => nonce + 1)
         setGuaranteedSide('send')
         setSpendInfo({ ...spendInfo })
       })
@@ -2367,6 +2372,7 @@ const SendComponent: React.FC<Props> = props => {
           if (zeroString(nativeAmount)) return
           setReceiveNativeAmount(nativeAmount)
           setSwapQuote(undefined)
+          setSwapQuoteNonce(nonce => nonce + 1)
           setGuaranteedSide('receive')
         })
         .catch((error: unknown) => {
@@ -2395,6 +2401,7 @@ const SendComponent: React.FC<Props> = props => {
         if (amount == null || amount === '') return
         setReceiveNativeAmount(mul(amount, destExchangeDenom.multiplier))
         setSwapQuote(undefined)
+        setSwapQuoteNonce(nonce => nonce + 1)
         setGuaranteedSide('receive')
       })
       .catch((error: unknown) => {
@@ -3912,8 +3919,14 @@ const SendComponent: React.FC<Props> = props => {
     // Retire any quote request still in flight, so its answer is closed
     // rather than stored on a scene that is gone:
     swapQuoteGeneration.current++
+    isUnmountedRef.current = true
     if (onBack != null) onBack()
   })
+  // A dev-build Fast Refresh runs the unmount cleanup on a scene that stays
+  // open, so the flag clears when the effects mount again:
+  React.useEffect(() => {
+    isUnmountedRef.current = false
+  }, [])
 
   // Calculate the transaction
   useAsyncEffect(
@@ -4124,6 +4137,7 @@ const SendComponent: React.FC<Props> = props => {
       // paths that fetch let a request issued before the amount fell under the
       // floor land afterwards and re-arm the slider under it.
       const generation = ++swapQuoteGeneration.current
+      if (isUnmountedRef.current) return
 
       // Frozen after an approve attempt, as the plain-send calculation is: a
       // re-quote would either arm a fresh order or retract the "status
