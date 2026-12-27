@@ -158,6 +158,9 @@ describe('the service as a process', () => {
 
   it('is killed after the broadcast, and neither forgets the payment nor repeats it', async () => {
     const first = await start()
+    // Before the payment, since a poll can show it at once:
+    const wallet = fake.wallet('litecoinFunding')
+    wallet.held.add('balance')
     fake.next('broadcastTx', { how: 'work, then hang' })
     const broadcast = asked('broadcastTx')
     const lost = fund('one').catch(() => 'no answer')
@@ -168,8 +171,6 @@ describe('the service as a process', () => {
     assert.deepEqual(kinds(), ['month', 'intent'])
 
     // The engine forgets it too, so only a person can tell what became of it:
-    const wallet = fake.wallet('litecoinFunding')
-    wallet.held.add('balance')
     const second = await start()
     assert.match(second.text, /with 1 open payment\n/)
     const { body: budget } = await callService(port, 'GET /budget')
