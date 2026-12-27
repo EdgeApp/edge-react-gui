@@ -15,6 +15,7 @@ import Animated, {
   FadeOutRight,
   FadeOutUp,
   LinearTransition,
+  type ReduceMotion,
   StretchInY,
   StretchOutY
 } from 'react-native-reanimated'
@@ -22,6 +23,8 @@ import Animated, {
 import { getDeviceSettings } from '../../actions/DeviceSettingsActions'
 
 export const DEFAULT_ANIMATION_DURATION_MS = 300
+/** For what leaves the screen, which takes less time than what enters it. */
+export const EXIT_ANIMATION_DURATION_MS = 200
 export const LAYOUT_ANIMATION = LinearTransition.duration(
   DEFAULT_ANIMATION_DURATION_MS
 )
@@ -92,6 +95,9 @@ export interface Anim {
   delay?: number
   duration?: number
   distance?: number
+
+  /** What to do under the system's Reduce Motion, which drops it by default. */
+  reduceMotion?: ReduceMotion
 }
 
 interface Props {
@@ -141,7 +147,8 @@ const getAnimBuilder = (anim?: Anim): ComplexAnimationBuilder | undefined => {
     type,
     delay = 0,
     duration = DEFAULT_ANIMATION_DURATION_MS,
-    distance
+    distance,
+    reduceMotion
   } = anim
   const animBuilder = builderMap[type]
 
@@ -150,6 +157,7 @@ const getAnimBuilder = (anim?: Anim): ComplexAnimationBuilder | undefined => {
   let builder = (animBuilder.delay(delay) as ComplexAnimationBuilder)
     .duration(duration)
     .easing(Easing.inOut(Easing.quad))
+  if (reduceMotion != null) builder = builder.reduceMotion(reduceMotion)
 
   // Allow initialValue distance for fadeIn transitions only as we
   // can only specify an initial value. fadeOut transitions would
