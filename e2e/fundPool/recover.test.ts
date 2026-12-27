@@ -1793,6 +1793,74 @@ describe('the archive', () => {
     assert.equal(pool.fake.count('createCurrencyWallet'), 2)
   })
 
+  it('is made as soon as a wallet is read, whatever holds up the others', async () => {
+    const pool = await poolOf('ripple', 'stellar')
+    const chain = pool.fake.chain('stellar')
+    pool.fake.chain('ripple').down = true
+    chain.down = true
+    const xrp = keyOf(pool, 'ripple', 50000)
+    const empty = keyOf(pool, 'stellar', 0)
+    const slow = keyOf(pool, 'stellar', 50000)
+    await ends(pool, xrp, empty, slow)
+    // Its four days are over some minutes after the others':
+    await ends(pool, keyOf(pool, 'ripple', 50000))
+    pool.fake.chain('ripple').down = false
+    chain.down = false
+    const [xrpWallet, emptyWallet, slowWallet, laterWallet] = imported(pool)
+    const resyncs: number[] = []
+    pool.fake.onCall = route => {
+      if (route !== 'resync') return
+      const { body } = pool.fake.calls[pool.fake.calls.length - 1]
+      if (body.walletId !== slowWallet.id) return
+      resyncs.push(pool.clock.now().getTime())
+      slowWallet.slowPolls = 1000
+    }
+    const isArchived = (): boolean[] =>
+      [xrpWallet, emptyWallet, laterWallet, slowWallet].map(
+        ({ archived }) => archived
+      )
+    const [{ at: importedAt }] = entries(pool, 'imported')
+    const passed = pool.clock.now().getTime() - Date.parse(importedAt)
+    await pool.clock.pass(4 * DAYS - passed + SECONDS)
+    pool.startJobs()
+    await pool.clock.pass(4 * MINUTES)
+    assert.deepEqual(isArchived(), [true, true, false, false])
+    assert.deepEqual(await ends(pool, xrp, slow), ['empty', 'failed: busy'])
+    await pool.clock.pass(20 * MINUTES)
+    assert.equal(resyncs.length, 1)
+    assert.deepEqual(isArchived(), [true, true, true, false])
+
+    // The hour until its next turn begins at the end of this one:
+    await pool.clock.pass(5 * 60 * MINUTES)
+    assert.ok(resyncs.length > 1)
+    for (const [i, at] of resyncs.slice(1).entries()) {
+      assert.ok(at - resyncs[i] >= 105 * MINUTES)
+    }
+  })
+
+  it('is entered once when the list of wallets is older', async () => {
+    const pool = await poolOf('stellar')
+    pool.fake.next('changeWalletStates', refuse('NETWORK_ERROR'))
+    assert.deepEqual(await ends(pool, keyOf(pool, 'stellar', 0)), ['empty'])
+    const [wallet] = imported(pool)
+    await pool.clock.pass(4 * DAYS)
+    pool.fake.onCall = route => {
+      if (route === 'resync') wallet.slowPolls = 3 * 6
+    }
+    const list = pool.engine.currencyWallets.bind(pool.engine)
+    pool.engine.currencyWallets = async () => {
+      const wallets = await list()
+      await new Promise<void>(resolve => {
+        pool.clock.after(4 * MINUTES, resolve)
+      })
+      return wallets
+    }
+    pool.startJobs()
+    await pool.clock.pass(20 * MINUTES)
+    assert.equal(wallet.archived, true)
+    assert.deepEqual(pool.kinds(), ['imported', 'archived'])
+  })
+
   it('that fails is made by the upkeep', async () => {
     const pool = await poolOf('ripple')
     pool.fake.next('changeWalletStates', refuse('NETWORK_ERROR'))
