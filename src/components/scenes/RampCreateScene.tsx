@@ -840,8 +840,8 @@ export const RampCreateScene: React.FC<Props> = (props: Props) => {
   const handleFiatChangeText = useHandler((amount: string) => {
     // A manual edit supersedes any in-flight max: cancel it so a delayed max
     // result can't overwrite the typed amount or auto-navigate on the max.
-    // (Programmatic clears in handleMaxPress use setNativeProps and do not
-    // fire onChangeText, so this only runs on real user input.)
+    // (A text the scene sets itself, as handleMaxPress does, does not fire
+    // onChangeText, so this only runs on real user input.)
     cancelPendingMax()
     setAmountQuery(amount === '' ? { empty: true } : { exchangeAmount: amount })
     setLastUsedInput('fiat')
