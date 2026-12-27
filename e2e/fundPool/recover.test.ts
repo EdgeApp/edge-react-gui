@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 
 import { isRemembered } from '../runner/redact'
 import { dayCap } from './budget'
-import type { Folder, KeyFile, KeyResult } from './recover'
+import { rulesOf } from './plugins'
+import type { Folder, KeyResult } from './recover'
+import type { KeyFile } from './routes'
 import {
   type FakeRoute,
   type FakeWallet,
@@ -17,31 +19,28 @@ import {
   broadcastFailed,
   closingPools,
   codeOf,
+  DAY,
+  NOON,
   type Pool,
   RUN,
   TOKENS
 } from './test/helpers'
-import { Service } from './test/service'
+import { closingServices, type Service } from './test/service'
 
 const SECONDS = 1000
 const MINUTES = 60 * SECONDS
 const DAYS = 24 * 60 * MINUTES
-const NOON = '2026-12-10T12:00:00.000Z'
-const DAY = '2026-12-10'
 const TOP_UP = '30000'
 
-const services: Service[] = []
-
-afterEach(async () => {
-  for (const { server, pool } of services.splice(0)) {
-    await pool.clock.run(server.stop())
-  }
-})
+const openService = closingServices()
 const openPool = closingPools()
 
 async function poolOf(...plugins: string[]): Promise<Pool> {
   const pool = await openPool(NOON, plugins)
-  for (const chain of pool.chains.values()) chain.feeCoinTopUp = TOP_UP
+  for (const chain of pool.chains.values()) {
+    const { leastToOpen = TOP_UP } = rulesOf(chain.pluginId)
+    chain.feeCoinTopUp = leastToOpen
+  }
   return pool
 }
 
@@ -555,14 +554,15 @@ describe('a wallet’s key', () => {
   })
 
   it('leaves dust, which is entered and counts as recovered', async () => {
-    for (const [plugin, least] of [
-      ['litecoin', 5460],
-      ['ripple', 1]
+    // XRP's fee comes out of its reserve:
+    for (const [plugin, kept, stays, least] of [
+      ['litecoin', 0, 1000, 5460],
+      ['ripple', 5000, 5000, 1]
     ] as const) {
       const pool = await poolOf(plugin)
-      pool.fake.chain(plugin).reserve = BigInt(500)
-      // One unit less than the reserve, the fee and the least payment:
-      const small = 1500 + least - 1
+      pool.fake.chain(plugin).reserve = BigInt(kept)
+      // One unit less than what must stay and the least payment:
+      const small = stays + least - 1
       const key = keyOf(pool, plugin, small)
       const [result] = await recover(pool, folderOf(key))
       assert.equal(result.outcome, 'dust', plugin)
@@ -1925,9 +1925,7 @@ describe('a stop', () => {
 
 describe('POST /recover', () => {
   async function serve(...plugins: string[]): Promise<Service> {
-    const service = await Service.open(await poolOf(...plugins))
-    services.push(service)
-    return service
+    return await openService(await poolOf(...plugins))
   }
   const bodyOf = ({ folder, keys, run }: Folder): any => ({
     folder,
