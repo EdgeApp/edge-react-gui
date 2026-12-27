@@ -36,7 +36,6 @@ import {
   runDirOfSocket,
   socketPathOf
 } from './util/cliHarness'
-import { freePort } from './util/freePort'
 
 const DIR = path.join(os.tmpdir(), `edge-cli-subscribe-${process.pid}`)
 const BASE = ['--fake', `--directory=${DIR}`]
@@ -104,10 +103,8 @@ function cli(...args: string[]): { status: number; out: string } {
  * Everything the suite creates, torn down whatever happens.
  *
  * A throw mid-suite would otherwise leave engines running, subscriber
- * children orphaned and temp directories behind. A leftover engine keeps its
- * `~/.edge-cli/run/<profile>/engine.json`, so a later run that is given the
- * same port can find the stale engine in `readTcpToken`, and the Origin and
- * Host checks then fail against the wrong engine's token, spuriously.
+ * children orphaned and temp directories behind. An engine that is not
+ * stopped also keeps its run directory, and the bearer token in it.
  */
 const cleanup: Array<() => void> = []
 
@@ -467,8 +464,9 @@ async function main(): Promise<void> {
   const tcpDir = `${DIR}-tcp`
   registerEngine(tcpDir)
   fs.mkdirSync(tcpDir, { recursive: true })
-  const tcpPort = await freePort()
-  const tcpBase = ['--fake', `--directory=${tcpDir}`, `--tcp=${tcpPort}`]
+  // Port 0, so the engine binds a port the OS picks: another copy of this
+  // suite can be running, and no number chosen here is reserved.
+  const tcpBase = ['--fake', `--directory=${tcpDir}`, '--tcp=0']
   const viaUnix = spawnSync('node', [...CLI, ...tcpBase, 'engine-status'], {
     encoding: 'utf8'
   })
@@ -476,6 +474,14 @@ async function main(): Promise<void> {
     'an engine with --tcp still answers on its unix socket',
     (viaUnix.status ?? -1) === 0,
     (viaUnix.stdout + viaUnix.stderr).slice(0, 200)
+  )
+  const boundPort = parseLeadingJson(viaUnix.stdout)?.tcpPort
+  // Without a port every request below fails its own check, as port 0 does.
+  const tcpPort: number = typeof boundPort === 'number' ? boundPort : 0
+  check(
+    'engine-status reports the TCP port the engine bound',
+    tcpPort > 0,
+    viaUnix.stdout.slice(0, 200)
   )
 
   /**
