@@ -203,7 +203,19 @@ else
   # and resolved as the app resolves them, which the lockfile, the app's
   # own tree, needs.
   echo "Installing the Edge CLI $release's dependencies"
-  env PATH="$stage/node/bin:$PATH" npm_config_update_notifier=false \
+  # npm would run a nested install of the dev tree of each git dependency
+  # with a build script, which no lockfile pins, and --ignore-scripts makes
+  # pointless. _PACOTE_NO_PREPARE_ is npm's own list, one per line, of the git
+  # sources not to do that for. scripts/buildCliRelease.ts checks that the
+  # runtime's npm reads it.
+  git_sources=$("$stage/node/bin/node" -e '
+    const fs = require("fs")
+    const files = ["npm-shrinkwrap.json", "package-lock.json"].map(name => process.argv[1] + "/" + name)
+    const { packages = {} } = JSON.parse(fs.readFileSync(files.find(file => fs.existsSync(file)) ?? files[0], "utf8"))
+    const sources = Object.values(packages).map(entry => entry.resolved ?? "")
+    console.log([...new Set(sources.filter(source => /^git[+:]/.test(source)))].join("\n"))
+  ' "$stage/package") || fail "could not read the lockfile of the Edge CLI $release"
+  env PATH="$stage/node/bin:$PATH" npm_config_update_notifier=false _PACOTE_NO_PREPARE_="$git_sources" \
     "$stage/node/bin/node" "$stage/node/lib/node_modules/npm/bin/npm-cli.js" ci \
     --prefix "$stage/package" --cache "$work/npm-cache" \
     --omit=dev --omit=peer --ignore-scripts --legacy-peer-deps --no-audit --no-fund --loglevel=error \

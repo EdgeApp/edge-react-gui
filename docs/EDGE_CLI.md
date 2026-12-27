@@ -1132,16 +1132,24 @@ builds its release:
 The dependencies are not in the tarballs. `install.sh` installs them with the
 runtime's own npm, `npm ci --omit=dev --omit=peer --ignore-scripts
 --legacy-peer-deps` against the shrinkwrap, so every install of a release
-gets the app's tree, with the prebuilt binaries for that machine.
+gets the app's tree, with the prebuilt binaries for that machine. It fetches
+one tarball per entry. A git dependency comes as its pinned commit's tarball,
+so the machine needs no `git`, and `install.sh` tells npm, through npm's
+`_PACOTE_NO_PREPARE_`, not to install that package's own development
+dependencies, which no lockfile pins. `scripts/buildCliRelease.ts` refuses a
+runtime whose npm does not read that variable.
 
 The shrinkwrap is the app's tree. `publish:cli` locks the staged package
 seeded with the app's `package-lock.json` and its overrides, resolving peers
 as the app does, so npm keeps the versions the app locked. Where the app's
 lock leaves out an entry's `resolved` or `integrity`, `scripts/cliShrinkwrap.ts`
-fills it in from the npm registry for that exact version. It then refuses
+fills it in from the npm registry for that exact version. A source the lock
+does record stays, so a git dependency keeps the commit the app's lock pins,
+whatever its upstream's default branch does later. The script then refuses
 any entry whose version the app's lock does not hold, or whose source
-differs from the one the app's lock records, so nothing reaches npm or a
-release that the app's tests did not run on.
+differs from the one the app's lock records, and any git dependency that is
+pinned to no commit or that npm could not fetch without `git`, so nothing
+reaches npm or a release that the app's tests did not run on.
 
 The Node.js runtime is pinned too. `CLI_NODE` names the version and each
 platform's tarball digest. To move it, verify the new release's
