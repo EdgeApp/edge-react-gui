@@ -41,6 +41,16 @@ export function isRest(
     )
 }
 
+/** A wallet shows more than its last look left, or a payment is on its way. */
+export class CameIn extends SpendRefused {
+  constructor() {
+    super(
+      'wallets loading',
+      'Something came in to the wallet since it was emptied'
+    )
+  }
+}
+
 /** How often tokens can turn up while a wallet is read. */
 const MAX_READS = 5
 
@@ -109,7 +119,7 @@ export class Holdings {
    * and after its tokens last changed, shows only the rests of tokens and what
    * the engine just said its coin cannot pay with. Answers those.
    */
-  async checkEmptied(
+  private async checkEmptied(
     chain: ChainConfig,
     walletId: string,
     coinLeft: string
@@ -122,25 +132,27 @@ export class Holdings {
         ? balance.nativeAmount === coinLeft
         : isRest(ledger.state, walletId, balance)
     )
-    if (!isEmptied || !spender.isClosed(walletId)) {
-      throw new SpendRefused(
-        'wallets loading',
-        'Something came in to the wallet since it was emptied'
-      )
-    }
+    if (!isEmptied || !spender.isClosed(walletId)) throw new CameIn()
     return held
   }
 
-  /** Archives a wallet that passes the test. Nobody looks at it after this. */
+  /**
+   * Archives a wallet that passes the test. Nobody looks at it after this. The
+   * last word is `decide`'s, which is told what the wallet still holds. No call
+   * to the engine comes between that and the archive.
+   */
   async archive(
     chain: ChainConfig,
     walletId: string,
-    coinLeft: string
-  ): Promise<void> {
+    coinLeft: string,
+    decide: (held: Balance[]) => boolean = () => true
+  ): Promise<boolean> {
     const { engine, ledger, stopping } = this.parts
-    await this.checkEmptied(chain, walletId, coinLeft)
+    const held = await this.checkEmptied(chain, walletId, coinLeft)
     stopping.check()
+    if (!decide(held)) return false
     await engine.setArchived(walletId, true)
     ledger.append({ kind: 'archived', walletId })
+    return true
   }
 }

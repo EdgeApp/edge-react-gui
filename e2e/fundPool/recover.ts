@@ -6,8 +6,8 @@
 //   - The caller deletes a key once it hears `recovered`, `empty` or `dust`. So
 //     each of them needs a current view and one of the engine's exact answers.
 //     Anything else is `failed`, and the next call goes on with the same key.
-//   - An old view hides what came in while the nodes were away. `closeAll` has
-//     the one rule against that.
+//   - An old view hides what came in while the nodes were away. `close` has the
+//     one rule against that.
 //   - Nobody else has a lone WIF, so it is `recovered` only when its sweep is
 //     in a block. The account keeps every wallet's key, so a payment out of
 //     one that never lands is found again before the wallet is archived.
@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto'
 
 import type { ChainConfig } from './config'
 import {
+  type Balance,
   type Clock,
   type EngineClient,
   EngineRefused,
@@ -25,7 +26,7 @@ import {
   type PrivateKeys
 } from './engineClient'
 import { OwnError, wordsOf } from './errors'
-import { currencyOf, type Holdings, isRest } from './holdings'
+import { CameIn, currencyOf, type Holdings, isRest } from './holdings'
 import { type IntentLine, type Ledger, LedgerUnavailable } from './ledger'
 import { KEY_IS_EMPTY } from './plugins'
 import { type Payment, paymentMade, type Requests } from './requests'
@@ -55,7 +56,7 @@ const WAIT_MS = 10 * MINUTES
 const SENT_MS = 3 * MINUTES
 /**
  * How long after the end of a wallet's reading its view can still say that the
- * wallet holds nothing to send. `closeAll` has the rule.
+ * wallet holds nothing to send. `close` has the rule.
  */
 const FRESH_MS = 1 * MINUTES
 /**
@@ -116,6 +117,8 @@ interface Job {
   sending?: string
   sent: KeyResult['sent']
   dust: KeyResult['dust']
+  /** What the last look did not send, until that is told as dust. */
+  left?: Balance[]
   /** How much of the coin the last look left, if there was none to send. */
   coinLeft?: string
   /** Nothing is left to send. Until then its key has failed. */
@@ -279,7 +282,7 @@ export class Recoveries {
     checkTime: () => void,
     limits = { waitMs: WAIT_MS, sentMs: SENT_MS }
   ): Promise<void> {
-    const made = new Set<string>()
+    const made = new Map<string, number>()
     const wallets = jobs.filter(({ wif }) => wif == null)
     for (const job of wallets) {
       const { source } = job
@@ -293,7 +296,7 @@ export class Recoveries {
     // What an earlier call began to read will do to send money home:
     await this.empty(jobs, made, checkTime, limits.waitMs)
     const open = wallets.filter(({ reason }) => reason == null)
-    await this.lookAgain(
+    await this.lookAfterSends(
       open.filter(({ sent }) => sent.length > 0),
       checkTime,
       limits.sentMs
@@ -304,12 +307,18 @@ export class Recoveries {
       checkTime,
       limits.waitMs
     )
+    // One that is done with, and whose wallet stays, tells that all the same:
+    for (const job of open) {
+      await this.attempt(job, async () => {
+        if (job.left != null) this.enterLeft(job, job.left)
+      })
+    }
   }
 
   /** Has the wallets read in one wait, and brings home what each key holds. */
   private async empty(
     jobs: Job[],
-    made: ReadonlySet<string>,
+    made: ReadonlyMap<string, number>,
     checkTime: () => void,
     limitMs: number
   ): Promise<void> {
@@ -336,7 +345,7 @@ export class Recoveries {
         } else if (read.has(job)) {
           await this.bringHome(job, checkTime)
           // With nothing sent, the answer is that the key holds nothing, which
-          // only `closeAll` can give:
+          // only `close` can give:
           job.over = job.sent.length > 0
         } else {
           const walletId = walletOf(job)
@@ -357,7 +366,7 @@ export class Recoveries {
     const { holdings, spender } = this.parts
     if (jobs.length === 0) return new Map()
     return await spender.makeAllCurrent({
-      made: new Set(),
+      made: new Map(),
       ...order,
       walletIds: jobs.map(walletOf),
       prepare: async wallet => {
@@ -405,7 +414,7 @@ export class Recoveries {
   private async import(
     job: Job,
     { importText, format }: NonNullable<Job['source']>,
-    made: Set<string>,
+    made: Map<string, number>,
     checkTime: () => void
   ): Promise<void> {
     const { engine, ledger, maker } = this.parts
@@ -420,7 +429,7 @@ export class Recoveries {
         onTurn: checkTime
       })
       job.walletId = walletId
-      if (isNew) made.add(walletId)
+      if (isNew) made.set(walletId, this.now())
     } else {
       const { walletId } = known
       job.walletId = walletId
@@ -486,6 +495,22 @@ export class Recoveries {
     job.dust.push({ currency, nativeAmount })
   }
 
+  /** Tells what stays in a key's wallet, which is once for each key. */
+  private enterLeft(job: Job, left: Balance[]): void {
+    for (const { tokenId, nativeAmount } of left) {
+      const currency = this.currencyOf(job, tokenId)
+      // What a coin leaves behind, as a chain's reserve, is no news:
+      if (
+        tokenId == null &&
+        job.sent.some(payment => payment.currency === currency)
+      ) {
+        continue
+      }
+      this.enterDust(job, tokenId, nativeAmount)
+    }
+    job.left = undefined
+  }
+
   /**
    * Sweeps a lone key. Two of the engine's answers say that it holds nothing
    * to send. It is done with only when no sweep of it is still on its way:
@@ -544,6 +569,7 @@ export class Recoveries {
     const walletId = walletOf(job)
     const sent = new Set<string>()
     const refused = new Map<string, unknown>()
+    job.left = undefined
     job.coinLeft = undefined
     for (;;) {
       checkTime()
@@ -556,6 +582,7 @@ export class Recoveries {
       if (token == null && refused.size > 0) break
       const next = token ?? held.find(({ tokenId }) => tokenId == null)
       if (next == null) {
+        job.left = held
         job.coinLeft = '0'
         break
       }
@@ -586,12 +613,16 @@ export class Recoveries {
             })
         )
         this.enterSent(job, currency, paid)
-        if (tokenId == null) break
+        if (tokenId == null) {
+          job.left = held.filter(balance => balance !== next)
+          break
+        }
         sent.add(tokenId)
       } catch (error) {
         if (tokenId == null) {
           if (!hasNothing(error)) throw error
           this.checkCurrent(walletId)
+          job.left = held
           job.coinLeft = nativeAmount
           break
         }
@@ -738,7 +769,7 @@ export class Recoveries {
    * confirmed. What came in since is sent too, or the key has failed. A wallet
    * that is not read by the limit is left to the next call or the upkeep.
    */
-  private async lookAgain(
+  private async lookAfterSends(
     jobs: Job[],
     checkTime: () => void,
     limitMs: number
@@ -765,8 +796,42 @@ export class Recoveries {
   }
 
   /**
-   * The one place where a wallet is called empty or dust, and archived, once
-   * its last look found nothing to send.
+   * Closes the wallets whose last look found nothing to send, each one by
+   * itself: one that reads for long would make the views of the others too old.
+   */
+  private async closeAll(
+    jobs: Job[],
+    checkTime: () => void,
+    limitMs: number
+  ): Promise<void> {
+    const ends = await Promise.allSettled(
+      jobs.map(async job => {
+        await this.attempt(job, async () => {
+          try {
+            await this.close(job, checkTime, limitMs)
+          } catch (error) {
+            // What a key has sent is home, so it is done with though its wallet
+            // stays. It is not when the wallet was just seen to hold more:
+            const isUndecided = job.left != null
+            if (
+              isUndecided &&
+              (!job.over || endsAll(error) || error instanceof CameIn)
+            ) {
+              throw error
+            }
+            this.logLeft(walletOf(job), error)
+          }
+        })
+      })
+    )
+    // What ends the call is told once no other wallet is worked on any more:
+    for (const end of ends) {
+      if (end.status === 'rejected') throw end.reason
+    }
+  }
+
+  /**
+   * The one place where a wallet is called empty or dust, and archived.
    *
    * Its view has to come from a reading that ended less than a minute ago. The
    * engine goes on showing an old view when its nodes are gone, so whatever a
@@ -776,93 +841,43 @@ export class Recoveries {
    * look of the upkeep, and nothing is sent from here.
    *
    * The minute begins at the end of a reading, so a slow one is not repeated
-   * for being slow. Nothing is sent meanwhile, and the wallet that is read last
-   * is new enough by then, so each round has fewer of them.
+   * for being slow. It is over right before the archive, so the engine's
+   * answers have to come within it too. A wallet is read once here: an engine
+   * that is too slow for that would be so again.
    */
-  private async closeAll(
-    jobs: Job[],
+  private async close(
+    job: Job,
     checkTime: () => void,
     limitMs: number
   ): Promise<void> {
-    const { spender } = this.parts
-    let left = jobs
-    while (left.length > 0) {
-      const old: Job[] = []
-      for (const job of left) {
-        if (spender.isReadSince(walletOf(job), this.now() - FRESH_MS)) {
-          await this.close(job, checkTime)
-        } else if (
-          await this.tryToClose(job, async () => {
-            checkTime()
-          })
-        ) {
-          old.push(job)
-        }
-      }
-      const late = await this.readAll(old, {
-        limitMs,
-        endedSince: this.now()
-      })
-      left = []
-      for (const job of old) {
-        const walletId = walletOf(job)
-        const isRead = await this.tryToClose(job, async () => {
-          if (late.has(walletId)) throw late.get(walletId)
-        })
-        if (isRead) left.push(job)
-      }
-    }
-  }
-
-  /** Ends the work on a wallet by a view that is new enough for that. */
-  private async close(job: Job, checkTime: () => void): Promise<void> {
-    const { holdings } = this.parts
-    const { chain, coinLeft = '0', sent } = job
+    const { holdings, spender } = this.parts
+    const { chain, coinLeft } = job
     const walletId = walletOf(job)
-    const isClosed = await this.tryToClose(job, async () => {
-      checkTime()
-      const held = await holdings.checkEmptied(chain, walletId, coinLeft)
-      for (const { tokenId, nativeAmount } of held) {
-        const currency = this.currencyOf(job, tokenId)
-        // What a coin leaves behind, as a chain's reserve, is no news:
-        if (
-          tokenId == null &&
-          sent.some(payment => payment.currency === currency)
-        ) {
-          continue
-        }
-        this.enterDust(job, tokenId, nativeAmount)
-      }
+    if (coinLeft == null) throw new Error('No last look at the wallet')
+    const isFresh = (): boolean =>
+      spender.isReadSince(walletId, this.now() - FRESH_MS)
+    const decide = (held: Balance[]): boolean => {
+      if (!isFresh()) return false
+      this.enterLeft(job, held)
       job.over = true
-    })
-    if (!isClosed) return
-    try {
-      await holdings.archive(chain, walletId, coinLeft)
-    } catch (error) {
-      this.logLeft(walletId, error)
-    }
-  }
-
-  /**
-   * Does a part of closing a wallet, and answers whether it was done. Its
-   * failure fails a key that has sent nothing. One that has is recovered all
-   * the same, and only its wallet stays.
-   */
-  private async tryToClose(
-    job: Job,
-    work: () => Promise<void>
-  ): Promise<boolean> {
-    if (job.sent.length === 0) {
-      await this.attempt(job, work)
-      return job.reason == null
-    }
-    try {
-      await work()
       return true
-    } catch (error) {
-      if (endsAll(error)) throw error
-      this.logLeft(walletOf(job), error)
-      return false
+    }
+    for (let isRead = false; ; isRead = true) {
+      checkTime()
+      if (
+        isFresh() &&
+        (await holdings.archive(chain, walletId, coinLeft, decide))
+      ) {
+        return
+      }
+      if (isRead) {
+        throw loading('The engine took over a minute to show what was read')
+      }
+      const late = await this.readAll([job], {
+        limitMs,
+        endedSince: this.now() - FRESH_MS
+      })
+      if (late.has(walletId)) throw late.get(walletId)
     }
   }
 

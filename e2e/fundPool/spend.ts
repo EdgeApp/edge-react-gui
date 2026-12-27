@@ -273,7 +273,11 @@ interface View {
   /** The tokens that it had by then. It shows no other one's balance. */
   tokens: string
   current: boolean
-  /** When the wallet had read all of the chain for it. */
+  /**
+   * When its reading ended: the last moment at which the wallet was not known
+   * to have read all of the chain. An answer can come long after the engine's
+   * nodes went away, so its own time would make the view look newer than it is.
+   */
   endedAt?: number
   /** It became current with nobody waiting, and nobody was given it since. */
   kept: boolean
@@ -291,8 +295,8 @@ type Broadcast = { txid: string } | { txid: null; error: unknown }
 /** A wallet that is reading the chain. `awaitViews` has the rule. */
 interface Reading {
   walletId: string
-  /** The wallet was just made, so what it reads first is new. */
-  isNew: boolean
+  /** When the wallet was made, if what it reads first is new. */
+  newSince?: number
   prepare?: ViewsOrder['prepare']
   view?: View
   /** When it began, or began again with a new view. */
@@ -311,8 +315,8 @@ interface Reading {
 /** Several wallets whose views are made current in one wait. */
 export interface ViewsOrder {
   walletIds: Iterable<string>
-  /** Those just made. Their first view is new, so it is not read again. */
-  made: ReadonlySet<string>
+  /** Those just made, and when. Their first view is new, and not read again. */
+  made: ReadonlyMap<string, number>
   /**
    * No view whose reading ended before this will do. Left out where a kept one
    * will.
@@ -1377,7 +1381,7 @@ export class Spender {
       })
       const reading: Reading = {
         walletId,
-        isNew: made?.has(walletId) === true,
+        newSince: made?.get(walletId),
         prepare,
         view: isKept ? view : undefined,
         at: this.now(),
@@ -1499,6 +1503,7 @@ export class Spender {
       // A look counts only for the wallets that were read again before it:
       const begun = [...readings].filter(reading => this.isBegun(reading))
       if (begun.length > 0) {
+        const lookedAt = this.now()
         const look = this.lookAt(begun)
         await each(async reading => {
           if (!begun.includes(reading)) return
@@ -1508,7 +1513,7 @@ export class Spender {
           if (wallet == null || this.isOver(reading)) return
           if (
             (await reading.prepare?.(wallet)) !== true &&
-            (await this.finishView(reading, wallet))
+            (await this.finishView(reading, wallet, lookedAt))
           ) {
             readings.delete(reading)
             this.endReading(reading)
@@ -1611,12 +1616,14 @@ export class Spender {
     }
     const { enabledTokenIds } = await engine.wallet(walletId)
     if (this.isOver(reading)) return
-    if (!reading.isNew) {
+    if (reading.newSince == null) {
       view.resyncAt = this.now() + RESYNC_AGAIN_MS
       await engine.resync(walletId)
       view.resyncAt = 0
     }
-    reading.isNew = false
+    view.endedAt = reading.newSince ?? this.now()
+    view.kept = false
+    reading.newSince = undefined
     view.addressCount = addressCount
     view.tokens = textOf(enabledTokenIds)
     view.settled = true
@@ -1625,17 +1632,17 @@ export class Spender {
   /** Makes a settled view current, if the wallet has read all of the chain. */
   private async finishView(
     reading: Reading,
-    wallet: WalletSummary
+    wallet: WalletSummary,
+    lookedAt: number
   ): Promise<boolean> {
     const { view, walletId } = reading
-    if (
-      view == null ||
-      wallet.syncStatus.totalRatio !== 1 ||
-      !this.isWhole(reading) ||
-      !this.isClosed(walletId)
-    ) {
+    if (view == null) return false
+    if (wallet.syncStatus.totalRatio !== 1) {
+      // A kept view is no newer for being looked at again:
+      if (!view.kept) view.endedAt = lookedAt
       return false
     }
+    if (!this.isWhole(reading) || !this.isClosed(walletId)) return false
     if (view.tokens !== textOf(wallet.enabledTokenIds)) {
       this.views.delete(walletId)
       return false
@@ -1657,8 +1664,6 @@ export class Spender {
       return false
     }
     view.current = true
-    // A kept view that is only looked at again was read no later for that:
-    view.endedAt ??= this.now()
     view.kept = reading.waiting === 0
     this.unread.delete(walletId)
     return true
