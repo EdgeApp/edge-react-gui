@@ -15,7 +15,10 @@ import { SafeSlider } from '../../components/themed/SafeSlider'
 import { lstrings } from '../../locales/strings'
 import { makeFakeActivationWallet } from '../../util/fake/fakeActivationWallet'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
-import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
+import {
+  makeFakeCurrencyConfig,
+  makeFakeToken
+} from '../../util/fake/fakeCurrencyConfig'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeRootState } from '../../util/fake/fakeRootState'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
@@ -29,17 +32,9 @@ jest.mock('../../components/services/AirshipInstance', () => ({
   }
 }))
 
-const makeToken = (
-  currencyCode: string
-): EdgeCurrencyWallet['currencyConfig']['allTokens'][string] => ({
-  currencyCode,
-  displayName: currencyCode,
-  denominations: [{ name: currencyCode, multiplier: '100' }],
-  networkLocation: undefined
-})
 const currencyConfig = makeFakeCurrencyConfig(btcCurrencyInfo, {
-  purr: makeToken('PURR'),
-  usdc: makeToken('USDC')
+  purr: makeFakeToken('PURR'),
+  usdc: makeFakeToken('USDC')
 })
 
 const makeWallet = (
@@ -251,6 +246,51 @@ describe('MigrateWalletCalculateFeeScene', () => {
       [makeItem('good', null), makeItem('good', 'purr')]
     )
     await waitForEstimates()
+    expect(rendered.UNSAFE_getByType(SafeSlider).props.disabled).toBe(true)
+    rendered.unmount()
+  })
+
+  it('fails the whole wallet when mainnet has nothing to send', async () => {
+    const { rendered } = renderScene(
+      {
+        good: makeWallet('good', {
+          balanceMap: new Map([['purr', '30']]),
+          getMaxSpendable: async ({ tokenId }) =>
+            tokenId == null ? '0' : '30',
+          makeSpend: async () => emptyTransaction
+        })
+      },
+      [makeItem('good', null), makeItem('good', 'purr')]
+    )
+    await waitForEstimates()
+    expect(rendered.getAllByText('Insufficient BTC')).toHaveLength(2)
+    expect(rendered.UNSAFE_getByType(SafeSlider).props.disabled).toBe(true)
+    rendered.unmount()
+  })
+
+  it('fails the whole wallet when a token fails for another reason', async () => {
+    const error = new Error('Token is frozen')
+    const { rendered } = renderScene(
+      {
+        good: makeWallet('good', {
+          balanceMap: new Map([
+            [null, '50'],
+            ['purr', '30']
+          ]),
+          getMaxSpendable: async () => '30',
+          makeSpend: async ({ tokenId }) => {
+            if (tokenId === 'purr') throw error
+            return emptyTransaction
+          }
+        })
+      },
+      [makeItem('good', null), makeItem('good', 'purr')]
+    )
+    await waitForEstimates()
+    expect(
+      rendered.getAllByText(lstrings.migrate_unknown_error_fragment)
+    ).toHaveLength(2)
+    expect(mockShowError.mock.calls).toEqual([[error]])
     expect(rendered.UNSAFE_getByType(SafeSlider).props.disabled).toBe(true)
     rendered.unmount()
   })

@@ -8,11 +8,12 @@ import {
 } from 'edge-core-js'
 
 import {
+  addMigrationFee,
   checkMigrationFees,
   emptyTransaction,
   subtractPaidFees
 } from './migrationFees'
-import { addMigrationFee, getTxFeesByAsset } from './utils'
+import { getTxFeesByAsset } from './utils'
 
 export interface SweepTransaction {
   transaction: EdgeTransaction

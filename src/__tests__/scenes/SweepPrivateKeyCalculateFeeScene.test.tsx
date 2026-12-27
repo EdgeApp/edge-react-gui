@@ -13,7 +13,10 @@ import { SafeSlider } from '../../components/themed/SafeSlider'
 import { lstrings } from '../../locales/strings'
 import { makeFakeActivationWallet } from '../../util/fake/fakeActivationWallet'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
-import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
+import {
+  makeFakeCurrencyConfig,
+  makeFakeToken
+} from '../../util/fake/fakeCurrencyConfig'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeRootState } from '../../util/fake/fakeRootState'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
@@ -27,17 +30,9 @@ jest.mock('../../components/services/AirshipInstance', () => ({
   }
 }))
 
-const makeToken = (
-  currencyCode: string
-): EdgeCurrencyWallet['currencyConfig']['allTokens'][string] => ({
-  currencyCode,
-  displayName: currencyCode,
-  denominations: [{ name: currencyCode, multiplier: '100' }],
-  networkLocation: undefined
-})
 const currencyConfig = makeFakeCurrencyConfig(btcCurrencyInfo, {
-  purr: makeToken('PURR'),
-  usdc: makeToken('USDC')
+  purr: makeFakeToken('PURR'),
+  usdc: makeFakeToken('USDC')
 })
 
 /** Mounts the scene and waits for its estimates. */
@@ -141,6 +136,17 @@ describe('SweepPrivateKeyCalculateFeeScene', () => {
         ]
       })
     )
+    rendered.unmount()
+  })
+
+  it('names the token that cannot pay for its send', async () => {
+    const { wallet } = makeFakeActivationWallet({
+      balances: [['usdc', '50']],
+      dollarTokenIds: ['usdc']
+    })
+    const { rendered } = await renderScene(['usdc'], wallet)
+    expect(rendered.getByText('Insufficient USDC')).toBeTruthy()
+    expect(rendered.UNSAFE_getByType(SafeSlider).props.disabled).toBe(true)
     rendered.unmount()
   })
 

@@ -23,8 +23,14 @@ import { lstrings } from '../../locales/strings'
 import { useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps } from '../../types/routerTypes'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
-import { subtractPaidFees } from '../../util/migrationFees'
-import { addMigrationFee, convertNativeToDenomination } from '../../util/utils'
+import {
+  addMigrationFee,
+  getMigrationSendAmount,
+  type MaxSpendMethods,
+  showMigrationError
+} from '../../util/migrationFees'
+import { saveSentTransaction } from '../../util/sentTransactions'
+import { convertNativeToDenomination, zeroString } from '../../util/utils'
 import { SceneButtons } from '../buttons/SceneButtons'
 import { SceneWrapper } from '../common/SceneWrapper'
 import { showError } from '../services/AirshipInstance'
@@ -43,11 +49,6 @@ interface Props extends EdgeAppSceneProps<'migrateWalletCompletion'> {}
 interface MigrateWalletTokenItem extends MigrateWalletItem {
   tokenId: string
 }
-type MakeMaxSpendMethod = (params: {
-  tokenIds?: Array<string | null>
-  spendTargets: Array<{ publicAddress: string }>
-  metadata?: EdgeSpendInfo['metadata']
-}) => Promise<EdgeTransaction>
 
 const MigrateWalletCompletionComponent: React.FC<Props> = props => {
   const { navigation, route } = props
@@ -130,17 +131,12 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
   // Create the wallets and enable the tokens
   useAsyncEffect(
     async () => {
-      const settings = await readSyncedSettings(account)
-      const securityCheckedWallets = { ...settings.securityCheckedWallets }
+      // Wallets where every asset in the list moved:
+      const movedWalletIds = new Set<string>()
 
       for (const bundle of sortedMigrateWalletListBundles) {
-        const mainnetItem = bundle[bundle.length - 1]
-        const { createWalletId: oldWalletId } = mainnetItem
-
-        securityCheckedWallets[oldWalletId] ??= {
-          checked: false,
-          modalShown: 0
-        }
+        const mainnetItem = bundle.find(item => item.tokenId == null)
+        const { createWalletId: oldWalletId } = bundle[0]
 
         const oldWallet = currencyWallets[oldWalletId]
         const {
@@ -205,7 +201,7 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
           ): Promise<void> => {
             await oldWallet
               .changeEnabledTokenIds(
-                tokenIdsToEnable.filter(
+                oldWallet.enabledTokenIds.filter(
                   tokenId => !transferredTokenIds.includes(tokenId)
                 )
               )
@@ -214,16 +210,12 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
               })
           }
 
-          if (
-            (oldWallet.otherMethods.makeMaxSpend as
-              | MakeMaxSpendMethod
-              | undefined) != null
-          ) {
+          if (oldWallet.otherMethods.makeMaxSpend != null) {
             try {
               const tokenIds = bundle.map(item => item.tokenId)
               const unsignedTx = await (
-                oldWallet.otherMethods.makeMaxSpend as MakeMaxSpendMethod
-              )({
+                oldWallet.otherMethods as MaxSpendMethods
+              ).makeMaxSpend({
                 tokenIds,
                 spendTargets: [{ publicAddress: newPublicAddress }],
                 metadata: {
@@ -237,7 +229,7 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
               })
               const signedTx = await oldWallet.signTx(unsignedTx)
               const broadcastedTx = await oldWallet.broadcastTx(signedTx)
-              await oldWallet.saveTx(broadcastedTx)
+              await saveSentTransaction(oldWallet, broadcastedTx)
 
               for (const item of bundle) {
                 handleItemStatus(item, 'complete')
@@ -246,13 +238,9 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
                 tokenIds.filter((id): id is string => id != null)
               )
 
-              const { modalShown } = securityCheckedWallets[oldWalletId]
-              securityCheckedWallets[oldWalletId] = {
-                checked: true,
-                modalShown
-              }
+              movedWalletIds.add(oldWalletId)
             } catch (error: unknown) {
-              showError(error)
+              showMigrationError(oldWallet.currencyConfig, error)
               for (const item of bundle) {
                 handleItemStatus(item, 'error')
               }
@@ -262,7 +250,7 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
 
           // Send tokens
           let feeTotals: ReadonlyMap<EdgeTokenId, string> = new Map()
-          const hasError = false
+          const startBalances = new Map(oldWallet.balanceMap)
           const successfullyTransferredTokenIds: string[] = []
           for (const item of tokenItems) {
             let tokenSpendInfo: EdgeSpendInfo = {
@@ -271,18 +259,16 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
               networkFeeOption: 'standard'
             }
             try {
-              const maxAmount = await oldWallet.getMaxSpendable(tokenSpendInfo)
+              const nativeAmount = await getMigrationSendAmount({
+                wallet: oldWallet,
+                spendInfo: tokenSpendInfo,
+                feeTotals,
+                startBalances
+              })
               tokenSpendInfo = {
                 ...tokenSpendInfo,
                 spendTargets: [
-                  {
-                    ...tokenSpendInfo.spendTargets[0],
-                    nativeAmount: subtractPaidFees(
-                      feeTotals,
-                      item.tokenId,
-                      maxAmount
-                    )
-                  }
+                  { ...tokenSpendInfo.spendTargets[0], nativeAmount }
                 ]
               }
               const tx = await makeSpendSignAndBroadcast(
@@ -293,7 +279,7 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
               feeTotals = addMigrationFee(feeTotals, tx).totals
               handleItemStatus(item, 'complete')
             } catch (error: unknown) {
-              showError(error)
+              showMigrationError(oldWallet.currencyConfig, error)
               handleItemStatus(item, 'error')
             }
           }
@@ -301,75 +287,88 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
           // Disable empty tokens
           await disableTokens(successfullyTransferredTokenIds)
 
-          if (!hasError) {
-            // Send mainnet
-            let spendInfo: EdgeSpendInfo = {
-              tokenId: null,
-              spendTargets: [{ publicAddress: newPublicAddress }],
-              metadata: {
-                category: 'Transfer',
-                name: newWalletName,
-                notes: sprintf(lstrings.migrate_wallet_tx_notes, newWalletName)
-              },
-              networkFeeOption: 'standard'
-            }
-            try {
-              const maxAmount = await oldWallet.getMaxSpendable(spendInfo)
-              spendInfo = {
-                ...spendInfo,
-                spendTargets: [
-                  { ...spendInfo.spendTargets[0], nativeAmount: maxAmount }
-                ]
-              }
-              const amountToSend = subtractPaidFees(feeTotals, null, maxAmount)
+          const sentEveryToken =
+            successfullyTransferredTokenIds.length === tokenItems.length
 
-              // Validate that the new wallet will have sufficient balance after
-              // migration to meet minimum balance requirements
-              const { currencyInfo } = newWallet
-              const specialCurrencyInfo = getSpecialCurrencyInfo(
-                currencyInfo.pluginId
+          // The user may only be migrating tokens, such as from a wallet on a
+          // chain where token sends do not need the parent currency:
+          if (mainnetItem == null) {
+            if (sentEveryToken) movedWalletIds.add(oldWalletId)
+            return
+          }
+
+          // Trying a failed token again can take a mainnet fee, so leave the
+          // mainnet balance where it is, and say how to move it regardless:
+          if (!sentEveryToken) {
+            showError(
+              sprintf(
+                lstrings.migrate_wallet_kept_mainnet_1s,
+                oldWallet.currencyInfo.currencyCode
               )
-              const minimumNativeBalance =
-                specialCurrencyInfo.minimumPopupModals?.minimumNativeBalance ??
-                '0'
+            )
+            handleItemStatus(mainnetItem, 'error')
+            return
+          }
 
-              if (lt(amountToSend, minimumNativeBalance)) {
-                const denom = currencyInfo.denominations.find(
-                  d => d.name === currencyInfo.currencyCode
-                )
-                if (denom != null) {
-                  const exchangeAmount = convertNativeToDenomination(
-                    denom.multiplier
-                  )(minimumNativeBalance)
-                  throw new Error(
-                    sprintf(
-                      lstrings.migrate_wallet_below_minimum_balance_2s,
-                      exchangeAmount,
-                      currencyInfo.currencyCode
-                    )
+          // Send mainnet
+          let spendInfo: EdgeSpendInfo = {
+            tokenId: null,
+            spendTargets: [{ publicAddress: newPublicAddress }],
+            metadata: {
+              category: 'Transfer',
+              name: newWalletName,
+              notes: sprintf(lstrings.migrate_wallet_tx_notes, newWalletName)
+            },
+            networkFeeOption: 'standard'
+          }
+          try {
+            const amountToSend = await getMigrationSendAmount({
+              wallet: oldWallet,
+              spendInfo,
+              feeTotals,
+              startBalances
+            })
+
+            // Validate that the new wallet will have sufficient balance after
+            // migration to meet minimum balance requirements
+            const { currencyInfo } = newWallet
+            const specialCurrencyInfo = getSpecialCurrencyInfo(
+              currencyInfo.pluginId
+            )
+            const minimumNativeBalance =
+              specialCurrencyInfo.minimumPopupModals?.minimumNativeBalance ??
+              '0'
+
+            if (lt(amountToSend, minimumNativeBalance)) {
+              const denom = currencyInfo.denominations.find(
+                d => d.name === currencyInfo.currencyCode
+              )
+              if (denom != null) {
+                const exchangeAmount = convertNativeToDenomination(
+                  denom.multiplier
+                )(minimumNativeBalance)
+                throw new Error(
+                  sprintf(
+                    lstrings.migrate_wallet_below_minimum_balance_2s,
+                    exchangeAmount,
+                    currencyInfo.currencyCode
                   )
-                }
+                )
               }
-
-              spendInfo = {
-                ...spendInfo,
-                spendTargets: [
-                  { ...spendInfo.spendTargets[0], nativeAmount: amountToSend }
-                ]
-              }
-              await makeSpendSignAndBroadcast(oldWallet, spendInfo)
-              handleItemStatus(mainnetItem, 'complete')
-
-              const { modalShown } = securityCheckedWallets[oldWalletId]
-              securityCheckedWallets[oldWalletId] = {
-                checked: true,
-                modalShown
-              }
-            } catch (error: unknown) {
-              showError(error)
-              handleItemStatus(mainnetItem, 'error')
             }
-          } else {
+
+            spendInfo = {
+              ...spendInfo,
+              spendTargets: [
+                { ...spendInfo.spendTargets[0], nativeAmount: amountToSend }
+              ]
+            }
+            await makeSpendSignAndBroadcast(oldWallet, spendInfo)
+            handleItemStatus(mainnetItem, 'complete')
+
+            movedWalletIds.add(oldWalletId)
+          } catch (error: unknown) {
+            showMigrationError(oldWallet.currencyConfig, error)
             handleItemStatus(mainnetItem, 'error')
           }
         }
@@ -382,12 +381,38 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
         }
       }
 
-      await writeSyncedSettings(account, {
-        ...settings,
-        securityCheckedWallets
-      }).catch((error: unknown) => {
+      // Sending can take a while. Other devices may have changed the settings
+      // by now, and this only adds to the latest copy:
+      try {
+        const settings = await readSyncedSettings(account)
+        const securityCheckedWallets = { ...settings.securityCheckedWallets }
+        for (const bundle of sortedMigrateWalletListBundles) {
+          const { createWalletId } = bundle[0]
+          const { checked, modalShown } = securityCheckedWallets[
+            createWalletId
+          ] ?? { checked: false, modalShown: 0 }
+          // The user may have left assets out, or they could not move. The
+          // balances of the ones that did move can still be out of date:
+          const { balanceMap } = currencyWallets[createWalletId]
+          const isEmptied =
+            movedWalletIds.has(createWalletId) &&
+            [...balanceMap].every(
+              ([tokenId, balance]) =>
+                zeroString(balance) ||
+                bundle.some(item => item.tokenId === tokenId)
+            )
+          securityCheckedWallets[createWalletId] = {
+            checked: checked || isEmptied,
+            modalShown
+          }
+        }
+        await writeSyncedSettings(account, {
+          ...settings,
+          securityCheckedWallets
+        })
+      } catch (error: unknown) {
         showError(error)
-      })
+      }
 
       setDone(true)
       return () => {}
@@ -450,11 +475,22 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
   return (
     <SceneWrapper>
       {({ insetStyle, undoInsetStyle }) => (
-        <View style={{ ...undoInsetStyle, marginTop: 0 }}>
+        <View
+          style={{
+            ...undoInsetStyle,
+            marginLeft: 0,
+            marginRight: 0,
+            marginTop: 0
+          }}
+        >
           <SceneHeader title={lstrings.migrate_wallets_title} withTopMargin />
           <FlatList
             automaticallyAdjustContentInsets={false}
             data={sortedMigrateWalletList}
+            style={{
+              marginLeft: undoInsetStyle.marginLeft,
+              marginRight: undoInsetStyle.marginRight
+            }}
             contentContainerStyle={{
               ...insetStyle,
               paddingTop: 0,
@@ -497,7 +533,7 @@ const makeSpendSignAndBroadcast = async (
   const edgeBroadcastedTransaction = await wallet.broadcastTx(
     edgeSignedTransaction
   )
-  await wallet.saveTx(edgeBroadcastedTransaction)
+  await saveSentTransaction(wallet, edgeBroadcastedTransaction)
   return edgeBroadcastedTransaction
 }
 

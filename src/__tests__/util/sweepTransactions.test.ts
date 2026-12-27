@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals'
+import { describe, expect, it, jest } from '@jest/globals'
 import type { EdgeTokenId, EdgeTransaction } from 'edge-core-js'
 
 import { makeFakeActivationWallet } from '../../util/fake/fakeActivationWallet'
@@ -178,5 +178,42 @@ describe('makeSweepTransactions', () => {
       ['purr', 'usdc']
     )
     expect(String(errors.get('purr'))).toBe('Error: Lookups: purr,usdc')
+  })
+
+  it('fails only the token whose lookup fails early', async () => {
+    const unhandled = jest.fn()
+    process.on('unhandledRejection', unhandled)
+    const { wallet } = makeFakeActivationWallet({
+      balances: [
+        ['purr', '30'],
+        ['usdc', '1000']
+      ],
+      dollarTokenIds: ['usdc']
+    })
+    const { errors, results } = await sweep(
+      {
+        ...wallet,
+        getMaxSpendable: async spendInfo => {
+          if (spendInfo.tokenId === 'usdc') throw new Error('Lookup failed')
+          return await wallet.getMaxSpendable(spendInfo)
+        },
+        makeSpend: async spendInfo => {
+          // The other lookup has failed by now:
+          await new Promise(resolve => {
+            jest
+              .requireActual<{
+                setImmediate: (f: (x: unknown) => void) => void
+              }>('timers')
+              .setImmediate(resolve)
+          })
+          return await wallet.makeSpend(spendInfo)
+        }
+      },
+      ['purr', 'usdc']
+    )
+    process.off('unhandledRejection', unhandled)
+    expect(unhandled).not.toHaveBeenCalled()
+    expect(getAmounts(results)).toEqual([['purr', '-30']])
+    expect([...errors]).toEqual([['usdc', new Error('Lookup failed')]])
   })
 })

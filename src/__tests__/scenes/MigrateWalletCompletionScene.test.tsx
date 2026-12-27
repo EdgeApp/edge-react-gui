@@ -7,18 +7,27 @@ import type {
   EdgeTransaction
 } from 'edge-core-js'
 import * as React from 'react'
+import { sprintf } from 'sprintf-js'
 
+import { SceneButtons } from '../../components/buttons/SceneButtons'
 import { MigrateWalletCompletionScene } from '../../components/scenes/MigrateWalletCompletionScene'
+import type { MigrateWalletItem } from '../../components/scenes/MigrateWalletSelectCryptoScene'
 import { VectorIcon } from '../../components/themed/VectorIcon'
+import { lstrings } from '../../locales/strings'
 import {
   type FakeActivationWallet,
   makeFakeActivationWallet
 } from '../../util/fake/fakeActivationWallet'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
-import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
+import { makeBridgedFundsError } from '../../util/fake/fakeCoreErrors'
+import {
+  makeFakeCurrencyConfig,
+  makeFakeToken
+} from '../../util/fake/fakeCurrencyConfig'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeRootState } from '../../util/fake/fakeRootState'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
+import { emptyTransaction } from '../../util/migrationFees'
 
 const mockShowError = jest.fn<(error: unknown) => void>()
 jest.mock('../../components/services/AirshipInstance', () => ({
@@ -28,31 +37,30 @@ jest.mock('../../components/services/AirshipInstance', () => ({
   }
 }))
 
-const mockWriteSettings =
-  jest.fn<(settings: { securityCheckedWallets: unknown }) => void>()
+interface MockSettings {
+  defaultFiat?: string
+  securityCheckedWallets: Record<
+    string,
+    { checked: boolean; modalShown: number }
+  >
+}
+let mockSettings: MockSettings = { securityCheckedWallets: {} }
+const mockWriteSettings = jest.fn<(settings: MockSettings) => void>()
 jest.mock('../../actions/SettingsActions', () => ({
   ...jest.requireActual<object>('../../actions/SettingsActions'),
-  readSyncedSettings: async () => ({ securityCheckedWallets: {} }),
+  readSyncedSettings: async () => mockSettings,
   writeSyncedSettings: async (
     _account: EdgeAccount,
-    settings: { securityCheckedWallets: unknown }
+    settings: MockSettings
   ) => {
     mockWriteSettings(settings)
   }
 }))
 
-const makeToken = (
-  currencyCode: string
-): EdgeCurrencyWallet['currencyConfig']['allTokens'][string] => ({
-  currencyCode,
-  displayName: currencyCode,
-  denominations: [{ name: currencyCode, multiplier: '100' }],
-  networkLocation: undefined
-})
 const currencyConfig = makeFakeCurrencyConfig(btcCurrencyInfo, {
-  purr: makeToken('PURR'),
-  usdc: makeToken('USDC'),
-  usdt: makeToken('USDT')
+  purr: makeFakeToken('PURR'),
+  usdc: makeFakeToken('USDC'),
+  usdt: makeFakeToken('USDT')
 })
 
 const makeWallet = (
@@ -81,10 +89,20 @@ const makeWallet = (
 
 /** Runs a whole migration on the mounted scene. */
 const migrate = async (
-  oldWallet: FakeActivationWallet,
+  oldWallet: Partial<EdgeCurrencyWallet>,
   tokenIds: EdgeTokenId[],
   newWallet: Partial<EdgeCurrencyWallet> = {}
 ): Promise<RenderAPI> => {
+  const makeItem = (tokenId: EdgeTokenId): MigrateWalletItem => ({
+    type: 'create',
+    createWalletId: 'old',
+    currencyCode: tokenId ?? 'BTC',
+    displayName: tokenId ?? 'Bitcoin',
+    key: `old:${tokenId ?? 'PARENT_TOKEN'}`,
+    pluginId: 'bitcoin',
+    tokenId,
+    walletType: 'wallet:bitcoin'
+  })
   const account: Partial<EdgeAccount> = {
     allKeys: [],
     createCurrencyWallet: async () => makeWallet('new', newWallet),
@@ -100,16 +118,7 @@ const migrate = async (
     <FakeProviders initialState={initialState}>
       <MigrateWalletCompletionScene
         {...fakeEdgeAppSceneProps('migrateWalletCompletion', {
-          migrateWalletList: tokenIds.map(tokenId => ({
-            type: 'create',
-            createWalletId: 'old',
-            currencyCode: tokenId ?? 'BTC',
-            displayName: tokenId ?? 'Bitcoin',
-            key: `old:${tokenId ?? 'PARENT_TOKEN'}`,
-            pluginId: 'bitcoin',
-            tokenId,
-            walletType: 'wallet:bitcoin'
-          }))
+          migrateWalletList: tokenIds.map(makeItem)
         })}
       />
     </FakeProviders>
@@ -136,6 +145,7 @@ describe('MigrateWalletCompletionScene', () => {
   beforeEach(() => {
     mockShowError.mockClear()
     mockWriteSettings.mockClear()
+    mockSettings = { securityCheckedWallets: {} }
   })
 
   it('takes a token-paid fee off that token and not off mainnet', async () => {
@@ -157,7 +167,7 @@ describe('MigrateWalletCompletionScene', () => {
     rendered.unmount()
   })
 
-  it('explains a failed token send and still finishes', async () => {
+  it('keeps the mainnet balance to retry a failed token', async () => {
     const { broadcasts, wallet } = makeFakeActivationWallet({
       balances: [
         [null, '5000'],
@@ -175,13 +185,17 @@ describe('MigrateWalletCompletionScene', () => {
     }
     const rendered = await migrate(oldWallet, ['purr', null])
     expect(mockShowError.mock.calls.map(([error]) => String(error))).toEqual([
-      'Error: Transfer rejected'
+      'Error: Transfer rejected',
+      sprintf(lstrings.migrate_wallet_kept_mainnet_1s, 'BTC')
     ])
-    expect(getAmounts(broadcasts)).toEqual([[null, '-5000']])
+    expect(getAmounts(broadcasts)).toEqual([])
     expect(getStatusIcons(rendered)).toEqual([
       'warning-outline',
-      'checkmark-circle-outline'
+      'warning-outline'
     ])
+    expect(mockWriteSettings).toHaveBeenCalledWith({
+      securityCheckedWallets: { old: { checked: false, modalShown: 0 } }
+    })
     rendered.unmount()
   })
 
@@ -233,4 +247,305 @@ describe('MigrateWalletCompletionScene', () => {
     ])
     rendered.unmount()
   })
+
+  it('finishes a wallet that only holds tokens', async () => {
+    const { broadcasts, wallet } = makeFakeActivationWallet({
+      balances: [['usdc', '1000']],
+      dollarTokenIds: ['usdc']
+    })
+    const rendered = await migrate(wallet, ['usdc'])
+    expect(getAmounts(broadcasts)).toEqual([['usdc', '-900']])
+    expect(getStatusIcons(rendered)).toEqual(['checkmark-circle-outline'])
+    expect(mockShowError).not.toHaveBeenCalled()
+    expect(mockWriteSettings).toHaveBeenCalledWith({
+      securityCheckedWallets: { old: { checked: true, modalShown: 0 } }
+    })
+    rendered.unmount()
+  })
+
+  it.each<[string, string, boolean, EdgeTokenId[], string]>([
+    ['still warns about', 'tokens-only', false, ['usdc'], '30'],
+    ['forgets', 'tokens-only', true, ['usdc'], '0'],
+    ['still warns about', 'mainnet', false, ['usdc', null], '30'],
+    ['forgets', 'mainnet', true, ['usdc', null], '0']
+  ])(
+    '%s a wallet after a %s migration by what is left in it',
+    async (_verb, _kind, checked, tokenIds, leftBalance) => {
+      const { broadcasts, wallet } = makeFakeActivationWallet({
+        balances: [
+          [null, tokenIds.includes(null) ? '5000' : '0'],
+          ['purr', leftBalance],
+          ['usdc', '1000']
+        ],
+        dollarTokenIds: ['usdc']
+      })
+      const rendered = await migrate(wallet, tokenIds)
+      expect(broadcasts).toHaveLength(tokenIds.length)
+      expect(mockWriteSettings).toHaveBeenCalledWith({
+        securityCheckedWallets: { old: { checked, modalShown: 0 } }
+      })
+      rendered.unmount()
+    }
+  )
+
+  it('leaves an unselected mainnet balance alone', async () => {
+    const { broadcasts, wallet } = makeFakeActivationWallet({
+      balances: [
+        [null, '5000'],
+        ['usdc', '1000']
+      ],
+      dollarTokenIds: ['usdc']
+    })
+    const rendered = await migrate(wallet, ['usdc'])
+    expect(getAmounts(broadcasts)).toEqual([['usdc', '-900']])
+    expect(mockWriteSettings).toHaveBeenCalledWith({
+      securityCheckedWallets: { old: { checked: false, modalShown: 0 } }
+    })
+    rendered.unmount()
+  })
+
+  it('still warns about a balance that a bundled send left out', async () => {
+    const { broadcasts, wallet } = makeFakeActivationWallet({
+      balances: [
+        [null, '5000'],
+        ['usdc', '1000']
+      ],
+      dollarTokenIds: []
+    })
+    const makeMaxSpend = async (): Promise<EdgeTransaction> => emptyTransaction
+    const rendered = await migrate(
+      { ...wallet, otherMethods: { makeMaxSpend } },
+      ['usdc']
+    )
+    expect(broadcasts).toHaveLength(1)
+    expect(mockWriteSettings).toHaveBeenCalledWith({
+      securityCheckedWallets: { old: { checked: false, modalShown: 0 } }
+    })
+    rendered.unmount()
+  })
+
+  it('does not take off a fee the balances already show', async () => {
+    const { broadcasts, wallet } = makeFakeActivationWallet({
+      balances: [
+        [null, '5000'],
+        ['purr', '30'],
+        ['usdc', '1000']
+      ],
+      dollarTokenIds: ['usdc'],
+      refreshBalances: true
+    })
+    const rendered = await migrate(wallet, ['usdc', 'purr', null])
+    expect(getAmounts(broadcasts)).toEqual([
+      ['purr', '-30'],
+      ['usdc', '-900'],
+      [null, '-5000']
+    ])
+    rendered.unmount()
+  })
+
+  it('does not mark a wallet checked if its only send fails', async () => {
+    const { wallet } = makeFakeActivationWallet({
+      balances: [['usdc', '1000']],
+      dollarTokenIds: ['usdc']
+    })
+    const oldWallet: FakeActivationWallet = {
+      ...wallet,
+      broadcastTx: async () => {
+        throw new Error('Transfer rejected')
+      }
+    }
+    const rendered = await migrate(oldWallet, ['usdc'])
+    expect(getStatusIcons(rendered)).toEqual(['warning-outline'])
+    expect(mockWriteSettings).toHaveBeenCalledWith({
+      securityCheckedWallets: { old: { checked: false, modalShown: 0 } }
+    })
+    rendered.unmount()
+  })
+
+  it('keeps a wallet checked when its migration fails', async () => {
+    mockSettings = {
+      securityCheckedWallets: { old: { checked: true, modalShown: 2 } }
+    }
+    const { wallet } = makeFakeActivationWallet({
+      balances: [['usdc', '1000']],
+      dollarTokenIds: ['usdc']
+    })
+    const oldWallet: FakeActivationWallet = {
+      ...wallet,
+      broadcastTx: async () => {
+        throw new Error('Transfer rejected')
+      }
+    }
+    const rendered = await migrate(oldWallet, ['usdc'])
+    expect(mockWriteSettings).toHaveBeenCalledWith(mockSettings)
+    rendered.unmount()
+  })
+
+  it('leaves tokens it did not move enabled', async () => {
+    const { wallet } = makeFakeActivationWallet({
+      balances: [
+        ['purr', '30'],
+        ['usdc', '1000']
+      ],
+      dollarTokenIds: ['usdc']
+    })
+    const changeEnabledTokenIds = jest.fn(async (_tokenIds: string[]) => {})
+    const rendered = await migrate(
+      { ...wallet, changeEnabledTokenIds, enabledTokenIds: ['purr', 'usdc'] },
+      ['usdc']
+    )
+    expect(changeEnabledTokenIds.mock.calls).toEqual([[['purr']]])
+    rendered.unmount()
+  })
+
+  it('finishes when the settings cannot be written', async () => {
+    const { wallet } = makeFakeActivationWallet({
+      balances: [[null, '5000']],
+      dollarTokenIds: []
+    })
+    // Nothing charges a fee here:
+    const oldWallet: FakeActivationWallet = {
+      ...wallet,
+      makeSpend: async () => emptyTransaction
+    }
+    const error = new Error('Disk full')
+    mockWriteSettings.mockImplementationOnce(() => {
+      throw error
+    })
+    const rendered = await migrate(oldWallet, [null])
+    expect(mockShowError.mock.calls).toEqual([[error]])
+    expect(getStatusIcons(rendered)).toEqual(['checkmark-circle-outline'])
+    expect(
+      rendered.UNSAFE_getByType(SceneButtons).props.primary?.disabled
+    ).toBe(false)
+    rendered.unmount()
+  })
+
+  it.each<[string, EdgeTokenId, boolean]>([
+    ['token', 'usdc', false],
+    ['mainnet', null, false],
+    ['bundled', 'usdc', true]
+  ])(
+    'names the asset a failed %s send is short of',
+    async (_, tokenId, isBundled) => {
+      const { wallet } = makeFakeActivationWallet({
+        balances: [[tokenId, '1000']],
+        dollarTokenIds: []
+      })
+      const throwFundsError = async (): Promise<EdgeTransaction> => {
+        throw makeBridgedFundsError('usdt')
+      }
+      const rendered = await migrate(
+        {
+          ...wallet,
+          makeSpend: throwFundsError,
+          otherMethods: isBundled ? { makeMaxSpend: throwFundsError } : {}
+        },
+        [tokenId]
+      )
+      expect(mockShowError.mock.calls).toEqual([
+        [new Error('Insufficient USDT')]
+      ])
+      expect(getStatusIcons(rendered)).toEqual(['warning-outline'])
+      rendered.unmount()
+    }
+  )
+
+  it('keeps settings that change during the migration', async () => {
+    const { wallet } = makeFakeActivationWallet({
+      balances: [['usdc', '1000']],
+      dollarTokenIds: ['usdc']
+    })
+    const oldWallet: FakeActivationWallet = {
+      ...wallet,
+      broadcastTx: async tx => {
+        mockSettings = {
+          defaultFiat: 'EUR',
+          securityCheckedWallets: {
+            old: { checked: false, modalShown: 3 },
+            other: { checked: true, modalShown: 1 }
+          }
+        }
+        return await wallet.broadcastTx(tx)
+      }
+    }
+    const rendered = await migrate(oldWallet, ['usdc'])
+    expect(mockWriteSettings).toHaveBeenCalledWith({
+      defaultFiat: 'EUR',
+      securityCheckedWallets: {
+        old: { checked: true, modalShown: 3 },
+        other: { checked: true, modalShown: 1 }
+      }
+    })
+    rendered.unmount()
+  })
+
+  it('counts a send as done when saving it fails', async () => {
+    const { broadcasts, wallet } = makeFakeActivationWallet({
+      balances: [
+        [null, '5000'],
+        ['purr', '30'],
+        ['usdc', '1000']
+      ],
+      dollarTokenIds: ['usdc']
+    })
+    const oldWallet: FakeActivationWallet = {
+      ...wallet,
+      saveTx: async () => {
+        throw new Error('Disk full')
+      }
+    }
+    const rendered = await migrate(oldWallet, ['usdc', 'purr', null])
+    expect(getAmounts(broadcasts)).toEqual([
+      ['purr', '-30'],
+      ['usdc', '-900'],
+      [null, '-5000']
+    ])
+    expect(getStatusIcons(rendered)).toEqual([
+      'checkmark-circle-outline',
+      'checkmark-circle-outline',
+      'checkmark-circle-outline'
+    ])
+    expect(mockShowError).toHaveBeenCalledTimes(3)
+    expect(mockWriteSettings).toHaveBeenCalledWith({
+      securityCheckedWallets: { old: { checked: true, modalShown: 0 } }
+    })
+    rendered.unmount()
+  })
+
+  it.each(['changeEnabledTokenIds', 'saveTx'])(
+    'counts a bundled send as done when %s fails',
+    async method => {
+      const { broadcasts, wallet } = makeFakeActivationWallet({
+        balances: [],
+        dollarTokenIds: []
+      })
+      const makeMaxSpend = jest.fn(
+        async (_params: { tokenIds: EdgeTokenId[] }) => emptyTransaction
+      )
+      const rendered = await migrate(
+        {
+          ...wallet,
+          otherMethods: { makeMaxSpend },
+          [method]: async () => {
+            throw new Error('Disk full')
+          }
+        },
+        ['usdc', null]
+      )
+      expect(makeMaxSpend).toHaveBeenCalledWith(
+        expect.objectContaining({ tokenIds: ['usdc', null] })
+      )
+      expect(broadcasts).toHaveLength(1)
+      expect(getStatusIcons(rendered)).toEqual([
+        'checkmark-circle-outline',
+        'checkmark-circle-outline'
+      ])
+      expect(mockShowError).toHaveBeenCalledTimes(1)
+      expect(mockWriteSettings).toHaveBeenCalledWith({
+        securityCheckedWallets: { old: { checked: true, modalShown: 0 } }
+      })
+      rendered.unmount()
+    }
+  )
 })

@@ -547,39 +547,6 @@ export const getTxNetworkFee = (transaction: EdgeTransaction): EdgeTxAmount => {
   return { tokenId: null, nativeAmount: '0' }
 }
 
-/**
- * Adds one transaction to the running fee totals of a wallet migration, and
- * returns the fee to show on that asset's row.
- *
- * A fee paid in a token is the one-time charge for activating the receiving
- * account (HyperCore takes 1 USDC). Each transaction is estimated on its own,
- * so they all quote it, possibly in different tokens, but only the first send
- * pays it.
- */
-export const addMigrationFee = (
-  totals: ReadonlyMap<EdgeTokenId, string>,
-  transaction: EdgeTransaction
-): { rowFee: EdgeTxAmount; totals: ReadonlyMap<EdgeTokenId, string> } => {
-  const isActivated = [...totals.keys()].some(tokenId => tokenId != null)
-  const newTotals = new Map(totals)
-  for (const [tokenId, nativeAmount] of getTxFeesByAsset(transaction)) {
-    if (tokenId == null) {
-      newTotals.set(null, add(totals.get(null) ?? '0', nativeAmount))
-    } else if (!isActivated) {
-      newTotals.set(tokenId, nativeAmount)
-    }
-  }
-
-  const fee = getTxNetworkFee(transaction)
-  return {
-    rowFee:
-      isActivated && fee.tokenId != null
-        ? { tokenId: null, nativeAmount: '0' }
-        : fee,
-    totals: newTotals
-  }
-}
-
 const asExplorerParams = asObject({ explorerPath: asString })
 
 /**

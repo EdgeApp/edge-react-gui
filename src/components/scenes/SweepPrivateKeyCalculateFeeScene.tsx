@@ -10,6 +10,7 @@ import { ActivityIndicator, type ListRenderItemInfo, View } from 'react-native'
 import { FlatList } from 'react-native-gesture-handler'
 
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
+import { ENV } from '../../env'
 import { useAsyncEffect } from '../../hooks/useAsyncEffect'
 import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
@@ -17,7 +18,9 @@ import { useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
 import {
   formatMigrationFee,
-  getMigrationRowError
+  getMigrationErrorText,
+  getMigrationRowError,
+  type MaxSpendMethods
 } from '../../util/migrationFees'
 import {
   makeSweepTransactions,
@@ -42,12 +45,6 @@ export interface SweepPrivateKeyCalculateFeeParams {
 
 type Props = EdgeAppSceneProps<'sweepPrivateKeyCalculateFee'>
 type AssetTxState = SweepTransaction | Error | 'included'
-interface MaxSpendMethods {
-  makeMaxSpend: (params: {
-    tokenIds?: EdgeTokenId[]
-    spendTargets: Array<{ publicAddress: string }>
-  }) => Promise<EdgeTransaction>
-}
 
 const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
   const { navigation, route } = props
@@ -77,7 +74,13 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
       if (sweepPrivateKeyList.length === 1) {
         // Any estimate still running will fail now, which is not worth showing:
         mounted.current = false
-        memoryWallet.close().catch(() => {})
+        memoryWallet.close().catch((error: unknown) => {
+          // A finished sweep has already closed the wallet, which can only
+          // happen once:
+          if (ENV.DEBUG_VERBOSE_LOGGING) {
+            console.log('Cannot close the swept wallet:', error)
+          }
+        })
       }
     })
     return unsubscribe
@@ -109,7 +112,7 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
           <EdgeText
             style={{ color: theme.negativeText, fontSize: theme.rem(0.75) }}
           >
-            {tx.message}
+            {getMigrationErrorText(receivingWallet.currencyConfig, tx)}
           </EdgeText>
         )
 

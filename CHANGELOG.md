@@ -33,6 +33,8 @@
 - fixed: (iOS) Debug builds crashing on text-input measurement when entering an amount on the Buy scene
 - fixed: Unstake showing a bare "Insufficient funds" instead of naming the balance needed for the network fee
 - fixed: Broken explorer links when sharing Liberland transactions from the transaction list
+- fixed: Migrate and sweep showing a failure after moving tokens from a wallet with no parent currency
+- fixed: Wallet migration stuck on a spinner after a failed step
 
 ## 4.51.1 (2026-09-23)
 

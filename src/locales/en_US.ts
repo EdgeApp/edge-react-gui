@@ -1567,6 +1567,8 @@ const strings = {
   migrate_wallet_tx_notes: 'Migrate funds to %1$s',
   migrate_wallet_below_minimum_balance_2s:
     'Migration would leave new wallet below minimum balance. At least %1$s %2$s is required.',
+  migrate_wallet_kept_mainnet_1s:
+    'Your %1$s stays in the old wallet to pay the fees of the tokens that did not move. To move it anyway, migrate it without those tokens.',
 
   // Wallet List Sort
   wallet_list_sort_title: 'Sort Wallets',

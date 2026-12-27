@@ -1,16 +1,28 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals'
-import { type EdgeTokenId, InsufficientFundsError } from 'edge-core-js'
+import {
+  type EdgeTokenId,
+  type EdgeTransaction,
+  type EdgeTxAmount,
+  InsufficientFundsError
+} from 'edge-core-js'
 
 import { lstrings } from '../../locales/strings'
-import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
+import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
+import { makeBridgedFundsError } from '../../util/fake/fakeCoreErrors'
+import {
+  makeFakeCurrencyConfig,
+  makeFakeToken
+} from '../../util/fake/fakeCurrencyConfig'
 import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import {
+  addMigrationFee,
   checkMigrationFees,
   emptyTransaction,
   formatMigrationFee,
+  getMigrationErrorText,
   getMigrationRowError,
   getMigrationSendAmount,
-  saveSentTransaction,
+  showMigrationError,
   subtractPaidFees
 } from '../../util/migrationFees'
 
@@ -28,6 +40,40 @@ const catchError = (f: () => void): unknown => {
     return error
   }
 }
+
+describe('addMigrationFee', () => {
+  const makeTx = (
+    tokenId: EdgeTokenId,
+    networkFees: EdgeTxAmount[]
+  ): EdgeTransaction => ({ ...emptyTransaction, networkFees, tokenId })
+
+  it('adds up mainnet fees', () => {
+    const fee = { tokenId: null, nativeAmount: '7' }
+    const first = addMigrationFee(new Map(), makeTx('usdc', [fee]))
+    const second = addMigrationFee(first.totals, makeTx('usdc', [fee]))
+    expect(second.rowFee).toEqual(fee)
+    expect([...second.totals]).toEqual([[null, '14']])
+  })
+
+  it('charges an account activation once', () => {
+    const activation = [{ tokenId: 'usdc', nativeAmount: '100000000' }]
+    const token = addMigrationFee(new Map(), makeTx('usdt', activation))
+    expect(token.rowFee).toEqual(activation[0])
+    const mainnet = addMigrationFee(token.totals, makeTx(null, activation))
+    expect(mainnet.rowFee).toEqual({ tokenId: null, nativeAmount: '0' })
+    expect([...mainnet.totals]).toEqual([['usdc', '100000000']])
+  })
+
+  it('charges an activation quoted in two tokens once', () => {
+    const usdcFee = { tokenId: 'usdc', nativeAmount: '100000000' }
+    const usdtFee = { tokenId: 'usdt', nativeAmount: '100000000' }
+    const first = addMigrationFee(new Map(), makeTx('usdc', [usdtFee]))
+    const second = addMigrationFee(first.totals, makeTx('usdt', [usdcFee]))
+    expect(first.rowFee).toEqual(usdtFee)
+    expect(second.rowFee).toEqual({ tokenId: null, nativeAmount: '0' })
+    expect([...second.totals]).toEqual([['usdt', '100000000']])
+  })
+})
 
 describe('checkMigrationFees', () => {
   it('accepts fees equal to the balance', () => {
@@ -157,22 +203,6 @@ describe('getMigrationSendAmount', () => {
   })
 })
 
-describe('saveSentTransaction', () => {
-  it('shows a failure without throwing it', async () => {
-    mockShowError.mockClear()
-    const error = new Error('Disk full')
-    await saveSentTransaction(
-      {
-        saveTx: async () => {
-          throw error
-        }
-      },
-      emptyTransaction
-    )
-    expect(mockShowError).toHaveBeenCalledWith(error)
-  })
-})
-
 describe('getMigrationRowError', () => {
   beforeEach(() => {
     mockShowError.mockClear()
@@ -229,5 +259,53 @@ describe('formatMigrationFee', () => {
     expect(formatMigrationFee({ ...params, denominationSettings, fee })).toBe(
       'cents 100 ($ 0.00)'
     )
+  })
+})
+
+describe('getMigrationErrorText', () => {
+  const currencyConfig = makeFakeCurrencyConfig(btcCurrencyInfo, {
+    '6d1e7cde': makeFakeToken('USDC')
+  })
+
+  it.each([
+    [
+      'a token',
+      new InsufficientFundsError({ tokenId: '6d1e7cde' }),
+      'Insufficient USDC'
+    ],
+    [
+      'mainnet',
+      new InsufficientFundsError({ tokenId: null }),
+      'Insufficient BTC'
+    ],
+    [
+      'an unknown token',
+      new InsufficientFundsError({ tokenId: 'gone' }),
+      'Insufficient gone'
+    ],
+    ['another error', new Error('Unknown error'), 'Unknown error']
+  ])('names %s', (_, error, expected) => {
+    expect(getMigrationErrorText(currencyConfig, error)).toBe(expected)
+  })
+})
+
+describe('showMigrationError', () => {
+  const currencyConfig = makeFakeCurrencyConfig(btcCurrencyInfo, {
+    '6d1e7cde': makeFakeToken('USDC')
+  })
+
+  beforeEach(() => {
+    mockShowError.mockClear()
+  })
+
+  it('names the asset that is short instead of its token id', () => {
+    showMigrationError(currencyConfig, makeBridgedFundsError('6d1e7cde'))
+    expect(mockShowError.mock.calls).toEqual([[new Error('Insufficient USDC')]])
+  })
+
+  it('shows any other error as it is', () => {
+    const error = new Error('Transfer rejected')
+    showMigrationError(currencyConfig, error)
+    expect(mockShowError.mock.calls[0][0]).toBe(error)
   })
 })

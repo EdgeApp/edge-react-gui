@@ -7,7 +7,6 @@ import { btcCurrencyInfo } from '../util/fake/fakeBtcInfo'
 import { makeFakeCurrencyConfig } from '../util/fake/fakeCurrencyConfig'
 import { ethCurrencyInfo } from '../util/fake/fakeEthInfo'
 import {
-  addMigrationFee,
   convertNativeToDenomination,
   convertNativeToDisplay,
   convertNativeToExchange,
@@ -618,34 +617,5 @@ describe('transaction fees', function () {
     expect(fee.cryptoSymbol).toBeUndefined()
     expect(fee.currencyName).toBe('USDC')
     expect(fee.cryptoAmount).toBe('1')
-  })
-
-  describe('addMigrationFee', function () {
-    test('adds up mainnet fees', function () {
-      const tx = makeTx('usdc', [], { parentNetworkFee: '7' })
-      const first = addMigrationFee(new Map(), tx)
-      const second = addMigrationFee(first.totals, tx)
-      expect(second.rowFee).toEqual({ tokenId: null, nativeAmount: '7' })
-      expect([...second.totals]).toEqual([[null, '14']])
-    })
-
-    test('charges an account activation once', function () {
-      const activation = [{ tokenId: 'usdc', nativeAmount: '100000000' }]
-      const token = addMigrationFee(new Map(), makeTx('usdt', activation))
-      expect(token.rowFee).toEqual(activation[0])
-      const mainnet = addMigrationFee(token.totals, makeTx(null, activation))
-      expect(mainnet.rowFee).toEqual({ tokenId: null, nativeAmount: '0' })
-      expect([...mainnet.totals]).toEqual([['usdc', '100000000']])
-    })
-
-    test('charges an activation quoted in two tokens once', function () {
-      const usdcFee = { tokenId: 'usdc', nativeAmount: '100000000' }
-      const usdtFee = { tokenId: 'usdt', nativeAmount: '100000000' }
-      const first = addMigrationFee(new Map(), makeTx('usdc', [usdtFee]))
-      const second = addMigrationFee(first.totals, makeTx('usdt', [usdcFee]))
-      expect(first.rowFee).toEqual(usdtFee)
-      expect(second.rowFee).toEqual({ tokenId: null, nativeAmount: '0' })
-      expect([...second.totals]).toEqual([['usdt', '100000000']])
-    })
   })
 })

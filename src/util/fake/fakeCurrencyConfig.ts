@@ -1,8 +1,17 @@
 import type {
   EdgeCurrencyConfig,
   EdgeCurrencyInfo,
+  EdgeToken,
   EdgeTokenMap
 } from 'edge-core-js'
+
+/** A token with two decimal places. */
+export const makeFakeToken = (currencyCode: string): EdgeToken => ({
+  currencyCode,
+  displayName: currencyCode,
+  denominations: [{ name: currencyCode, multiplier: '100' }],
+  networkLocation: undefined
+})
 
 export function makeFakeCurrencyConfig(
   currencyInfo: Partial<EdgeCurrencyInfo>,

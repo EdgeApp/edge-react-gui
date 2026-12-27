@@ -3,7 +3,6 @@ import {
   type EdgeCurrencyWallet,
   type EdgeSpendInfo,
   type EdgeTokenId,
-  type EdgeTransaction,
   type EdgeTxAmount,
   InsufficientFundsError
 } from 'edge-core-js'
@@ -22,11 +21,14 @@ import { useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
 import {
+  addMigrationFee,
   checkMigrationFees,
   formatMigrationFee,
-  getMigrationRowError
+  getMigrationErrorText,
+  getMigrationRowError,
+  type MaxSpendMethods
 } from '../../util/migrationFees'
-import { addMigrationFee, getTxNetworkFee } from '../../util/utils'
+import { getTxNetworkFee } from '../../util/utils'
 import { SceneWrapper } from '../common/SceneWrapper'
 import { showInsufficientFeesModal } from '../modals/InsufficientFeesModal'
 import { showToast } from '../services/AirshipInstance'
@@ -45,12 +47,6 @@ type Props = EdgeAppSceneProps<'migrateWalletCalculateFee'>
 
 /** A fee may be charged in a token rather than the parent currency. */
 type AssetRowState = EdgeTxAmount | Error | 'included'
-interface MaxSpendMethods {
-  makeMaxSpend: (params: {
-    tokenIds?: EdgeTokenId[]
-    spendTargets: Array<{ publicAddress: string }>
-  }) => Promise<EdgeTransaction>
-}
 
 const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
   const { navigation, route } = props
@@ -114,7 +110,7 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
           <EdgeText
             style={{ color: theme.negativeText, fontSize: theme.rem(0.75) }}
           >
-            {fee.message}
+            {getMigrationErrorText(wallet.currencyConfig, fee)}
           </EdgeText>
         )
 
@@ -177,12 +173,12 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
   })
 
   const handleSlidingComplete = useHandler(() => {
-    const filteredMigrateWalletList = migrateWalletList.filter(asset => {
+    const canMove = (asset: MigrateWalletItem): boolean => {
       const state = feeState.get(asset.key)
       return state != null && !(state instanceof Error)
-    })
+    }
     navigation.push('migrateWalletCompletion', {
-      migrateWalletList: filteredMigrateWalletList
+      migrateWalletList: migrateWalletList.filter(canMove)
     })
   })
 
@@ -220,7 +216,7 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
       for (const bundle of bundledWalletAssets) {
         const wallet = currencyWallets[bundle[bundle.length - 1].createWalletId]
         let feeTotals: ReadonlyMap<EdgeTokenId, string> = new Map()
-        const bundlesFeeTotals = new Map<string, AssetRowState>(
+        const rowStates = new Map<string, AssetRowState>(
           bundle.map(item => [item.key, { tokenId: null, nativeAmount: '0' }])
         )
 
@@ -236,10 +232,7 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
             })
             const txFee = getTxNetworkFee(edgeTransaction)
             for (const item of bundle) {
-              bundlesFeeTotals.set(
-                item.key,
-                item.tokenId == null ? txFee : 'included'
-              )
+              rowStates.set(item.key, item.tokenId == null ? txFee : 'included')
             }
             return
           }
@@ -263,7 +256,7 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
                 feeTotals,
                 edgeTransaction
               )
-              bundlesFeeTotals.set(key, rowFee)
+              rowStates.set(key, rowFee)
               feeTotals = totals
             } catch (error: unknown) {
               const fundsError = asMaybeInsufficientFundsError(error)
@@ -274,7 +267,7 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
               ) {
                 throw error
               }
-              bundlesFeeTotals.set(key, fundsError)
+              rowStates.set(key, fundsError)
             }
           }
           checkMigrationFees(wallet.balanceMap, feeTotals)
@@ -286,20 +279,18 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
           } catch (error: unknown) {
             if (!mounted.current) return
             const rowError = getMigrationRowError(error)
-            for (const key of bundlesFeeTotals.keys()) {
-              bundlesFeeTotals.set(key, rowError)
+            for (const key of rowStates.keys()) {
+              rowStates.set(key, rowError)
             }
           }
 
-          const success = [...bundlesFeeTotals.values()].some(
+          const success = [...rowStates.values()].some(
             value => !(value instanceof Error)
           )
           if (success) successCount++
 
           if (mounted.current) {
-            setFeeState(
-              prevState => new Map([...prevState, ...bundlesFeeTotals])
-            )
+            setFeeState(prevState => new Map([...prevState, ...rowStates]))
           }
         })
       }
