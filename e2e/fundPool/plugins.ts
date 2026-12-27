@@ -68,8 +68,25 @@ export interface PluginRules {
    * takes every error for too much, so its answer can be too low.
    */
   hasMaximum?: true
+  /**
+   * Core's search can answer zero for a wallet that can pay. It begins at half
+   * the balance, which is refused when it is below `least`. The service then
+   * searches from `least` up.
+   */
+  needsSearch?: true
+  /**
+   * Whether its maximum fails with these words, and not with
+   * `INSUFFICIENT_FUNDS`, when the coin does not pay one fee.
+   */
+  isBelowFee?: (message: string) => boolean
   /** The smallest payment of its coin that the chain takes, native. */
   least?: string
+  /**
+   * The smallest payment that opens an account, where the plugin does not
+   * refuse a smaller one. The nodes do, but only at the broadcast. The coin
+   * that comes home goes to an account that is open, so `least` is enough.
+   */
+  leastToOpen?: string
   /** Whether an error says that it has not read the chain yet. */
   isUnread?: (message: string) => boolean
   /** Whether an error says that the receiver does not accept the token. */
@@ -96,14 +113,23 @@ const RULES: Record<string, PluginRules> = {
       words: `${IS_ABSENT}, and the chain must have made more than 1,000 rounds since then`
     }
   },
-  base: { readNumber: baseNonce, hasMaximum: true, neverLands: byNumber },
+  base: {
+    readNumber: baseNonce,
+    hasMaximum: true,
+    // EthereumEngine.js, `getMaxSpendable`, works out a fee for an amount that
+    // is below zero by then:
+    isBelowFee: message =>
+      /^Cannot convert string to Uint8Array\b.*: -0x/.test(message),
+    neverLands: byNumber
+  },
   // The least of these three is what their nodes call dust:
   bitcoin: { isBitcoinLike: true, least: '546', neverLands: byCoins },
   cardano: {
     signsWithBlock: true,
     lateTxid: true,
-    // Its library builds no output below about 0.85 ADA:
+    // Its library builds no output below about 0.97 ADA:
     least: '1000000',
+    needsSearch: true,
     // CardanoEngine.js, `composeTransaction`:
     isUnread: message => message === 'No network params',
     neverLands: { waitMs: 3 * HOURS, words: IS_ABSENT }
@@ -134,6 +160,9 @@ const RULES: Record<string, PluginRules> = {
   solana: {
     lateTxid: true,
     hasMaximum: true,
+    // What its plugin keeps in a wallet of its own, which is more than the
+    // chain wants of an account with no data:
+    leastToOpen: '1238880',
     neverLands: {
       waitMs: 10 * MINUTES,
       words: `${IS_ABSENT}, and the chain must have made more than 150 blocks since then`
@@ -162,6 +191,12 @@ export function rulesOf(pluginId: string): PluginRules {
     throw new OwnError('The service has no rules for this plugin')
   }
   return RULES[pluginId]
+}
+
+/** The smallest payment of its coin out of a funding wallet, native. */
+export function leastPaid(pluginId: string): string {
+  const { least = '1', leastToOpen = least } = rulesOf(pluginId)
+  return leastToOpen
 }
 
 /** The number of a signed payment, or undefined when it cannot be read. */

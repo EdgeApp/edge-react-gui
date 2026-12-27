@@ -216,6 +216,8 @@ export class Pool {
         ])
       })
       this.addWallet(pluginId, `${pluginId}Funding`, BigInt(1e12))
+      // Where a lane sends to, which is an open account already:
+      this.fake.chain(pluginId).add('lane', null, BigInt(1e9))
     }
     this.engine = new EngineClient({
       engineRunDir: join(this.dir, 'engine'),
@@ -319,7 +321,8 @@ export class Pool {
       chain: pluginId,
       currency: pluginId,
       address: `payee${n}`,
-      nativeAmount: '1000000',
+      // The least of every chain, and some more:
+      nativeAmount: '2000000',
       run: RUN,
       ...over
     })

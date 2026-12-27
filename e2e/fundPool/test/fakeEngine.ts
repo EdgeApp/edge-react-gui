@@ -66,8 +66,21 @@ const DUST: Record<string, bigint> = {
   dogecoin: BigInt(1000000),
   litecoin: BigInt(5460)
 }
-/** Cardano's library builds no smaller output. */
-const MIN_CARDANO = BigInt(849070)
+/** Cardano's library builds no smaller output for an address like Edge's. */
+const MIN_CARDANO = BigInt(969750)
+/** Change of this much or less is not given back: it goes into the fee. */
+const LOST_CHANGE: Record<string, bigint> = {
+  bitcoin: BigInt(300),
+  cardano: MIN_CARDANO - BigInt(1),
+  dogecoin: BigInt(300),
+  litecoin: BigInt(300)
+}
+/** Solana's nodes open no account with less, which its plugin does not say. */
+const MIN_SOLANA = BigInt(890880)
+/** The plugins that refuse to sign a payment too small to open an account. */
+const CHECKS_RECEIVER = new Set(['algorand', 'ripple', 'stellar'])
+/** The plugins that pay no token's fee out of what the account must keep. */
+const KEEPS_RESERVE = new Set(['algorand', 'solana'])
 const EARLY_TXID = new Set([
   'base',
   'ripple',
@@ -139,6 +152,7 @@ interface Coin {
 export class FakeChain {
   height = 1000
   fee: bigint
+  /** What the plugin leaves in an account. */
   reserve = BigInt(0)
   /** With its nodes down no poll does anything, and no node takes a payment. */
   down = false
@@ -231,6 +245,14 @@ export class FakeChain {
     }
     if (tx.amount < (DUST[this.pluginId] ?? BigInt(0))) {
       throw new Error('Blockbook Error: -26: dust')
+    }
+    if (
+      this.pluginId === 'solana' &&
+      tx.tokenId == null &&
+      tx.amount < MIN_SOLANA &&
+      this.balance(tx.to) === BigInt(0)
+    ) {
+      throw new Error('Transaction failed: {"InsufficientFundsForRent":{}}')
     }
     let change = BigInt(0)
     if (this.hasCoins && tx.tokenId == null) {
@@ -377,6 +399,10 @@ export interface FakeWallet {
   /** Its signed payments are in a form nobody can read. */
   garbled: boolean
 }
+
+/** What XRP's plugin leaves behind. The fee comes out of the reserve. */
+const keptXrp = (fee: bigint, reserve: bigint): bigint =>
+  reserve > fee ? reserve : fee
 
 interface Handle {
   objectId: string
@@ -936,16 +962,10 @@ export class FakeEngine {
         }
       case 'getMaxSpendable': {
         const wallet = this.find(input.walletId)
-        const { tokenId } = input.spendInfo
-        const chain = this.chain(wallet.pluginId)
-        if (!HAS_MAXIMUM.has(wallet.pluginId)) {
-          return { nativeAmount: this.searchMaximum(wallet, input.spendInfo) }
-        }
-        if (tokenId != null) this.checkPending(wallet)
-        this.checkUnread(wallet)
-        const has = this.seen(wallet, tokenId)
-        const most = tokenId == null ? has - chain.fee - chain.reserve : has
-        return { nativeAmount: (most > BigInt(0) ? most : 0).toString() }
+        const most = HAS_MAXIMUM.has(wallet.pluginId)
+          ? this.ownMaximum(wallet, input.spendInfo)
+          : this.searchMaximum(wallet, input.spendInfo)
+        return { nativeAmount: most.toString() }
       }
       case 'makeSpend':
         return this.stage(
@@ -1109,8 +1129,46 @@ export class FakeEngine {
     }
   }
 
+  /** As each plugin's `getMaxSpendable` does. */
+  private ownMaximum(wallet: FakeWallet, spendInfo: any): bigint {
+    const { pluginId } = wallet
+    const { fee, reserve } = this.chain(pluginId)
+    const tokenId: TokenId = spendInfo.tokenId ?? null
+    const has = this.seen(wallet, tokenId)
+    const check = (nativeAmount: string): void => {
+      const [target] = spendInfo.spendTargets
+      const spendTargets = [{ ...target, nativeAmount }]
+      this.compose(wallet, { ...spendInfo, spendTargets })
+    }
+    if (pluginId === 'ripple') {
+      const most = tokenId == null ? has - keptXrp(fee, reserve) : has
+      if (most <= BigInt(0)) throw insufficient()
+      return most
+    }
+    if (KEEPS_RESERVE.has(pluginId)) {
+      check('1')
+      return tokenId == null ? has - fee - reserve : has
+    }
+    if (tokenId != null) {
+      check(has.toString())
+      return has
+    }
+    if (pluginId === 'base' && has < fee) {
+      // It works out a fee of the layer below for an amount below zero:
+      throw internal(
+        `Cannot convert string to Uint8Array. toBytes only supports 0x-prefixed hex strings and this string was given: -0x${(
+          fee - has
+        ).toString(
+          16
+        )}. If you wanted to convert string to utf8 bytes, use \`stringToBytes\``
+      )
+    }
+    if (pluginId === 'base' && has === fee) throw insufficient()
+    return has > fee ? has - fee : BigInt(0)
+  }
+
   /** As core's `max-spend.js` does: no error is too much of an amount. */
-  private searchMaximum(wallet: FakeWallet, spendInfo: any): string {
+  private searchMaximum(wallet: FakeWallet, spendInfo: any): bigint {
     const [target] = spendInfo.spendTargets
     let min = BigInt(0)
     let max = this.seen(wallet, spendInfo.tokenId ?? null) + BigInt(1)
@@ -1127,7 +1185,7 @@ export class FakeEngine {
         max = mid
       }
     }
-    return min.toString()
+    return min
   }
 
   /** What `makeSpend` builds, or the error it answers. */
@@ -1139,6 +1197,8 @@ export class FakeEngine {
     const amount = BigInt(target.nativeAmount)
     const to: string = target.publicAddress
     if (to.includes('invalid')) throw internal('Invalid address')
+    // Every plugin looks at this first, whatever it has not read:
+    if (this.seen(wallet, tokenId) < amount) throw insufficient()
     this.checkPending(wallet)
     this.checkUnread(wallet)
     // These ask a node, Stellar for every payment:
@@ -1151,11 +1211,6 @@ export class FakeEngine {
         `Value ${amount} less than the minimum UTXO value ${MIN_CARDANO}`
       )
     }
-    const coin =
-      tokenId == null ? amount + chain.fee + chain.reserve : chain.fee
-    if (this.seen(wallet, null) < coin || this.seen(wallet, tokenId) < amount) {
-      throw insufficient()
-    }
     if (simulates) {
       const number = signingNumber(wallet)
       const wanted = chain.next(wallet.address)
@@ -1166,6 +1221,15 @@ export class FakeEngine {
       }
       wallet.feeCache.add(to)
     }
+    const { fee, reserve } = chain
+    const kept = pluginId === 'ripple' ? keptXrp(fee, reserve) : fee + reserve
+    const coin =
+      tokenId == null
+        ? amount + kept
+        : KEEPS_RESERVE.has(pluginId)
+        ? fee + reserve
+        : fee
+    if (this.seen(wallet, null) < coin) throw insufficient()
 
     const coins: string[] = []
     let picked = BigInt(0)
@@ -1175,13 +1239,15 @@ export class FakeEngine {
       coins.push(id)
       picked += value
     }
+    const change = picked - coin
+    const isLost = change > 0 && change <= (LOST_CHANGE[pluginId] ?? BigInt(0))
     const tx: ChainTx = {
       txid: '',
       from: wallet.address,
       to,
       tokenId,
       amount,
-      fee: chain.fee,
+      fee: isLost ? fee + change : fee,
       // XRP and Cosmos take the number only when they sign:
       number: NUMBERED.has(pluginId) ? signingNumber(wallet) : undefined,
       expires: pluginId === 'algorand' ? wallet.signHeight + 1000 : undefined,
@@ -1251,6 +1317,16 @@ export class FakeEngine {
   private sign(handle: Handle): unknown {
     const { wallet, tx } = handle
     const { pluginId } = wallet
+    const { reserve } = this.chain(pluginId)
+    if (
+      tx.tokenId == null &&
+      CHECKS_RECEIVER.has(pluginId) &&
+      tx.amount + this.chain(pluginId).balance(tx.to) < reserve
+    ) {
+      throw internal(
+        `Recipient address not activated. A minimum ${reserve} transfer is required to send funds to this address`
+      )
+    }
     if (tx.tokenId != null && this.isRefused(pluginId, tx.to, tx.tokenId)) {
       throw internal(TOKEN_REFUSALS[pluginId])
     }
