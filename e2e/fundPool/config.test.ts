@@ -218,6 +218,15 @@ describe('config', () => {
         /a-z, 0-9 and dashes at \.chains\.Base$/
       ],
       [c => (c.chains.base.pluginId = ''), /at \.chains\.base\.pluginId$/],
+      // The service has no rules for it, so none of its checks would run:
+      [
+        c => (c.chains.base.pluginId = 'polygon'),
+        /Expected one of algorand, .*tron at \.chains\.base\.pluginId$/
+      ],
+      [
+        c => (c.chains.bitcoin.feeCoinTopUp = '545'),
+        /bitcoin needs 546 or more at \.feeCoinTopUp$/
+      ],
       [c => (c.chains.base.spendWallets = {}), /Expected a list/],
       [c => (c.chains.base.assets.base.maxFund = '0'), /above zero/],
       [c => (c.chains.base.assets.base.floor = '-7'), /native amount/],

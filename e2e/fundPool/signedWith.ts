@@ -2,42 +2,30 @@
 // payments: XRP's and Stellar's sequence, a Cosmos signer's, Base's nonce. It
 // is read back from what `sign-tx` answers, since no route shows the plugin's
 // own. Bytes that are cut, or in any form but the plugins', give no number.
+//
+// Also the coins that a sweep spends, on the chains that have coins.
 
 import { asMaybe, asObject } from 'cleaners'
 
+import type { StagedTx } from './engineClient'
 import { asNativeAmount } from './money'
 
 /** What `sign-tx` answers of the transaction. */
-export interface SignedTx {
-  signedTx: string
-  otherParams?: unknown
-}
+export type SignedTx = Pick<StagedTx['transaction'], 'signedTx'> &
+  Partial<Pick<StagedTx['transaction'], 'otherParams'>>
 
-type Reader = (tx: SignedTx) => string | undefined
-
-/** By plugin, for `COUNTING_PLUGINS`. */
-const READERS: Record<string, Reader> = {
-  base: tx => asMaybe(asBaseParams)(tx.otherParams)?.nonceUsed,
-  cosmoshub: tx => cosmosSequence(fromHex(tx.signedTx)),
-  osmosis: tx => cosmosSequence(fromHex(tx.signedTx)),
-  ripple: tx => xrpSequence(fromHex(tx.signedTx)),
-  stellar: tx => stellarSequence(fromBase64(tx.signedTx)),
-  thorchainrune: tx => cosmosSequence(fromHex(tx.signedTx))
-}
+/** Reads the number of a signed payment. Bytes that are cut can throw. */
+export type NumberReader = (tx: SignedTx) => string | undefined
 
 const asBaseParams = asObject({ nonceUsed: asNativeAmount })
 
-/** The number, or undefined when it cannot be read. */
-export function signedNumber(
-  pluginId: string,
-  tx: SignedTx
-): string | undefined {
-  try {
-    return READERS[pluginId](tx)
-  } catch {
-    // A reader ran past the end of the bytes.
-  }
-}
+export const baseNonce: NumberReader = tx =>
+  asMaybe(asBaseParams)(tx.otherParams)?.nonceUsed
+export const cosmosNumber: NumberReader = tx =>
+  cosmosSequence(fromHex(tx.signedTx))
+export const stellarNumber: NumberReader = tx =>
+  stellarSequence(fromBase64(tx.signedTx))
+export const xrpNumber: NumberReader = tx => xrpSequence(fromHex(tx.signedTx))
 
 function fromHex(text: string): Bytes {
   if (!/^([0-9a-f]{2})+$/i.test(text)) throw new TypeError('Expected hex')
@@ -74,6 +62,14 @@ class Bytes {
     return this.take(4).readUInt32BE()
   }
 
+  /** A count in a transaction with coins. None is as large as four bytes. */
+  count(): number {
+    const first = this.byte()
+    if (first < 0xfd) return first
+    if (first === 0xfd) return this.take(2).readUInt16LE()
+    throw new RangeError('The count is too large')
+  }
+
   /** A protobuf number: seven bits a byte, the lowest first. */
   varint(): bigint {
     let value = BigInt(0)
@@ -87,7 +83,8 @@ class Bytes {
 }
 
 // ---------------------------------------------------------------------------
-// XRP: fields in the order of their types, each with a one- or two-byte header
+// XRP: fields in the order of their types, each with a header of one to
+// three bytes
 // (https://xrpl.org/docs/references/protocol/binary-format)
 
 const XRP_SEQUENCE = '2.4'
@@ -194,4 +191,28 @@ function cosmosSequence(raw: Bytes): string | undefined {
   // Protobuf leaves out a number that is zero:
   const sequence = signer.get(3) ?? BigInt(0)
   return typeof sequence === 'bigint' ? sequence.toString() : undefined
+}
+
+// ---------------------------------------------------------------------------
+// Bitcoin and the chains made from it: version, inputs, outputs
+
+/** The coins a signed transaction spends, or undefined when unreadable. */
+export function signedCoins(signedTx: string): string[] | undefined {
+  try {
+    const tx = fromHex(signedTx)
+    tx.take(4) // the version
+    let count = tx.count()
+    // No inputs and a 1 say that witnesses follow the outputs:
+    if (count === 0 && tx.byte() === 1) count = tx.count()
+    const coins: string[] = []
+    while (coins.length < count) {
+      const txid = Buffer.from(tx.take(32)).reverse().toString('hex')
+      coins.push(`${txid}:${tx.take(4).readUInt32LE()}`)
+      tx.take(tx.count()) // the script
+      tx.take(4) // the input's sequence
+    }
+    return coins.length > 0 && tx.left > 0 ? coins : undefined
+  } catch {
+    // It ran past the end of the bytes.
+  }
 }

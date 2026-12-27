@@ -27,7 +27,6 @@ import {
   type StagedTx
 } from './engineClient'
 import {
-  COUNTING_PLUGINS,
   type IntentLine,
   type IntentState,
   type Ledger,
@@ -35,7 +34,8 @@ import {
   sameTxid
 } from './ledger'
 import { asNativeAmount, feeMicros } from './money'
-import { NoPrice, type Prices } from './prices'
+import { rulesOf, signedNumber } from './plugins'
+import { multiplierOf, NoPrice, type Prices } from './prices'
 import {
   type Payment,
   type PaymentBody,
@@ -412,7 +412,8 @@ export class Spender {
     const { order } = turn
     const { chain, chainName } = order
     const { pluginId, fundingWalletId } = chain
-    const { engine, ledger } = this.parts
+    const { engine, ledger, stopping } = this.parts
+    const rules = rulesOf(pluginId)
 
     const wallet = await engine.wallet(order.walletId)
     if (order.privateKeys == null) this.checkWallet(turn, wallet)
@@ -427,13 +428,14 @@ export class Spender {
     const reservation = this.reserve(order, micros)
     try {
       const { transaction } = await engine.sign(staged.objectId)
-      const signedWith = COUNTING_PLUGINS.has(pluginId)
-        ? await this.checkNumber(turn, signedNumber(pluginId, transaction))
-        : null
+      const signedWith =
+        rules.readNumber != null
+          ? await this.checkNumber(turn, signedNumber(pluginId, transaction))
+          : null
 
       // From here to the end of the intent's line nothing else can run:
       const txid =
-        LATE_TXID_PLUGINS.has(pluginId) || transaction.txid === ''
+        rules.lateTxid === true || transaction.txid === ''
           ? null
           : transaction.txid
       if (txid != null && ledger.state.ownerOfTxid(pluginId, txid) != null) {
@@ -477,7 +479,7 @@ export class Spender {
     if (wallet.syncStatus.totalRatio !== 1) {
       throw new NotYet('the wallet is not synced')
     }
-    if (BLOCK_PLUGINS.has(chain.pluginId)) {
+    if (rulesOf(chain.pluginId).signsWithBlock === true) {
       turn.firstHeight ??= wallet.blockHeight
       if (wallet.blockHeight <= turn.firstHeight) {
         throw new NotYet('the wallet has read no new block')
@@ -492,7 +494,7 @@ export class Spender {
   ): Promise<{ staged: StagedTx; nativeAmount?: string }> {
     const { engine } = this.parts
     const { walletId, tokenId, privateKeys } = order
-    const { pluginId } = order.chain
+    const { needsMemo, isUnread } = rulesOf(order.chain.pluginId)
     try {
       if (privateKeys != null) {
         return { staged: await engine.sweep(walletId, privateKeys) }
@@ -500,9 +502,7 @@ export class Spender {
       const spendInfo = (nativeAmount?: string): SpendInfo => ({
         tokenId,
         spendTargets: [{ publicAddress: address, nativeAmount }],
-        memos: MEMO_PLUGINS.has(pluginId)
-          ? [{ type: 'text', value: id }]
-          : undefined
+        memos: needsMemo === true ? [{ type: 'text', value: id }] : undefined
       })
       const nativeAmount =
         order.nativeAmount ?? (await engine.maxSpendable(walletId, spendInfo()))
@@ -522,7 +522,7 @@ export class Spender {
       }
       if (
         engineCode === 'INTERNAL_ERROR' &&
-        UNREAD[pluginId]?.(engineMessage)
+        isUnread?.(engineMessage) === true
       ) {
         throw new NotYet('the wallet has not read what it signs with')
       }
@@ -795,7 +795,41 @@ export class Spender {
     await making
   }
 
-  private isCurrent(walletId: string): boolean {
+  /**
+   * Every address that a wallet has had, as far as is known. A wallet of
+   * Bitcoin's kind gives another address once one is used, and a payment to
+   * the old one still comes in. Its own transactions name them all.
+   */
+  async addressesOf(wallet: {
+    walletId: string
+    pluginId: string
+  }): Promise<ReadonlySet<string>> {
+    const { engine } = this.parts
+    const { walletId, pluginId } = wallet
+    const [given, history] = await Promise.all([
+      engine.addresses(walletId),
+      rulesOf(pluginId).isBitcoinLike === true
+        ? engine.transactions({ walletId, tokenId: null })
+        : []
+    ])
+    const known = this.addresses.get(walletId) ?? new Set()
+    this.addresses.set(walletId, known)
+    for (const address of [
+      ...given,
+      ...history.flatMap(tx => tx.ourReceiveAddresses)
+    ]) {
+      known.add(sameAddress(address))
+    }
+    return known
+  }
+
+  /** Whether what the wallet shows is still what `makeCurrent` made it read. */
+  isCurrent(walletId: string): boolean {
+    return this.currentSince(walletId) != null
+  }
+
+  /** When the view that is current was begun, or undefined when none is. */
+  currentSince(walletId: string): number | undefined {
     const view = this.views.get(walletId)
     return view?.current === true && view.engine === this.parts.engine.restarts
   }
@@ -889,8 +923,86 @@ export class Spender {
     }
   }
 
-  /** Whether a payment to one of these addresses has yet to be made. */
-  private isAwaited(addresses: ReadonlySet<string>): boolean {
+  /** Whether nothing happened to a view since it was begun. */
+  private isWhole({ walletId, view }: Reading): boolean {
+    return (
+      view != null &&
+      this.views.get(walletId) === view &&
+      view.engine === this.parts.engine.restarts
+    )
+  }
+
+  private isBegun(reading: Reading): boolean {
+    return this.isWhole(reading) && reading.view?.settled === true
+  }
+
+  /**
+   * Begins a view, or begins it again, and has the wallet read the chain once
+   * every payment out of it and to it is confirmed.
+   */
+  private async beginView(
+    reading: Reading,
+    limit: { passed: boolean }
+  ): Promise<void> {
+    const { engine } = this.parts
+    const { walletId } = reading
+    if ((this.addresses.get(walletId)?.size ?? 0) === 0) {
+      await this.addressesOf(await engine.wallet(walletId))
+    }
+    if (limit.passed) return
+    if (reading.view == null || !this.isWhole(reading)) {
+      reading.view = {
+        engine: engine.restarts,
+        at: this.now(),
+        settled: false,
+        current: false
+      }
+      // Entered first, so that a payment made meanwhile drops it:
+      this.views.set(walletId, reading.view)
+    }
+    const { view } = reading
+    if (view.settled || !(await this.isSettled(walletId))) return
+    if (limit.passed) return
+    if (!reading.isNew) await engine.resync(walletId)
+    reading.isNew = false
+    view.settled = true
+  }
+
+  /** Makes a settled view current, if the wallet has read all of the chain. */
+  private async finishView(
+    reading: Reading,
+    wallet: WalletSummary,
+    limit: { passed: boolean }
+  ): Promise<boolean> {
+    const { view, walletId } = reading
+    if (
+      view == null ||
+      wallet.syncStatus.totalRatio !== 1 ||
+      !this.isWhole(reading) ||
+      !this.isClosed(walletId)
+    ) {
+      return false
+    }
+    if (rulesOf(wallet.pluginId).isBitcoinLike === true) {
+      // Only now does it show every address that it has had. A payment to one
+      // that was not known may not be in what it read:
+      const before = this.addresses.get(walletId)?.size
+      const { size } = await this.addressesOf(wallet)
+      if (size !== before && !(await this.isSettled(walletId))) {
+        view.settled = false
+        return false
+      }
+    }
+    if (limit.passed || !this.isWhole(reading) || !this.isClosed(walletId)) {
+      return false
+    }
+    view.current = true
+    return true
+  }
+
+  /** Whether a payment to a wallet has yet to be made. */
+  private isAwaited(walletId: string): boolean {
+    const addresses = this.addresses.get(walletId)
     return [...this.queues.values()].some(queue =>
       queue.some(
         ({ order }) =>
