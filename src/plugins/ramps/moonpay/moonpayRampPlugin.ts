@@ -24,10 +24,7 @@ import { CryptoAmount } from '../../../util/CryptoAmount'
 import { findTokenIdByNetworkLocation } from '../../../util/CurrencyInfoHelpers'
 import { logUrl } from '../../../util/stripUrlQuery'
 import { removeIsoPrefix } from '../../../util/utils'
-import {
-  SendErrorBackPressed,
-  SendErrorNoTransaction
-} from '../../gui/fiatPlugin'
+import { SendErrorNoTransaction } from '../../gui/fiatPlugin'
 import type {
   FiatDirection,
   FiatPaymentType,
@@ -1187,7 +1184,8 @@ export const moonpayRampPlugin: RampPluginFactory = (
                                 resolve()
                               },
                               onBack: () => {
-                                reject(new Error(SendErrorBackPressed))
+                                // User canceled: do nothing
+                                resolve()
                               }
                             }
 
@@ -1204,11 +1202,6 @@ export const moonpayRampPlugin: RampPluginFactory = (
                                 lstrings.fiat_plugin_sell_failed_to_send_try_again,
                                 NOT_SUCCESS_TOAST_HIDE_MS
                               )
-                            } else if (
-                              e instanceof Error &&
-                              e.message === SendErrorBackPressed
-                            ) {
-                              // Do nothing
                             } else {
                               showError(e)
                             }
