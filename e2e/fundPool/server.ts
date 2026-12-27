@@ -14,6 +14,7 @@ import { hide, remember } from '../runner/redact'
 import type { ClientKeys } from './clientKeys'
 import { ConfigError, parseStrictJson } from './config'
 import { type Clock, EngineRefused } from './engineClient'
+import { OwnError, unforeseen } from './errors'
 import { RequestRefused } from './requests'
 import type { Stopping } from './stopping'
 
@@ -25,7 +26,8 @@ export const MAX_CONNECTIONS = 64
 /** The most a stop takes: a payment with an intent needs five and a half. */
 const STOP_MS = 6 * 60 * 1000
 
-const STATUSES = {
+/** Each code's status. README.md, "The routes", says what each means. */
+export const STATUSES = {
   'bad request': 400,
   'request id reused': 400,
   'bad key': 401,
@@ -52,8 +54,8 @@ const STATUSES = {
 /** The code of every refusal but one that nobody foresaw. */
 export type RefusalCode = keyof typeof STATUSES
 
-/** A request that is refused, with nothing sent for it. */
-export class Refusal extends Error {
+/** A request that is refused. What it sent before that is in the ledger. */
+export class Refusal extends OwnError {
   constructor(readonly code: RefusalCode, message: string) {
     super(message)
   }
@@ -69,10 +71,7 @@ function refusalOf(error: any): Answer | undefined {
   let code: unknown = error?.code
   let text = String(error?.message)
   if (error instanceof EngineRefused) {
-    if (error.engineCode === 'INSUFFICIENT_FUNDS') {
-      code = 'blocked: pool funds'
-      text = 'The funding wallet holds too little'
-    } else if (error.engineCode === 'WALLET_NOT_FOUND') {
+    if (error.engineCode === 'WALLET_NOT_FOUND') {
       // Wallets load in the background after a sign-in:
       code = 'wallets loading'
       text = 'The engine has not loaded the wallet'
@@ -178,7 +177,7 @@ async function drain(request: IncomingMessage): Promise<void> {
 export class PoolServer {
   private readonly server: Server
   /** The requests with an answer still to send. */
-  private readonly under = new Set<Promise<void>>()
+  private readonly underWay = new Set<Promise<void>>()
 
   constructor(
     private readonly opts: {
@@ -208,9 +207,9 @@ export class PoolServer {
         },
         (request, response) => {
           const work = this.handle(request, response).finally(() => {
-            this.under.delete(work)
+            this.underWay.delete(work)
           })
-          this.under.add(work)
+          this.underWay.add(work)
         }
       )
     } catch {
@@ -243,7 +242,7 @@ export class PoolServer {
       const cancel = clock.after(STOP_MS, resolve)
       const finished = async (): Promise<void> => {
         await finish()
-        while (this.under.size > 0) await Promise.all(this.under)
+        while (this.underWay.size > 0) await Promise.all(this.underWay)
       }
       finished().finally(cancel).then(resolve, reject)
     })
@@ -313,12 +312,8 @@ export class PoolServer {
     log(JSON.stringify({ ...line, ms: clock.now().getTime() - start }))
   }
 
-  /** Logs where an error came from, and not its words: they can quote a value. */
   private unforeseen(error: unknown): Answer {
-    const { name, stack = '' } = error instanceof Error ? error : new Error()
-    const [, place = 'unknown'] =
-      /\n\s+at .*?([\w.]+:\d+):\d+/.exec(stack) ?? []
-    this.opts.log(`An unforeseen ${name} at ${place}`)
+    this.opts.log(unforeseen(error))
     return {
       status: 500,
       body: { error: 'The service failed', code: 'internal error' }

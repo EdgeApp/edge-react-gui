@@ -6,12 +6,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 
 import { asString, type Cleaner } from 'cleaners'
 
-import { asExact, asList, ConfigError, parseStrictJson } from './config'
-
-interface ClientEntry {
-  name: string
-  sha256: string
-}
+import { asExact, asList, asName, ConfigError, parseStrictJson } from './config'
 
 const digest = (key: string): Buffer =>
   createHash('sha256').update(key).digest()
@@ -22,15 +17,6 @@ export const hashKey = (key: string): string => digest(key).toString('hex')
 /** The hash of no key at all, which must never be anybody's. */
 const NO_KEY = hashKey('')
 
-/** A client's name, which the log shows. */
-export const asClientName: Cleaner<string> = raw => {
-  const name = asString(raw)
-  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) {
-    throw new TypeError('Expected a name of a-z, 0-9 and dashes')
-  }
-  return name
-}
-
 const asHash: Cleaner<string> = raw => {
   const hash = asString(raw)
   if (!/^[0-9a-f]{64}$/.test(hash) || hash === NO_KEY) {
@@ -39,11 +25,14 @@ const asHash: Cleaner<string> = raw => {
   return hash
 }
 
-const asClients = asList(
-  asExact<ClientEntry>({ name: asClientName, sha256: asHash })
-)
+/** Its name is what the log shows. */
+const asClientEntry = asExact({ name: asName, sha256: asHash })
+const asClients = asList(asClientEntry)
+
+type ClientEntry = ReturnType<typeof asClientEntry>
 
 export class ClientKeys {
+  private readonly entries: ClientEntry[]
   private readonly clients: Array<{ name: string; hash: Buffer }>
 
   /** Takes the text of the clients' file. One that names nobody is refused. */
@@ -64,6 +53,7 @@ export class ClientKeys {
         }`
       )
     }
+    this.entries = entries
     this.clients = entries.map(({ name, sha256 }) => ({
       name,
       hash: Buffer.from(sha256, 'hex')
