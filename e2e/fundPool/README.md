@@ -1,0 +1,929 @@
+# The fund pool's service
+
+Some end-to-end tests spend real money. It comes from one Edge account, the
+**pool account**, and this service is the only thing that may move it. It runs
+on one Mac that is always on, beside an Edge CLI engine that is signed in to
+the pool account. Test runs call it over the local network. It pays small
+amounts, lends wallets, brings money home, and enters every cost in a ledger.
+It refuses a payment that would take network fees and swap spreads past USD
+2,000 in a month, or past one day's share of that.
+
+A person installs it by hand, with the steps below. Do them in order. Each step
+has one action, what a good result looks like, and what to do otherwise. When a
+step fails and its text does not help, stop there. Nothing is lost by waiting.
+
+- [Install](#install)
+- [Call it from another computer](#call-it-from-another-computer)
+- [Put money in](#put-money-in)
+- [The first check with real money](#the-first-check-with-real-money)
+- [After the Mac or the engine restarts](#after-the-mac-or-the-engine-restarts)
+- [Add another chain](#add-another-chain)
+- [Client keys](#client-keys)
+- [Update](#update)
+- [Repairs](#repairs): [an open payment](#an-open-payment),
+  [a payment the chain dropped](#a-payment-the-chain-dropped),
+  [a wallet that waits](#a-wallet-that-waits),
+  [a token with no coin for its fee](#a-token-with-no-coin-for-its-fee),
+  [a ledger that will not load](#a-ledger-that-will-not-load)
+- [The routes](#the-routes)
+- [The files](#the-files)
+
+## What you need first
+
+| Value | Where it comes from |
+| --- | --- |
+| A Mac with Apple silicon that is always on | yours. Do every step of [Install](#install) at its own screen, signed in as the user who will own the service |
+| The pool account's username, password and 2FA code | the pool's owner. Never the treasury's: this service must not know it |
+| The Mac's address on the local network | your router. Have the router give the Mac the same address every time |
+| The CLI's version | the newest `cli-v` entry on the [CLI releases](https://github.com/EdgeApp/edge-react-gui/releases?q=cli-v). Take one that is as new as the checkout of step 9, or newer |
+| 0.002 LTC, for the first check | the pool's owner, who sends it when [Put money in](#put-money-in) says so |
+
+Text between `<` and `>` is a value to fill in. Type everything else as it is,
+in the Terminal app, whose shell is zsh.
+
+## Install
+
+### 1. Make a private folder with its settings for the shell
+
+```sh
+mkdir -m 700 ~/fund-pool
+cat > ~/fund-pool/env <<'END'
+umask 077
+POOL="$HOME/fund-pool"
+CONFIG="$POOL/pool.json"
+CHECKOUT="$HOME/edge-react-gui"
+CLI="$HOME/.edge-cli/app/current"
+NODE="$CLI/node/bin/node"
+AGENTS="$HOME/Library/LaunchAgents"
+PATH="$HOME/.local/bin:$CLI/node/bin:$PATH"
+pool() {
+  (cd "$CHECKOUT" && "$NODE" -r sucrase/register e2e/fundPool/cli.ts "$@" --config "$CONFIG")
+}
+start_job() { launchctl bootstrap "gui/$(id -u)" "$AGENTS/$1.plist"; }
+stop_job() {
+  launchctl bootout "gui/$(id -u)/$1"
+  while launchctl print "gui/$(id -u)/$1" > /dev/null 2>&1; do sleep 1; done
+}
+END
+. ~/fund-pool/env
+```
+
+- **Good:** `echo $POOL` prints the folder's path.
+- **Otherwise:** if `mkdir` says that the folder exists, an install was begun
+  before. Look at what it holds. If it has a `ledger` folder, do not go on:
+  the service is installed already.
+
+**In every new Terminal window, type `. ~/fund-pool/env` first.** The steps
+below need it.
+
+### 2. Keep the Mac awake
+
+```sh
+sudo pmset -a sleep 0
+```
+
+- **Good:** `pmset -g | grep ' sleep'` shows `0`.
+- **Otherwise:** turn off sleep in System Settings, under Energy.
+
+### 3. Install the Edge CLI from its release
+
+```sh
+cd "$POOL"
+v=<the CLI's version, without cli-v>
+base=https://github.com/EdgeApp/edge-react-gui/releases/download/cli-v$v
+curl -fsSLO "$base/install.sh" -O "$base/SHA256SUMS"
+grep ' install.sh$' SHA256SUMS | shasum -a 256 -c - && bash install.sh --version "$v" --user
+```
+
+- **Good:** it prints `install.sh: OK`, and at the end `Installed the Edge
+  CLI`. Then `edge-cli --version` prints the version.
+- **Otherwise:** if it says `FAILED`, nothing was installed. Delete both files
+  and download them again. If it fails twice, do not run the file.
+
+### 4. Write the engine's launchd job
+
+The engine holds the pool account. launchd starts it, and starts it again when
+it exits. It listens on this Mac only, and never stops for want of work.
+
+```sh
+mkdir -p "$AGENTS"
+cat > "$AGENTS/app.edge.cli-engine.plist" <<END
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>app.edge.cli-engine</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$NODE</string>
+    <string>$CLI/package/edgeEngine.js</string>
+    <string>--tcp=9008</string>
+    <string>--idle-timeout=0</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ExitTimeOut</key><integer>60</integer>
+  <key>Umask</key><integer>63</integer>
+  <key>StandardOutPath</key><string>$POOL/engine.log</string>
+  <key>StandardErrorPath</key><string>$POOL/engine.log</string>
+</dict>
+</plist>
+END
+plutil -lint "$AGENTS/app.edge.cli-engine.plist"
+```
+
+- **Good:** the last line ends with `OK`.
+- **Otherwise:** do step 1's last line again, and then this step.
+
+### 5. Start the engine
+
+```sh
+start_job app.edge.cli-engine
+```
+
+- **Good:** after half a minute, `edge-cli --no-spawn engine-status` answers
+  with `"tcpPort": 9008`, `"testMode": false` and `"idleShutdownAt": null`.
+- **Otherwise:** if `tcpPort` is `null`, a command started another engine.
+  Type `edge-cli --no-spawn engine-stop`, and launchd's own takes its place
+  within a minute. If nothing answers, read `$POOL/engine.log`. `Bootstrap
+  failed` means that the job is loaded already, or that you are not at the Mac's
+  own screen. If port 9008 is taken, change it in step 4, type `stop_job app.edge.cli-engine`, and start
+  again from step 4.
+
+Always write `--no-spawn`, so that no command ever starts a second engine.
+
+### 6. Sign in to the pool account
+
+The password is asked for, and never part of a command: other users can see a
+command, and the shell keeps it.
+
+```sh
+read -rs "EDGE_CLI_PASSWORD?Password of the pool account: "; export EDGE_CLI_PASSWORD
+edge-cli --no-spawn --solve-captcha login-with-password --username='<the pool username>' --otp='<2FA code>' > /dev/null && echo signed in
+unset EDGE_CLI_PASSWORD
+```
+
+Leave out `--otp` when the account has no 2FA.
+
+- **Good:** it prints `signed in`. What the command itself prints is thrown
+  away, since it holds the session's id, which is as good as the password.
+- **Otherwise:** `PASSWORD_ERROR` is a wrong username or password.
+  `OTP_REQUIRED` is a missing or an old 2FA code. Do the whole step again.
+
+Never type `edge-cli logout` on this Mac. It signs the service out too.
+
+### 7. See that the account does not sign itself out too soon
+
+```sh
+edge-cli --no-spawn engine-sessions | grep -E 'username|autoLogoutSeconds'
+```
+
+The engine signs an idle account out after this many seconds, an hour unless
+the account says otherwise. Once it runs, the service calls the engine every 5
+minutes, so that the account is never idle.
+
+- **Good:** the pool's username, with `autoLogoutSeconds` at `0` or at `900` or
+  more.
+- **Otherwise:** sign in to the pool account in the Edge app, set a longer time
+  under Settings, Auto Log Off After, and look again after a minute.
+
+If you take longer than this time over the next steps, do step 6 again.
+
+### 8. Find the Litecoin wallet
+
+```sh
+edge-cli --no-spawn wait-for-all-wallets > /dev/null
+edge-cli --no-spawn currency-wallets | jq -r '.currencyWallets[] | [.walletId, .type, .syncRatio, .name] | @tsv'
+```
+
+- **Good:** one line for each wallet, with one `wallet:litecoin` that is to
+  hold the pool's Litecoin. The first word of its line is its **wallet id**.
+- **Otherwise:** if there is no such wallet, make one and look again:
+  `edge-cli --no-spawn create-currency-wallet --wallet-type=wallet:litecoin --name='Pool Litecoin' > /dev/null`
+
+### 9. Get the service's code
+
+```sh
+git clone https://github.com/EdgeApp/edge-react-gui.git "$CHECKOUT"
+git -C "$CHECKOUT" checkout <the branch or commit to run>
+```
+
+- **Good:** `ls "$CHECKOUT/e2e/fundPool/cli.ts"` prints the file's path.
+- **Otherwise:** the branch or commit does not have the service yet.
+
+### 10. Install what the code needs
+
+```sh
+(cd "$CHECKOUT" && npm ci --ignore-scripts)
+```
+
+- **Good:** `pool` prints `error: There is no such command` and the list of
+  commands.
+- **Otherwise:** `Cannot find module` means that `npm ci` did not finish. Do
+  the step again.
+
+### 11. Make the certificate
+
+```sh
+/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=fund-pool \
+  -keyout "$POOL/tls.key" -out "$POOL/tls.cert"
+```
+
+- **Good:** `ls -l "$POOL"` shows `tls.key` with `-rw-------`.
+- **Otherwise:** `chmod 600 "$POOL/tls.key"`.
+
+Callers know the service by this certificate's **pin**, which step 15 prints. A
+new certificate has a new pin, so make it once.
+
+### 12. Write the settings
+
+This is the file to start with. It has Litecoin alone, which is all that
+[the first check](#the-first-check-with-real-money) needs, and it lets one
+request pay 0.0001 LTC at most.
+
+```sh
+HOST=<the Mac's address on the local network>
+WALLET_ID='<the wallet id of step 8>'
+RUN_DIR=$(dirname "$(edge-cli --no-spawn engine-status | jq -r .socketPath)")
+cat > "$CONFIG" <<END
+{
+  "listen": { "host": "$HOST", "port": 8443 },
+  "tls": { "cert": "$POOL/tls.cert", "key": "$POOL/tls.key" },
+  "clients": "$POOL/clients.json",
+  "ledgerDir": "$POOL/ledger",
+  "engineRunDir": "$RUN_DIR",
+  "maxLeaseMinutes": 60,
+  "chains": {
+    "litecoin": {
+      "pluginId": "litecoin",
+      "walletType": "wallet:litecoin",
+      "fundingWalletId": "$WALLET_ID",
+      "assets": {
+        "litecoin": { "tokenId": null, "maxFund": "10000", "floor": "50000" }
+      }
+    }
+  }
+}
+END
+```
+
+- **Good:** `cat "$CONFIG"` shows your address, your wallet id, and an
+  `engineRunDir` that ends with a name of 16 letters and digits.
+- **Otherwise:** if `engineRunDir` is `.` or empty, the engine did not answer.
+  Do step 5's check, and then this step again.
+
+### 13. Make the ledger, once
+
+```sh
+pool init-ledger
+```
+
+- **Good:** `The ledger is made. Never make another one in its place`.
+- **Otherwise:** `The ledger directory is in use already` means that there is
+  one. Keep it, and go on. An error that names `pool.json` names the field that
+  is wrong, too: go back to step 12.
+
+**Never do this step a second time**, and never delete or move the `ledger`
+folder. It is the only record of what was paid.
+
+### 14. Make the first client key
+
+```sh
+pool mint-key runner
+```
+
+- **Good:** one line of 43 characters, the **client key**. It is shown this
+  once, and the service keeps only its hash. Copy it to where the test suite's
+  other secrets are, and clear the window with Command-K.
+- **Otherwise:** if you lost it, see [Client keys](#client-keys).
+
+### 15. Look at it all before it starts
+
+```sh
+pool check
+```
+
+This moves nothing.
+
+- **Good:** every line begins with `ok`: the settings, the certificate, the
+  client keys, the ledger, the engine, and `litecoin: the funding wallet is
+  synced`. The certificate's line ends with the **pin**, which begins with
+  `sha256//`. Copy it to where you put the client key.
+- **Otherwise:** a line with `FAILED` says what is wrong.
+
+  | It says | Do |
+  | --- | --- |
+  | `is open to other users` | `chmod 600` the file it names |
+  | `The engine's engine.json is missing…` | step 5 |
+  | `The engine's session.json is missing…`, or `answered INVALID_SESSION` | step 6 |
+  | `not loaded yet, or not in this account` | wait a minute and look again; then step 12, with the right wallet id |
+  | `…% synced` | wait and look again. A new wallet takes some minutes |
+
+### 16. Write the service's launchd job
+
+```sh
+sed -e "s|@NODE@|$NODE|" -e "s|@CHECKOUT@|$CHECKOUT|" \
+  -e "s|@CONFIG@|$CONFIG|" -e "s|@LOG@|$POOL/service.log|" \
+  "$CHECKOUT/e2e/fundPool/launchd.plist.template" > "$AGENTS/app.edge.fund-pool.plist"
+plutil -lint "$AGENTS/app.edge.fund-pool.plist"
+```
+
+- **Good:** the last line ends with `OK`.
+- **Otherwise:** do step 1's last line again, and then this step.
+
+### 17. Start the service
+
+```sh
+start_job app.edge.fund-pool
+```
+
+- **Good:** `tail "$POOL/service.log"` shows `The service has started, with 0
+  open payments`. If macOS asks whether `node` may accept incoming connections,
+  allow it.
+- **Otherwise:** the log's last line says why, and launchd tries again every
+  few seconds.
+  - `cannot listen where the settings say (EADDRNOTAVAIL)`: the address in
+    `pool.json` is not this Mac's.
+  - `(EADDRINUSE)`: another program has the port.
+  - Anything else: `stop_job app.edge.fund-pool`, and then step 15.
+
+## Call it from another computer
+
+Do this on another computer of the same network, in zsh. It shows that the
+service answers there, and only to its own key.
+
+### 18. Keep the address, the pin and the key for this window
+
+```sh
+URL='https://<the Mac's address>:8443'
+PIN='<the pin of step 15>'
+read -rs "KEY?Client key: "
+(umask 077; print -r -- "Authorization: Bearer $KEY" > ~/fund-pool-header)
+unset KEY
+call() {
+  curl -sS -k --pinnedpubkey "$PIN" -H 'content-type: application/json' -w '\n%{http_code}\n' "$@"
+}
+```
+
+The key is in a private file, so that no command shows it. `-k` is there
+because nobody else vouches for the certificate. The pin does: curl refuses any
+other certificate.
+
+### 19. Ask for the budget
+
+```sh
+call -H @"$HOME/fund-pool-header" "$URL/budget"
+```
+
+- **Good:** `200` at the end, and an answer with `"state":"ready"`.
+- **Otherwise:**
+  - `SSL: public key does not match pinned public key`: the pin is wrong, or
+    this is another machine. Send nothing until you know which.
+  - `401`: the key is wrong. Do step 18 again.
+  - `Couldn't connect` or a timeout: see that the Mac's firewall, in System
+    Settings under Network, lets `node` accept connections, and that the address
+    is right.
+  - `"state":"loading"`: the wallets are still syncing. Ask again later.
+  - `"state":"unavailable"`: the engine is not running or not signed in. Do
+    step 15 on the Mac.
+
+## Put money in
+
+Only a person tops up the pool, from the treasury or from a wallet of their own.
+
+### 20. Ask where the money goes
+
+```sh
+call -H @"$HOME/fund-pool-header" "$URL/wallets"
+```
+
+- **Good:** an entry for each currency, with its `address`.
+- **Otherwise:** `503` with `engine unavailable`: do step 15 on the Mac.
+
+### 21. Send it
+
+Send the money to that address from the wallet it comes from. For the first
+check this is **0.002 LTC, in one payment**.
+
+- **Good:** step 20 shows it in `nativeAmount`, once the chain has confirmed
+  it. 0.002 LTC is `200000`.
+- **Otherwise:** look for the payment on the chain by its txid. Do not send it
+  again before you know that it failed.
+
+### 22. Enter it in the ledger
+
+The service did not make this payment, so it has to be told. `feeNative` is the
+network fee that the payment cost, in the smallest unit of the chain's own coin,
+as the sending wallet or the chain shows it. One litoshi is 0.00000001 LTC.
+
+```sh
+call -H @"$HOME/fund-pool-header" "$URL/record" -d '{
+  "kind": "topUp", "currency": "litecoin", "txid": "<the txid>",
+  "nativeAmount": "200000", "feeNative": "<the fee in litoshi>",
+  "runId": "by-hand", "lane": "by-hand", "scenario": "top-up", "surface": "none"
+}'
+```
+
+- **Good:** `200`, with the fee in USD.
+- **Otherwise:** `already recorded` means that it was entered before, which is
+  fine. `400` names the field that is wrong. `503` with `no price`: try again
+  in some minutes.
+
+Later, `budget` says when to top up: a currency whose `belowFloor` is `true`
+holds less than its `floor`.
+
+## The first check with real money
+
+This proves the whole installation, with 0.002 LTC in the pool's Litecoin
+wallet. It pays 0.0001 LTC from the pool to the pool itself, so only the network
+fee is spent. That is about 0.0006 LTC at the most, and mostly far less. Do it
+on the other computer, after steps 18 to 22, and keep what each step printed,
+with the key written as `<key>` and the address as `<pool>`.
+
+### 23. Ask with no key, and with a wrong one
+
+```sh
+call "$URL/budget"
+call -H 'Authorization: Bearer wrong' "$URL/budget"
+```
+
+- **Good:** `bad key` and `401`, both times.
+- **Otherwise:** stop the service with `stop_job app.edge.fund-pool` on the
+  Mac. It must not run like this.
+
+### 24. Ask for the budget with the key
+
+```sh
+call -H @"$HOME/fund-pool-header" "$URL/budget"
+```
+
+- **Good:** `200`, today's and this month's spend, and the Litecoin balance,
+  `200000` or a little more.
+- **Otherwise:** see step 19.
+
+### 25. Ask for a route that is not there
+
+```sh
+call -H @"$HOME/fund-pool-header" "$URL/spend"
+```
+
+- **Good:** `no route` and `404`.
+- **Otherwise:** stop the service, as in step 23.
+
+### 26. Pay
+
+```sh
+call -H @"$HOME/fund-pool-header" "$URL/fund" -d '{
+  "requestId": "first-check", "currency": "litecoin",
+  "address": "<the address of step 20>", "nativeAmount": "10000",
+  "runId": "by-hand", "lane": "by-hand", "scenario": "first-check", "surface": "none"
+}'
+```
+
+- **Good:** `200`, with a `txid` and the fee. On the Mac,
+  `grep first-check "$POOL"/ledger/*.jsonl` shows its `intent` line, with
+  `feeNative` and `feeMicros`.
+- **Otherwise:** if you got no answer, send **the same request, with the same
+  `requestId`**. It never pays twice. `blocked: pool funds`: the money of step
+  21 is not there yet. `unresolved`: go to
+  [an open payment](#an-open-payment), and do not use another `requestId`.
+
+### 27. Try to enter that payment a second time
+
+```sh
+call -H @"$HOME/fund-pool-header" "$URL/record" -d '{
+  "kind": "send", "currency": "litecoin", "txid": "<the txid of step 26>",
+  "nativeAmount": "10000", "feeNative": "0",
+  "runId": "by-hand", "lane": "by-hand", "scenario": "first-check", "surface": "none"
+}'
+```
+
+- **Good:** `already recorded` and `409`.
+- **Otherwise:** `200` means that the ledger did not know its own payment. Stop
+  the service, as in step 23, and report it.
+
+### 28. See that the log holds no key
+
+Do this on the Mac. It asks for the client key, and shows nothing as you paste
+it. Then it counts the lines of the log that hold that key, the engine's token or
+the session's id.
+
+```sh
+read -rs "KEY?Client key: "
+RUN_DIR=$(jq -r .engineRunDir "$CONFIG")
+grep -cF -f <(print -r -- "$KEY"
+  jq -r .tcpToken "$RUN_DIR/engine.json"
+  jq -r .sessionId "$RUN_DIR/session.json") "$POOL/service.log"
+unset KEY
+```
+
+- **Good:** `0`.
+- **Otherwise:** stop the service, delete the log, make
+  [a new client key](#client-keys), and report it.
+
+## After the Mac or the engine restarts
+
+launchd starts both jobs when the user signs in to the Mac. Nobody but a person
+can sign in to the pool account, so until then the service answers `503` with
+`engine unavailable`, and nothing moves.
+
+1. Sign in to the Mac at its screen.
+2. `. ~/fund-pool/env`
+3. Do [step 6](#6-sign-in-to-the-pool-account).
+4. Do [step 15](#15-look-at-it-all-before-it-starts). The ledger's line says
+   `in use, as by a running service`, which is right.
+
+The service finds the new session by itself. The same steps help when `budget`
+says `"state":"unavailable"`, or when its `lastTouch` has `"ok":false`: the
+account was signed out.
+
+## Add another chain
+
+1. Find or make its funding wallet, as in step 8. A chain's wallet type and
+   `pluginId` are in `edge-cli --no-spawn currency-wallets`.
+2. For a token, find its token id, by its currency code:
+
+   ```sh
+   edge-cli --no-spawn wallet-tokens --wallet-id='<wallet id>' \
+     | jq -r '.allTokens | to_entries[] | select(.value.currencyCode == "USDC") | [.key, .value.displayName] | @tsv'
+   ```
+
+   Then enable it on the funding wallet:
+   `edge-cli --no-spawn change-enabled-token-ids --wallet-id='<wallet id>' --add='<token id>'`
+3. On a chain whose new addresses cost a reserve, make the spend wallets: some
+   wallets of the same type, each sent its reserve by a person.
+4. Stop the service: `stop_job app.edge.fund-pool`
+5. Add the chain to `chains` in `pool.json`. These two show every field there
+   is:
+
+   ```json
+   {
+     "base": {
+       "pluginId": "base",
+       "walletType": "wallet:base",
+       "fundingWalletId": "<wallet id>",
+       "assets": {
+         "base": { "tokenId": null, "maxFund": "<wei>", "floor": "<wei>" },
+         "base-usdc": { "tokenId": "<token id>", "maxFund": "<units>", "floor": "<units>" }
+       },
+       "feeCoinTopUp": "<wei>"
+     },
+     "ripple": {
+       "pluginId": "ripple",
+       "walletType": "wallet:ripple",
+       "fundingWalletId": "<wallet id>",
+       "assets": {
+         "xrp": { "tokenId": null, "maxFund": "<drops>", "floor": "<drops>", "dailyFunds": 20 }
+       },
+       "spendWallets": [
+         { "walletId": "<wallet id>", "inServiceSince": "<the day it was made, as YYYY-MM-DD>" }
+       ],
+       "activation": "<drops>"
+     }
+   }
+   ```
+
+6. Look at it: `pool check`. Every line begins with `ok`.
+7. Start the service: `start_job app.edge.fund-pool`
+
+The pool's owner sets the amounts. Each is a whole number, as text, in the
+smallest unit of its own currency.
+
+| Field | Meaning |
+| --- | --- |
+| the names in `assets` | what callers call the currency. Each is used once in the file |
+| `tokenId` | `null` for the chain's own coin |
+| `maxFund` | the most that one `fund` or one lease's top-up pays |
+| `floor` | below this balance, `budget` says `belowFloor` |
+| `dailyFunds` | optional: the most payments of this currency in one UTC day |
+| `feeCoinTopUp` | optional: the coin given to a recovered wallet that has a token and nothing to pay its fee with |
+| `spendWallets` | optional: the wallets that tests borrow |
+| `activation` | needed with `spendWallets`: what a worn-out one's replacement is given. At least the chain's reserve, with room for its tokens |
+| `maxLeaseMinutes` | for the whole file: the longest that a test may ask to keep a spend wallet |
+
+## Client keys
+
+A key is a caller's password. The service reads its list only when it starts,
+so each change ends with a restart:
+
+```sh
+stop_job app.edge.fund-pool
+start_job app.edge.fund-pool
+```
+
+- **To add one:** `pool mint-key <name>`, and restart. The name is what the log
+  shows.
+- **To take one away**, or to replace one that was lost or seen: delete its
+  entry, from `{` to `}`, in `$POOL/clients.json`, and restart. The file is a
+  JSON list: leave no comma before the `]`. When it was the only entry, delete
+  the file and make a new key.
+
+## Update
+
+First wait until no test run uses the pool: `budget` shows no wallet with
+`"leased":true` and nothing in `unresolved`.
+
+1. Stop the service: `stop_job app.edge.fund-pool`. It lets a payment under way
+   end, so this can take 6 minutes.
+2. For a new service: `git -C "$CHECKOUT" pull`, or check out the new commit,
+   and then [step 10](#10-install-what-the-code-needs).
+3. For a new CLI: [step 3](#3-install-the-edge-cli-from-its-release) with the
+   new version, then `stop_job app.edge.cli-engine`,
+   [step 5](#5-start-the-engine) and
+   [step 6](#6-sign-in-to-the-pool-account).
+4. `pool check`. Every line begins with `ok`.
+5. [Step 16](#16-write-the-services-launchd-job), since its template may have
+   changed.
+6. Start the service: `start_job app.edge.fund-pool`
+
+The settings, the ledger, the certificate and the keys stay as they are.
+
+## Repairs
+
+While something is wrong, the service pays too little, never too much. So take
+your time.
+
+For the steps here that say "with the service stopped", type
+`stop_job app.edge.fund-pool` first, and `start_job app.edge.fund-pool` at the
+end. The engine stays on. With the service stopped, nothing keeps the account
+signed in, so after a long break do step 6 again.
+
+### An open payment
+
+A payment is **open** from its broadcast until its wallet shows it. If the
+answer was lost, the service does not know whether the money moved. Then the
+payment keeps its place in the budget, and its wallet is **on hold**: it pays
+nothing else, and callers get `wallet on hold`. The service looks for the
+payment every 5 minutes and closes it when it shows. Leave it 15 minutes first.
+
+It cannot find a payment whose txid it never learned. On **Stellar, Solana,
+Algorand, Tron, Cardano, Cosmos Hub (ATOM), THORChain (RUNE and TCY) and
+Osmosis** the txid comes only with the broadcast's answer. When that is lost,
+only a person can close the payment.
+
+1. List the open ones. Each has its **intent id** in `id`:
+
+   ```sh
+   call -H @"$HOME/fund-pool-header" "$URL/budget" | head -1 | jq .unresolved
+   ```
+
+2. On the Mac, read what the ledger has on it:
+
+   ```sh
+   grep -h '<intent id>' "$POOL"/ledger/*.jsonl | jq .
+   ```
+
+   Its `intent` line has the time in `at`, in UTC, and `chain`, `address`,
+   `nativeAmount`, `purpose`, and where they are known the `txid` and the number
+   the payment was signed with, `signedWith`.
+3. Look for it on the chain, in a block explorer: by its `txid`, or else among
+   the payments to `address` just after `at`.
+4. **If it is on the chain and confirmed**, enter that. With the service
+   stopped:
+
+   ```sh
+   pool settle <intent id> --sent <txid>
+   ```
+
+   **Good:** `… is entered as sent`.
+5. **If it is not there**, it may still come. Being absent is not enough. Make
+   [the chain's check](#the-check-for-each-chain). Only when it holds, with the
+   service stopped:
+
+   ```sh
+   pool settle <intent id> --not-sent
+   ```
+
+   **Good:** `… is entered as not sent, and its fee is given back`. The caller
+   can then send the same request again. If its `purpose` is `activation`, and
+   `grep '"replaced"' "$POOL"/ledger/*.jsonl` shows a line with the wallet that
+   it was for, nobody asks again: pay the same amount to the same `address` with
+   `fund`, as in [step 26](#26-pay).
+6. **On Cardano**, restart the engine as well, before you start the service:
+   `stop_job app.edge.cli-engine`, [step 5](#5-start-the-engine) and
+   [step 6](#6-sign-in-to-the-pool-account). Until it restarts, the engine
+   can offer a coin that is spent.
+
+`The ledger is in use by another process` means that the service still runs.
+`saves a payment twice` means that the service has closed the payment itself, so
+nothing is left to do.
+
+#### The check for each chain
+
+`--not-sent` says that a payment **can never land**. If you say it and the
+payment lands after all, the caller may be paid twice.
+
+| Chain | The payment can never land when |
+| --- | --- |
+| Base, Stellar, Cosmos Hub, THORChain, Osmosis | another transaction of the same wallet is confirmed with the payment's number, its `signedWith`. These payments never run out of time |
+| XRP Ledger | it is not on the chain 10 minutes after its `at` |
+| Solana | it is not on the chain 10 minutes after its `at`, **and** the chain has made more than 150 blocks since then |
+| Tron | it is not on the chain 10 minutes after its `at` |
+| Algorand | it is not on the chain 3 hours after its `at`, **and** the chain has made more than 1,000 rounds since then |
+| Cardano | it is not on the chain 3 hours after its `at` |
+| Litecoin, Dogecoin, Bitcoin | every coin that the wallet had has been spent by another transaction, and that is confirmed |
+
+- **On Solana and Algorand, time alone proves nothing.** A chain that is slow
+  or halted can still take the payment when it goes on. Compare the chain's
+  height now with its height at `at`. Until enough blocks have passed, the
+  payment stays open.
+- **On the first row's chains, when no payment has used the number yet**, use it
+  yourself: [a payment the chain dropped](#a-payment-the-chain-dropped).
+- **On Litecoin, Dogecoin and Bitcoin, when the coins are not spent yet**, spend
+  them yourself, with the service stopped. Send the whole balance to the
+  wallet's own address, and wait until it is confirmed:
+
+  ```sh
+  edge-cli --no-spawn resync-blockchain --wallet-id='<wallet id>'
+  edge-cli --no-spawn spend-max --wallet-id='<wallet id>' --to='<its own address>'
+  ```
+
+  Then `settle`, start the service, and enter your payment with `record`, as in
+  [step 22](#22-enter-it-in-the-ledger), with the kind `send`.
+- **A `purpose` of `return` or `recovery`** goes to the pool itself, so it pays
+  nobody twice. For it, absence from the chain is enough. If it lands after all,
+  enter it with `record`, with the kind `return`, so that its fee counts.
+
+### A payment the chain dropped
+
+A chain can take a payment and then forget it. Base, Stellar, XRP Ledger,
+Cosmos Hub, THORChain and Osmosis number each wallet's payments and take them in
+order, so after a dropped one the wallet can pay no more. Every request gets
+`wallets loading`, and the service's log says `The chain may have dropped` with
+one or more intent ids.
+
+Do these steps for each of those ids that is not on the chain, **the lowest
+`signedWith` first**.
+
+1. Read its `intent` line, as in step 2 of [an open payment](#an-open-payment),
+   and look for its `txid` in a block explorer. If it is confirmed, it was not
+   dropped. Leave it, and go on with the next id.
+2. **On the XRP Ledger**, wait until 10 minutes after its `at`, look once more,
+   and go to step 8. The number stays free, and the next payment takes it.
+3. On the other chains, look in the explorer whether another confirmed payment
+   of the wallet has the number `signedWith`. If so, go to step 8.
+4. With the service stopped, have the engine read the wallet again. Wait until
+   it is synced, as step 8 of the install shows it:
+
+   ```sh
+   edge-cli --no-spawn resync-blockchain --wallet-id='<walletId in the intent line>'
+   ```
+
+5. Make a very small payment by hand, to an address of the pool's or your own,
+   but not the wallet's own, which the engine refuses:
+
+   ```sh
+   edge-cli --no-spawn spend --wallet-id='<the same>' --to='<address>' --native-amount='<a very small amount>'
+   ```
+
+6. **If it is refused, or if the first payment lands instead**, that one was not
+   dropped. There is nothing to settle. Start the service again.
+7. Wait until your payment is confirmed, and see in the explorer that it has the
+   number `signedWith`.
+8. With the service stopped, enter that the first one can never land:
+
+   ```sh
+   pool settle <intent id> --not-sent
+   ```
+
+9. Start the service. If you paid by hand, enter that payment with `record`, as
+   in [step 22](#22-enter-it-in-the-ledger), with the kind `send`.
+
+The wallet pays again a minute or so later. Never void the payment before its
+number is used, but on the XRP Ledger: the first request's address could be
+paid twice.
+
+**On every other chain** a dropped payment blocks nothing, and `settle` refuses
+it once it is saved. It stays in the ledger and counts. Make
+[the chain's check](#the-check-for-each-chain), and have the caller ask again
+with a **new** `requestId`. If the wallet's balance stays too low, its coins are
+still marked as used. On Litecoin, Dogecoin and Bitcoin type
+`edge-cli --no-spawn resync-blockchain --wallet-id='<wallet id>'`. On Cardano,
+restart the engine, as in step 6 of [an open payment](#an-open-payment).
+
+### A wallet that waits
+
+`503` with `wallets loading` means that the engine has not read something from
+the chain yet: a balance, a block, or the number of the next payment. Nothing
+was sent. It mostly ends by itself in a minute or two.
+
+- If it goes on, look in the service's log. With `The chain may have dropped`,
+  go to [a payment the chain dropped](#a-payment-the-chain-dropped).
+- With `last payment is not confirmed`, look for that payment in a block
+  explorer. While the chain still has it, wait. If the chain dropped it, type
+  `edge-cli --no-spawn resync-blockchain --wallet-id='<wallet id>'`, and then go
+  to [a payment the chain dropped](#a-payment-the-chain-dropped).
+- Otherwise see that the chain itself works, in an explorer. If it does and the
+  wallet still waits after 15 minutes, restart the engine: stop the service,
+  `stop_job app.edge.cli-engine`, [step 5](#5-start-the-engine),
+  [step 6](#6-sign-in-to-the-pool-account), and start the service.
+
+`503` with `busy` means that other payments were first. The caller asks again.
+
+### A token with no coin for its fee
+
+A test can leave a wallet with a token and none of the coin that pays for
+sending it. The service then keeps the wallet, and its log says `The <currency>
+of wallet <wallet id> cannot be sent home: its coin does not pay the fee`.
+Trying again never ends this. Send the wallet some of its chain's coin:
+
+1. Find its address, on the Mac:
+
+   ```sh
+   edge-cli --no-spawn get-addresses --wallet-id='<wallet id>'
+   ```
+
+2. Pay it with `fund`, as in [step 26](#26-pay), with a new `requestId`, the
+   chain's own coin as `currency`, and enough for one or two fees.
+3. **Good:** a lent or worn-out wallet is emptied within some minutes, and
+   `budget` shows it with `"leased":false`, or not at all. For a recovered key
+   the next `recover` goes on.
+
+### A ledger that will not load
+
+The service does not start when anything in its ledger is wrong or missing. Its
+log and `pool check` name the file and the line.
+
+**Never answer this with `init-ledger`, and never with an older copy of a
+file.** Either one forgets payments, and the caps and the holds with them.
+
+**When it says `is unfinished: it has no newline`**, the disk was full or the
+power failed in the middle of a write. This is the only case in which the
+ledger may be edited, and only like this:
+
+1. Stop the service: `stop_job app.edge.fund-pool`
+2. See that the disk has room: `df -h ~`. If it is full, make room first.
+3. Name the file that the error names: `FILE=<YYYY-MM>.jsonl`
+4. Keep a copy, outside the ledger's folder:
+
+   ```sh
+   cp -p "$POOL/ledger/$FILE" "$POOL/$FILE.unfinished"
+   ```
+
+5. Remove the unfinished last line, and nothing else:
+
+   ```sh
+   /usr/bin/perl -0777 -pi -e 's/[^\n]*\z//' "$POOL/ledger/$FILE"
+   ```
+
+6. See what changed: `diff "$POOL/$FILE.unfinished" "$POOL/ledger/$FILE"`
+   shows one line that is gone, with `No newline at end of file`.
+7. See that the file is still private: `ls -l "$POOL/ledger/$FILE"` shows
+   `-rw-------`. If not, `chmod 600` it.
+8. `pool check` shows `ok      ledger`.
+9. Start the service: `start_job app.edge.fund-pool`
+
+Never complete the line by hand. Nothing is lost without it. A payment is
+entered before it is sent, so one whose `intent` was cut off was never sent. One
+whose `sent` or `saved` was cut off is [open](#an-open-payment). If you were
+running `settle`, or a caller was sending a `record`, do that again.
+
+**When it says that a file `is missing`**, find that very file where it was
+moved to, and put it back. If it is gone, leave the service stopped.
+
+**When it says `is open to other users`**, `chmod 600` the file it names. When
+it says that the directory is not this user's own with mode 0700, `chmod 700`
+the folder.
+
+**When it says anything else**, change nothing. Leave the service stopped, keep
+the whole folder as it is, and ask whoever maintains this code.
+
+`ledger unavailable` from a service that runs means that a write failed. See
+that the disk has room, and restart the service. If it does not start, the
+ledger's last line is unfinished, as above.
+
+## The routes
+
+These seven, and no other. Every request has `Authorization: Bearer <client
+key>`. A body is JSON. An amount is text, in the smallest unit of its currency.
+`feeNative` is always in the chain's own coin.
+
+| Route | What it does |
+| --- | --- |
+| `POST /fund` | pays an amount of a currency to an address, once for its `requestId` |
+| `POST /lease` | lends a spend wallet for some minutes, with its private key |
+| `POST /release` | takes it back, with what it holds |
+| `GET /budget` | the day's and the month's spend, the balances, the spend wallets, the open payments, and the engine's state |
+| `GET /wallets` | the funding wallets' addresses and balances |
+| `POST /record` | enters a payment that the service did not make: a `send`, `return`, `swap` or `topUp` |
+| `POST /recover` | brings home what is left on a failed run's keys |
+
+An answer other than 2xx is `{ error, code }`. A caller that got no answer sends
+the same request again, with the same `requestId`. It may wait 17 minutes for
+`fund` and `lease`, 23 for `release` of one currency and 20 more for each
+further one, and 50 for `recover`.
+
+## The files
+
+| In `~/fund-pool` | Holds |
+| --- | --- |
+| `env` | the shell's settings for these steps |
+| `pool.json` | the service's settings |
+| `ledger/` | one file a month, only ever added to. Back it up by copying; never put an older copy back |
+| `clients.json` | the hash of each client key |
+| `tls.cert`, `tls.key` | the certificate and its private key |
+| `service.log` | one line for each request, and what a person should look at. No key, token, body or address |
+| `engine.log` | what the engine prints |
+
+The code's tests run on a fake engine, with `npm run test:runner`. They need
+macOS, since the ledger's lock is one of macOS's own.
