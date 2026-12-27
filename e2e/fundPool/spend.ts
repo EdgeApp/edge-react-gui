@@ -1238,7 +1238,11 @@ export class Spender {
     const { clock, stopping } = this.parts
     const limit = { passed: false }
     const readings = [...order.walletIds].map(
-      (walletId): Reading => ({ walletId, isNew: order.made.has(walletId) })
+      (walletId): Reading => ({
+        walletId,
+        since: 0,
+        isNew: order.made.has(walletId)
+      })
     )
     await stopping.whileRunning(async () => {
       await new Promise<void>((resolve, reject) => {
@@ -1376,6 +1380,7 @@ export class Spender {
         )
         if (wallet == null || isOver()) return
         if (await prepare(wallet)) {
+          this.views.delete(reading.walletId)
           reading.view = undefined
           reading.isNew = false
         } else if (
@@ -1383,6 +1388,7 @@ export class Spender {
           (await this.finishView(reading, wallet, limit))
         ) {
           readings.delete(reading)
+          reading.error = undefined
         }
       })
       if (isOver()) return
