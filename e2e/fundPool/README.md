@@ -24,7 +24,7 @@ step fails and its text does not help, stop there. Nothing is lost by waiting.
   [a payment the chain dropped](#a-payment-the-chain-dropped),
   [a wallet that waits](#a-wallet-that-waits),
   [a recovered key's wallet that stays](#a-recovered-keys-wallet-that-stays),
-  [a token with no coin for its fee](#a-token-with-no-coin-for-its-fee),
+  [a token that cannot be sent home](#a-token-that-cannot-be-sent-home),
   [a ledger that will not load](#a-ledger-that-will-not-load)
 - [The routes](#the-routes)
 - [The files](#the-files)
@@ -38,7 +38,7 @@ step fails and its text does not help, stop there. Nothing is lost by waiting.
 | The Mac's address on the local network | your router. Have the router give the Mac the same address every time |
 | `git`, from Apple's command line tools | type `git --version`. If macOS offers to install the tools, accept, wait until they are installed, and type it again until it prints a version. `xcode-select --install` asks for them by hand |
 | `jq` | type `jq --version`. macOS 15 and later have it. On an older one, put the program from [its releases](https://jqlang.org/download/) in `~/.local/bin` under the name `jq`, and `chmod +x` it |
-| The CLI's version | the newest `cli-v` entry on the [CLI releases](https://github.com/EdgeApp/edge-react-gui/releases?q=cli-v). `4.53.1-dev-paul-cliWip` is the oldest that will do, and is marked as a pre-release. Its code has all that the service calls, but nobody has installed it for a pool yet. If the list has neither that one nor a newer one, stop and ask whoever maintains this code to publish one |
+| The CLI's version | the [CLI releases](https://github.com/EdgeApp/edge-react-gui/releases?q=cli-v), whose names begin with `cli-v`. It must be a release that installs, and at least as new as the CLI in the service's own code: the `version` in `package.json` on the branch or commit that [step 9](#9-get-the-services-code) gets. If there is no such release, stop and ask whoever maintains this code to publish one |
 | 0.002 LTC, for the first check | the pool's owner, who sends it when [Put money in](#put-money-in) says so |
 
 Text between `<` and `>` is a value to fill in. Type everything else as it is,
@@ -103,8 +103,9 @@ grep ' install.sh$' SHA256SUMS | shasum -a 256 -c - && bash install.sh --version
 - **Otherwise:** if it says `FAILED`, nothing was installed. Delete both files
   and download them again. If it fails twice, do not run the file. If the
   installer itself stops with an error, such as a package that `npm` cannot
-  download, this release cannot be installed any more. Take a newer one, or
-  stop and ask for one.
+  download, this release does not install. Take another one that is as new as
+  [what you need first](#what-you-need-first) says. If there is none, stop and
+  ask for one.
 
 ### 4. Write the engine's launchd job
 
@@ -289,10 +290,12 @@ pool init-ledger
 
 - **Good:** `The ledger is made. Never make another one in its place`.
 - **Otherwise:** `The ledger directory is in use already` means that there is
-  one. Keep it, and go on. An error that names `pool.json` names the field that
-  is wrong, too: go back to step 12.
+  one. Keep it, and go on. `The ledger cannot be made` has the system's reason
+  in brackets, such as `ENOSPC` for a full disk. Mend that, and do this step
+  again: a ledger that was only begun is no ledger yet. An error that names
+  `pool.json` names the field that is wrong, too: go back to step 12.
 
-**Never do this step a second time**, and never delete or move the `ledger`
+**Never do this step again once it went well**, and never delete or move the `ledger`
 folder. It is the only record of what was paid.
 
 ### 14. Make the first client key
@@ -323,8 +326,9 @@ This moves nothing.
   | It says | Do |
   | --- | --- |
   | `is open to other users` | `chmod 600` the file it names |
-  | `The engine's engine.json is missing…` | step 5 |
-  | `The engine's session.json is missing…`, or `answered INVALID_SESSION` | step 6 |
+  | `The engine's engine.json is missing` | step 5 |
+  | `The engine's session.json is missing`, or `answered INVALID_SESSION` | step 6 |
+  | another fault of `engine.json` or `session.json` | step 5's check. If that is good, `stop_job app.edge.cli-engine`, and then steps 5 and 6, which write both files anew |
   | `not loaded yet, or not in this account` | wait a minute and look again; then step 12, with the right wallet id |
   | `…% synced` | wait and look again. A new wallet takes some minutes |
 
@@ -548,6 +552,17 @@ account was signed out.
 
 ## Add another chain
 
+The service knows how to pay safely on these chains, by their `pluginId`, and
+refuses to start with any other one. A new one needs code first, in
+`e2e/fundPool/plugins.ts`.
+
+| `pluginId` | The least that a payment of its own coin can be |
+| --- | --- |
+| `bitcoin` | `546` |
+| `litecoin` | `5460` |
+| `dogecoin`, `cardano` | `1000000` |
+| `algorand`, `base`, `cosmoshub`, `osmosis`, `ripple`, `solana`, `stellar`, `thorchainrune`, `tron` | `1` |
+
 1. Find or make its funding wallet, as in step 8. A chain's wallet type and
    `pluginId` are in `edge-cli --no-spawn currency-wallets`.
 2. For a token, find its token id, by its currency code:
@@ -561,6 +576,13 @@ account was signed out.
    `edge-cli --no-spawn change-enabled-token-ids --wallet-id='<wallet id>' --add='<token id>'`
 3. On a chain whose new addresses cost a reserve, make the spend wallets: some
    wallets of the same type, each sent its reserve by a person.
+
+   On the XRP Ledger and Algorand a wallet must also accept a token on the
+   chain before anybody can send it one. So activate each token of `assets` in
+   the funding wallet and in every spend wallet, in the Edge app, signed in to
+   the pool account. The service did not make those payments, so enter each one
+   once it runs, as in [step 22](#22-enter-it-in-the-ledger), with the kind
+   `send`, the chain's own coin and a `nativeAmount` of `0`.
 4. Stop the service: `stop_job app.edge.fund-pool`
 5. Add the chain to `chains` in `pool.json`. These two show every field there
    is:
@@ -605,10 +627,19 @@ smallest unit of its own currency.
 | `maxFund` | the most that one `fund` or one lease's top-up pays |
 | `floor` | below this balance, `budget` says `belowFloor` |
 | `dailyFunds` | optional: the most payments of this currency in one UTC day |
-| `feeCoinTopUp` | optional: the coin given to a recovered wallet that has a token and nothing to pay its fee with |
+| `feeCoinTopUp` | optional: the coin given to a recovered wallet that has a token and nothing to pay its fee with. At least the chain's least payment |
 | `spendWallets` | optional: the wallets that tests borrow |
-| `activation` | needed with `spendWallets`: what a worn-out one's replacement is given. At least the chain's reserve, with room for its tokens |
+| `activation` | needed with `spendWallets`: what a worn-out one's replacement is given. At least the chain's reserve, with room for its tokens, and at least the chain's least payment |
 | `maxLeaseMinutes` | for the whole file: the longest that a test may ask to keep a spend wallet |
+
+**A spend wallet is replaced** once it has more than 200 transactions or is 90
+days old, since a test imports it on a phone, which then reads its whole
+history. The service makes the replacement and pays it its `activation`. It
+cannot activate a token there. Until a person does, as in step 3, the
+replacement is lent without that token, and a lease that asks for it gets
+`blocked: no free spend wallet`. The service's log then says `does not accept`
+with the currency, and `grep '"replaced"' "$POOL"/ledger/*.jsonl` shows each
+replacement's wallet id.
 
 ## Client keys
 
@@ -670,6 +701,10 @@ answer was lost, the service does not know whether the money moved. Then the
 payment keeps its place in the budget, and its wallet is **on hold**: it pays
 nothing else, and callers get `wallet on hold`. The service looks for the
 payment every 5 minutes and closes it when it shows. Leave it 15 minutes first.
+
+When the answer came and only the ledger failed, the service's log has the
+txid: `Payment <intent id> was sent as <txid>`. That one is sent. Enter it as
+in step 4 below.
 
 It cannot find a payment whose txid it never learned. On **Stellar, Solana,
 Algorand, Tron, Cardano, Cosmos Hub (ATOM), THORChain (RUNE and TCY) and
@@ -818,7 +853,10 @@ paid twice.
 **On every other chain** a dropped payment blocks nothing, and `settle` refuses
 it once it is saved. It stays in the ledger and counts. Make
 [the chain's check](#the-check-for-each-chain), and have the caller ask again
-with a **new** `requestId`. If the wallet's balance stays too low, its coins are
+with a **new** `requestId`. On Litecoin, Dogecoin and Bitcoin it must ask for
+**another amount** too, if only by one unit. The same coins, address and amount
+give the same transaction, which belongs to the first request, and the answer is
+`busy` each time. If the wallet's balance stays too low, its coins are
 still marked as used. On Litecoin, Dogecoin and Bitcoin type
 `edge-cli --no-spawn resync-blockchain --wallet-id='<wallet id>'`. On Cardano,
 restart the engine, as in step 6 of [an open payment](#an-open-payment).
@@ -856,18 +894,20 @@ that it cannot empty stays, and the log names it each time:
   the explorer shows nothing at its address, leave it. It costs nothing.
 - `its number is one that a payment has`: go to
   [a payment the chain dropped](#a-payment-the-chain-dropped).
-- `its coin does not pay the fee`: go on with
-  [the next part](#a-token-with-no-coin-for-its-fee).
+- `its coin does not pay the fee`, or `the funding wallet does not accept it`:
+  go on with [the next part](#a-token-that-cannot-be-sent-home).
 - `The settings have no` with a chain: put the chain back into `pool.json`, or
   leave the wallet where it is.
 - Anything else mostly ends by itself in some hours.
 
-### A token with no coin for its fee
+### A token that cannot be sent home
 
-A test can leave a wallet with a token and none of the coin that pays for
-sending it. The service then keeps the wallet, and its log says `The <currency>
-of wallet <wallet id> cannot be sent home: its coin does not pay the fee`.
-Trying again never ends this. Send the wallet some of its chain's coin:
+The service then keeps the wallet, and its log says `The <currency> of wallet
+<wallet id> cannot be sent home`, and why. `budget` shows a spend wallet like
+that with `"stranded":true`. Trying again never ends this.
+
+**When `its coin does not pay the fee`**, a test left the wallet with a token and
+none of the coin that pays for sending it. Send it some:
 
 1. Find its address, on the Mac:
 
@@ -877,9 +917,22 @@ Trying again never ends this. Send the wallet some of its chain's coin:
 
 2. Pay it with `fund`, as in [step 26](#26-pay), with a new `requestId`, the
    chain's own coin as `currency`, and enough for one or two fees.
-3. **Good:** a lent or worn-out wallet is emptied within some minutes, and
-   `budget` shows it with `"leased":false`, or not at all. For a recovered key
-   the next `recover` goes on.
+
+**When `the funding wallet does not accept it`**, somebody sent the wallet a
+token that the pool's own wallet has not activated. The other tokens and the
+coin went home. Then:
+
+1. Activate that token in the chain's funding wallet, in the Edge app, signed in
+   to the pool account. In `<chain>/<token id>` its token id comes after the
+   `/`.
+2. The coin that would pay the fee is gone, so send the wallet some, as above.
+
+**Good:** a lent wallet is emptied within some minutes, and `budget` shows it
+with `"leased":false` and `"stranded":false`. So is a worn-out one, which is
+then not shown any more. For a recovered key the next `recover` goes on.
+
+A worn-out wallet that cannot be emptied is read again once an hour, since that
+reads its whole history. A `fund` to it has the service look at once.
 
 ### A ledger that will not load
 
@@ -936,50 +989,190 @@ ledger's last line is unfinished, as above.
 
 ## The routes
 
-These seven, and no other. Every request has `Authorization: Bearer <client
-key>`. A body is JSON. An amount is text, in the smallest unit of its currency.
-`feeNative` is always in the chain's own coin.
+These seven, and no other. This is the whole contract, for whoever writes a
+client.
+
+Every request has `Authorization: Bearer <client key>`. A body is JSON of 256
+KiB at most, and a field that is not listed is refused. The `GET` routes take no
+body. An amount is a whole number as text, in the smallest unit of its currency.
+`feeNative` is always in the chain's own coin, and `feeUsd` is a number.
 
 | Route | What it does |
 | --- | --- |
 | `POST /fund` | pays an amount of a currency to an address, once for its `requestId` |
 | `POST /lease` | lends a spend wallet for some minutes, with its private key |
 | `POST /release` | takes it back, with what it holds |
+| `POST /recover` | brings home what is left on a failed run's keys |
 | `GET /budget` | the day's and the month's spend, the balances, the spend wallets, the open payments, and the engine's state |
 | `GET /wallets` | the funding wallets' addresses and balances |
-| `POST /record` | enters a payment that the service did not make: a `send`, `return`, `swap` or `topUp` |
-| `POST /recover` | brings home what is left on a failed run's keys |
+| `POST /record` | enters a payment that the service did not make |
 
-An answer other than 2xx is `{ error, code }`. A caller that got no answer sends
-the same request again, with the same `requestId`. It may wait 17 minutes for
-`fund` and `lease`, 23 for `release` of one currency and 20 more for each
-further one, and 50 for `recover`.
+A caller that got no answer sends **the same request again**. It may wait 17
+minutes for `fund`, 25 for `lease`, 30 for `release` of one currency and 20 more
+for each further one, and 50 for `recover`. The other routes answer within two
+minutes.
 
-`500` with `internal error` means that the service failed in a way that nobody
-foresaw. It says nothing about the money: ask again with the same `requestId`,
-which never pays twice. If it goes on, the service's log has a line that begins
-with `An unforeseen`. Give that line to whoever maintains this code.
+### What each route takes and answers
 
-In `budget`, each entry of `spendWallets` has `chain`, `walletId`,
-`transactions`, `leased` and `stranded`. `"stranded":true` means that the
-wallet is not lent any more, because it holds a token that its coin cannot pay
-to send home. It waits for a person: see
-[a token with no coin for its fee](#a-token-with-no-coin-for-its-fee).
+All of `fund`, `lease`, `recover` and `record` also take `runId`, `lane`,
+`scenario` and `surface`: who asks. Each of these, `requestId`, `folder`,
+`leaseId` and a key's `name` is a text of 1 to 200 characters, with no control
+character. An address or a txid is 1 to 200 letters and digits.
+
+**`POST /fund`**
+
+| Takes | |
+| --- | --- |
+| `requestId` | the caller's own name for this payment. The same one never pays twice, also after a restart |
+| `currency` | a name in the settings' `assets` |
+| `address` | who is paid |
+| `nativeAmount` | from the chain's [least payment](#add-another-chain), for its own coin, up to the currency's `maxFund` |
+
+It answers `{ id, txid, feeNative, feeUsd }`. `id` is the payment's intent id. A
+repeat has the same answer.
+
+**`POST /lease`**
+
+| Takes | |
+| --- | --- |
+| `requestId` | the caller's own name for this lease |
+| `chain` | a name in the settings' `chains` |
+| `ttlMinutes` | a whole number, from 1 to the settings' `maxLeaseMinutes` |
+| `currency`, `nativeAmount` | optional, and only together: a top-up of the wallet, in a currency of that chain, with `fund`'s limits |
+
+It answers `{ leaseId, walletType, address, importText, expiresAt, topUp }`.
+`importText` is **the wallet's private key**: keep it out of every log.
+`expiresAt` is a time in UTC. `topUp` is `null`, or what `fund` answers.
+
+- While the lease is held, a repeat has the same answer.
+- At `expiresAt` the wallet's return begins by itself. From then on the lane must
+  not use it.
+- When the top-up fails, the lease ends at once, and a repeat gets `lease over`.
+  Only after `stopping` does a repeat go on with the same lease.
+
+**`POST /release`** takes `{ leaseId }`. It sends every token and then the coin to
+the funding wallet, and looks again until nothing is left to send. It answers
+`{ returned }`, a list of `{ currency, nativeAmount, txid, feeUsd }` with every
+payment that this lease's return made. A repeat goes on where the last one
+stopped, and has the same answer once the return is over. The service also goes
+on with it by itself, every 5 minutes.
+
+**`POST /recover`**
+
+| Takes | |
+| --- | --- |
+| `folder` | the caller's own name for this set of keys |
+| `keys` | 1 to 50 of `{ name, walletType, privateKeys }` or `{ name, walletType, wif }`, each with its own `name` |
+
+`walletType` is as in the settings, such as `wallet:litecoin`. `privateKeys` is an
+object with a wallet's raw keys, as Edge has them: its `format` is a text and its
+`coinType` a number, where it has them. `wif` is one lone private key. What it
+answers is [below](#what-recover-answers).
+
+**`GET /budget`** answers all of this also when the engine does not, with `null`
+for what it cannot tell:
+
+| Field | |
+| --- | --- |
+| `day`, `month` | `{ spent, reserved, cap, remaining }` in USD, for the UTC day and month. `reserved` is what payments under way may cost |
+| `balances` | a list of `{ currency, nativeAmount, usd, floor, belowFloor }` for the funding wallets |
+| `spendWallets` | a list of `{ chain, walletId, transactions, leased, stranded }` |
+| `ranToday` | who paid something today: a list of `{ lane, surface }` |
+| `unresolved` | the [open payments](#an-open-payment), each `{ id, purpose, currency, nativeAmount, day, txid }` |
+| `engine` | `{ state, lastTouch }`, where `state` is `ready`, `loading` or `unavailable`, and `lastTouch` is `null` or `{ at, ok }`, the last try to keep the account signed in |
+
+`"stranded":true` means that the wallet holds a token that cannot be sent home.
+It is not free until a person has mended that: see
+[a token that cannot be sent home](#a-token-that-cannot-be-sent-home).
+
+**`GET /wallets`** answers a list of `{ currency, address, nativeAmount,
+displayAmount, synced }`. A wallet that is not loaded has `null` in it.
+
+**`POST /record`**
+
+| Takes | |
+| --- | --- |
+| `kind` | `send`, `return`, `swap` or `topUp` |
+| `currency`, `nativeAmount` | what was paid |
+| `txid` | its transaction. Each is entered once |
+| `feeNative` | the network fee, in the chain's own coin |
+| `received` | for a `swap`, and only then: `{ currency, nativeAmount }` that it gave |
+
+It answers `{ id, feeUsd, spreadUsd }`.
 
 `release` and `recover` also bring home a token that the settings do not name.
-In `returned` and in `sent` its currency is `<chain>/<token id>`.
+In `returned`, `sent` and `dust` its currency is `<chain>/<token id>`.
+
+### When a request fails
+
+An answer other than 2xx is `{ error, code }`. `error` is for a person, and its
+words can change. A client goes by `code`. With `unresolved` there is an `id`
+too: the payment's intent id, by which a person closes it.
+
+`lease`, `release` and `recover` can make several payments. For them the table
+speaks of the step that failed. What was sent before it stays sent, is in the
+ledger, and is not sent again by the repeat.
+
+| Status | `code` | The money | The caller |
+| --- | --- | --- | --- |
+| 400 | `bad request` | none moved | mends the field that `error` names |
+| 400 | `request id reused` | none moved | takes a new `requestId`: this one was used for another request |
+| 401 | `bad key` | none moved | uses its client key |
+| 404 | `no route` | none moved | asks for one of the seven |
+| 404 | `unknown lease` | none moved | has a wrong `leaseId` |
+| 409 | `already recorded` | none moved | is done: the ledger has this `txid` |
+| 409 | `blocked: no free spend wallet` | none moved, and nothing is lent | asks again later: every wallet is lent or worn out, or the free ones do not accept the token, which a person must mend |
+| 409 | `blocked: pool budget` | none moved | asks again on the next UTC day, or in the next month: a cap or the currency's `dailyFunds` is reached |
+| 409 | `blocked: pool funds` | none moved | tells a person. The funding wallet holds too little. In `release` and `recover`: a wallet's coin does not pay for sending its token |
+| 409 | `lease over` | a top-up may have been paid, and comes home with the wallet | asks for a new lease, with a new `requestId` |
+| 409 | `unresolved` | none by this call. An **earlier** one broadcast this payment, and it is not known whether it was sent | asks again later with the **same** `requestId`, never with a new one |
+| 409 | `wallet on hold` | none moved. **Another** payment of the same wallet is open | asks again later with the same `requestId` |
+| 413 | `too large` | none moved | sends less than 256 KiB |
+| 500 | `internal error` | not known | asks again with the same `requestId`, which never pays twice |
+| 502 | `refused by the engine` | none moved: it was refused before it was broadcast | looks at the address and the amount. It can ask again with the same `requestId` |
+| 502 | `unresolved` | **this call** broadcast the payment, and it may have moved | asks again later with the **same** `requestId`, never with a new one |
+| 503 | `busy` | none moved | asks again: other payments were first |
+| 503 | `engine unavailable` | none moved | asks again. If it goes on, a person [signs in](#after-the-mac-or-the-engine-restarts) |
+| 503 | `ledger unavailable` | none moved | tells a person: nothing is paid until the service restarts |
+| 503 | `no price` | none moved | asks again in some minutes |
+| 503 | `stopping` | none moved | asks again when the service is back |
+| 503 | `wallets loading` | none moved | asks again in a minute or two |
+
+After `unresolved` the service closes the payment by itself when its wallet shows
+it, and the same request then answers 200. If it does not within 15 minutes, a
+person does it: see [an open payment](#an-open-payment). When that person enters
+that it was never sent, the same request pays.
+
+`internal error` means that the service failed in a way that nobody foresaw. If
+it goes on, the service's log has a line that begins with `An unforeseen`, or
+has those words in it. Give that line to whoever maintains this code.
 
 ### What `recover` answers
 
-It answers 200 with one entry in `results` for each key, and `recovered` is true
-when none of them is `failed`.
+It answers 200 with `{ recovered, results }`. `results` has one entry for each
+key, `{ name, outcome, reason, sent, dust }`, and `recovered` is true when none
+of them is `failed`. `sent` lists `{ currency, nativeAmount, txid, feeNative,
+feeUsd }`, and `dust` lists `{ currency, nativeAmount }`, whose amount is `null`
+when it is not known. The same key listed twice has its payments told once.
 
 | `outcome` | Meaning | The caller |
 | --- | --- | --- |
 | `recovered` | all that could be sent is sent. For a `wif`, the sweep is also in a block | deletes the key |
 | `empty` | it held nothing, and the service never swept it | deletes the key |
-| `dust` | it holds too little to pay a fee. `dust` says what is left | deletes the key |
-| `failed` | it is not finished. `reason` says why | keeps the key, and calls again |
+| `dust` | it holds too little to pay a fee, or less than the chain takes. `dust` says what is left | deletes the key |
+| `failed` | it is not finished. `reason` says why. `sent` still has what was sent | keeps the key, and calls again |
+
+A `recovered` key can have `dust` too, such as the rest of a token that grows by
+itself. A `reason` is a `code` of [the table above](#when-a-request-fails), or
+one of these:
+
+| `reason` | The caller |
+| --- | --- |
+| `sent, not confirmed` | calls again some minutes later |
+| `out of time` | calls again: the call had no time left for this key |
+| `not a wallet type of the pool` | keeps the key for a person: the settings have no such chain |
+| `no seed or key to import` | keeps the key for a person: `privateKeys` has none for this chain |
+| `the import has another format or coin type` | keeps the key for a person: the pool account would give it other addresses, so its money has to be moved in the Edge app |
 
 **A `wif` is never `recovered` by the first call.** The key is the only way to
 its money, and a chain can drop a payment that it took. So the first call sends
@@ -1012,9 +1205,10 @@ Delete the key only when a block explorer shows all of this:
 
 Otherwise keep the key, and call again.
 
-A service that is told to stop meanwhile answers `503` with `stopping`. When it
-has already sent something, it answers 200, and each key that it did not finish
-is `failed` with the reason `stopping`. Its `sent` has what was sent.
+A service that is told to stop meanwhile, or whose ledger fails, answers `503`
+with `stopping` or `ledger unavailable`. When the call has already sent
+something, it answers 200, and each key that it did not finish is `failed` with
+that reason. `sent` has what was sent, so read it before you call again.
 
 A caller that sweeps a key itself, and not with `recover`, waits until its own
 sweep is in a block before it calls. The service does not know that sweep, and
