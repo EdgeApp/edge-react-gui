@@ -717,6 +717,15 @@ describe('finishShrinkwrap', () => {
       fs.rmSync(dir, { recursive: true, force: true })
   })
 
+  /** Installs a package in `dir`, as far as its package.json. */
+  function install(dir: string, key: string, manifest: PreparedManifest): void {
+    fs.mkdirSync(path.join(dir, key), { recursive: true })
+    fs.writeFileSync(
+      path.join(dir, key, 'package.json'),
+      JSON.stringify(manifest)
+    )
+  }
+
   /** A stage holding `wrap`, and the app's lock beside it. */
   function stageOf(
     wrap: Lockfile,
@@ -730,6 +739,9 @@ describe('finishShrinkwrap', () => {
     fs.writeFileSync(file, JSON.stringify(wrap))
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest))
     fs.writeFileSync(appLockFile, JSON.stringify(appLock))
+    // The app's git dependencies, as installed beside its lock.
+    install(dir, bs58Key, {})
+    install(dir, groestlKey, { scripts: { build: 'grunt' } })
     return {
       stage: dir,
       appLockFile,
@@ -786,6 +798,20 @@ describe('finishShrinkwrap', () => {
       `  ${bs58Key} (bs58grscheck@3.0.1): git+ssh://git@github.com/Groestlcoin/bs58grscheck.git is a git address with no pinned commit`,
       `  ${groestlKey} (groestl-hash-js@2.0.0): not a version the app's lock holds`
     ])
+  })
+
+  it('refuses a git source whose prepare script would run, or is unknown', async () => {
+    const { stage, appLockFile } = stageOf(groestlLock(), groestlLock())
+    install(stage, groestlKey, { scripts: { prepare: 'grunt' } })
+    fs.rmSync(path.join(stage, bs58Key), { recursive: true })
+    const errors: string[] = []
+    const code = await finishShrinkwrap(stage, appLockFile, {
+      fetchJson: registry().fetchJson,
+      error: text => errors.push(text)
+    })
+    expect(code).toBe(1)
+    expect(errors[0]).toContain('have a `prepare` script')
+    expect(errors.slice(1).sort()).toEqual([`  ${bs58Git}`, `  ${groestlGit}`])
   })
 
   it('retries the registry twice, then fails', async () => {

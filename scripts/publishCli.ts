@@ -35,6 +35,7 @@ import {
 } from '../src/cli/npmMeta'
 import { NPM_LOCK_ARGS } from './buildCliRelease'
 import {
+  installedManifests,
   type Lockfile,
   preparedGitSources,
   shapingOverrides
@@ -525,12 +526,7 @@ const preparedRefusal = preparedGitRefusal({
   prepared: preparedGitSources(
     readLock(APP_LOCK),
     readLock(path.join(stage, 'npm-shrinkwrap.json')),
-    key => {
-      const file = path.join(ROOT, key, 'package.json')
-      return fs.existsSync(file)
-        ? JSON.parse(fs.readFileSync(file, 'utf8'))
-        : undefined
-    }
+    installedManifests(APP_LOCK)
   )
 })
 if (preparedRefusal != null) throw new Error(preparedRefusal)

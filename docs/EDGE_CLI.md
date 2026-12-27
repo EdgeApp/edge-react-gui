@@ -1158,8 +1158,8 @@ machine needs no `git`, and `install.sh` tells npm, through npm's
 `_PACOTE_NO_PREPARE_`, not to install that package's own development
 dependencies, which no lockfile pins. `scripts/buildCliRelease.ts` refuses a
 runtime whose npm does not read that variable. npm 10.9.9 still runs a git
-dependency's `prepare` script, whatever `--ignore-scripts` says. No git
-dependency has one today, so check any new git pin for it.
+dependency's `prepare` script, whatever `--ignore-scripts` says, so
+`scripts/cliShrinkwrap.ts` refuses to stage a package with such a dependency.
 
 The shrinkwrap is the app's tree. `publish:cli` locks the staged package
 seeded with the app's `package-lock.json` and its overrides, resolving peers

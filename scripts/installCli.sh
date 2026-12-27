@@ -201,8 +201,8 @@ else
   # The dependencies, with the runtime's own npm, as the release's lockfile
   # names them. No install scripts run: the CLI loads no compiled addon a
   # dependency would build. The exception is a git dependency's `prepare`
-  # script, which npm 10.9.9 runs whatever --ignore-scripts says. No git
-  # dependency has one today, so check any new git pin for it. Peers are
+  # script, which npm 10.9.9 runs whatever --ignore-scripts says, so
+  # scripts/cliShrinkwrap.ts refuses to stage a package with one. Peers are
   # left out, as the app provides them, and resolved as the app resolves
   # them, which the lockfile, the app's own tree, needs.
   echo "Installing the Edge CLI $release's dependencies"

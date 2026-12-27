@@ -25,6 +25,10 @@
  * it does not follow nested ones or those for a `name@range`, so one could
  * hide a git dependency pinned to no commit.
  *
+ * It refuses a git source with a `prepare` script, which npm runs on the
+ * user's machine whatever --ignore-scripts says, reading the scripts from the
+ * packages installed beside the app's lock.
+ *
  * `scripts/cliShrinkwrap.ts <stage> <app package-lock.json>` fills the
  * stage's shrinkwrap in place, and exits 1 naming every entry it refuses.
  */
@@ -414,19 +418,29 @@ const PREPARED_SCRIPTS = [
   'prepare'
 ]
 
+/** Gives the package.json installed at a path of the app's lock, if any. */
+export type ReadManifest = (key: string) => PreparedManifest | undefined
+
+/** Reads the packages installed beside the app's lock. */
+export const installedManifests =
+  (appLockFile: string): ReadManifest =>
+  key => {
+    const file = path.join(path.dirname(appLockFile), key, 'package.json')
+    return fs.existsSync(file)
+      ? JSON.parse(fs.readFileSync(file, 'utf8'))
+      : undefined
+  }
+
 /**
- * The shrinkwrap's git sources that npm 10 and 11 prepare: before they pack
- * one, they install that package's own dev tree, which no lockfile pins.
- * install.sh stops that, but nothing in a package can stop it for their
- * `npm install -g` or `npx`. (npm 12 installs a published package without its
- * shrinkwrap, and refuses git dependencies by default.) A lock does not record
- * a package's scripts, so `readManifest` gives the package.json installed at a
- * path of the app's lock. A source with none to read counts as prepared.
+ * The shrinkwrap's git sources whose package.json `matches`. A lock does not
+ * record a package's scripts, so they are read from the installed package, and
+ * a source with none to read matches.
  */
-export function preparedGitSources(
+function gitSourcesWhere(
   app: Lockfile,
   wrap: Lockfile,
-  readManifest: (key: string) => PreparedManifest | undefined
+  readManifest: ReadManifest,
+  matches: (manifest: PreparedManifest) => boolean
 ): string[] {
   const sources = Object.values(wrap.packages)
     .map(entry => entry.resolved ?? '')
@@ -436,12 +450,30 @@ export function preparedGitSources(
       key => app.packages[key].resolved === source
     )
     const manifest = key == null ? undefined : readManifest(key)
-    return (
-      manifest == null ||
+    return manifest == null || matches(manifest)
+  })
+}
+
+/**
+ * The shrinkwrap's git sources that npm 10 and 11 prepare: before they pack
+ * one, they install that package's own dev tree, which no lockfile pins.
+ * install.sh stops that, but nothing in a package can stop it for their
+ * `npm install -g` or `npx`. (npm 12 installs a published package without its
+ * shrinkwrap, and refuses git dependencies by default.)
+ */
+export function preparedGitSources(
+  app: Lockfile,
+  wrap: Lockfile,
+  readManifest: ReadManifest
+): string[] {
+  return gitSourcesWhere(
+    app,
+    wrap,
+    readManifest,
+    manifest =>
       manifest.workspaces != null ||
       PREPARED_SCRIPTS.some(name => manifest.scripts?.[name] != null)
-    )
-  })
+  )
 }
 
 export interface FinishOptions {
@@ -452,7 +484,8 @@ export interface FinishOptions {
 
 /**
  * Fills and checks the stage's npm-shrinkwrap.json against the app's lock,
- * and returns the exit code: 1 when it refuses an entry, naming each.
+ * and returns the exit code: 1 when it refuses an entry or a git source's
+ * `prepare` script, naming each.
  */
 export async function finishShrinkwrap(
   stage: string,
@@ -481,6 +514,21 @@ export async function finishShrinkwrap(
         'app never tested:'
     )
     for (const refusal of refusals) error(`  ${refusal}`)
+    return 1
+  }
+  const preparing = gitSourcesWhere(
+    app,
+    wrap,
+    installedManifests(appLockFile),
+    manifest => manifest.scripts?.prepare != null
+  )
+  if (preparing.length > 0) {
+    error(
+      'These git dependencies have a `prepare` script, which npm would run on ' +
+        "each user's machine despite --ignore-scripts, or are not installed " +
+        "beside the app's package-lock.json, so their scripts cannot be read:"
+    )
+    for (const source of preparing) error(`  ${source}`)
     return 1
   }
   const count = Object.keys(wrap.packages).length - 1
