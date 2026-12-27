@@ -220,13 +220,22 @@ interface Turn {
 
 /** One reading of a wallet's balances. */
 interface View {
-  addresses: ReadonlySet<string>
   /** The engine that made it. Another one starts with none. */
   engine: number
   /** When it was begun. */
   at: number
   settled: boolean
   current: boolean
+}
+
+/** One wait for a wallet's view. */
+interface Reading {
+  walletId: string
+  /** The wallet was just made, so what it reads first is new. */
+  isNew: boolean
+  view?: View
+  /** Why the last look at it failed. */
+  error?: unknown
 }
 
 export class Spender {
@@ -940,9 +949,17 @@ export class Spender {
       making = this.readAgain(walletId).finally(() => {
         this.making.delete(walletId)
       })
-      this.making.set(walletId, making)
+      if ((this.views.get(walletId)?.at ?? -1) >= since) return
+      await this.makeCurrent(walletId, since)
+      return
     }
-    await making
+    const reading = this.readAgain(walletId, since).finally(() => {
+      this.making.delete(walletId)
+    })
+    this.making.set(walletId, reading)
+    await stopping.whileRunning(async () => {
+      await reading
+    })
   }
 
   /**
@@ -981,13 +998,17 @@ export class Spender {
   /** When the view that is current was begun, or undefined when none is. */
   currentSince(walletId: string): number | undefined {
     const view = this.views.get(walletId)
-    return view?.current === true && view.engine === this.parts.engine.restarts
+    if (view?.current !== true) return
+    if (view.engine === this.parts.engine.restarts) return view.at
   }
 
   /** A payment leaves a wallet or goes to an address: both views are old. */
   private dropViews(source: string, address: string): void {
-    for (const [walletId, view] of this.views) {
-      if (walletId === source || view.addresses.has(sameAddress(address))) {
+    for (const walletId of this.views.keys()) {
+      if (
+        walletId === source ||
+        this.addresses.get(walletId)?.has(sameAddress(address)) === true
+      ) {
         this.views.delete(walletId)
       }
     }
@@ -1031,43 +1052,13 @@ export class Spender {
     walletId: string,
     limit: { passed: boolean }
   ): Promise<void> {
-    const { clock, engine } = this.parts
-    const addresses = new Set(
-      (await engine.addresses(walletId)).map(sameAddress)
-    )
-    let view: View | undefined
-    const isWhole = (): boolean =>
-      view != null &&
-      this.views.get(walletId) === view &&
-      view.engine === engine.restarts
-
-    while (!limit.passed) {
-      if (view == null || !isWhole()) {
-        view = {
-          addresses,
-          engine: engine.restarts,
-          at: this.now(),
-          settled: false,
-          current: false
-        }
-        // Entered first, so that a payment made meanwhile drops it:
-        this.views.set(walletId, view)
-      }
-      if (!view.settled && (await this.isSettled(walletId, addresses))) {
-        if (limit.passed) return
-        await engine.resync(walletId)
-        view.settled = true
-      }
-      if (view.settled) {
-        const { syncStatus } = await engine.wallet(walletId)
-        if (
-          syncStatus.totalRatio === 1 &&
-          isWhole() &&
-          !this.isAwaited(addresses)
-        ) {
-          view.current = true
-          return
-        }
+    const { clock, engine, stopping } = this.parts
+    const reading: Reading = { walletId, isNew: false }
+    while (!limit.passed && !stopping.begun) {
+      await this.beginView(reading, limit)
+      if (this.isBegun(reading) && !limit.passed && !stopping.begun) {
+        const wallet = await engine.wallet(walletId)
+        if (await this.finishView(reading, wallet, limit)) return
       }
       await sleep(clock, POLL_MS)
     }
@@ -1156,30 +1147,42 @@ export class Spender {
     return [...this.queues.values()].some(queue =>
       queue.some(
         ({ order }) =>
-          order.address != null && addresses.has(sameAddress(order.address))
+          order.address != null &&
+          addresses?.has(sameAddress(order.address)) === true
       )
     )
   }
 
-  /**
-   * Whether no payment out of a wallet or to it is queued or open, and the
-   * wallet shows each one sent lately as confirmed.
-   */
-  private async isSettled(
-    walletId: string,
-    addresses: ReadonlySet<string>
-  ): Promise<boolean> {
-    if (this.isAwaited(addresses)) return false
+  /** The payments out of a wallet or to its addresses, but void ones. */
+  private paymentsOf(walletId: string): IntentState[] {
     const { state } = this.parts.ledger
-    const recent = new Map<string | null, Array<{ txid: string; at: string }>>()
-    const payments = [
+    const addresses = this.addresses.get(walletId) ?? []
+    return [
       ...state.paymentsFrom(walletId),
       ...[...addresses].flatMap(address => state.paymentsTo(address))
-    ]
-    for (const { line, sentTxid, sentAt, saved, void: gone } of payments) {
-      if (gone) continue
-      if (!saved || sentTxid == null || sentAt == null) return false
-      if (this.now() - Date.parse(sentAt) > RECENT_MS) continue
+    ].filter(payment => !payment.void)
+  }
+
+  /** Whether no payment out of a wallet or to it is queued or open. */
+  isClosed(walletId: string): boolean {
+    return (
+      !this.isAwaited(walletId) &&
+      this.paymentsOf(walletId).every(({ saved }) => saved)
+    )
+  }
+
+  /**
+   * Whether every payment out of a wallet and to it is closed, and the wallet
+   * shows each one sent lately as confirmed.
+   */
+  private async isSettled(walletId: string): Promise<boolean> {
+    if (!this.isClosed(walletId)) return false
+    const recent = new Map<string | null, Array<{ txid: string; at: string }>>()
+    for (const payment of this.paymentsOf(walletId)) {
+      const { line, sentTxid, sentAt } = payment
+      if (sentTxid == null || sentAt == null) return false
+      const lastSentAt = this.sentAgainAt.get(line.id) ?? Date.parse(sentAt)
+      if (this.now() - lastSentAt > RECENT_MS) continue
       recent.set(line.tokenId, [
         ...(recent.get(line.tokenId) ?? []),
         { txid: sentTxid, at: line.at }
@@ -1195,9 +1198,6 @@ export class Spender {
     return true
   }
 }
-
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : 'unknown'
 
 const sameBytes = (): SpendRefused =>
   new SpendRefused(
