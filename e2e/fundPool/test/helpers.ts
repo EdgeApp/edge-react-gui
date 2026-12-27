@@ -17,10 +17,12 @@ import {
 import { Leases } from '../leases'
 import { initLedger, Ledger } from '../ledger'
 import { Prices } from '../prices'
+import { Recoveries } from '../recover'
 import { Requests } from '../requests'
 import { type PaymentOrder, Spender } from '../spend'
 import { Stopping } from '../stopping'
 import { SessionKeeper, Upkeep } from '../upkeep'
+import { WalletMaker } from '../walletMaker'
 import { FakeEngine, type FakeWallet } from './fakeEngine'
 
 const SECONDS = 1000
@@ -166,6 +168,7 @@ export class Pool {
   stopping!: Stopping
   keeper!: SessionKeeper
   leases!: Leases
+  recoveries!: Recoveries
   upkeep!: Upkeep
   readonly maxLeaseMinutes = 60
   private callCount = 0
@@ -261,27 +264,31 @@ export class Pool {
       stopping: this.stopping,
       log
     })
-    this.leases = new Leases({
+    const { stopping } = this
+    const shared = {
       chains,
       engine,
       ledger: this.ledger,
-      budget: this.budget,
       requests: this.requests,
       spender: this.spender,
+      maker: new WalletMaker({ engine, clock, stopping }),
       clock,
-      stopping: this.stopping,
+      stopping,
       log
-    })
+    }
+    this.leases = new Leases({ ...shared, budget: this.budget })
+    this.recoveries = new Recoveries(shared)
     this.upkeep = new Upkeep(clock, log)
   }
 
-  /** The upkeep's jobs for payments and for spend wallets. */
+  /** The upkeep's jobs for payments, spend wallets and recovery wallets. */
   startJobs(): void {
-    const { leases, spender, upkeep } = this
+    const { leases, recoveries, spender, upkeep } = this
     upkeep.start('Open payments', async () => {
       await spender.reconcile()
     })
     leases.start(upkeep)
+    recoveries.start(upkeep)
   }
 
   /** The service again, as another process that reads the same ledger. */

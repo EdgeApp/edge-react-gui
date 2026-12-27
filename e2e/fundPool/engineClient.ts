@@ -115,7 +115,7 @@ export class EngineRefused extends Error {
   readonly code = 'refused by the engine'
 
   constructor(
-    route: RouteName,
+    readonly route: RouteName,
     readonly engineCode: string,
     /** The engine's words, for telling its errors apart and not for a log. */
     readonly engineMessage: string

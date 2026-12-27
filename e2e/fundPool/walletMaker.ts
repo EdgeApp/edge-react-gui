@@ -6,6 +6,7 @@
 import {
   type Clock,
   type EngineClient,
+  EngineUnavailable,
   sleep,
   type WalletSummary
 } from './engineClient'
@@ -20,7 +21,30 @@ export interface WalletOrder {
   walletType: string
   /** Its own: no other wallet of the account has it. */
   name: string
+  /** The key it is made from. Left out for a new one. */
+  imported?: { pluginId: string; importText: string }
+  /** Runs when its turn has come. A throw ends it, with nothing made. */
+  onTurn?: () => void
 }
+
+export interface MadeWallet {
+  walletId: string
+  /** Whether this very order made it, so that it has read nothing before. */
+  isNew: boolean
+}
+
+/** What a wallet's private keys give to import it by: its seed or its key. */
+export function importTextOf(
+  pluginId: string,
+  keys: Record<string, unknown>
+): string | undefined {
+  const text = keys[`${pluginId}Mnemonic`] ?? keys[`${pluginId}Key`]
+  return typeof text === 'string' && text !== '' ? text : undefined
+}
+
+/** One key, however it is written: a plugin keeps hex without `0x`. */
+const sameKey = (text: string): string =>
+  /^(0x)?[0-9a-f]+$/i.test(text) ? text.replace(/^0x/i, '').toLowerCase() : text
 
 export class WalletMaker {
   /** The end of the last creation. They run one at a time. */
@@ -34,22 +58,46 @@ export class WalletMaker {
     }
   ) {}
 
-  /** Answers the id of the wallet with the order's name, made if need be. */
-  async make(order: WalletOrder): Promise<string> {
-    const making = this.last.then(async () => await this.findOrCreate(order))
+  /** Answers the wallet with the order's name, made if need be. */
+  async make(order: WalletOrder): Promise<MadeWallet> {
+    const making = this.last.then(async () => {
+      order.onTurn?.()
+      const made = await this.findOrCreate(order)
+      await this.checkKey(order, made.walletId)
+      return made
+    })
     this.last = making.catch(() => {})
     return await making
   }
 
-  private async findOrCreate(order: WalletOrder): Promise<string> {
+  /** An imported wallet is the right one only when it has the key given. */
+  private async checkKey(
+    { imported }: WalletOrder,
+    walletId: string
+  ): Promise<void> {
+    if (imported == null) return
+    const { pluginId, importText } = imported
+    const keys = await this.parts.engine.rawPrivateKey(walletId)
+    const stored = importTextOf(pluginId, keys)
+    if (stored == null || sameKey(stored) !== sameKey(importText)) {
+      throw new EngineUnavailable('The imported wallet has another key')
+    }
+  }
+
+  private async findOrCreate(order: WalletOrder): Promise<MadeWallet> {
     const { engine, stopping } = this.parts
-    const { walletType, name } = order
+    const { walletType, name, imported } = order
     const before = await this.list(walletType)
     const named = before.find(wallet => wallet.name === name)
-    if (named != null) return named.walletId
+    if (named != null) return { walletId: named.walletId, isNew: false }
     stopping.check()
     try {
-      return (await engine.createWallet({ walletType, name })).walletId
+      const { walletId } = await engine.createWallet({
+        walletType,
+        name,
+        importText: imported?.importText
+      })
+      return { walletId, isNew: true }
     } catch (error) {
       const known = new Set(before.map(({ walletId }) => walletId))
       const after = await this.list(walletType)
@@ -58,7 +106,7 @@ export class WalletMaker {
         fresh.find(wallet => wallet.name === name) ??
         (fresh.length === 1 ? fresh[0] : undefined)
       if (made == null) throw error
-      return made.walletId
+      return { walletId: made.walletId, isNew: false }
     }
   }
 
