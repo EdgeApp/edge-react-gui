@@ -41,17 +41,23 @@ export const EACH_ROUTE: Record<
   sweepPrivateKeys: async engine => await engine.sweep('spend', ['paper']),
   signTx: async engine => await engine.sign('tx'),
   broadcastTx: async engine => await engine.broadcast('tx', 60000),
-  saveTx: async engine => await engine.save('tx'),
+  saveTx: async engine => {
+    await engine.save('tx')
+  },
   createCurrencyWallet: async engine =>
     await engine.createWallet({
       walletType: 'wallet:base',
       name: 'made',
       importText: 'seed words'
     }),
+  renameWallet: async engine => {
+    await engine.rename('spend', 'another name')
+  },
   changeWalletStates: async engine => {
     await engine.setArchived('spend', true)
   },
-  changeEnabledTokenIds: async engine =>
-    await engine.enableTokens('spend', ['base-usdcId']),
+  changeEnabledTokenIds: async engine => {
+    await engine.enableTokens('spend', ['base-usdcId'])
+  },
   getRawPrivateKey: async engine => await engine.rawPrivateKey('spend')
 }
