@@ -1672,6 +1672,18 @@ describe('a wallet’s whole balance', () => {
     await pool.clock.run(first)
   })
 
+  it('is read once by a timer that ends a little early', async () => {
+    const pool = await withSpendWallet('solana')
+    const { clock } = pool
+    const after = clock.after.bind(clock)
+    clock.after = (ms, run) => after(ms === MINUTES ? ms - 1 : ms, run)
+    const since = clock.now().getTime() + MINUTES
+    // The second one has what the first one read:
+    await clock.run(pool.spender.makeCurrent('spend', since))
+    await clock.run(pool.spender.makeCurrent('spend', since))
+    assert.equal(pool.fake.count('resync'), 1)
+  })
+
   it('waits two quiet minutes after a lease’s return began', async () => {
     const pool = await withSpendWallet('solana')
     const chain = pool.fake.chain('solana')
