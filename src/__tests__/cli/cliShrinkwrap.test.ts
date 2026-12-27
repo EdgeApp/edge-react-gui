@@ -619,7 +619,8 @@ describe('finishShrinkwrap', () => {
       calls = 0
       global.fetch = (async (url: string) => {
         if (++calls <= failures) return { ok: false, status: 503 }
-        return { ok: true, json: async () => await registry().fetchJson(url) }
+        const document = JSON.stringify(await registry().fetchJson(url))
+        return { ok: true, arrayBuffer: async () => Buffer.from(document) }
       }) as any
     }
     answer(3)
@@ -630,6 +631,34 @@ describe('finishShrinkwrap', () => {
     answer(2)
     expect(await main([stage, appLockFile])).toBe(0)
     expect(calls).toBe(3)
+  })
+
+  it('names every refusal when the registry lacks a git dependency', async () => {
+    const lock = groestlLock()
+    lock.packages['node_modules/p'] = {
+      version: '2.0.0',
+      resolved: tgz('p', '2.0.0'),
+      integrity: 'sha512-p',
+      dependencies: { g: 'github:o/g' }
+    }
+    // Asked for as a git repository, with no source in the app's lock.
+    lock.packages['node_modules/g'] = { version: '1.0.0' }
+    lock.packages['node_modules/private'] = { version: '1.0.0' }
+    const wrap: Lockfile = JSON.parse(JSON.stringify(lock))
+    wrap.packages[groestlKey].version = '2.0.0'
+    const { stage, appLockFile } = stageOf(wrap, lock)
+    global.fetch = (async () => ({ ok: false, status: 404 })) as any
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await main([stage, appLockFile])).toBe(1)
+    expect(error.mock.calls.slice(1)).toEqual([
+      [
+        `  ${groestlKey} (groestl-hash-js@2.0.0): not a version the app's lock holds`
+      ],
+      [
+        '  node_modules/g (g@1.0.0): asked for by node_modules/p as github:o/g, and pinned to no commit'
+      ],
+      ['  node_modules/private (private@1.0.0): no resolved URL and integrity']
+    ])
   })
 
   it('needs a stage and the app’s lock', async () => {

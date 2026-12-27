@@ -150,13 +150,24 @@ export interface CliReleaseOptions {
 export const sha256 = (bytes: Buffer): string =>
   createHash('sha256').update(bytes).digest('hex')
 
+/** A URL answered with a status that is not a success. */
+export class HttpError extends Error {
+  readonly status: number
+
+  constructor(url: string, status: number) {
+    super(`${url}: HTTP ${status}`)
+    this.name = 'HttpError'
+    this.status = status
+  }
+}
+
 /** A URL's bytes, with two retries for a dropped connection. */
-async function fetchBytes(url: string): Promise<Buffer> {
+export async function fetchBytes(url: string): Promise<Buffer> {
   let last: unknown
   for (let attempt = 0; attempt < 3; ++attempt) {
     try {
       const response = await fetch(url)
-      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
+      if (!response.ok) throw new HttpError(url, response.status)
       return Buffer.from(await response.arrayBuffer())
     } catch (error: unknown) {
       last = error
