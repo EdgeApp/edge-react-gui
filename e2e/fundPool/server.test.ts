@@ -421,7 +421,7 @@ describe('a client that goes away', () => {
       requestId: 'request-1',
       currency: 'litecoin',
       address: 'payee',
-      nativeAmount: '1000',
+      nativeAmount: '1000000',
       ...RUN
     })
     const socket = await socketTo(service)
@@ -453,7 +453,7 @@ describe('a stop', () => {
     requestId,
     currency,
     address: 'payee',
-    nativeAmount: '1000',
+    nativeAmount: '1000000',
     ...RUN
   })
 

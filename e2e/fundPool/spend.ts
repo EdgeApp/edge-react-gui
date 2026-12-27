@@ -36,6 +36,7 @@ import {
   sameTxid
 } from './ledger'
 import { asNativeAmount, feeMicros } from './money'
+import { rulesOf, signedNumber } from './plugins'
 import { multiplierOf, NoPrice, type Prices } from './prices'
 import {
   type Payment,
@@ -44,7 +45,7 @@ import {
   replayPayment,
   type Requests
 } from './requests'
-import { signedNumber } from './signedWith'
+import { signedCoins } from './signedWith'
 import type { Stopping } from './stopping'
 
 const SECONDS = 1000
@@ -254,6 +255,8 @@ export class Spender {
   private readonly addresses = new Map<string, Set<string>>()
   /** The intents whose turn is not over: the reconciler leaves them alone. */
   private readonly sending = new Set<string>()
+  /** When a payment was last broadcast again, by its intent. */
+  private readonly sentAgainAt = new Map<string, number>()
   private readonly waitingForEnd: Array<() => void> = []
 
   constructor(
@@ -427,7 +430,8 @@ export class Spender {
 
   private async turn(order: Order): Promise<Payment> {
     const { clock, stopping } = this.parts
-    this.refuseHold(order.source)
+    // A sweep may be the held payment itself, which only its bytes can tell:
+    if (order.privateKeys == null) this.refuseHold(order.source)
     const turn: Turn = { order }
     // A sweep reads its key's coins afresh, so waiting would change nothing:
     const lastStart = this.now() + (order.privateKeys == null ? TRIES_MS : 0)
@@ -478,6 +482,7 @@ export class Spender {
     const { chain, chainName } = order
     const { pluginId, fundingWalletId } = chain
     const { engine, ledger, stopping } = this.parts
+    const rules = rulesOf(pluginId)
 
     const wallet = await engine.wallet(order.walletId)
     if (order.privateKeys == null) this.checkWallet(turn, wallet)
@@ -537,7 +542,6 @@ export class Spender {
           'The chain takes no payment as small as this'
         )
       }
-      stopping.check()
       const line = reservation.enter({
         id,
         purpose: order.purpose,
@@ -979,19 +983,23 @@ export class Spender {
    * next payment, or until the engine or the service restarts. One begun
    * before `since` is not good enough.
    */
-  async makeCurrent(walletId: string): Promise<void> {
-    this.parts.stopping.check()
-    let making = this.making.get(walletId)
-    if (making == null) {
-      making = this.readAgain(walletId).finally(() => {
-        this.making.delete(walletId)
+  async makeCurrent(walletId: string, since = 0): Promise<void> {
+    const { stopping } = this.parts
+    stopping.check()
+    const underWay = this.making.get(walletId)
+    if (underWay != null) {
+      await stopping.whileRunning(async () => {
+        await underWay
       })
       if ((this.views.get(walletId)?.at ?? -1) >= since) return
       await this.makeCurrent(walletId, since)
       return
     }
-    const reading = making
-    await this.parts.stopping.whileRunning(async () => {
+    const reading = this.readAgain(walletId, since).finally(() => {
+      this.making.delete(walletId)
+    })
+    this.making.set(walletId, reading)
+    await stopping.whileRunning(async () => {
       await reading
     })
   }

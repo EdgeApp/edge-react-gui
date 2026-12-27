@@ -11,10 +11,9 @@ export class NoPrice extends OwnError {
 }
 
 /** The native units in one display unit, which has the asset's own code. */
-export const multiplierOf = (asset?: {
-  currencyCode: string
-  denominations: Array<{ name: string; multiplier: string }>
-}): string | undefined =>
+export const multiplierOf = (
+  asset?: Pick<EngineWallet, 'currencyCode' | 'denominations'>
+): string | undefined =>
   asset?.denominations.find(({ name }) => name === asset.currencyCode)
     ?.multiplier
 
