@@ -50,14 +50,17 @@ export const asMoonpayBuyQuote = asObject({
 
 export const asMoonpayQuote = asEither(asMoonpayBuyQuote, asMoonpaySellQuote)
 
-// Cleaner for Moonpay GET /v1/transactions/:id response
+// Cleaner for Moonpay GET /v1/transactions/:id response. A pending order
+// carries null for the crypto amount and fees MoonPay has not settled yet.
 export const asMoonpayTransaction = asObject({
   baseCurrencyAmount: asNumber,
-  quoteCurrencyAmount: asNumber,
+  quoteCurrencyAmount: asOptional(asNumber),
   feeAmount: asOptional(asNumber),
   networkFeeAmount: asOptional(asNumber),
   extraFeeAmount: asOptional(asNumber)
 })
+
+export type MoonpayTransaction = ReturnType<typeof asMoonpayTransaction>
 
 export const asState = asObject({
   code: asString,

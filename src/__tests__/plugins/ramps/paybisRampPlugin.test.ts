@@ -675,6 +675,28 @@ describe('paybisRampPlugin sell payment redirect', () => {
     expectReopenedOnce()
   })
 
+  it('logs the sale and its saved action under the Paybis provider id', async () => {
+    const onLogEvent = jest.fn()
+    const webView = await openWidget(onLogEvent)
+
+    expect(webView.onShouldStartLoad?.(paymentUrl)).toBe(false)
+    await settle()
+    const [send] = paramsFor<SendScene2Params>('send2')
+    expect(send.spendInfo?.savedAction).toMatchObject({
+      fiatPlugin: { providerId: 'paybis' }
+    })
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    await send.onDone?.(null, { txid: 'txid' } as EdgeTransaction)
+    await settle()
+
+    expect(onLogEvent).toHaveBeenCalledWith(
+      'Sell_Success',
+      expect.objectContaining({
+        conversionValues: expect.objectContaining({ fiatProviderId: 'paybis' })
+      })
+    )
+  })
+
   it('finishes the sale when Back follows a broadcast that went through', async () => {
     const onLogEvent = jest.fn()
     const webView = await openWidget(onLogEvent)
