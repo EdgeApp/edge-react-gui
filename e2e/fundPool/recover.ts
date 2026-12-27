@@ -90,6 +90,8 @@ interface Job {
   walletId?: string
   /** The tokens whose fee it was given the coin for. */
   toppedUp: Set<string>
+  /** Whether one of those payments was made for it in this call. */
+  isPaid?: true
   /** The tokens that came back as next to nothing, which stays. */
   rests: Set<string>
   /** The currency that is being sent home. */
@@ -197,9 +199,14 @@ export class Recoveries {
         )
       }
     } catch (error) {
-      // What was sent before the end has to be told:
-      const hasSent = all.flat().some(({ sent }) => sent.length > 0)
-      if (!endsAll(error) || !hasSent) throw error
+      // What was sent before the end, or may have been, has to be told:
+      const hasMoved = all
+        .flat()
+        .some(
+          ({ sent, isPaid, reason }) =>
+            sent.length > 0 || isPaid === true || reason === 'unresolved'
+        )
+      if (!endsAll(error) || !hasMoved) throw error
       for (const job of all.flat()) {
         if (!job.over) job.reason ??= error.code
       }
@@ -288,7 +295,7 @@ export class Recoveries {
         } else if (read.has(job)) {
           await this.bringHome(job, checkTime)
         } else {
-          const { walletId = '' } = job
+          const walletId = walletOf(job)
           const error: unknown = errors.has(walletId)
             ? errors.get(walletId)
             : loading('The wallet did not read the chain in time')
@@ -610,6 +617,7 @@ export class Recoveries {
       nativeAmount,
       run
     })
+    job.isPaid = true
   }
 
   // -------------------------------------------------------------------------
@@ -647,7 +655,11 @@ export class Recoveries {
       if (!seen[i] || !inTime()) continue
       // What came in since the last look is sent too, or the key has failed:
       await this.attempt(job, async () => {
-        if (job.sent.length > 0) await this.bringHome(job, checkTime)
+        if (job.sent.length === 0) return
+        // Whatever ends it now, there may be more to send:
+        job.over = false
+        await this.bringHome(job, checkTime)
+        job.over = true
       })
       const walletId = walletOf(job)
       if (job.reason != null || !inTime()) continue

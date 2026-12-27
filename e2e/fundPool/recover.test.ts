@@ -533,6 +533,8 @@ describe('a wallet’s key', () => {
     assert.equal(pool.fake.count('createCurrencyWallet'), 2)
     assert.equal(imported(pool).length, 2)
     assert.equal(sentHome(pool).length, 4)
+    // What came in while it was archived is in no view that it had:
+    assert.equal(pool.fake.count('resync'), 8)
     // An entry each time that it was taken out of the archive:
     assert.equal(entries(pool, 'imported').length, 6)
     assert.equal(entries(pool, 'archived').length, 6)
@@ -991,7 +993,8 @@ describe('a wallet that is not read', () => {
     for (const { archived, ratio } of imported(pool).slice(-1)) {
       assert.deepEqual([archived, ratio], [false, 0])
     }
-    // Also for a wallet that still says it is synced:
+    // Also for a wallet that says it is synced when a new look begins:
+    pool.fake.restart()
     imported(pool)[1].ratio = 1
     assert.deepEqual(await ends(pool, key), ['failed: wallets loading'])
     chain.down = false
@@ -1066,6 +1069,24 @@ describe('a wallet that is not read', () => {
     assert.deepEqual(await ends(pool, key), ['failed: wallets loading'])
     assert.deepEqual(entries(pool, 'dust'), [])
     assert.deepEqual(await ends(pool, key), ['recovered'])
+  })
+
+  it('has no old error once it was read', async () => {
+    const pool = await poolOf('ripple', 'stellar')
+    const key = keyOf(pool, 'ripple', 50000)
+    const other = keyOf(pool, 'stellar', 50000)
+    const work = pool.recoveries.recover(folderOf(key, other))
+    await pool.clock.pass(SECONDS)
+    imported(pool)[1].slowPolls = 1000
+    await pool.clock.pass(4 * SECONDS)
+    pool.fake.pollAll()
+    pool.fake.next('currencyWallets', refuse('NETWORK_ERROR'))
+    await pool.clock.pass(85 * SECONDS)
+    pool.fake.restart()
+    assert.deepEqual(outcomes(await pool.clock.run(work)), [
+      'failed: wallets loading',
+      'failed: wallets loading'
+    ])
   })
 
   it('signs nothing on XRP until its height is read', async () => {
@@ -1611,7 +1632,7 @@ describe('a crash', () => {
       ['createCurrencyWallet', 1, 'ledger unavailable'],
       // Before the entry of the top-up, the token and the coin:
       ['signTx', 1, 'ledger unavailable'],
-      ['signTx', 2, 'ledger unavailable'],
+      ['signTx', 2, 'failed,ledger unavailable'],
       ['signTx', 3, 'failed,ledger unavailable,base-usdc'],
       ['broadcastTx', 1, 'failed,unresolved'],
       ['broadcastTx', 2, 'failed,unresolved,base-usdc'],
@@ -1952,6 +1973,52 @@ describe('a stop', () => {
       [[txid], []]
     )
     assert.deepEqual(pool.kinds(), ['intent', 'sent', 'saved'])
+  })
+
+  it('after a payment that may have been sent tells of that', async () => {
+    for (const reason of ['stopping', 'ledger unavailable']) {
+      const pool = await poolOf('litecoin')
+      const folder = folderOf(wifOf(pool, 50000), wifOf(pool, 60000))
+      pool.fake.next('broadcastTx', lost, lost, lost)
+      pool.funding('litecoin').held.add('balance')
+      let sweeps = 0
+      pool.fake.onCall = route => {
+        if (route !== 'sweepPrivateKeys' || ++sweeps !== 2) return
+        if (reason === 'stopping') pool.stopping.begin()
+        else pool.ledger.close()
+      }
+      assert.deepEqual(outcomes(await recover(pool, folder)), [
+        'failed: unresolved',
+        `failed: ${reason}`
+      ])
+      assert.equal(pool.fake.chain('litecoin').txs.length, 1)
+      pool.fake.onCall = () => {}
+      if (reason !== 'stopping') pool.startService()
+    }
+  })
+
+  it('at the second look at a wallet fails its key', async () => {
+    const pool = await poolOf('ripple')
+    const key = keyOf(pool, 'ripple', 50000)
+    const folder = folderOf(key)
+    let paid = 0
+    pool.fake.onCall = route => {
+      if (route === 'broadcastTx') {
+        pool.clock.after(SECONDS, () => {
+          if (++paid === 1)
+            pool.fake.chain('ripple').add(key.address, null, BigInt(777000))
+        })
+      } else if (route === 'getMaxSpendable' && paid === 1) {
+        pool.stopping.begin()
+      }
+    }
+    const [result] = await recover(pool, folder)
+    assert.deepEqual([result.outcome, result.reason], ['failed', 'stopping'])
+    assert.equal(result.sent.length, 1)
+    pool.fake.onCall = () => {}
+    pool.restartService()
+    assert.deepEqual(outcomes(await recover(pool, folder)), ['recovered'])
+    assert.equal(pool.fake.chain('ripple').balance(key.address), BigInt(0))
   })
 
   it('leaves a key that was done with as it was', async () => {
