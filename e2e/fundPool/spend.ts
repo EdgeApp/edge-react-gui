@@ -37,6 +37,7 @@ import {
   sameTxid
 } from './ledger'
 import { asNativeAmount, feeMicros } from './money'
+import { leastPaid, rulesOf, signedNumber } from './plugins'
 import { multiplierOf, NoPrice, type Prices } from './prices'
 import {
   type Payment,
@@ -45,7 +46,7 @@ import {
   replayPayment,
   type Requests
 } from './requests'
-import { signedNumber } from './signedWith'
+import { signedCoins } from './signedWith'
 import type { Stopping } from './stopping'
 
 const SECONDS = 1000
@@ -271,6 +272,8 @@ export class Spender {
   private readonly addresses = new Map<string, Set<string>>()
   /** The intents whose turn is not over: the reconciler leaves them alone. */
   private readonly sending = new Set<string>()
+  /** When a payment was last broadcast again, by its intent. */
+  private readonly sentAgainAt = new Map<string, number>()
   private readonly waitingForEnd: Array<() => void> = []
 
   constructor(
@@ -444,7 +447,8 @@ export class Spender {
 
   private async turn(order: Order): Promise<Payment> {
     const { clock, stopping } = this.parts
-    this.refuseHold(order.source)
+    // A sweep may be the held payment itself, which only its bytes can tell:
+    if (order.privateKeys == null) this.refuseHold(order.source)
     const turn: Turn = { order }
     // A sweep reads its key's coins afresh, so waiting would change nothing:
     const lastStart = this.now() + (order.privateKeys == null ? TRIES_MS : 0)
@@ -495,6 +499,7 @@ export class Spender {
     const { chain, chainName } = order
     const { pluginId, fundingWalletId } = chain
     const { engine, ledger, stopping } = this.parts
+    const rules = rulesOf(pluginId)
 
     const wallet = await engine.wallet(order.walletId)
     if (order.privateKeys == null) this.checkWallet(turn, wallet)
@@ -556,7 +561,6 @@ export class Spender {
           'The chain takes no payment as small as this'
         )
       }
-      stopping.check()
       const line = reservation.enter({
         id,
         purpose: order.purpose,
@@ -1032,21 +1036,70 @@ export class Spender {
    * the next one to ask joins it: a long history that is read from its start
    * each time would never come to its end.
    */
-  async makeCurrent(walletId: string): Promise<void> {
-    this.parts.stopping.check()
-    let making = this.making.get(walletId)
-    if (making == null) {
-      making = this.readAgain(walletId).finally(() => {
-        this.making.delete(walletId)
+  async makeCurrent(walletId: string, since = 0): Promise<void> {
+    const { clock, engine, ledger, stopping } = this.parts
+    await stopping.whileRunning(async () => {
+      // A lane can spend from a wallet it holds, and for a while after:
+      const lease = ledger.state.leaseOf(walletId)
+      const quietAt =
+        lease == null
+          ? since
+          : lease.returningAt == null
+          ? this.now()
+          : Math.max(since, Date.parse(lease.returningAt) + QUIET_MS)
+      if (quietAt > this.now()) await sleep(clock, quietAt - this.now())
+      if (
+        this.isSince(walletId, quietAt) &&
+        this.showsAll(await engine.wallet(walletId))
+      ) {
+        return
+      }
+      const wait = { passed: false }
+      await new Promise<void>((resolve, reject) => {
+        const cancel = clock.after(VIEW_MS, () => {
+          wait.passed = true
+          reject(tooSlow())
+        })
+        this.joinReading(walletId, quietAt, wait)
+          .then(resolve, reject)
+          .finally(cancel)
       })
-      if ((this.views.get(walletId)?.at ?? -1) >= since) return
-      await this.makeCurrent(walletId, since)
+    })
+  }
+
+  /** Waits for a wallet's reading, which it begins if there is none. */
+  private async joinReading(
+    walletId: string,
+    since: number,
+    wait: { passed: boolean }
+  ): Promise<void> {
+    const underWay = this.readings.get(walletId)
+    if (underWay != null) {
+      await underWay.work
+      if (wait.passed || this.isSince(walletId, since)) return
+      await this.joinReading(walletId, since, wait)
       return
     }
-    const reading = making
-    await this.parts.stopping.whileRunning(async () => {
-      await reading
+    const limit = { passed: false }
+    const cancel = this.parts.clock.after(READ_MS, () => {
+      limit.passed = true
     })
+    const work = this.pollView({ walletId, isNew: false }, limit).finally(
+      () => {
+        cancel()
+        this.endReading(walletId, limit)
+      }
+    )
+    this.readings.set(walletId, { work, limit })
+    await work
+  }
+
+  /** Ends a wallet's reading, or only that one with this limit. */
+  private endReading(walletId: string, limit?: { passed: boolean }): void {
+    const reading = this.readings.get(walletId)
+    if (reading == null || (limit ?? reading.limit) !== reading.limit) return
+    reading.limit.passed = true
+    this.readings.delete(walletId)
   }
 
   /**
