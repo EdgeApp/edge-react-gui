@@ -100,11 +100,14 @@ export type SpendRefusedCode =
   /** The funding wallet holds too little. */
   | 'blocked: pool funds'
   /**
-   * It came out as another payment's bytes, or with change that no node takes.
-   * Another amount may not.
+   * It spends the same coins as another payment and is the same transaction, or
+   * it leaves change that no node takes. Another amount may not.
    */
   | 'blocked: payment amount'
-  /** Waited too long in the queue. */
+  /**
+   * Waited too long in the queue, or was the same transaction as another one
+   * on a chain where a repeat is not.
+   */
   | 'busy'
   /** A wallet's whole balance was asked for, and it has none to send. */
   | 'nothing to send'
@@ -628,7 +631,7 @@ export class Spender {
           order.key != null ||
           line?.source !== order.source
         ) {
-          throw sameBytes()
+          throw sameBytes(spendsCoins ? 'blocked: payment amount' : 'busy')
         }
         stopping.check()
         turn.entered = true
@@ -945,7 +948,7 @@ export class Spender {
       const owner = ledger.state.ownerOfTxid(pluginId, txid)
       if (owner != null && owner !== id) {
         ledger.append({ kind: 'void', intent: id, reason: 'repeated txid' })
-        throw sameBytes()
+        throw sameBytes('busy')
       }
       sent = paymentOf(line, txid)
       if (known().sentTxid == null) {
@@ -1719,9 +1722,9 @@ const tooSlow = (): SpendRefused =>
     'The wallet did not read the chain in time'
   )
 
-const sameBytes = (): SpendRefused =>
+const sameBytes = (code: SpendRefusedCode): SpendRefused =>
   new SpendRefused(
-    'blocked: payment amount',
+    code,
     'The payment came out as the same transaction as another one'
   )
 
