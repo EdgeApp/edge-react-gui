@@ -273,6 +273,8 @@ interface View {
   /** The tokens that it had by then. It shows no other one's balance. */
   tokens: string
   current: boolean
+  /** When the wallet had read all of the chain for it. */
+  endedAt?: number
   /** It became current with nobody waiting, and nobody was given it since. */
   kept: boolean
   /** No resync before this, when the last one failed. */
@@ -311,8 +313,11 @@ export interface ViewsOrder {
   walletIds: Iterable<string>
   /** Those just made. Their first view is new, so it is not read again. */
   made: ReadonlySet<string>
-  /** No view begun before this will do. Left out where a kept one will. */
-  since?: number
+  /**
+   * No view whose reading ended before this will do. Left out where a kept one
+   * will.
+   */
+  endedSince?: number
   limitMs: number
   /**
    * Told of each look at a wallet. Answers whether it changed what the wallet
@@ -1262,9 +1267,11 @@ export class Spender {
         if (view != null) view.kept = false
         return
       }
-      const late = await this.awaitViews([walletId], quietAt, {
-        limitMs: VIEW_MS
-      })
+      const late = await this.awaitViews(
+        [walletId],
+        view => view.at >= quietAt,
+        { limitMs: VIEW_MS }
+      )
       if (late.has(walletId)) throw late.get(walletId)
     })
   }
@@ -1275,13 +1282,14 @@ export class Spender {
    * Answers why each wallet that is not read by the limit is not.
    */
   async makeAllCurrent(order: ViewsOrder): Promise<Map<string, unknown>> {
+    const { walletIds, endedSince } = order
+    const keptSince = this.now() - KEPT_MS
+    const isNewEnough = (view: View): boolean =>
+      endedSince == null
+        ? view.at >= keptSince
+        : view.endedAt != null && view.endedAt >= endedSince
     return await this.parts.stopping.whileRunning(
-      async () =>
-        await this.awaitViews(
-          order.walletIds,
-          order.since ?? this.now() - KEPT_MS,
-          order
-        )
+      async () => await this.awaitViews(walletIds, isNewEnough, order)
     )
   }
 
@@ -1292,8 +1300,8 @@ export class Spender {
    *     long history that is read from its start for each caller would never
    *     come to its end.
    *   - A later caller joins the reading while it runs. What it read with
-   *     nobody waiting is kept for the next caller, if it was begun recently
-   *     enough for that one. In all other cases a new reading begins, with a
+   *     nobody waiting is kept for the next caller, if it is new enough for
+   *     that one. In all other cases a new reading begins, with a
    *     resync: an engine whose nodes are gone goes on showing an old view.
    *     None begins once the service stops.
    *   - A look that fails does not end it, and is made again. A new engine has
@@ -1304,7 +1312,7 @@ export class Spender {
    */
   private async awaitViews(
     walletIds: Iterable<string>,
-    since: number,
+    isNewEnough: (view: View) => boolean,
     order: Pick<ViewsOrder, 'limitMs'> & Partial<ViewsOrder>
   ): Promise<Map<string, unknown>> {
     const { clock, stopping } = this.parts
@@ -1318,18 +1326,21 @@ export class Spender {
         resolve()
       })
     })
-    this.beginReadings(all, since, order)
+    this.beginReadings(all, isNewEnough, order)
     await Promise.all(
       all.map(async walletId => {
         let error: unknown
         for (;;) {
-          this.beginReadings([walletId], since, order)
+          this.beginReadings([walletId], isNewEnough, order)
           const reading = this.readings.get(walletId)
           if (reading == null) break
           reading.waiting += 1
           await Promise.race([reading.over, limit])
           reading.waiting -= 1
-          if (this.isCurrent(walletId) && this.isSince(walletId, since)) return
+          const view = this.views.get(walletId)
+          if (view != null && this.isCurrent(walletId) && isNewEnough(view)) {
+            return
+          }
           error = reading.error
           if (isLate || stopping.begun) break
         }
@@ -1344,7 +1355,7 @@ export class Spender {
   /** Begins a reading of each wallet that has none under way, but in a stop. */
   private beginReadings(
     walletIds: string[],
-    since: number,
+    isNewEnough: (view: View) => boolean,
     { made, prepare }: Partial<ViewsOrder>
   ): void {
     if (this.parts.stopping.begun) return
@@ -1357,7 +1368,7 @@ export class Spender {
       }
       const view = this.views.get(walletId)
       const isKept =
-        view?.kept === true && this.isCurrent(walletId) && view.at >= since
+        view?.kept === true && this.isCurrent(walletId) && isNewEnough(view)
       // Until a look has confirmed that the wallet is still synced:
       if (isKept) view.current = false
       let end = (): void => {}
@@ -1437,6 +1448,15 @@ export class Spender {
   isSince(walletId: string, since: number): boolean {
     const view = this.views.get(walletId)
     return view != null && view.at >= since
+  }
+
+  /**
+   * Whether a wallet's view is current, and the reading that made it ended no
+   * earlier than a time.
+   */
+  isReadSince(walletId: string, since: number): boolean {
+    const endedAt = this.views.get(walletId)?.endedAt
+    return this.isCurrent(walletId) && endedAt != null && endedAt >= since
   }
 
   /** A payment leaves a wallet or goes to an address: both views are old. */
@@ -1637,6 +1657,8 @@ export class Spender {
       return false
     }
     view.current = true
+    // A kept view that is only looked at again was read no later for that:
+    view.endedAt ??= this.now()
     view.kept = reading.waiting === 0
     this.unread.delete(walletId)
     return true
