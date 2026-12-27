@@ -19,6 +19,7 @@
 
 import { createServer } from 'node:http'
 
+import { makePeriodicTask } from '../../../src/util/PeriodicTask'
 import { readPoolConfig } from '../config'
 import { realClock } from '../engineClient'
 import { FakeEngine, importedAddress } from './fakeEngine'
@@ -113,10 +114,10 @@ async function main(configPath: string, port: number): Promise<void> {
   }
   await fake.start()
   fake.pollAll()
-  setInterval(() => {
+  makePeriodicTask(() => {
     for (const chain of fake.chains.values()) chain.mine()
     fake.pollAll()
-  }, 1000)
+  }, 1000).start()
 
   createServer((request, response) => {
     const parts: Buffer[] = []

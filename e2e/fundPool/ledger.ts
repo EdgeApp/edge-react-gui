@@ -1014,7 +1014,9 @@ function takeLock(path: string): number {
     if (error?.code === 'EAGAIN') {
       throw new LedgerInUse('The ledger is in use by another process')
     }
-    throw new LedgerUnavailable('The ledger cannot be locked')
+    throw new LedgerUnavailable(
+      `The ledger cannot be locked (${codeOf(error)})`
+    )
   }
 }
 
