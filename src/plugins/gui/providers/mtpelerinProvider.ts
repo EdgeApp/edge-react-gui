@@ -619,7 +619,9 @@ export const mtpelerinProvider: FiatProviderFactory = {
                         throw new Error('MtPelerin: Missing amount or value')
                       }
 
-                      // XXX don't have an orderId or orderUri
+                      // Mt Pelerin returns no order id. The saved action needs
+                      // one, so it gets a placeholder, which the conversion
+                      // event leaves out because it matches no order.
                       const orderId = 'mtpelerin_no_orderid'
                       const orderUri = 'https://mtpelerin.com'
 
@@ -711,8 +713,7 @@ export const mtpelerinProvider: FiatProviderFactory = {
                             tokenId: params.tokenId,
                             exchangeAmount
                           }),
-                          fiatProviderId: providerId,
-                          orderId
+                          fiatProviderId: providerId
                         }
                       })
 
