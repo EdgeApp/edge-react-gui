@@ -51,8 +51,9 @@ const STEPS_MS = 30 * MINUTES
 /** The one wait for all the folder's wallets, made twice at most. */
 const WAIT_MS = 10 * MINUTES
 /**
- * The same for a pass of the upkeep, which nobody waits for. So it can wait
- * twice for the longest reading there is, and is not late after that.
+ * The same for a pass of the upkeep, which nobody waits for. It covers the
+ * longest reading there is, twice. The wait in line comes out of the rest, and
+ * a wallet that it makes late is looked at again an hour later.
  */
 const TIDY_MS = 2 * READ_MS + STEPS_MS
 /** A day more than the caller goes on trying. */
@@ -96,6 +97,8 @@ interface Job {
   keyHash: string
   /** When the call or the upkeep's pass began. */
   begunAt: number
+  /** When its last wait in line was over, if it had to wait. */
+  turnAt?: number
   /** Its wallet, once it has one. */
   walletId?: string
   /** The tokens whose fee it was given the coin for. */
@@ -121,8 +124,8 @@ export class Recoveries {
   private readonly busy = new Set<string>()
   /** When the upkeep looks again at a wallet, by its id. */
   private readonly lookAgainAt = new Map<string, number>()
-  /** When the upkeep's last send in line is over, by its funding wallet. */
-  private readonly lastSends = new Map<string, Promise<unknown>>()
+  /** The end of the last turn in line, by its funding wallet. */
+  private readonly lastSends = new Map<string, Promise<void>>()
 
   constructor(
     private readonly parts: {
@@ -575,6 +578,7 @@ export class Recoveries {
         job.sending = currency
         const paid = await this.inLine(
           job,
+          checkTime,
           async () =>
             await spender.sendHome({
               purpose: 'recovery',
@@ -593,6 +597,11 @@ export class Recoveries {
         if (tokenId == null) {
           if (!hasNothing(error)) throw error
           this.checkCurrent(walletId)
+          // The answer came after the wait, and its balance from before it:
+          if (job.turnAt != null) {
+            await spender.makeCurrent(walletId, job.turnAt)
+            await holdings.checkEmptied(chain, walletId, nativeAmount)
+          }
           // What a coin leaves behind, as a chain's reserve, is no news:
           if (
             this.isFresh(job) &&
@@ -605,7 +614,7 @@ export class Recoveries {
         }
         if (cannotPay(error)) {
           this.checkCurrent(walletId)
-          await this.payFee(job, tokenId, currency, refused)
+          await this.payFee(job, tokenId, currency, refused, checkTime)
         } else if (error instanceof EngineRefused) {
           refused.set(tokenId, error)
           if (isNotAccepted(chain.pluginId, error)) {
@@ -623,29 +632,42 @@ export class Recoveries {
   }
 
   /**
-   * Makes one payment. Those of the upkeep on one chain go one by one, so that
-   * they never have more than one place in the funding wallet's queue, which
-   * the callers' payments wait in too.
+   * Makes one payment. Those that the upkeep makes for the recovery wallets of
+   * one chain go one by one, so that they never have more than one place in
+   * the funding wallet's queue, which the callers' payments wait in too. A
+   * wallet that has to be read again when its turn comes gives the turn up,
+   * and waits in line anew once it is read.
    */
   private async inLine(
-    { chain, run }: Job,
+    job: Job,
+    checkTime: () => void,
     pay: () => Promise<Payment>
   ): Promise<Payment> {
-    if (run != null) return await pay()
-    const { fundingWalletId } = chain
-    const before = this.lastSends.get(fundingWalletId)
-    let end = (): void => {}
-    const own = new Promise<void>(resolve => {
-      end = resolve
-    })
-    this.lastSends.set(fundingWalletId, Promise.all([before, own]))
-    try {
-      await this.parts.stopping.whileRunning(async () => {
-        await before
+    const { engine, spender, stopping } = this.parts
+    const { fundingWalletId } = job.chain
+    if (job.run != null) return await pay()
+    for (;;) {
+      const before = this.lastSends.get(fundingWalletId)
+      let end = (): void => {}
+      const own = new Promise<void>(resolve => {
+        end = resolve
       })
-      return await pay()
-    } finally {
-      end()
+      this.lastSends.set(fundingWalletId, own)
+      try {
+        const wallet = await stopping.whileRunning(async () => {
+          await before
+          return await engine.wallet(walletOf(job))
+        })
+        checkTime()
+        if (before != null) job.turnAt = this.now()
+        if (spender.showsAll(wallet)) return await pay()
+      } finally {
+        end()
+        if (this.lastSends.get(fundingWalletId) === own) {
+          this.lastSends.delete(fundingWalletId)
+        }
+      }
+      await spender.makeCurrent(walletOf(job))
     }
   }
 
@@ -661,10 +683,11 @@ export class Recoveries {
     job: Job,
     tokenId: string,
     currency: string,
-    refused: Map<string, unknown>
+    refused: Map<string, unknown>,
+    checkTime: () => void
   ): Promise<void> {
     if (!job.toppedUp.has(tokenId)) {
-      await this.topUp(job, tokenId)
+      await this.topUp(job, tokenId, checkTime)
       job.toppedUp.add(tokenId)
       return
     }
@@ -683,7 +706,11 @@ export class Recoveries {
   }
 
   /** Gives a wallet the coin for a token's fee: once for the key and token. */
-  private async topUp(job: Job, tokenId: string): Promise<void> {
+  private async topUp(
+    job: Job,
+    tokenId: string,
+    checkTime: () => void
+  ): Promise<void> {
     const { engine, ledger, spender, stopping } = this.parts
     const { chainName, chain, keyHash, run } = job
     job.sending = undefined
@@ -701,8 +728,10 @@ export class Recoveries {
       async () => await engine.addresses(walletOf(job))
     )
     if (address == null) throw loading('The wallet has no address yet')
+    // In line as well, or a caller could wait for it and for a send:
     await this.inLine(
       job,
+      checkTime,
       async () =>
         await spender.pay({
           purpose: 'feeCoinTopUp',
