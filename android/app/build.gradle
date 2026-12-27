@@ -335,7 +335,9 @@ if (!sentrySlug.contains('SENTRY_ORGANIZATION')) {
       // Generates a JVM (Java, Kotlin, etc.) source bundle and uploads your source code to Sentry.
       // This enables source context, allowing you to see your source
       // code as part of your stack traces in Sentry.
-      includeSourceContext = true
+      // Only when uploads are on: making the bundle still calls Sentry's API, and a
+      // build that never uploads it should not fail when Sentry is down.
+      includeSourceContext = sentryAutoUpload
 
       // Whether the source bundle above is uploaded, or only generated.
       autoUploadSourceContext = sentryAutoUpload
