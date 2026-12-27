@@ -331,14 +331,9 @@ export const sameTxid = (txid: string): string =>
     ? txid.replace(/^0x/i, '').toLowerCase()
     : txid
 
-/**
- * One address, however it is written: hex has no case, and a bech32 one is the
- * same in capitals. No other form in capitals has a 1 in it.
- */
+/** One address, however it is written: only hex has no case. */
 export const sameAddress = (address: string): string =>
-  /^0x/i.test(address) || /^[A-Z]+1[A-Z0-9]+$/.test(address)
-    ? address.toLowerCase()
-    : address
+  /^0x/i.test(address) ? address.toLowerCase() : address
 
 function found<T>(map: Map<string, T>, id: string): T {
   const item = map.get(id)
