@@ -4,6 +4,8 @@ import { asMaybe } from 'cleaners'
 import { base16 } from 'rfc4648'
 
 import { ENV } from '../../../env'
+import { stripUrlQuery } from '../../../util/stripUrlQuery'
+import { MAX_ERROR_BODY_LENGTH, truncateString } from '../../../util/utils'
 import {
   asInfiniteAuthResponse,
   asInfiniteBankAccountResponse,
@@ -123,20 +125,10 @@ export const makeInfiniteApi = (config: InfiniteApiConfig): InfiniteApi => {
         ? new URL(input.toString(), config.apiUrl).toString()
         : input
 
-    // Debugging/development only:
     const urlStr = typeof url === 'string' ? url : url.url
-    const headersStr =
-      init?.headers != null
-        ? Object.entries(init.headers)
-            .map(([key, value]) => ` -H '${key}: ${value}'`)
-            .join('')
-        : ''
-
     if (ENV.DEBUG_VERBOSE_LOGGING) {
       console.log(
-        `curl -X ${init?.method ?? 'GET'}${headersStr} '${urlStr}'${
-          init?.body != null ? ` -d ${JSON.stringify(init?.body)}` : ''
-        }`
+        `Fetch infinite ${init?.method ?? 'GET'} ${stripUrlQuery(urlStr)}`
       )
     }
 
@@ -145,12 +137,13 @@ export const makeInfiniteApi = (config: InfiniteApiConfig): InfiniteApi => {
     if (!response.ok) {
       const data = await response.text()
 
-      // Debugging/development only:
       console.warn(
-        `Fetch infinite ${init?.method ?? 'GET'} ${urlStr} failed with status ${
-          response.status
-        }:`,
-        data
+        `Fetch infinite ${init?.method ?? 'GET'} ${stripUrlQuery(
+          urlStr
+        )} failed with status ${response.status}: ${truncateString(
+          data,
+          MAX_ERROR_BODY_LENGTH
+        )}`
       )
 
       // Try to parse as HTTP error response

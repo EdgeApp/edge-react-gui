@@ -1,11 +1,13 @@
 import { useNavigation } from '@react-navigation/native'
 import * as React from 'react'
 import { WebView, type WebViewNavigation } from 'react-native-webview'
+import type { WebViewErrorEvent } from 'react-native-webview/lib/WebViewTypes'
 
 import { SceneWrapper } from '../../../components/common/SceneWrapper'
 import { showError } from '../../../components/services/AirshipInstance'
 import { useHandler } from '../../../hooks/useHandler'
 import type { BuySellTabSceneProps } from '../../../types/routerTypes'
+import { logUrl, stripUrlQuery } from '../../../util/stripUrlQuery'
 
 export interface FiatPluginOpenWebViewParams {
   url: string
@@ -25,13 +27,22 @@ export const FiatPluginWebViewComponent: React.FC<Props> = props => {
   const webViewRef = React.useRef<WebView>(null)
 
   const handleNavigationStateChange = useHandler((event: WebViewNavigation) => {
-    console.log('FiatPluginWebView navigation: ', event)
+    logUrl('FiatPluginWebView navigation', event.url)
     if (onUrlChange != null) {
       const p = onUrlChange(event.url)
       p?.catch((error: unknown) => {
         showError(error)
       })
     }
+  })
+
+  // Without a handler, the WebView logs the whole event, URL query included.
+  const handleError = useHandler((event: WebViewErrorEvent) => {
+    const { code, description, url: failedUrl } = event.nativeEvent
+    console.warn(
+      `FiatPluginWebView failed to load ${stripUrlQuery(failedUrl)}: ` +
+        `${code} ${description}`
+    )
   })
 
   const injectJs = (js: string): void => {
@@ -64,6 +75,7 @@ export const FiatPluginWebViewComponent: React.FC<Props> = props => {
         ref={webViewRef}
         scalesPageToFit
         source={{ uri: url }}
+        onError={handleError}
         onMessage={handleMessage}
         onNavigationStateChange={handleNavigationStateChange}
         injectedJavaScriptBeforeContentLoaded={injectedJs}

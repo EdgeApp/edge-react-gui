@@ -9,7 +9,7 @@ import {
 import { CustomTabs } from 'react-native-custom-tabs'
 import SafariView from 'react-native-safari-view'
 
-import { datelog } from '../../../util/utils'
+import { logUrl } from '../../../util/stripUrlQuery'
 import type { FiatPluginOpenWebViewParams } from '../../gui/scenes/FiatPluginWebView'
 import {
   rampDeeplinkManager,
@@ -58,7 +58,7 @@ export async function openExternalWebView(
 ): Promise<string | undefined> {
   const { deeplink, redirectExternal, url } = params
   let token: string | undefined
-  datelog(`**** openExternalWebView ${url}`)
+  logUrl('openExternalWebView', url)
   if (deeplink != null) {
     if (deeplink.providerId == null)
       throw new Error('providerId is required for deeplinkHandler')

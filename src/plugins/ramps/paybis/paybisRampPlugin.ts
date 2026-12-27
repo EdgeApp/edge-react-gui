@@ -43,6 +43,7 @@ import {
   getHistoricalFiatRate
 } from '../../../util/exchangeRates'
 import { makeUuid } from '../../../util/rnUtils'
+import { logUrl } from '../../../util/stripUrlQuery'
 import { removeIsoPrefix } from '../../../util/utils'
 import {
   SendErrorBackPressed,
@@ -1161,7 +1162,7 @@ export const paybisRampPlugin: RampPluginFactory = (
                   pluginId,
                   async (link: RampLink) => {
                     const { query, uri } = link
-                    console.log('Paybis WebView launch buy success: ' + uri)
+                    logUrl('Paybis WebView launch buy success', uri)
                     const { transactionStatus } = query
                     if (transactionStatus === 'success') {
                       onLogEvent('Buy_Success', {
@@ -1238,7 +1239,7 @@ export const paybisRampPlugin: RampPluginFactory = (
               const successReturnURL = encodeURIComponent(RETURN_URL_SUCCESS)
               const failureReturnURL = encodeURIComponent(RETURN_URL_FAIL)
               const baseWebviewUrl = `${widgetUrl}?requestId=${requestId}&successReturnURL=${successReturnURL}&failureReturnURL=${failureReturnURL}${promoCodeParam}`
-              console.log(`baseWebviewUrl: ${baseWebviewUrl}`)
+              logUrl('baseWebviewUrl', baseWebviewUrl)
               let inPayment = false
               let isFirstOpen = true
 
@@ -1261,7 +1262,7 @@ export const paybisRampPlugin: RampPluginFactory = (
                   }
                 })
                 async function handleUrlChange(newUrl: string): Promise<void> {
-                  console.log(`*** onUrlChange: ${newUrl}`)
+                  logUrl('onUrlChange', newUrl)
                   if (isReturnUrl(newUrl, 'fail')) {
                     navigation.pop()
                     showToast(
@@ -1282,21 +1283,11 @@ export const paybisRampPlugin: RampPluginFactory = (
                       const {
                         assetId,
                         amount,
-                        currencyCode: pbCurrencyCode,
-                        network,
                         depositAddress,
                         destinationTag
                       } = asPaymentDetails(payDetails)
-                      const { pluginId: currencyPluginId, tokenId } =
-                        PAYBIS_TO_EDGE_CURRENCY_MAP[assetId]
+                      const { tokenId } = PAYBIS_TO_EDGE_CURRENCY_MAP[assetId]
 
-                      console.log(`Creating Paybis payment`)
-                      console.log(`  amount: ${amount}`)
-                      console.log(`  assetId: ${assetId}`)
-                      console.log(`  pbCurrencyCode: ${pbCurrencyCode}`)
-                      console.log(`  network: ${network}`)
-                      console.log(`  pluginId: ${currencyPluginId}`)
-                      console.log(`  tokenId: ${tokenId}`)
                       const { multiplier } = getExchangeDenom(
                         coreWallet.currencyConfig,
                         tokenId

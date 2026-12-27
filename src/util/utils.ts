@@ -50,6 +50,12 @@ export const isEmail = (text: string): boolean =>
     text.toLowerCase()
   )
 
+/**
+ * The most characters of a failed response to put in an error message. A proxy
+ * can answer with a whole HTML page, which would bury the rest of the message.
+ */
+export const MAX_ERROR_BODY_LENGTH = 300
+
 // Replaces extra chars with '...' either in the middle or end of the input string
 export const truncateString = (
   input: string | number,

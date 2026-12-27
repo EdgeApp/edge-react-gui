@@ -22,6 +22,7 @@ import { getExchangeDenom } from '../../../selectors/DenominationSelectors'
 import type { StringMap } from '../../../types/types'
 import { CryptoAmount } from '../../../util/CryptoAmount'
 import { findTokenIdByNetworkLocation } from '../../../util/CurrencyInfoHelpers'
+import { logUrl } from '../../../util/stripUrlQuery'
 import { removeIsoPrefix } from '../../../util/utils'
 import {
   SendErrorBackPressed,
@@ -837,7 +838,7 @@ export const moonpayRampPlugin: RampPluginFactory = (
                       : undefined
                 }
                 urlObj.set('query', queryObj)
-                console.log('Approving moonpay buy quote url=' + urlObj.href)
+                logUrl('Approving moonpay buy quote', urlObj.href)
                 const signedUrl = await signMoonpayUrl(urlObj.href)
 
                 deeplinkToken = await openExternalWebView({
@@ -847,7 +848,7 @@ export const moonpayRampPlugin: RampPluginFactory = (
                     providerId: pluginId,
                     handler: async link => {
                       const { query, uri } = link
-                      console.log('Moonpay WebView launch buy success: ' + uri)
+                      logUrl('Moonpay WebView launch buy success', uri)
                       const { transactionId, transactionStatus } = query
                       if (transactionId == null || transactionStatus == null) {
                         return
@@ -998,7 +999,7 @@ export const moonpayRampPlugin: RampPluginFactory = (
                     moonpayQuote.quoteCurrencyAmount
                 }
                 urlObj.set('query', queryObj)
-                console.log('Approving moonpay sell quote url=' + urlObj.href)
+                logUrl('Approving moonpay sell quote', urlObj.href)
 
                 let inPayment = false
 
@@ -1013,10 +1014,10 @@ export const moonpayRampPlugin: RampPluginFactory = (
                         resolve()
                       },
                       onUrlChange: async (uri: string): Promise<void> => {
-                        console.log('Moonpay WebView url change: ' + uri)
+                        logUrl('Moonpay WebView url change', uri)
 
                         if (isReturnUrl(uri, 'payment')) {
-                          console.log('Moonpay WebView launch payment: ' + uri)
+                          logUrl('Moonpay WebView launch payment', uri)
                           const urlObj = new URL(uri, true)
                           const { query } = urlObj
                           const {

@@ -23,7 +23,8 @@ import { ENV } from '../../../env'
 import { lstrings } from '../../../locales/strings'
 import { getExchangeDenom } from '../../../selectors/DenominationSelectors'
 import { CryptoAmount } from '../../../util/CryptoAmount'
-import { datelog, isHex } from '../../../util/utils'
+import { logUrl } from '../../../util/stripUrlQuery'
+import { isHex } from '../../../util/utils'
 import { SendErrorBackPressed, SendErrorNoTransaction } from '../fiatPlugin'
 import type {
   FiatDirection,
@@ -754,13 +755,12 @@ export const kadoProvider: FiatProviderFactory = {
               }
               url.set('query', urlParams)
             }
-            console.log('Launching Kado webview url=' + url.href)
+            logUrl('Launching Kado webview', url.href)
 
             // If Kado needs to launch the Plaid bank linking widget, it needs it in an external
             // webview to prevent some glitchiness. When needed, Kado will send an onMessage
             // trigger with the url to open. The below code is derived from Kado's sample code
             const onMessage = (data: string): void => {
-              datelog(`**** Kado onMessage ${data}`)
               const message = asMaybe(asWebviewMessage)(JSON.parse(data))
               if (message?.type === 'PLAID_NEW_ACH_LINK') {
                 showUi
@@ -791,7 +791,7 @@ export const kadoProvider: FiatProviderFactory = {
               const onUrlChangeAsync = async (
                 newUrl: string
               ): Promise<void> => {
-                console.log(`*** onUrlChange: ${newUrl}`)
+                logUrl('onUrlChange', newUrl)
 
                 if (!newUrl.startsWith(`${urls.widget[MODE]}/ramp/order`)) {
                   return
@@ -838,7 +838,7 @@ export const kadoProvider: FiatProviderFactory = {
                       payAmount,
                       providerDisbursementStatus
                     } = orderInfo.data
-                    const { amount, unit } = payAmount
+                    const { amount } = payAmount
                     const { address, isNative } = cryptoCurrency
 
                     if (amount == null) {
@@ -901,14 +901,6 @@ export const kadoProvider: FiatProviderFactory = {
                       return
                     }
 
-                    console.log(`Creating Kado payment`)
-                    console.log(
-                      `  paymentExchangeAmount: ${paymentExchangeAmount}`
-                    )
-                    console.log(`  unit: ${unit}`)
-                    console.log(`  blockchain: ${blockchain}`)
-                    console.log(`  pluginId: ${pluginId}`)
-                    console.log(`  tokenId: ${tokenId}`)
                     const { multiplier } = getExchangeDenom(
                       coreWallet.currencyConfig,
                       tokenId

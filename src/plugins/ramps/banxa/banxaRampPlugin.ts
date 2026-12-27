@@ -27,6 +27,7 @@ import { CryptoAmount } from '../../../util/CryptoAmount'
 import { getTokenId } from '../../../util/CurrencyInfoHelpers'
 import { fetchInfo } from '../../../util/network'
 import { makeUuid } from '../../../util/rnUtils'
+import { logUrl } from '../../../util/stripUrlQuery'
 import { removeIsoPrefix } from '../../../util/utils'
 import {
   SendErrorBackPressed,
@@ -1355,9 +1356,7 @@ export const banxaRampPlugin: RampPluginFactory = (
                           break
                         }
                         case 'cancelled': {
-                          console.log(
-                            'Banxa WebView launch buy cancelled: ' + link.uri
-                          )
+                          logUrl('Banxa WebView launch buy cancelled', link.uri)
                           showToast(
                             lstrings.fiat_plugin_buy_cancelled,
                             NOT_SUCCESS_TOAST_HIDE_MS
@@ -1366,9 +1365,7 @@ export const banxaRampPlugin: RampPluginFactory = (
                           break
                         }
                         case 'failure': {
-                          console.log(
-                            'Banxa WebView launch buy failure: ' + link.uri
-                          )
+                          logUrl('Banxa WebView launch buy failure', link.uri)
                           showToast(
                             lstrings.fiat_plugin_buy_failed_try_again,
                             NOT_SUCCESS_TOAST_HIDE_MS
@@ -1399,7 +1396,7 @@ export const banxaRampPlugin: RampPluginFactory = (
                     clearInterval(interval)
                   },
                   onUrlChange: async (changeUrl: string): Promise<void> => {
-                    console.log(`onUrlChange url=${changeUrl}`)
+                    logUrl('onUrlChange', changeUrl)
                     if (isReturnUrl(changeUrl, 'success')) {
                       clearInterval(interval)
                       navigation.pop()
