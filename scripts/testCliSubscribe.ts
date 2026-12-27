@@ -189,6 +189,27 @@ async function engineLog(
   }
 }
 
+/**
+ * The first `engine-status` that shows a subscriber holding the engine open,
+ * or the last one after 30 seconds.
+ *
+ * `idleShutdownAt` is null only while something holds the engine open, and no
+ * case that calls this has an account logged in. Polled rather than slept
+ * for, because how long a `subscribe` child takes to attach depends on what
+ * else the machine is running.
+ */
+async function statusOnceSubscribed(
+  status: () => { out: string }
+): Promise<{ attached: boolean; out: string }> {
+  const deadline = Date.now() + 30_000
+  while (true) {
+    const { out } = status()
+    const attached = /"idleShutdownAt":\s*null/.test(out)
+    if (attached || Date.now() > deadline) return { attached, out }
+    await sleep(100)
+  }
+}
+
 async function main(): Promise<void> {
   // The suite's own engine and data directory, so a throw anywhere below
   // still stops it.
@@ -231,13 +252,11 @@ async function main(): Promise<void> {
       resolve(code ?? -1)
     })
   })
-  await sleep(2500)
 
-  const held = cli('engine-status')
+  const held = await statusOnceSubscribed(() => cli('engine-status'))
   check(
     'a subscriber holds off idle shutdown',
-    /"idleShutdownAt":\s*null/.test(held.out) &&
-      /"sessionCount":\s*0/.test(held.out),
+    held.attached && /"sessionCount":\s*0/.test(held.out),
     held.out.slice(0, 200)
   )
 
@@ -342,13 +361,16 @@ async function main(): Promise<void> {
   const liveDir = `${DIR}-live`
   registerEngine(liveDir)
   fs.mkdirSync(liveDir, { recursive: true })
+  const liveStatus = (): { out: string } => {
+    const result = spawnSync(
+      'node',
+      [...CLI, '--fake', `--directory=${liveDir}`, 'engine-status'],
+      { encoding: 'utf8', timeout: 60_000 }
+    )
+    return { out: (result.stdout ?? '') + (result.stderr ?? '') }
+  }
   // Start the engine first, so the signal cannot land during a spawn.
-  spawnSync('node', [
-    ...CLI,
-    '--fake',
-    `--directory=${liveDir}`,
-    'engine-status'
-  ])
+  liveStatus()
   const live: ChildProcess = spawn(
     'node',
     [...CLI, '--fake', `--directory=${liveDir}`, 'subscribe'],
@@ -362,14 +384,16 @@ async function main(): Promise<void> {
       resolve(signal != null ? `signal ${signal}` : `code ${code ?? -1}`)
     })
   })
-  // The engine is already up, so the only work before the stream opens is
-  // the readiness ping and the HTTP GET. The engine sends no frame on
-  // connect — there is nothing to wait *for* on stdout — so this waits long
-  // enough that the stream is certainly open, and then checks the process is
-  // still there, which is what distinguishes "streaming" from "exited
-  // early".
-  await sleep(3000)
-  check('the subscription was still streaming', !liveExited, 'exited early')
+  // The engine sends no frame on connect, so there is nothing to wait *for*
+  // on stdout. The engine's own status says when the stream is open.
+  const liveHeld = await statusOnceSubscribed(liveStatus)
+  // `spawnSync` holds up events, so give an `exit` time to arrive.
+  await sleep(100)
+  check(
+    'the subscription was still streaming',
+    liveHeld.attached && !liveExited,
+    liveExited ? 'exited early' : liveHeld.out.slice(0, 200)
+  )
   live.kill('SIGINT')
   const liveCode = await Promise.race([
     liveExit,
@@ -453,11 +477,10 @@ async function main(): Promise<void> {
       resolve(code ?? -1)
     })
   })
-  await sleep(2500)
-  const whileHeld = detachCli('engine-status')
+  const whileHeld = await statusOnceSubscribed(() => detachCli('engine-status'))
   check(
     'the idle timer is disarmed while a subscriber is attached',
-    /"idleShutdownAt":\s*null/.test(whileHeld.out),
+    whileHeld.attached,
     whileHeld.out.slice(0, 200)
   )
 
