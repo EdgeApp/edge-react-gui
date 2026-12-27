@@ -1030,30 +1030,6 @@ export class FakeEngine {
     })
   }
 
-  private summary(wallet: FakeWallet): object {
-    const { pluginId } = wallet
-    return {
-      walletId: wallet.id,
-      id: wallet.id,
-      type: wallet.type,
-      name: wallet.name,
-      pluginId,
-      currencyCode: codeOf(pluginId),
-      fiatCurrencyCode: 'iso:USD',
-      blockHeight: wallet.height,
-      syncStatus: { totalRatio: wallet.ratio },
-      // Rounded, as the engine's is, so it says 100% too early:
-      syncRatio: `${Math.round(wallet.ratio * 100)}%`,
-      paused: false,
-      created: null,
-      enabledTokenIds: wallet.enabledTokenIds,
-      detectedTokenIds: wallet.detectedTokenIds,
-      unactivatedTokenIds: wallet.enabledTokenIds.filter(tokenId =>
-        this.isRefused(pluginId, wallet.address, tokenId)
-      )
-    }
-  }
-
   /** The same balance in display units; null for a token with no settings. */
   private display(wallet: FakeWallet, tokenId: TokenId): string | null {
     const { pluginId } = wallet

@@ -1,16 +1,12 @@
 // How the service stops. Whatever may still end with nothing sent does so at
 // once. What is past that point is left to end by itself.
 
-import { OwnError } from './errors'
-
 /** The service is stopping, and this was not begun or not finished. */
-export class Stopped extends OwnError {
+export class Stopped extends Error {
   readonly code = 'stopping'
 
   constructor() {
-    super(
-      'The service is stopping, and this is not finished. Send the same request again'
-    )
+    super('The service is stopping. Nothing was sent or entered')
   }
 }
 
