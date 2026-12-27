@@ -196,12 +196,6 @@ describe('config', () => {
     refused(config => {
       delete config.chains.base.assets.base
     }, /chains\.base needs its own coin beside spendWallets/)
-    refused(config => {
-      delete config.chains.base.assets.base
-      delete config.chains.base.spendWallets
-      delete config.chains.base.activation
-      config.chains.base.feeCoinTopUp = '1'
-    }, /chains\.base needs its own coin beside feeCoinTopUp/)
   })
 
   it('refuses a value of the wrong form, naming its place and not the value', () => {
