@@ -548,6 +548,7 @@ exports[`TextInputModal should render with a blank input field 1`] = `
               }
               multiline={false}
               onBlur={[Function]}
+              onChange={[Function]}
               onChangeText={[Function]}
               onFocus={[Function]}
               onSubmitEditing={[Function]}
@@ -579,6 +580,44 @@ exports[`TextInputModal should render with a blank input field 1`] = `
               textAlignVertical="top"
             />
           </View>
+          <View
+            collapsable={false}
+            jestAnimatedProps={
+              {
+                "value": {},
+              }
+            }
+            jestAnimatedStyle={
+              {
+                "value": {
+                  "width": 0,
+                },
+              }
+            }
+            jestInlineStyle={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                  "flexShrink": 0,
+                  "overflow": "hidden",
+                },
+              ]
+            }
+            style={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                  "flexShrink": 0,
+                  "overflow": "hidden",
+                },
+                {
+                  "width": 0,
+                },
+              ]
+            }
+          />
           <View
             accessibilityState={
               {
@@ -691,6 +730,56 @@ exports[`TextInputModal should render with a blank input field 1`] = `
               </Text>
             </View>
           </View>
+        </View>
+        <View
+          collapsable={false}
+          jestAnimatedProps={
+            {
+              "value": {},
+            }
+          }
+          jestAnimatedStyle={
+            {
+              "value": {},
+            }
+          }
+          jestInlineStyle={
+            [
+              {
+                "flexDirection": "row",
+                "height": 22,
+                "justifyContent": "space-between",
+                "paddingHorizontal": 11,
+              },
+              {
+                "marginBottom": -22,
+              },
+            ]
+          }
+          noLayoutFlow={true}
+          pointerEvents="none"
+          style={
+            [
+              {
+                "flexDirection": "row",
+                "height": 22,
+                "justifyContent": "space-between",
+                "paddingHorizontal": 11,
+              },
+              {
+                "marginBottom": -22,
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "flexShrink": 1,
+              }
+            }
+          />
+          <View />
         </View>
       </View>
       <View
@@ -1400,6 +1489,7 @@ exports[`TextInputModal should render with a populated input field 1`] = `
               }
               multiline={false}
               onBlur={[Function]}
+              onChange={[Function]}
               onChangeText={[Function]}
               onFocus={[Function]}
               onSubmitEditing={[Function]}
@@ -1431,6 +1521,44 @@ exports[`TextInputModal should render with a populated input field 1`] = `
               textAlignVertical="top"
             />
           </View>
+          <View
+            collapsable={false}
+            jestAnimatedProps={
+              {
+                "value": {},
+              }
+            }
+            jestAnimatedStyle={
+              {
+                "value": {
+                  "width": 0,
+                },
+              }
+            }
+            jestInlineStyle={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                  "flexShrink": 0,
+                  "overflow": "hidden",
+                },
+              ]
+            }
+            style={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                  "flexShrink": 0,
+                  "overflow": "hidden",
+                },
+                {
+                  "width": 0,
+                },
+              ]
+            }
+          />
           <View
             accessibilityState={
               {
@@ -1543,6 +1671,56 @@ exports[`TextInputModal should render with a populated input field 1`] = `
               </Text>
             </View>
           </View>
+        </View>
+        <View
+          collapsable={false}
+          jestAnimatedProps={
+            {
+              "value": {},
+            }
+          }
+          jestAnimatedStyle={
+            {
+              "value": {},
+            }
+          }
+          jestInlineStyle={
+            [
+              {
+                "flexDirection": "row",
+                "height": 22,
+                "justifyContent": "space-between",
+                "paddingHorizontal": 11,
+              },
+              {
+                "marginBottom": -22,
+              },
+            ]
+          }
+          noLayoutFlow={true}
+          pointerEvents="none"
+          style={
+            [
+              {
+                "flexDirection": "row",
+                "height": 22,
+                "justifyContent": "space-between",
+                "paddingHorizontal": 11,
+              },
+              {
+                "marginBottom": -22,
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "flexShrink": 1,
+              }
+            }
+          />
+          <View />
         </View>
       </View>
       <View

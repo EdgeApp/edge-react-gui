@@ -546,6 +546,7 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
             >
               <View
                 collapsable={false}
+                fade={1}
                 jestAnimatedProps={
                   {
                     "value": {},
@@ -554,6 +555,7 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
                 jestAnimatedStyle={
                   {
                     "value": {
+                      "opacity": 1,
                       "transform": [
                         {
                           "translateY": 0,
@@ -595,6 +597,7 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
                       "top": 0,
                     },
                     {
+                      "opacity": 1,
                       "transform": [
                         {
                           "translateY": 0,
@@ -709,6 +712,7 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
                 multiline={true}
                 numberOfLines={10}
                 onBlur={[Function]}
+                onChange={[Function]}
                 onChangeText={[Function]}
                 onFocus={[Function]}
                 onSubmitEditing={[Function]}
@@ -740,6 +744,44 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
                 textAlignVertical="top"
               />
             </View>
+            <View
+              collapsable={false}
+              jestAnimatedProps={
+                {
+                  "value": {},
+                }
+              }
+              jestAnimatedStyle={
+                {
+                  "value": {
+                    "width": 0,
+                  },
+                }
+              }
+              jestInlineStyle={
+                [
+                  {
+                    "alignSelf": "stretch",
+                    "flexDirection": "row",
+                    "flexShrink": 0,
+                    "overflow": "hidden",
+                  },
+                ]
+              }
+              style={
+                [
+                  {
+                    "alignSelf": "stretch",
+                    "flexDirection": "row",
+                    "flexShrink": 0,
+                    "overflow": "hidden",
+                  },
+                  {
+                    "width": 0,
+                  },
+                ]
+              }
+            />
             <View
               accessibilityState={
                 {
@@ -852,6 +894,56 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
                 </Text>
               </View>
             </View>
+          </View>
+          <View
+            collapsable={false}
+            jestAnimatedProps={
+              {
+                "value": {},
+              }
+            }
+            jestAnimatedStyle={
+              {
+                "value": {},
+              }
+            }
+            jestInlineStyle={
+              [
+                {
+                  "flexDirection": "row",
+                  "height": 22,
+                  "justifyContent": "space-between",
+                  "paddingHorizontal": 11,
+                },
+                {
+                  "marginBottom": -22,
+                },
+              ]
+            }
+            noLayoutFlow={true}
+            pointerEvents="none"
+            style={
+              [
+                {
+                  "flexDirection": "row",
+                  "height": 22,
+                  "justifyContent": "space-between",
+                  "paddingHorizontal": 11,
+                },
+                {
+                  "marginBottom": -22,
+                },
+              ]
+            }
+          >
+            <View
+              style={
+                {
+                  "flexShrink": 1,
+                }
+              }
+            />
+            <View />
           </View>
         </View>
         <View
