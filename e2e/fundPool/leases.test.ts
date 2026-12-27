@@ -330,6 +330,22 @@ describe('a lease', () => {
     assert.equal(entries(pool, 'lease'), 1)
   })
 
+  it('is the same for a repeat when the wallet has another address since', async () => {
+    const pool = await poolOf(['litecoin'])
+    const body = leaseBody('litecoin', topUp('litecoin'))
+    const first = await pool.clock.run(pool.leases.lease(body))
+    await pool.clock.pass(MINUTES)
+    const wallet = pool.fake.wallet('litecoin-spend-1')
+    const [now] = await pool.clock.run(pool.engine.addresses(wallet.id))
+    assert.notEqual(now, first.address)
+    for (const restarted of [false, true]) {
+      if (restarted) pool.restartService()
+      assert.deepEqual(await pool.clock.run(pool.leases.lease(body)), first)
+    }
+    assert.equal(leaseOf(pool, wallet.id), 'held')
+    assert.equal(pool.sent('litecoin').length, 1)
+  })
+
   it('is over for a repeat that its return overtakes', async () => {
     const pool = await poolOf(['ripple'])
     const body = leaseBody('ripple')
