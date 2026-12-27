@@ -437,7 +437,13 @@ call -H @"$HOME/fund-pool-header" "$URL/record" -d '{
 }'
 ```
 
-- **Good:** `200`, with the fee in USD.
+- **Good:** `200`, and `feeUsd` is what the wallet or the chain shows as this
+  fee, in USD. For the first check that is some cents at most.
+- **`400` with `Expected a cost of USD`:** `feeNative` is wrong. Mostly it is in
+  whole LTC or has too many digits. Nothing was entered, so mend it and send it
+  again.
+- **`feeUsd` is not that fee:** it is in the ledger, and nothing takes it back.
+  It counts against the caps until the month is over.
 - **Otherwise:** `already recorded` means that it was entered before, which is
   fine. `400` names the field that is wrong. `503` with `no price`: try again
   in some minutes.
@@ -900,6 +906,9 @@ that it cannot empty stays, and the log names it each time:
   restart the engine, as in step 6 of [an open payment](#an-open-payment):
   until then the wallet does not show the coins. If the wallet still stays, and
   the explorer shows nothing at its address, leave it. It costs nothing.
+- `A payment to it is in no block`: the pool sent the wallet some money that has
+  not come. While the chain has that payment, wait. If the chain dropped it, the
+  service looks for it for 14 days and then lets the wallet go.
 - `its number is one that a payment has`: go to
   [a payment the chain dropped](#a-payment-the-chain-dropped).
 - `its coin does not pay the fee`, or `the funding wallet does not accept it`:
@@ -1058,7 +1067,8 @@ It answers `{ leaseId, walletType, address, importText, expiresAt, topUp }`.
 - At `expiresAt` the wallet's return begins by itself. From then on the lane must
   not use it.
 - When the top-up fails, the lease ends at once, and a repeat gets `lease over`.
-  Only after `stopping` does a repeat go on with the same lease.
+- After `stopping` or `ledger unavailable`, or when the service ended in the
+  middle of the call, a repeat goes on with the same lease.
 
 **`POST /release`** takes `{ leaseId }`. It sends every token and then the coin to
 the funding wallet, and looks again until nothing is left to send. It answers
@@ -1114,7 +1124,9 @@ displayAmount, synced }`. Three of them can be `null`:
 | `feeNative` | the network fee, in the chain's own coin |
 | `received` | for a `swap`, and only then: `{ currency, nativeAmount }` that it gave |
 
-It answers `{ id, feeUsd, spreadUsd }`.
+It answers `{ id, feeUsd, spreadUsd }`. It is never refused for the caps. But a
+fee, or a loss of a `swap`, that is more than the cap of a whole day is taken
+for a slip, and gets `400` with nothing entered.
 
 `release` and `recover` also bring home a token that the settings do not name.
 In `returned`, `sent` and `dust` its currency is `<chain>/<token id>`.
@@ -1149,12 +1161,12 @@ service holds at once is closed with no answer.
 | 409 | `blocked: pool budget` | none moved | asks again on the next UTC day, or in the next month: a cap or the currency's `dailyFunds` is reached |
 | 409 | `blocked: pool funds` | none moved | tells a person. The funding wallet holds too little. In `release` and `recover`: a wallet's coin does not pay for sending its token |
 | 409 | `lease over` | a top-up may have been paid, and comes home with the wallet | asks for a new lease, with a new `requestId` |
-| 409 | `unresolved` | none by this call. An **earlier** one broadcast this payment, and it is not known whether it was sent | asks again later with the **same** `requestId`, never with a new one |
+| 409 | `unresolved` | none by this call. An **earlier** one broadcast this payment, and it is not known whether it was sent | asks again later with the **same** `requestId`, never with a new one. A `lease` is [the exception](#after-unresolved) |
 | 409 | `wallet on hold` | none moved. **Another** payment of the same wallet is open | asks again later with the same `requestId` |
 | 413 | `too large` | none moved | sends less than 256 KiB |
 | 500 | `internal error` | not known | asks again with the same `requestId`, which never pays twice |
 | 502 | `refused by the engine` | none moved: it was refused before it was broadcast | looks at the address and the amount. It can ask again with the same `requestId`. In `release` and `recover` it tells a person when it goes on: the pool may not accept a token, which [only a person can mend](#a-token-that-cannot-be-sent-home) |
-| 502 | `unresolved` | **this call** broadcast the payment, and it may have moved | asks again later with the **same** `requestId`, never with a new one. A `lease` is the exception: it is over, so the caller asks with a **new** one |
+| 502 | `unresolved` | **this call** broadcast the payment, and it may have moved | asks again later with the **same** `requestId`, never with a new one. A `lease` is [the exception](#after-unresolved) |
 | 503 | `busy` | none moved | asks again: other payments were first |
 | 503 | `engine unavailable` | none moved | asks again. If it goes on, a person [signs in](#after-the-mac-or-the-engine-restarts) |
 | 503 | `ledger unavailable` | none moved | tells a person: nothing is paid until the service restarts |
@@ -1162,12 +1174,17 @@ service holds at once is closed with no answer.
 | 503 | `stopping` | none moved | asks again when the service is back |
 | 503 | `wallets loading` | none moved | asks again in a minute or two |
 
-After `unresolved` the service closes the payment by itself when its wallet shows
+#### After `unresolved`
+
+The service closes the payment by itself when its wallet shows
 it, and the same `fund` then answers 200. If it does not within 15 minutes, a
 person does it: see [an open payment](#an-open-payment). When that person enters
-that it was never sent, the same `fund` pays. A `lease` whose top-up is
-`unresolved` is over, whatever becomes of the payment. What arrived comes home
-with the wallet.
+that it was never sent, the same `fund` pays.
+
+A `lease` whose top-up is `unresolved` is over, whatever becomes of the payment.
+What arrived comes home with the wallet. The caller sends the same request once
+more. When the answer is `lease over` or again `unresolved`, it asks for a new
+lease, with a new `requestId`.
 
 `internal error` means that the service failed in a way that nobody foresaw. If
 it goes on, the service's log has a line that begins with `An unforeseen`, or
