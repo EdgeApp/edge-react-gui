@@ -54,19 +54,17 @@ import { importTextOf, type WalletMaker } from './walletMaker'
 const MINUTES = 60 * 1000
 const DAYS = 24 * 60 * MINUTES
 
-/** A wallet with more transactions than this is due for retirement. */
+/**
+ * A lane imports its wallet on a phone, which must then read the wallet's whole
+ * history from the chain. So a wallet with more transactions than this is due
+ * for retirement, and so is one that has been this many days in service.
+ */
 const MAX_TRANSACTIONS = 200
-/** And so is one that has been this many days in service. */
 const MAX_DAYS = 90
 /** Longer than an order on the XRP exchange lives. */
 const ARCHIVE_AFTER_MS = 10 * MINUTES
-
-/** The engine's and the spender's words for a balance that cannot pay. */
-const CANNOT_PAY = new Set([
-  'DUST_SPEND',
-  'INSUFFICIENT_FUNDS',
-  'nothing to send'
-])
+/** Until a wallet that could not be archived is read again, if nothing moved. */
+const LOOK_AGAIN_MS = 60 * MINUTES
 
 export interface Lease {
   leaseId: string
@@ -240,7 +238,8 @@ export class Leases {
     const listed = [...chains].flatMap(([chainName, chain]) => {
       const stranded = [...ledger.state.retirements]
         .filter(
-          ([id, { chain }]) => chain === chainName && this.stranded.has(id)
+          ([id, retirement]) =>
+            retirement.chain === chainName && this.stranded.has(id)
         )
         .map(([walletId]) => walletId)
       return [...this.live(chainName).keys(), ...stranded].map(walletId => ({
@@ -523,8 +522,10 @@ export class Leases {
 
   /**
    * Sends every token of a wallet and then its coin to the funding wallet, and
-   * answers how many payments that took. `done` runs in the same tick as the
-   * check that nothing is on its way out of the wallet or to it.
+   * looks again until there is nothing to send. A token that the settings do
+   * not name goes too, so that no wallet is lent or archived with one. `done`
+   * runs in the same tick as the check that nothing is on its way out of the
+   * wallet or to it.
    */
   private async bringHome(work: HomeWork, done?: () => void): Promise<void> {
     const { engine, holdings, ledger, spender, stopping } = this.parts
@@ -711,7 +712,11 @@ export class Leases {
       if (!this.isFree(chainName, walletId)) continue
       await attempt(`The check of wallet ${walletId}`, async () => {
         // Its age counts also when its transactions cannot be read:
-        await this.count(this.chainOf(chainName), walletId).catch(() => {})
+        await this.count(this.chainOf(chainName), walletId).catch(
+          (error: unknown) => {
+            this.logStop(`The count of wallet ${walletId}`, error)
+          }
+        )
         if (this.isFree(chainName, walletId) && this.isDue(chainName, walletId))
           ledger.append({ kind: 'retiring', chain: chainName, walletId })
       })
@@ -737,83 +742,76 @@ export class Leases {
     if (replacement == null) {
       await this.replace(chainName, walletId)
     } else if (this.now() - Date.parse(replacement.at) >= ARCHIVE_AFTER_MS) {
+      // A new look reads all of the wallet's history. While nothing moves, only
+      // a person can change what it finds:
+      const lookedAt = this.parts.spender.currentSince(walletId) ?? -Infinity
+      const again = lookedAt + LOOK_AGAIN_MS
+      if (lookedAt > Date.parse(replacement.at) && this.now() < again) return
       await this.archive(chainName, walletId)
     }
   }
 
   private async replace(chainName: string, walletId: string): Promise<void> {
-    const { engine, ledger, spender, stopping } = this.parts
+    const { engine, holdings, ledger, maker, spender, stopping } = this.parts
     const chain = this.chainOf(chainName)
     const { activation, walletType } = chain
     const coin = [...chain.assets].find(([, { tokenId }]) => tokenId == null)
     if (activation == null || coin == null) {
-      throw new Error('The settings have no activation for its replacement')
+      throw new OwnError('The settings have no activation for its replacement')
     }
     await this.bringHome({ chainName, walletId, leaseId: null, run: null })
 
     // The name and the key come from the old wallet, so both are found again:
-    const replacement = await this.maker.make({
+    const { walletId: replacement } = await maker.make({
       walletType,
       name: `spend-after-${walletId}`
     })
     const [address] = await stopping.whileRunning(async () => {
-      await this.enableTokens(chain, replacement)
+      await holdings.enableTokens(chain, await engine.wallet(replacement))
       return await engine.addresses(replacement)
     })
     if (address == null) throw loading('The replacement has no address yet')
-    await spender.pay({
-      purpose: 'activation',
-      key: `activation:${walletId}`,
-      leaseId: null,
-      chain: chainName,
-      currency: coin[0],
-      address,
-      nativeAmount: activation,
-      run: null
-    })
+    const key = `activation:${walletId}`
+    const paid =
+      paymentMade(ledger.state, key) ??
+      (await spender.pay({
+        purpose: 'activation',
+        key,
+        leaseId: null,
+        chain: chainName,
+        currency: coin[0],
+        address,
+        nativeAmount: activation,
+        run: null
+      }))
     ledger.append({
       kind: 'replaced',
       walletId,
       replacement,
-      reserve: activation
+      reserve: paid.nativeAmount
     })
   }
 
   /** Archives a replaced wallet, once a fresh look finds nothing to send. */
   private async archive(chainName: string, walletId: string): Promise<void> {
-    const { engine, ledger, stopping } = this.parts
-    if (!(await this.isArchived(chainName, walletId))) {
+    const { engine, ledger, spender, stopping } = this.parts
+    const { fundingWalletId } = this.chainOf(chainName)
+    const wallets = await engine.currencyWallets()
+    // The engine may have archived it before its entry was written:
+    if (!isArchivedIn(wallets, walletId, fundingWalletId)) {
       // A lane's money can come in unseen, so no earlier view will do:
-      const sent = await this.bringHome({
+      await this.bringHome({
         chainName,
         walletId,
         leaseId: null,
         run: null,
         afresh: true
       })
-      if (sent > 0) return
+      await spender.checkLanded(walletId)
       stopping.check()
       await engine.setArchived(walletId, true)
     }
     ledger.append({ kind: 'archived', walletId })
-  }
-
-  /**
-   * Whether the engine archived a wallet before its entry was written. The
-   * list holds every wallet that is not, once the account is the pool's.
-   */
-  private async isArchived(
-    chainName: string,
-    walletId: string
-  ): Promise<boolean> {
-    const { currencyWallets, unloadedWallets } =
-      await this.parts.engine.currencyWallets()
-    const loaded = currencyWallets.map(wallet => wallet.walletId)
-    return (
-      loaded.includes(this.chainOf(chainName).fundingWalletId) &&
-      !loaded.includes(walletId) &&
-      unloadedWallets.every(wallet => wallet.walletId !== walletId)
-    )
   }
 }
 
