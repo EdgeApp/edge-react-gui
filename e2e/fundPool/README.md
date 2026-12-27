@@ -23,6 +23,7 @@ step fails and its text does not help, stop there. Nothing is lost by waiting.
 - [Repairs](#repairs): [an open payment](#an-open-payment),
   [a payment the chain dropped](#a-payment-the-chain-dropped),
   [a wallet that waits](#a-wallet-that-waits),
+  [a recovered key's wallet that stays](#a-recovered-keys-wallet-that-stays),
   [a token with no coin for its fee](#a-token-with-no-coin-for-its-fee),
   [a ledger that will not load](#a-ledger-that-will-not-load)
 - [The routes](#the-routes)
@@ -35,7 +36,9 @@ step fails and its text does not help, stop there. Nothing is lost by waiting.
 | A Mac with Apple silicon that is always on | yours. Do every step of [Install](#install) at its own screen, signed in as the user who will own the service |
 | The pool account's username, password and 2FA code | the pool's owner. Never the treasury's: this service must not know it |
 | The Mac's address on the local network | your router. Have the router give the Mac the same address every time |
-| The CLI's version | the newest `cli-v` entry on the [CLI releases](https://github.com/EdgeApp/edge-react-gui/releases?q=cli-v). Take one that is as new as the checkout of step 9, or newer |
+| `git`, from Apple's command line tools | type `git --version`. If macOS offers to install the tools, accept, wait until they are installed, and type it again until it prints a version. `xcode-select --install` asks for them by hand |
+| `jq` | type `jq --version`. macOS 15 and later have it. On an older one, put the program from [its releases](https://jqlang.org/download/) in `~/.local/bin` under the name `jq`, and `chmod +x` it |
+| The CLI's version | the newest `cli-v` entry on the [CLI releases](https://github.com/EdgeApp/edge-react-gui/releases?q=cli-v). `4.53.1-dev-paul-cliWip` is the oldest that will do, and is marked as a pre-release. Its code has all that the service calls, but nobody has installed it for a pool yet. If the list has neither that one nor a newer one, stop and ask whoever maintains this code to publish one |
 | 0.002 LTC, for the first check | the pool's owner, who sends it when [Put money in](#put-money-in) says so |
 
 Text between `<` and `>` is a value to fill in. Type everything else as it is,
@@ -98,7 +101,10 @@ grep ' install.sh$' SHA256SUMS | shasum -a 256 -c - && bash install.sh --version
 - **Good:** it prints `install.sh: OK`, and at the end `Installed the Edge
   CLI`. Then `edge-cli --version` prints the version.
 - **Otherwise:** if it says `FAILED`, nothing was installed. Delete both files
-  and download them again. If it fails twice, do not run the file.
+  and download them again. If it fails twice, do not run the file. If the
+  installer itself stops with an error, such as a package that `npm` cannot
+  download, this release cannot be installed any more. Take a newer one, or
+  stop and ask for one.
 
 ### 4. Write the engine's launchd job
 
@@ -209,7 +215,10 @@ git -C "$CHECKOUT" checkout <the branch or commit to run>
 ```
 
 - **Good:** `ls "$CHECKOUT/e2e/fundPool/cli.ts"` prints the file's path.
-- **Otherwise:** the branch or commit does not have the service yet.
+- **Otherwise:** if it says `xcrun: error` or `No developer tools were found`,
+  the Mac has no `git` yet: see [what you need first](#what-you-need-first),
+  and do the step again. If both commands went well and the file is not there,
+  the branch or commit does not have the service yet.
 
 ### 10. Install what the code needs
 
@@ -648,6 +657,12 @@ For the steps here that say "with the service stopped", type
 end. The engine stays on. With the service stopped, nothing keeps the account
 signed in, so after a long break do step 6 again.
 
+`call`, `$URL` and the header file are not on the Mac. They are on the other
+computer, and `call` and `$URL` only in the window where you did
+[step 18](#18-keep-the-address-the-pin-and-the-key-for-this-window). In a new
+window, do step 18 again first. A command with `pool`, `$POOL`, `edge-cli`,
+`start_job` or `stop_job` is for the Mac.
+
 ### An open payment
 
 A payment is **open** from its broadcast until its wallet shows it. If the
@@ -699,6 +714,10 @@ only a person can close the payment.
    `grep '"replaced"' "$POOL"/ledger/*.jsonl` shows a line with the wallet that
    it was for, nobody asks again: pay the same amount to the same `address` with
    `fund`, as in [step 26](#26-pay).
+
+   **Otherwise:** `The chain can still take this payment` names the time from
+   which the command works, and what else must be true by then. Nothing was
+   entered. Start the service, and come back after that time.
 6. **On Cardano**, restart the engine as well, before you start the service:
    `stop_job app.edge.cli-engine`, [step 5](#5-start-the-engine) and
    [step 6](#6-sign-in-to-the-pool-account). Until it restarts, the engine
@@ -711,7 +730,9 @@ nothing is left to do.
 #### The check for each chain
 
 `--not-sent` says that a payment **can never land**. If you say it and the
-payment lands after all, the caller may be paid twice.
+payment lands after all, the caller may be paid twice. `settle` refuses it
+before the times below are over. It cannot see the chain, so the rest is for you
+to look at. It prints what that is.
 
 | Chain | The payment can never land when |
 | --- | --- |
@@ -741,7 +762,8 @@ payment lands after all, the caller may be paid twice.
   Then `settle`, start the service, and enter your payment with `record`, as in
   [step 22](#22-enter-it-in-the-ledger), with the kind `send`.
 - **A `purpose` of `return` or `recovery`** goes to the pool itself, so it pays
-  nobody twice. For it, absence from the chain is enough. If it lands after all,
+  nobody twice. For it, absence from the chain is enough, once the time above
+  is over. If it lands after all,
   enter it with `record`, with the kind `return`, so that its fee counts.
 
 ### A payment the chain dropped
@@ -819,6 +841,26 @@ was sent. It mostly ends by itself in a minute or two.
   [step 6](#6-sign-in-to-the-pool-account), and start the service.
 
 `503` with `busy` means that other payments were first. The caller asks again.
+
+### A recovered key's wallet that stays
+
+`recover` puts a wallet's key into the pool account, and takes the wallet out
+again when it is empty. Four days after a `recover` that could not do that, the
+service tries by itself once an hour. It sends home what the wallet holds. One
+that it cannot empty stays, and the log names it each time:
+
+- `Its last payment is in no block`: look for that payment in a block explorer.
+  While the chain has it, wait. **On Cardano**, if the chain has dropped it,
+  restart the engine, as in step 6 of [an open payment](#an-open-payment):
+  until then the wallet does not show the coins. If the wallet still stays, and
+  the explorer shows nothing at its address, leave it. It costs nothing.
+- `its number is one that a payment has`: go to
+  [a payment the chain dropped](#a-payment-the-chain-dropped).
+- `its coin does not pay the fee`: go on with
+  [the next part](#a-token-with-no-coin-for-its-fee).
+- `The settings have no` with a chain: put the chain back into `pool.json`, or
+  leave the wallet where it is.
+- Anything else mostly ends by itself in some hours.
 
 ### A token with no coin for its fee
 
@@ -912,6 +954,56 @@ An answer other than 2xx is `{ error, code }`. A caller that got no answer sends
 the same request again, with the same `requestId`. It may wait 17 minutes for
 `fund` and `lease`, 23 for `release` of one currency and 20 more for each
 further one, and 50 for `recover`.
+
+`500` with `internal error` means that the service failed in a way that nobody
+foresaw. It says nothing about the money: ask again with the same `requestId`,
+which never pays twice. If it goes on, the service's log has a line that begins
+with `An unforeseen`. Give that line to whoever maintains this code.
+
+In `budget`, each entry of `spendWallets` has `chain`, `walletId`,
+`transactions`, `leased` and `stranded`. `"stranded":true` means that the
+wallet is not lent any more, because it holds a token that its coin cannot pay
+to send home. It waits for a person: see
+[a token with no coin for its fee](#a-token-with-no-coin-for-its-fee).
+
+`release` and `recover` also bring home a token that the settings do not name.
+In `returned` and in `sent` its currency is `<chain>/<token id>`.
+
+### What `recover` answers
+
+It answers 200 with one entry in `results` for each key, and `recovered` is true
+when none of them is `failed`.
+
+| `outcome` | Meaning | The caller |
+| --- | --- | --- |
+| `recovered` | all that could be sent is sent. For a `wif`, the sweep is also in a block | deletes the key |
+| `empty` | it held nothing, and the service never swept it | deletes the key |
+| `dust` | it holds too little to pay a fee. `dust` says what is left | deletes the key |
+| `failed` | it is not finished. `reason` says why | keeps the key, and calls again |
+
+**A `wif` is never `recovered` by the first call.** The key is the only way to
+its money, and a chain can drop a payment that it took. So the first call sends
+the sweep and answers `failed` with the reason `sent, not confirmed`, with the
+payment in `sent`. The caller keeps the key and calls again some minutes later:
+
+- The sweep is in a block: `recovered`, with that sweep in `sent`. Every later
+  call answers the same.
+- It still waits: `sent, not confirmed` again. Nothing more is paid.
+- The chain dropped it: the call sweeps again. When that comes out as the same
+  transaction, it is the same payment, with the same `txid` and no second fee.
+  Otherwise it is another one that spends the same coins, so only one of the
+  two can land. Until one does, `sent` has both.
+
+So `sent` can name a payment that an earlier answer named too. Count each `txid`
+once.
+
+A caller that sweeps a key itself, and not with `recover`, waits until its own
+sweep is in a block before it calls. The service does not know that sweep, and
+answers `empty` as soon as the key shows nothing.
+
+For `privateKeys` the pool account keeps the key, so `recovered` does not wait
+for a block. A payment that is dropped after that is
+[made again by the service](#a-recovered-keys-wallet-that-stays).
 
 ## The files
 
