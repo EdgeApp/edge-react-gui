@@ -17,6 +17,7 @@ import type { Budget, Reservation } from './budget'
 import type { ChainConfig } from './config'
 import {
   type Clock,
+  ENGINE_ROUTES,
   type EngineClient,
   EngineRefused,
   type EngineTx,
@@ -61,7 +62,6 @@ const QUEUE_MS = 5 * MINUTES
 
 const BROADCAST_TRIES = 3
 const BROADCAST_PAUSE_MS = 10 * SECONDS
-const BROADCAST_TRY_MS = 60 * SECONDS
 /** All the tries together, inside the five minutes a handle lives. */
 const BROADCAST_MS = 4 * MINUTES
 
@@ -235,6 +235,9 @@ interface View {
   settled: boolean
   current: boolean
 }
+
+/** How a try to broadcast a payment ended. */
+type Broadcast = { txid: string } | { txid: null; error: unknown }
 
 /** One wait for a wallet's view. */
 interface Reading {
@@ -808,14 +811,16 @@ export class Spender {
     if (known().sentTxid != null) this.sentAgainAt.set(id, this.now())
     let sent: Payment | undefined
     try {
-      const { txid, error: refusal } = await this.broadcast(line, objectId)
-      if (txid == null) {
+      const answer = await this.broadcast(line, objectId)
+      if (answer.txid == null) {
         // As when a node has it already. What became of it, the chain shows:
         const { sentTxid } = known()
         if (sentTxid != null) return paymentOf(line, sentTxid)
-        if (await this.isShown(line)) return this.close(line, line.txid)
-        throw refusal
+        const txid = await this.shownTxid(line, answer.error)
+        sent = paymentOf(line, txid)
+        return this.close(line, txid)
       }
+      const { txid } = answer
       const owner = ledger.state.ownerOfTxid(pluginId, txid)
       if (owner != null && owner !== id) {
         ledger.append({ kind: 'void', intent: id, reason: 'repeated txid' })
@@ -864,7 +869,7 @@ export class Spender {
   private async broadcast(
     line: IntentLine,
     objectId: string
-  ): Promise<{ txid: string | null; error?: unknown }> {
+  ): Promise<Broadcast> {
     const until = this.now() + BROADCAST_MS
     let tries = 0
     let last: unknown
@@ -872,13 +877,12 @@ export class Spender {
       try {
         const { transaction } = await this.parts.engine.broadcast(
           objectId,
-          Math.min(BROADCAST_TRY_MS, until - this.now())
+          Math.min(ENGINE_ROUTES.broadcastTx.limitMs, until - this.now())
         )
         const txid = transaction.txid === '' ? line.txid : transaction.txid
-        return {
-          txid,
-          error: new OwnError('the broadcast was answered with no txid')
-        }
+        if (txid != null) return { txid }
+        const error = new OwnError('the broadcast was answered with no txid')
+        return { txid, error }
       } catch (error) {
         // The first refusal of the chain says more than what follows it:
         const engineCode =
@@ -901,12 +905,24 @@ export class Spender {
     }
   }
 
-  private async isShown(line: IntentLine): Promise<boolean> {
-    if (line.txid == null) return false
-    const shown = await this.findTxs(line.walletId, line.tokenId, [
-      { txid: line.txid, at: line.at }
-    ])
-    return shown.size > 0
+  /**
+   * The txid of a payment that was refused, when its wallet shows it all the
+   * same. Throws the refusal when it does not, or cannot be read.
+   */
+  private async shownTxid(line: IntentLine, refusal: unknown): Promise<string> {
+    const { walletId, tokenId, txid, at } = line
+    if (txid == null) throw refusal
+    const shown = await this.findTxs(walletId, tokenId, [{ txid, at }]).catch(
+      (error: unknown) => {
+        throw new OwnError(
+          `${wordsOf(refusal)}, and then its wallet was not read: ${wordsOf(
+            error
+          )}`
+        )
+      }
+    )
+    if (shown.size === 0) throw refusal
+    return txid
   }
 
   /** Enters that a wallet shows a payment: it is sent, and saved. */
