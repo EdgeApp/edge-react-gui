@@ -7,8 +7,15 @@ import { hide } from '../runner/redact'
 import { dayCap } from './budget'
 import type { Lease } from './leases'
 import type { LeaseLine } from './ledger'
-import type { FakeRoute, Fault } from './test/fakeEngine'
-import { codeOf, Pool, RUN, TOKENS } from './test/helpers'
+import type { FakeRoute } from './test/fakeEngine'
+import {
+  broadcastFailed,
+  closingPools,
+  codeOf,
+  type Pool,
+  RUN,
+  TOKENS
+} from './test/helpers'
 import { type Reply, Service } from './test/service'
 
 const SECONDS = 1000
@@ -19,21 +26,21 @@ const DAY = '2026-12-10'
 /** What a new spend wallet holds of its coin, and a replacement is given. */
 const COIN = 1e6
 const ACTIVATION = '500000'
+/** Cardano takes no payment as small as those. */
+const scaleOf = (pluginId: string): number => (pluginId === 'cardano' ? 5 : 1)
 
-const open: Pool[] = []
 const services: Service[] = []
 
 /** A pool with this many spend wallets on each chain, a week in service. */
 async function poolOf(plugins: string[], wallets = 1): Promise<Pool> {
-  const pool = await Pool.open(NOON, plugins)
-  open.push(pool)
+  const pool = await openPool(NOON, plugins)
   for (const [pluginId, chain] of pool.chains) {
     chain.activation = ACTIVATION
     chain.spendWallets = []
     for (let i = 1; i <= wallets; ++i) {
       const walletId = `${pluginId}-spend-${i}`
       chain.spendWallets.push({ walletId, inServiceSince: '2026-12-03' })
-      pool.addWallet(pluginId, walletId, BigInt(COIN))
+      pool.addWallet(pluginId, walletId, BigInt(COIN * scaleOf(pluginId)))
     }
   }
   pool.fake.pollAll()
@@ -75,13 +82,16 @@ async function lend(
   return await pool.clock.run(pool.leases.lease(leaseBody(chain, over)))
 }
 
-const lost: Fault = {
-  how: 'work, then fail',
-  status: 502,
-  code: 'BROADCAST_FAILED',
-  message: 'timeout'
+const lost = broadcastFailed('work, then fail')
+const refused = broadcastFailed()
+
+/** Lets time pass until something is so, which may take two hours. */
+async function until(pool: Pool, isSo: () => boolean): Promise<void> {
+  for (let i = 0; !isSo(); ++i) {
+    assert.ok(i < 360, 'It never came')
+    await pool.clock.pass(20 * SECONDS)
+  }
 }
-const refused: Fault = { ...lost, how: 'refuse' }
 
 /** How many of a kind of entry the ledger has. */
 const entries = (pool: Pool, kind: string): number =>
@@ -742,14 +752,17 @@ const replacementOf = (pool: Pool, walletId: string): string => {
 function assertRetired(pool: Pool, pluginId: string): void {
   const old = `${pluginId}-spend-1`
   const fresh = replacementOf(pool, old)
-  const made = [...pool.fake.wallets.values()].filter(({ name }) =>
-    name.startsWith('spend-after')
+  const made = [...pool.fake.wallets.values()].filter(
+    ({ name }) => name?.startsWith('spend-after') === true
   )
   assert.deepEqual(
     made.map(({ id }) => id),
     [fresh]
   )
-  assert.equal(balanceOf(pool, pluginId, fresh), Number(ACTIVATION))
+  assert.equal(
+    balanceOf(pool, pluginId, fresh),
+    Number(ACTIVATION) * scaleOf(pluginId)
+  )
   assert.equal(balanceOf(pool, pluginId, old), 0)
   assert.equal(pool.fake.wallet(old).archived, true)
   for (const kind of ['retiring', 'replaced', 'archived']) {
