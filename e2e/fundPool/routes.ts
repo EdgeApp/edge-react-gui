@@ -425,7 +425,7 @@ export function poolRoutes(parts: PoolParts): Routes {
       }
       // The pool's own payment may be entered here in place of `settle`, which
       // could then never have its txid. A wallet shows the fee with the amount:
-      const own = [...ledger.state.open.values()].find(
+      const own = [...ledger.state.open.values()].filter(
         ({ line, sentTxid }) =>
           line.pluginId === pluginId &&
           (sentTxid ?? line.txid) == null &&
@@ -435,11 +435,18 @@ export function poolRoutes(parts: PoolParts): Routes {
             BigInt(line.nativeAmount) + BigInt(line.feeNative)
           ].includes(BigInt(nativeAmount))
       )
-      if (own != null) {
+      const left = own.find(({ line }) => !spender.isSending(line.id))
+      if (left != null) {
         throw new RequestRefused(
           'unresolved',
           'This may be a payment of the pool that is open. A person closes that one with `pool settle`, and not with `record`',
-          own.line.id
+          left.line.id
+        )
+      }
+      if (own.length > 0) {
+        throw new Refusal(
+          'busy',
+          'This may be a payment of the pool that is on its way'
         )
       }
     }
