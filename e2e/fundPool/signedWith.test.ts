@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { COUNTING_PLUGINS } from './ledger'
-import { signedNumber } from './signedWith'
-import { signCosmos, signStellar, signXrp } from './test/signPayment'
+import { PLUGIN_IDS, rulesOf, signedNumber } from './plugins'
+import { signedCoins } from './signedWith'
+import { signCoins, signCosmos, signStellar, signXrp } from './test/signPayment'
 
 const COSMOS = ['cosmoshub', 'osmosis', 'thorchainrune']
 
@@ -55,7 +55,9 @@ describe('signedWith', () => {
   })
 
   it('reads every chain that counts, and no other', () => {
-    for (const pluginId of COUNTING_PLUGINS) {
+    const counting = PLUGIN_IDS.filter(id => rulesOf(id).readNumber != null)
+    assert.equal(counting.length, 6)
+    for (const pluginId of counting) {
       const signedTx =
         pluginId === 'ripple'
           ? signXrp(9).signedTx
@@ -120,6 +122,39 @@ describe('signedWith', () => {
           `${pluginId} ${i}`
         )
       })
+    }
+  })
+})
+
+describe('signedCoins', () => {
+  const coinsOf = (count: number): string[] =>
+    Array.from(
+      { length: count },
+      (_, i) => `${i.toString(16).padStart(64, 'ab')}:${i * 70000}`
+    )
+
+  it("reads the coins from what the plugin's library signs", () => {
+    for (const segwit of [true, false]) {
+      for (const count of [1, 2, 252, 253, 300]) {
+        for (const scriptBytes of [0, 23, 107, 253]) {
+          const coins = coinsOf(count)
+          const signedTx = signCoins(coins, BigInt(5), { segwit, scriptBytes })
+          assert.deepEqual(signedCoins(signedTx), coins)
+        }
+      }
+    }
+  })
+
+  it('reads none from bytes that are cut or are something else', () => {
+    const signedTx = signCoins(coinsOf(2), BigInt(5))
+    // To the end of the last input, behind which the outputs come:
+    const inputs = 2 * (6 + 1 + 2 * (32 + 4 + 1 + 23 + 4))
+    for (let end = 0; end <= inputs; ++end) {
+      assert.equal(signedCoins(signedTx.slice(0, end)), undefined, String(end))
+    }
+    const many = `02000000fe${'00'.repeat(200)}`
+    for (const bad of ['', 'zz', many, `0200000000${'00'.repeat(9)}`]) {
+      assert.equal(signedCoins(bad), undefined)
     }
   })
 })

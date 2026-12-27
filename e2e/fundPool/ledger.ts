@@ -48,6 +48,7 @@ import {
 } from './config'
 import { OwnError } from './errors'
 import { asMicros, asNativeAmount } from './money'
+import { rulesOf } from './plugins'
 
 /** The ledger cannot be read or written, so nothing that needs it may happen. */
 export class LedgerUnavailable extends OwnError {
@@ -57,15 +58,12 @@ export class LedgerUnavailable extends OwnError {
 /** An entry that the ledger's own state does not allow. Nothing was written. */
 export class LedgerRefusal extends OwnError {}
 
-/** The plugins of the chains that give each of a wallet's payments a number. */
-export const COUNTING_PLUGINS: ReadonlySet<string> = new Set([
-  'base',
-  'cosmoshub',
-  'osmosis',
-  'ripple',
-  'stellar',
-  'thorchainrune'
-])
+/**
+ * Whether a payment that is saved can still be entered as never sent: only
+ * where the chain gives each payment a number, which a dropped one blocks.
+ */
+export const canVoidSaved = (pluginId: string): boolean =>
+  rulesOf(pluginId).readNumber != null
 
 /** The UTC day of a moment, `YYYY-MM-DD`. */
 export const dayOf = (time: Date): string => time.toISOString().slice(0, 10)
@@ -331,9 +329,14 @@ export const sameTxid = (txid: string): string =>
     ? txid.replace(/^0x/i, '').toLowerCase()
     : txid
 
-/** One address, however it is written: only hex has no case. */
+/**
+ * One address, however it is written: hex has no case, and a bech32 one is the
+ * same in capitals. No other form in capitals has a 1 in it.
+ */
 export const sameAddress = (address: string): string =>
-  /^0x/i.test(address) ? address.toLowerCase() : address
+  /^0x/i.test(address) || /^[A-Z]+1[A-Z0-9]+$/.test(address)
+    ? address.toLowerCase()
+    : address
 
 function found<T>(map: Map<string, T>, id: string): T {
   const item = map.get(id)
@@ -491,7 +494,7 @@ export class LedgerState {
     if (intent.void) return 'follows the void of its intent'
     if (line.day !== intent.line.day) return "is not on its intent's day"
     if (line.kind === 'void') {
-      return intent.saved && !COUNTING_PLUGINS.has(intent.line.pluginId)
+      return intent.saved && !canVoidSaved(intent.line.pluginId)
         ? 'voids a saved payment, which this chain does not allow'
         : undefined
     }
