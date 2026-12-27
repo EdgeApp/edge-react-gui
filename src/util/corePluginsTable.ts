@@ -146,6 +146,7 @@ export function buildSwapPlugins(maps: CorePluginMaps): EdgeCorePluginsInit {
 
   return {
     // Centralized Swaps
+    changeangel: swapInit('changeangel'),
     changehero: swapInit('changehero'),
     changenow: swapInit('changenow'),
     changelly: swapInit('changelly'),

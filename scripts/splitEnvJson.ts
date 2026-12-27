@@ -82,6 +82,7 @@ export const CURRENCY_INIT_MAP: Record<string, string> = {
 
 /** Legacy `*_INIT` field name -> swap plugin ID. */
 export const SWAP_INIT_MAP: Record<string, string> = {
+  CHANGEANGEL_INIT: 'changeangel',
   CHANGEHERO_INIT: 'changehero',
   CHANGE_NOW_INIT: 'changenow',
   CHANGELLY_INIT: 'changelly',
