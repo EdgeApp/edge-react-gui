@@ -8,7 +8,6 @@ import type {
 import * as React from 'react'
 import { ActivityIndicator, type ListRenderItemInfo, View } from 'react-native'
 import { FlatList } from 'react-native-gesture-handler'
-import IonIcon from 'react-native-vector-icons/Ionicons'
 import { sprintf } from 'sprintf-js'
 
 import {
@@ -32,6 +31,7 @@ import { showError } from '../services/AirshipInstance'
 import { useTheme } from '../services/ThemeContext'
 import { CreateWalletSelectCryptoRow } from '../themed/CreateWalletSelectCryptoRow'
 import { SceneHeader } from '../themed/SceneHeader'
+import { VectorIcon } from '../themed/VectorIcon'
 import type { MigrateWalletItem } from './MigrateWalletSelectCryptoScene'
 
 export interface MigrateWalletCompletionParams {
@@ -382,7 +382,8 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
     )
     if (itemStatus[item.key] === 'complete')
       icon = (
-        <IonIcon
+        <VectorIcon
+          font="Ionicons"
           name="checkmark-circle-outline"
           size={theme.rem(1.5)}
           color={theme.iconTappable}
@@ -390,7 +391,8 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
       )
     if (itemStatus[item.key] === 'error')
       icon = (
-        <IonIcon
+        <VectorIcon
+          font="Ionicons"
           name="warning-outline"
           style={{ paddingRight: theme.rem(0.0625) }}
           size={theme.rem(1.5)}
