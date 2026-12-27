@@ -298,7 +298,8 @@ const signed = isSignedPublish({
 // with the guide about this. `--ignore-scripts` because the CLI needs no
 // dependency's install script (its native modules have JavaScript
 // fallbacks, and this repository and the release installer install with
-// scripts off), so an install runs no code from the dependency tree.
+// scripts off), so an install runs no code from the dependency tree, but for
+// a git dependency's `prepare` script, which cliShrinkwrap.ts refuses.
 // `--legacy-peer-deps` because the published `npm-shrinkwrap.json` is the
 // app's tree, resolved with legacy peers, which strict peer resolution
 // judges invalid (`npm ci` refuses it). `npx` resolves the same

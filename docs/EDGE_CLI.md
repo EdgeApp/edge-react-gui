@@ -133,7 +133,9 @@ Without it a global install pulls React Native itself.
 `--ignore-scripts` because no dependency's install script is needed: the
 native modules that have one fall back to JavaScript, as this repository and
 the release installer run them, so an install runs no code from the
-dependency tree. `--legacy-peer-deps` because the package carries an
+dependency tree. (npm 10.9.9 runs a git dependency's `prepare` script all the
+same, so `publish:cli` refuses to stage a package with one.)
+`--legacy-peer-deps` because the package carries an
 `npm-shrinkwrap.json`, the app's own tree from its `package-lock.json`,
 resolved with legacy peers as this repository's `.npmrc` resolves them.
 npm 11 installs it as it is either way, but strict peer resolution judges
