@@ -60,7 +60,10 @@ export interface CliNodeRuntime {
  * refused. To move to another version, take the digests from that
  * release's SHASUMS256.txt.asc only after verifying its signature with a
  * key from https://github.com/nodejs/release-keys (`gpg --verify`), and
- * change them here in a reviewed commit.
+ * change them here in a reviewed commit. Then install a release built with
+ * it and check that npm logs one tarball fetch per shrinkwrap entry and
+ * starts no second npm: install.sh relies on npm's internal
+ * `_PACOTE_NO_PREPARE_`, and a runtime whose npm lacks it is refused.
  *
  * 22.24.0: SHASUMS256.txt.asc signed by 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356.
  */
@@ -75,6 +78,26 @@ export const CLI_NODE: CliNodeRuntime = {
       'c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85',
     'linux-x64':
       '041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463'
+  }
+}
+
+/** The runtime's file that reads `_PACOTE_NO_PREPARE_`. */
+const PACOTE_GIT = 'lib/node_modules/npm/node_modules/pacote/lib/git.js'
+
+/**
+ * Refuses a runtime whose npm install.sh cannot keep from installing the dev
+ * tree of each git dependency, which no lockfile pins.
+ */
+function checkPacote(node: string): void {
+  const file = path.join(node, PACOTE_GIT)
+  if (
+    !fs.existsSync(file) ||
+    !fs.readFileSync(file, 'utf8').includes('_PACOTE_NO_PREPARE_')
+  ) {
+    throw new Error(
+      `The runtime's ${PACOTE_GIT} does not read _PACOTE_NO_PREPARE_, which ` +
+        "scripts/installCli.sh sets so npm installs no git dependency's dev tree"
+    )
   }
 }
 
@@ -227,6 +250,7 @@ export async function buildCliRelease(
       const node = path.join(root, 'node')
       fs.mkdirSync(node)
       await run('tar', ['-xzf', archive, '-C', node, '--strip-components', '1'])
+      checkPacote(node)
       // npm stays: install.sh installs the dependencies with it. The headers
       // and manuals do not, since no dependency is compiled on install.
       for (const extra of ['include', 'share', 'CHANGELOG.md', 'README.md']) {
