@@ -36,6 +36,7 @@ import {
   runDirOfSocket,
   socketPathOf
 } from './util/cliHarness'
+import { freePort } from './util/freePort'
 
 const DIR = path.join(os.tmpdir(), `edge-cli-subscribe-${process.pid}`)
 const BASE = ['--fake', `--directory=${DIR}`]
@@ -104,11 +105,9 @@ function cli(...args: string[]): { status: number; out: string } {
  *
  * A throw mid-suite would otherwise leave engines running, subscriber
  * children orphaned and temp directories behind. A leftover engine keeps its
- * `~/.edge-cli/run/<profile>/engine.json`, so the *next* run's
- * `readTcpToken` can find a stale engine that happens to name the same port
- * (ports collide whenever two pids differ by a multiple of 200), and the
- * Origin and Host checks then fail against the wrong engine's token,
- * spuriously.
+ * `~/.edge-cli/run/<profile>/engine.json`, so a later run that is given the
+ * same port can find the stale engine in `readTcpToken`, and the Origin and
+ * Host checks then fail against the wrong engine's token, spuriously.
  */
 const cleanup: Array<() => void> = []
 
@@ -147,6 +146,26 @@ function registerChild(child: ChildProcess): void {
     if (child.exitCode == null && child.signalCode == null)
       child.kill('SIGKILL')
   })
+}
+
+/**
+ * The log of the engine that printed this `engine-status`, or `''`.
+ *
+ * Named by the engine's profile rather than taken from the newest files,
+ * because other suites start engines at the same time.
+ */
+function engineLog(statusOutput: string): string {
+  const socketPath = /"socketPath":\s*"([^"]+)"/.exec(statusOutput)
+  if (socketPath == null) return ''
+  const profile = path.basename(runDirOfSocket(socketPathOf(socketPath[1])))
+  try {
+    return fs.readFileSync(
+      path.join(os.homedir(), '.edge-cli', 'logs', `engine-${profile}.log`),
+      'utf8'
+    )
+  } catch {
+    return ''
+  }
 }
 
 async function main(): Promise<void> {
@@ -448,7 +467,7 @@ async function main(): Promise<void> {
   const tcpDir = `${DIR}-tcp`
   registerEngine(tcpDir)
   fs.mkdirSync(tcpDir, { recursive: true })
-  const tcpPort = 45700 + (process.pid % 200)
+  const tcpPort = await freePort()
   const tcpBase = ['--fake', `--directory=${tcpDir}`, `--tcp=${tcpPort}`]
   const viaUnix = spawnSync('node', [...CLI, ...tcpBase, 'engine-status'], {
     encoding: 'utf8'
@@ -509,24 +528,7 @@ async function main(): Promise<void> {
   // not reach `idle.touch()`, so the guard runs before the idle clock: a
   // rejection that pushed `idleShutdownAt` out by a full `--idle-timeout`
   // would let an unauthenticated poller hold the daemon open for good.
-  const logText = ((): string => {
-    const dir = path.join(os.homedir(), '.edge-cli', 'logs')
-    try {
-      return fs
-        .readdirSync(dir)
-        .filter(name => name.startsWith('engine-'))
-        .map(name => {
-          const file = path.join(dir, name)
-          return { file, mtime: fs.statSync(file).mtimeMs }
-        })
-        .sort((a, b) => b.mtime - a.mtime)
-        .slice(0, 3)
-        .map(({ file }) => fs.readFileSync(file, 'utf8'))
-        .join('\n')
-    } catch {
-      return ''
-    }
-  })()
+  const logText = engineLog(viaUnix.stdout)
   check(
     'a rejected TCP request is logged',
     logText.includes('Rejected a TCP request'),
@@ -727,21 +729,7 @@ async function main(): Promise<void> {
   )
   // And it is reported in full. `String(error)` on a plain object is
   // `[object Object]`, which carries no plugin name, no chain and no stack.
-  const rejectProfile = /"socketPath":\s*"([^"]+)"/.exec(afterReject.stdout)
-  let rejectLog = ''
-  if (rejectProfile != null) {
-    const logFile = path.join(
-      os.homedir(),
-      '.edge-cli',
-      'logs',
-      `engine-${path.basename(path.dirname(rejectProfile[1]))}.log`
-    )
-    try {
-      rejectLog = fs.readFileSync(logFile, 'utf8')
-    } catch {
-      rejectLog = ''
-    }
-  }
+  const rejectLog = engineLog(afterReject.stdout)
   check(
     'the rejected value is logged, not "[object Object]"',
     rejectLog.includes('unhandled rejection') &&
