@@ -364,6 +364,8 @@ export class EngineClient {
    */
   restarts = 0
   private lastCredentials: string | undefined
+  /** The end of the last change of a wallet's state. They run one at a time. */
+  private lastChange: Promise<unknown> = Promise.resolve()
 
   constructor(
     private readonly opts: {
@@ -544,11 +546,29 @@ export class EngineClient {
     })
   }
 
-  async setArchived(walletId: string, archived: boolean): Promise<void> {
-    await this.call('changeWalletStates', {
-      body: { walletStates: { [walletId]: { archived } } },
-      answer: asNothing
+  /**
+   * Archives a wallet, or takes it back. Core puts back the states of all
+   * wallets with each change, as they were when it began, so of two changes at
+   * once one is lost. So each waits for its turn, and `onTurn` has the last word
+   * right before the call: false leaves the wallet as it is. Answers whether
+   * the call was made.
+   */
+  async setArchived(
+    walletId: string,
+    archived: boolean,
+    onTurn: () => boolean = () => true
+  ): Promise<boolean> {
+    const turn = this.lastChange.then(async () => {
+      if (!onTurn()) return false
+      await this.call('changeWalletStates', {
+        body: { walletStates: { [walletId]: { archived } } },
+        answer: asNothing
+      })
+      return true
     })
+    // One that fails holds up no other, and the route's limit ends each:
+    this.lastChange = turn.catch(() => {})
+    return await turn
   }
 
   async enableTokens(walletId: string, tokenIds: string[]): Promise<void> {

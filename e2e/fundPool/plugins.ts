@@ -142,7 +142,10 @@ const RULES: Record<string, PluginRules> = {
     needsSearch: true,
     // CardanoEngine.js, `composeTransaction`:
     isUnread: message => message === 'No network params',
-    neverLands: { waitMs: 3 * HOURS, words: IS_NOWHERE }
+    neverLands: {
+      waitMs: 3 * HOURS,
+      words: thenAbsent("3 hours must have passed since the payment's `at`")
+    }
   },
   cosmoshub: {
     readNumber: cosmosNumber,

@@ -19,6 +19,8 @@ import { EACH_ROUTE } from './test/eachRoute'
 import type { Fault } from './test/fakeEngine'
 import { closingPools, type Pool } from './test/helpers'
 
+const SECONDS = 1000
+
 const openPool = closingPools()
 
 const poolOf = async (...plugins: string[]): Promise<Pool> =>
@@ -92,6 +94,53 @@ describe('engineClient', () => {
     assert.deepEqual(unloadedWallets, [
       { walletId: 'spend', walletType: 'wallet:base' }
     ])
+  })
+
+  it('changes the state of one wallet at a time, whoever asks', async () => {
+    const { engine, fake, clock } = await poolOf('base')
+    const ids = ['back', 'one', 'two', 'three', 'four', 'stays']
+    for (const id of ids) {
+      fake.addWallet({ id, pluginId: 'base' }).archived = id === 'back'
+    }
+    const live = (): string[] => ids.filter(id => !fake.wallet(id).archived)
+    // One is refused, and one is never answered. Neither holds up the others:
+    fake.next(
+      'changeWalletStates',
+      { how: 'slow', ms: SECONDS },
+      refuse('NETWORK_ERROR'),
+      { how: 'hang' }
+    )
+    const asked: string[] = []
+    const change = async (id: string): Promise<string> =>
+      await engine
+        .setArchived(id, id !== 'back', () => {
+          asked.push(`${id} ${fake.count('changeWalletStates')}`)
+          return id !== 'stays'
+        })
+        .then(String, (error: unknown) =>
+          error instanceof EngineRefused ? 'refused' : 'unavailable'
+        )
+    const started = clock.now().getTime()
+    const ended = await clock.run(
+      Promise.all(ids.map(async id => await change(id)))
+    )
+    assert.deepEqual(ended, [
+      ...['true', 'refused', 'unavailable', 'true', 'true', 'false']
+    ])
+    assert.deepEqual(live(), ['back', 'one', 'two', 'stays'])
+    // Each is asked at its turn, when the calls before it are over:
+    assert.deepEqual(asked, [
+      ...['back 0', 'one 1', 'two 2', 'three 3', 'four 4', 'stays 5']
+    ])
+    assert.ok(clock.now().getTime() - started < 32 * SECONDS)
+    // What throws at its turn changes nothing, and holds up no other:
+    const thrown = engine.setArchived('one', true, () => {
+      throw new Error('Not now')
+    })
+    const next = engine.setArchived('two', true)
+    await assert.rejects(clock.run(thrown), /Not now/)
+    assert.equal(await clock.run(next), true)
+    assert.deepEqual(live(), ['back', 'one', 'stays'])
   })
 
   it('never reads a funding wallet’s key, by its id or a beginning of it', async () => {
