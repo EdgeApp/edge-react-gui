@@ -1,3 +1,8 @@
+import type { EdgeAccount } from 'edge-core-js'
+
+import type { LoginDates } from '../../reducers/CoreReducer'
+import type { RootState } from '../../types/reduxTypes'
+
 /** What a test lays over the state `fakeDeepLinkState` makes. */
 export interface FakeDeepLinkOverrides {
   /** Fields of the core's account, over one with no wallets. */
@@ -6,6 +11,8 @@ export interface FakeDeepLinkOverrides {
   context?: Record<string, unknown>
   /** The core's disklet. */
   disklet?: unknown
+  /** The device's login dates, over none. */
+  loginDates?: LoginDates
 }
 
 /**
@@ -15,6 +22,7 @@ export interface FakeDeepLinkOverrides {
  * account before a login has none.
  */
 export function fakeDeepLinkState(overrides: FakeDeepLinkOverrides = {}): any {
+  const { loginDates = { lastLogins: new Map() } } = overrides
   return {
     core: {
       account: {
@@ -23,8 +31,39 @@ export function fakeDeepLinkState(overrides: FakeDeepLinkOverrides = {}): any {
         ...overrides.account
       },
       context: { clientId: '1111111111111111', ...overrides.context },
-      disklet: overrides.disklet
+      disklet: overrides.disklet,
+      loginDates
     },
     ui: { settings: { defaultIsoFiat: 'iso:USD' } }
   }
+}
+
+interface FakeLoggedInOptions {
+  account?: Partial<EdgeAccount>
+  loginDates?: LoginDates
+  /** The `pluginId` of each loaded wallet, by `walletId`. */
+  wallets?: Map<string, string>
+}
+
+/** `fakeDeepLinkState` for a logged-in account whose wallets have all loaded. */
+export function fakeLoggedInDeepLinkState(
+  opts: FakeLoggedInOptions = {}
+): RootState {
+  const { account, loginDates, wallets = new Map<string, string>() } = opts
+  return fakeDeepLinkState({
+    account: {
+      activeWalletIds: [...wallets.keys()],
+      currencyConfig: {},
+      currencyWalletErrors: {},
+      currencyWallets: Object.fromEntries(
+        Array.from(wallets, ([walletId, pluginId]) => [
+          walletId,
+          { currencyInfo: { pluginId }, enabledTokenIds: [] }
+        ])
+      ),
+      loggedIn: true,
+      ...account
+    },
+    loginDates
+  })
 }
