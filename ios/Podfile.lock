@@ -9,7 +9,7 @@ PODS:
     - React-Core
   - edge-exchange-plugins (2.64.2):
     - React-Core
-  - edge-login-ui-rn (4.2.0):
+  - edge-login-ui-rn (4.2.1):
     - React-Core
   - EXConstants (57.0.6):
     - ExpoModulesCore
@@ -3236,7 +3236,7 @@ SPEC CHECKSUMS:
   edge-currency-accountbased: aeab67eaf2d2e4b7c8d6dd8d597476db770e447a
   edge-currency-plugins: b4dc3fc02b610655eb07d53797b73676fa18bedc
   edge-exchange-plugins: 815c68b5258b05e92411fa33f70d7450cf237dc4
-  edge-login-ui-rn: c67a248be38c37f3768d1f41b1d87f553709b92f
+  edge-login-ui-rn: 3f066656b703d45af2f19fb75e5c5be23584e57e
   EXConstants: 8641fb5fcb789b2bfc9d01c9206a6826ca9d49e6
   Expo: 9dca8652db31f31b9a6b748dfbca5818c044d61d
   ExpoAsset: c270900c121a250ceabbf692dfecc2f1564ec82f
