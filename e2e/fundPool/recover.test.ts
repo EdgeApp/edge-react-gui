@@ -308,6 +308,32 @@ describe('a lone key', () => {
     assert.equal(pool.ledger.state.open.size, 0)
   })
 
+  it('sends what came in later, though a beaten sweep of it is open', async () => {
+    const pool = await poolOf('litecoin')
+    const chain = pool.fake.chain('litecoin')
+    const key = wifOf(pool, 50000)
+    chain.stalled = true
+    assert.deepEqual(await ends(pool, key), [SENT])
+    const [{ txid }] = entries(pool, 'intent')
+    chain.drop(txid)
+    chain.fee += BigInt(1)
+    pool.fake.next('broadcastTx', failed(), failed(), failed())
+    assert.deepEqual(await ends(pool, key), ['failed: unresolved'])
+    chain.sendAgain(txid)
+    chain.stalled = false
+    chain.add(`${key.secret}Address`, null, BigInt(20000))
+    await pool.clock.pass(MINUTES)
+    assert.deepEqual(await sweepAll(pool, key), ['recovered'])
+    assert.equal(chain.balance(`${key.secret}Address`), BigInt(0))
+  })
+
+  it('has less than the chain takes, which is dust and no open payment', async () => {
+    const pool = await poolOf('litecoin')
+    const key = wifOf(pool, 1000 + 5459)
+    assert.deepEqual(await ends(pool, key), ['dust'])
+    assert.deepEqual(pool.kinds(), ['dust'])
+  })
+
   it('waits for a sweep that a person closed and the chain took after all', async () => {
     const pool = await poolOf('litecoin')
     const chain = pool.fake.chain('litecoin')
@@ -429,7 +455,7 @@ describe('a lone key', () => {
       ],
       ['sweepPrivateKeys', { how: 'hang' }, 'engine unavailable'],
       ['signTx', refuse('INTERNAL_ERROR', words), 'refused by the engine'],
-      ['signTx', refuse('INSUFFICIENT_FUNDS'), 'blocked: pool funds'],
+      ['signTx', refuse('INSUFFICIENT_FUNDS'), 'refused by the engine'],
       ['wallet', refuse('INTERNAL_ERROR', words), 'refused by the engine']
     ]
     const key = wifOf(pool, 50000)
@@ -535,25 +561,33 @@ describe('a wallet’s key', () => {
   })
 
   it('leaves dust, which is entered and counts as recovered', async () => {
-    for (const plugin of ['litecoin', 'ripple']) {
+    for (const [plugin, least] of [
+      ['litecoin', 5460],
+      ['ripple', 1]
+    ] as const) {
       const pool = await poolOf(plugin)
       pool.fake.chain(plugin).reserve = BigInt(500)
-      const key = keyOf(pool, plugin, 1500)
+      // One unit less than the reserve, the fee and the least payment:
+      const small = 1500 + least - 1
+      const key = keyOf(pool, plugin, small)
       const [result] = await recover(pool, folderOf(key))
       assert.equal(result.outcome, 'dust', plugin)
       assert.deepEqual(result.dust, [
-        { currency: plugin, nativeAmount: '1500' }
+        { currency: plugin, nativeAmount: String(small) }
       ])
       const [dust] = entries(pool, 'dust')
       const [wallet] = imported(pool)
-      assert.deepEqual([dust.source, dust.nativeAmount], [wallet.id, '1500'])
+      assert.deepEqual(
+        [dust.source, dust.nativeAmount],
+        [wallet.id, String(small)]
+      )
       assert.ok(wallet.archived)
 
       // One unit more can be sent, and what it leaves is no dust of its own:
-      const more = keyOf(pool, plugin, 1501)
+      const more = keyOf(pool, plugin, small + 1)
       const [sent] = await recover(pool, folderOf(more))
       assert.deepEqual([sent.outcome, sent.dust], ['recovered', []])
-      assert.equal(sent.sent[0].nativeAmount, '1')
+      assert.equal(sent.sent[0].nativeAmount, String(least))
       assert.equal(entries(pool, 'dust').length, 1)
       assert.ok(imported(pool).every(({ archived }) => archived))
     }
@@ -585,13 +619,15 @@ describe('a wallet’s key', () => {
         }
       ],
       [
-        'blocked: pool funds',
+        'refused by the engine',
         () => {
-          pool.fake.next('makeSpend', refuse('INSUFFICIENT_FUNDS'))
+          // The first one asks whether it can pay more than its maximum:
+          const slow: Fault = { how: 'slow', ms: 1 }
+          pool.fake.next('makeSpend', slow, refuse('INSUFFICIENT_FUNDS'))
         }
       ],
       [
-        'blocked: pool funds',
+        'refused by the engine',
         () => {
           pool.fake.next('signTx', refuse('INSUFFICIENT_FUNDS'))
         }
@@ -627,6 +663,155 @@ describe('a wallet’s key', () => {
       const small = keyOf(pool, 'litecoin', 10)
       assert.deepEqual(await ends(pool, small), ['dust'])
     }
+  })
+
+  it('stays while a payment is on its way to an address it used before', async () => {
+    // One that may be sent, and one that is sent and in no block:
+    for (const [awaited, isSent] of [
+      [0, false],
+      [1, false],
+      [1, true]
+    ] as const) {
+      const pool = await poolOf('litecoin')
+      const key = keyOf(pool, 'litecoin', 0)
+      const addresses = [key.address, `${key.address}x1`]
+      const chain = pool.fake.chain('litecoin')
+      chain.add('payer', null, BigInt(1e9))
+      for (const to of addresses) {
+        chain.pay({ from: 'payer', to, amount: BigInt(50000) })
+      }
+      chain.mine()
+      chain.stalled = isSent
+      if (!isSent) {
+        pool.fake.next('broadcastTx', failed(), failed(), failed())
+      }
+      const order = { address: addresses[awaited], nativeAmount: '6000' }
+      const paid = await pool.clock.run(codeOf(pool.pay('litecoin', order)))
+      assert.equal(paid, isSent ? 'done' : 'unresolved')
+      // A new wallet has read nothing, and gives its first address:
+      let isNew = true
+      pool.fake.onCall = route => {
+        if (route !== 'getRawPrivateKey' || !isNew) return
+        const [made] = imported(pool)
+        made.txs = []
+        made.freshAddress = made.address
+        made.ratio = 0
+        isNew = false
+      }
+      // A payment that was sent is waited for no more than ten minutes:
+      for (let i = 0; i < (isSent ? 1 : 3); ++i) {
+        const [end] = await ends(pool, key)
+        assert.equal(end, 'failed: wallets loading', `${awaited} ${isSent}`)
+        // Now nothing but the wallet's own history has the first address:
+        pool.restartService()
+      }
+      const [wallet] = imported(pool)
+      assert.ok(!addresses.includes(wallet.freshAddress))
+      assert.equal(wallet.archived, false)
+      const [{ id }] = entries(pool, 'intent')
+      if (isSent) chain.stalled = false
+      else pool.ledger.append({ kind: 'void', intent: id, reason: 'settled' })
+      await pool.clock.pass(MINUTES)
+      assert.deepEqual(await ends(pool, key), ['recovered'])
+      assert.ok(wallet.archived)
+    }
+  })
+
+  it('sends all the rest when the pool does not accept a token', async () => {
+    const pool = await poolOf('ripple')
+    const key = keyOf(pool, 'ripple', 50000, { issued: 5, 'xrp-rlusdId': 700 })
+    const folder = folderOf(key)
+    const [result] = await recover(pool, folder)
+    assert.equal(result.reason, 'refused by the engine')
+    const currencies = result.sent.map(({ currency }) => currency)
+    assert.deepEqual(currencies, ['xrp-rlusd', 'ripple'])
+    assert.match(pool.logs.join(), /ripple\/issued .* does not accept it/)
+    assert.equal(imported(pool)[0].archived, false)
+    // Once the pool accepts it, its fee is paid for:
+    const { address } = pool.funding('ripple')
+    pool.fake.chain('ripple').add(address, 'issued', BigInt(0))
+    assert.deepEqual(await ends(pool, key), ['recovered'])
+    assert.equal(topUps(pool).length, 1)
+  })
+
+  it('sends a token that grows by itself once in a call', async () => {
+    const pool = await poolOf('base')
+    const key = keyOf(pool, 'base', 1e6, { 'base-usdcId': 1e6 })
+    pool.fake.onCall = route => {
+      if (route !== 'saveTx') return
+      pool.fake.chain('base').add(key.address, 'base-usdcId', BigInt(1))
+    }
+    const [result] = await recover(pool, folderOf(key))
+    assert.equal(result.outcome, 'recovered')
+    assert.deepEqual(
+      sentHome(pool).map(([currency]) => currency),
+      ['base-usdc', 'base']
+    )
+    assert.equal(result.dust[0].currency, 'base-usdc')
+    assert.ok(imported(pool)[0].archived)
+  })
+
+  it('says why its view never came', async () => {
+    const pool = await poolOf('base')
+    const key = keyOf(pool, 'base', 50000)
+    pool.fake.next(
+      'changeEnabledTokenIds',
+      ...Array(500).fill(refuse('TOKEN_NOT_FOUND'))
+    )
+    assert.deepEqual(await ends(pool, key), ['failed: refused by the engine'])
+    assert.match(pool.logs.join(), /answered TOKEN_NOT_FOUND/)
+  })
+
+  it('names the place of an error that nobody foresaw', async t => {
+    const pool = await poolOf('ripple')
+    t.mock.method(pool.spender, 'sendHome', async () => {
+      throw new RangeError('a secret')
+    })
+    const key = keyOf(pool, 'ripple', 50000)
+    assert.deepEqual(await ends(pool, key), ['failed: internal error'])
+    assert.match(pool.logs.join(), /An unforeseen RangeError at recover\.test/)
+    assert.ok(!pool.logs.join().includes('a secret'))
+  })
+
+  it('is found among its other formats in the same call', async () => {
+    const pool = await poolOf('litecoin')
+    const key = keyOf(pool, 'litecoin', 50000)
+    const other = {
+      ...key,
+      name: 'other',
+      privateKeys: { ...key.privateKeys, format: 'bip44' }
+    }
+    assert.deepEqual(await ends(pool, other, key), [
+      'failed: the import has another format or coin type',
+      'recovered'
+    ])
+    assert.equal(imported(pool).length, 1)
+    assert.ok(imported(pool)[0].archived)
+  })
+
+  it('is no replacement for a spend wallet whose creation fails', async () => {
+    const pool = await poolOf('ripple')
+    const key = keyOf(pool, 'ripple', 50000)
+    assert.deepEqual(await ends(pool, key), ['recovered'])
+    const [wallet] = imported(pool)
+    const chain = pool.chains.get('ripple')
+    assert.ok(chain != null)
+    pool.addWallet('ripple', 'spend', BigInt(1e6))
+    chain.activation = '500000'
+    chain.spendWallets = [{ walletId: 'spend', inServiceSince: '2026-01-01' }]
+    pool.fake.next('createCurrencyWallet', { how: 'hang' })
+    pool.startJobs()
+    while (pool.fake.count('createCurrencyWallet') < 2) {
+      await pool.clock.pass(10 * SECONDS)
+    }
+    await pool.clock.pass(100 * SECONDS)
+    pool.fake.chain('ripple').add(key.address, null, BigInt(50000))
+    assert.deepEqual(await ends(pool, key), ['recovered'])
+    await pool.clock.pass(30 * MINUTES)
+    const { replacement } = pool.ledger.state.retirements.get('spend') ?? {}
+    assert.ok(replacement != null)
+    assert.notEqual(replacement.walletId, wallet.id)
+    assert.equal(wallet.archived, true)
   })
 
   it('needs the format that an import has', async () => {
@@ -1482,12 +1667,17 @@ describe('a crash', () => {
   })
 
   it('takes no wallet for the key’s own that has another key', async () => {
-    const pool = await poolOf('ripple')
-    pool.fake.next('createCurrencyWallet', refuse('NETWORK_ERROR'))
-    pool.fake.onCall = route => {
-      // Somebody makes one in the very same moment:
-      if (route === 'createCurrencyWallet') {
-        pool.addWallet('ripple', 'stranger', BigInt(77))
+    for (const [name, code] of [
+      ['', 'engine unavailable'],
+      ['my own', 'refused by the engine']
+    ]) {
+      const pool = await poolOf('ripple')
+      pool.fake.next('createCurrencyWallet', refuse('NETWORK_ERROR'))
+      pool.fake.onCall = route => {
+        // Somebody makes one in the very same moment:
+        if (route === 'createCurrencyWallet') {
+          pool.addWallet('ripple', 'stranger', BigInt(77)).name = name
+        }
       }
     }
     const key = keyOf(pool, 'ripple', 50000)
