@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
 import hello from '../tests/accounts/login/wallets.e2e'
 import textInputsLaunch from '../tests/components/textInputs/launch.e2e'
+import textInputsTyping from '../tests/components/textInputs/typing.e2e'
 import largePhone from '../tests/platform/devices/largePhone.e2e'
 import tour from '../tests/platform/devices/tour.e2e'
 import servers from '../tests/platform/stack/servers.e2e'
@@ -61,6 +62,10 @@ const SPECS = [
   {
     file: join(E2E_DIR, 'tests/components/textInputs/launch.e2e.ts'),
     spec: textInputsLaunch
+  },
+  {
+    file: join(E2E_DIR, 'tests/components/textInputs/typing.e2e.ts'),
+    spec: textInputsTyping
   }
 ]
 
@@ -574,6 +579,8 @@ describe('manifest', () => {
     expect(parsed.scenarios.map((s: { id: string }) => s.id)).toEqual([
       'accounts/login/wallets#hello',
       'components/textInputs/launch#opens',
+      'components/textInputs/typing#appFilled',
+      'components/textInputs/typing#appSimple',
       'platform/devices/largePhone#walletList',
       'platform/devices/tour#tour',
       'platform/stack/servers#helpStack',

@@ -97,6 +97,110 @@
       "file": "e2e/tests/components/textInputs/launch.e2e.ts"
     },
     {
+      "id": "components/textInputs/typing#appFilled",
+      "title": "Fast typing keeps every letter, on a slow screen too",
+      "kind": "integration",
+      "covers": [
+        "src/testing/**",
+        "src/hooks/useTextInputSync.ts",
+        "src/components/common/AnimatedWidthSlot.tsx",
+        "src/components/common/FadeView.tsx",
+        "src/components/themed/SimpleTextInput.tsx",
+        "src/components/themed/FilledTextInput.tsx",
+        "src/components/themed/textInputMotion.ts",
+        "e2e/core/componentLink.ts",
+        "e2e/rigs/component.ts",
+        "e2e/rigs/textTyping.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/typing",
+      "file": "e2e/tests/components/textInputs/typing.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/typing#appSimple",
+      "title": "Fast typing keeps every letter, on a slow screen too",
+      "kind": "integration",
+      "covers": [
+        "src/testing/**",
+        "src/hooks/useTextInputSync.ts",
+        "src/components/common/AnimatedWidthSlot.tsx",
+        "src/components/common/FadeView.tsx",
+        "src/components/themed/SimpleTextInput.tsx",
+        "src/components/themed/FilledTextInput.tsx",
+        "src/components/themed/textInputMotion.ts",
+        "e2e/core/componentLink.ts",
+        "e2e/rigs/component.ts",
+        "e2e/rigs/textTyping.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/typing",
+      "file": "e2e/tests/components/textInputs/typing.e2e.ts"
+    },
+    {
       "id": "platform/devices/largePhone#walletList",
       "title": "The wallet list on the larger iPhone",
       "kind": "e2e",
