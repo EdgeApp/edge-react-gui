@@ -877,6 +877,46 @@ describe('POST /record', () => {
     assert.deepEqual(pool.kinds('2026-12'), ['record'])
   })
 
+  it('takes no txid that may be an open payment’s, until that is settled', async () => {
+    const service = await serve(['solana', 'litecoin'])
+    const { pool } = service
+    const lost = broadcastFailed('work, then fail')
+    pool.fake.next('broadcastTx', lost, lost, lost)
+    const asked = fundBody({ currency: 'solana', nativeAmount: '2000000' })
+    const { body } = await service.run('POST /fund', asked)
+    assert.equal(body.code, 'unresolved')
+    const [{ txid }] = pool.sent('solana')
+    const enter = async (over: object = {}): Promise<Reply> =>
+      await service.run(
+        'POST /record',
+        recordBody({
+          currency: 'solana',
+          nativeAmount: '2000000',
+          txid,
+          ...over
+        })
+      )
+    // With the fee too, as a wallet shows it:
+    for (const nativeAmount of ['2000000', '2001000']) {
+      const reply = await enter({ nativeAmount })
+      assert.deepEqual(codeOf(reply), [409, 'unresolved'])
+      assert.equal(reply.body.id, body.id)
+      assert.match(reply.body.error, /pool settle/)
+    }
+    // Another amount, currency or chain is another payment:
+    for (const over of [
+      { nativeAmount: '2000001', txid: 'other1' },
+      { currency: 'sol-usdc', txid: 'other2' },
+      { currency: 'litecoin', txid: 'other3' }
+    ]) {
+      assert.equal((await enter(over)).status, 200)
+    }
+    // As `settle --sent` does, which still can:
+    pool.ledger.append({ kind: 'sent', intent: body.id, txid })
+    assert.deepEqual(codeOf(await enter()), [409, 'already recorded'])
+    assert.equal((await enter({ txid: 'other4' })).status, 200)
+  })
+
   it('enters one of two at once', async () => {
     const service = await serve(['litecoin'])
     const { pool } = service
