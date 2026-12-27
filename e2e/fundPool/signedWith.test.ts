@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { PLUGIN_IDS, rulesOf, signedNumber } from './plugins'
-import { signedCoins } from './signedWith'
+import { leastOutput, PLUGIN_IDS, rulesOf, signedNumber } from './plugins'
+import { signedCoins, signedOutputs } from './signedWith'
 import { signCoins, signCosmos, signStellar, signXrp } from './test/signPayment'
 
 const COSMOS = ['cosmoshub', 'osmosis', 'thorchainrune']
@@ -156,5 +156,54 @@ describe('signedCoins', () => {
     for (const bad of ['', 'zz', many, `0200000000${'00'.repeat(9)}`]) {
       assert.equal(signedCoins(bad), undefined)
     }
+  })
+})
+
+describe('signedOutputs', () => {
+  const coin = `${'ab'.repeat(32)}:1`
+
+  it("reads the outputs and the size of what the plugin's library signs", () => {
+    // As the library's own `virtualSize` counts them:
+    for (const [segwit, coins, vbytes] of [
+      [true, 1, 166],
+      [true, 3, 347],
+      [false, 1, 138]
+    ] as const) {
+      const signedTx = signCoins(Array(coins).fill(coin), BigInt(70000), {
+        segwit,
+        change: BigInt(5000000000)
+      })
+      const read = signedOutputs(signedTx)
+      assert.deepEqual(
+        read?.outputs.map(({ amount, script }) => [amount, script.length]),
+        [
+          [BigInt(70000), 23],
+          [BigInt(5000000000), 23]
+        ]
+      )
+      assert.equal(read?.vbytes, vbytes)
+    }
+  })
+
+  it('reads none from bytes that are cut or are something else', () => {
+    const signedTx = signCoins([coin], BigInt(5), { segwit: false })
+    for (let end = 0; end < signedTx.length; ++end) {
+      assert.equal(signedOutputs(signedTx.slice(0, end)), undefined)
+    }
+    assert.equal(signedOutputs('zz'), undefined)
+  })
+
+  it("has the nodes' limit for each kind of address", () => {
+    const wrapped = Buffer.from(`a914${'00'.repeat(20)}87`, 'hex')
+    const legacy = Buffer.from(`76a914${'00'.repeat(20)}88ac`, 'hex')
+    const witness = Buffer.from(`0014${'00'.repeat(20)}`, 'hex')
+    const taproot = Buffer.from(`5120${'00'.repeat(32)}`, 'hex')
+    const least = (pluginId: string): number[] =>
+      [legacy, wrapped, witness, taproot].map(script =>
+        Number(leastOutput(pluginId, script))
+      )
+    assert.deepEqual(least('bitcoin'), [546, 540, 294, 330])
+    assert.deepEqual(least('litecoin'), [5460, 5400, 2940, 3300])
+    assert.deepEqual(least('dogecoin'), Array(4).fill(1000000))
   })
 })

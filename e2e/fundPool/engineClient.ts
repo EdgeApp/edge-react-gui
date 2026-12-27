@@ -323,6 +323,10 @@ export interface SpendInfo {
   tokenId: string | null
   spendTargets: Array<{ publicAddress: string; nativeAmount?: string }>
   memos?: Array<{ type: 'text'; value: string }>
+  /** Left out for the plugin's own fee. */
+  networkFeeOption?: 'custom'
+  /** For a plugin of Bitcoin's kind. */
+  customNetworkFee?: { satPerByte: string }
 }
 
 /**

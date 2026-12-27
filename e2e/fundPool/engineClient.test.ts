@@ -143,6 +143,34 @@ describe('engineClient', () => {
     assert.deepEqual(live(), ['back', 'one', 'stays'])
   })
 
+  it('can lose a change to one that passed its limit, as core does', async () => {
+    const { engine, fake, clock } = await poolOf('base')
+    for (const id of ['back', 'late', 'new']) {
+      fake.addWallet({ id, pluginId: 'base' }).archived = id === 'back'
+    }
+    fake.writes.push(40 * SECONDS)
+    const late = engine.setArchived('late', true)
+    const back = engine.setArchived('back', false)
+    await assert.rejects(clock.run(late), /passed its limit/)
+    assert.equal(await clock.run(back), true)
+    assert.equal(fake.wallet('back').archived, false)
+    await clock.pass(15 * SECONDS)
+    assert.equal(fake.wallet('back').archived, true)
+    assert.equal(fake.wallet('late').archived, true)
+    // The first change of a wallet is written, whatever it is:
+    for (const [id, seconds] of [
+      ['new', 5],
+      ['new', 0]
+    ] as const) {
+      fake.writes.push(5 * SECONDS)
+      const since = clock.now().getTime()
+      await clock.run(engine.setArchived(id, false))
+      const took = (clock.now().getTime() - since) / SECONDS
+      assert.equal(Math.floor(took), seconds)
+      fake.writes.length = 0
+    }
+  })
+
   it('never reads a funding wallet’s key, by its id or a beginning of it', async () => {
     const pool = await poolOf('base', 'litecoin')
     for (const id of ['baseFunding', 'litecoinFunding', 'liteco', 'b', '']) {

@@ -622,6 +622,26 @@ describe('GET /budget', () => {
     assert.equal(body.balances[0].nativeAmount, '1000000000000')
   })
 
+  it('needs a format and a coin type that are what they say', async () => {
+    const service = await serve(['litecoin'])
+    for (const [field, value] of [
+      ['format', 44],
+      ['coinType', '0']
+    ]) {
+      const privateKeys = { litecoinKey: 'a seed', [String(field)]: value }
+      const reply = await service.run('POST /recover', {
+        folder: 'a',
+        keys: [{ name: 'a', walletType: 'wallet:litecoin', privateKeys }],
+        ...RUN
+      })
+      assert.deepEqual(codeOf(reply), [400, 'bad request'])
+      assert.ok(
+        reply.body.error.endsWith(`.keys[0].privateKeys.${field}`) === true
+      )
+    }
+    assert.equal(service.pool.fake.calls.length, 0)
+  })
+
   it('takes no body', async () => {
     const service = await serve(['litecoin'])
     for (const name of ['GET /budget', 'GET /wallets']) {

@@ -68,13 +68,15 @@ const DUST: Record<string, bigint> = {
 }
 /** Cardano's library builds no smaller output for an address like Edge's. */
 const MIN_CARDANO = BigInt(969750)
-/** Change of this much or less is not given back: it goes into the fee. */
-const LOST_CHANGE: Record<string, bigint> = {
-  bitcoin: BigInt(300),
-  cardano: MIN_CARDANO - BigInt(1),
-  dogecoin: BigInt(300),
-  litecoin: BigInt(300)
+/** The smallest change that they take, to an address like Edge's wrapped ones. */
+const LEAST_CHANGE: Record<string, bigint> = {
+  bitcoin: BigInt(540),
+  dogecoin: BigInt(1000000),
+  litecoin: BigInt(5400)
 }
+/** What a payment of Bitcoin's kind weighs, as its plugin counts it. */
+const OUTPUT_BYTES = 32
+const bytesOf = (coins: number): number => 11 + 91 * coins + OUTPUT_BYTES
 /** Solana's nodes open no account with less, which its plugin does not say. */
 const MIN_SOLANA = BigInt(890880)
 /** The plugins that refuse to sign a payment too small to open an account. */
@@ -99,6 +101,13 @@ const DECIMALS: Record<string, number> = {
   solana: 9,
   stellar: 7,
   tron: 6
+}
+
+/** What the UTXO plugins keep beside a seed they import. */
+export const IMPORT_FORMATS: Record<string, any> = {
+  bitcoin: { format: 'bip49', coinType: 0 },
+  dogecoin: { format: 'bip44', coinType: 3 },
+  litecoin: { format: 'bip49', coinType: 2 }
 }
 
 /** The first number of an account, as large as each chain's own are. */
@@ -263,6 +272,9 @@ export class FakeChain {
         change += coin.value
       }
       change -= tx.amount + tx.fee
+      if (change > 0 && change < (LEAST_CHANGE[this.pluginId] ?? BigInt(0))) {
+        throw new Error('Blockbook Error: -26: dust')
+      }
     } else {
       const coin = tx.tokenId == null ? tx.amount + tx.fee : tx.fee
       if (
@@ -428,8 +440,13 @@ export type Fault =
   /** Does its work, and never answers. */
   | { how: 'work, then hang' }
   | { how: 'hang' }
-  /** Does its work and answers after this long. */
+  /** Waits this long, and then does its work and answers. */
   | { how: 'slow'; ms: number }
+  /** Does its work, and answers this long after it. */
+  | { how: 'work, then slow'; ms: number }
+
+/** How long core takes to write the wallet states, unless a test says so. */
+const WRITE_MS = 10
 
 interface Call {
   route: FakeRoute
@@ -452,9 +469,19 @@ export class FakeEngine {
   readonly tokens = new Map<string, { code: string; decimals: number }>()
   /** What each private key of a sweep holds, by its address. */
   readonly paperKeys = new Map<string, string>()
+  /** Builds with the plugin's own fee, whatever fee it is told. */
+  ignoresFeeRate = false
+  /** How long each call takes, one after another. Zero for all at once. */
+  callMs = 0
   token = randomUUID()
   sessionId = randomUUID()
 
+  /** How long core takes for the next changes of wallet states. */
+  readonly writes: number[] = []
+
+  private lastCall = Promise.resolve()
+  /** The wallets whose state was ever changed. Core has none for the others. */
+  private readonly withState = new Set<string>()
   private readonly server: Server
   private readonly faults = new Map<FakeRoute, Fault[]>()
   private readonly handles = new Map<string, Handle>()
@@ -627,6 +654,10 @@ export class FakeEngine {
     this.faults.set(route, [...(this.faults.get(route) ?? []), ...faults])
   }
 
+  clearFaults(): void {
+    this.faults.clear()
+  }
+
   count(route: FakeRoute): number {
     return this.calls.filter(call => call.route === route).length
   }
@@ -755,8 +786,20 @@ export class FakeEngine {
     this.calls.push({ route, query, body })
     this.onCall(route)
 
-    const work = (): { status: number; body: unknown } => {
+    const callId = String(request.headers['x-test-call'])
+    const wait = async (ms: number): Promise<void> => {
+      this.onPark(callId, true)
+      await new Promise<void>(resolve => {
+        this.opts.clock.after(ms, resolve)
+      })
+      this.onPark(callId, false)
+    }
+    const work = async (): Promise<{ status: number; body: unknown }> => {
       try {
+        if (route === 'changeWalletStates') {
+          await this.changeStates(body.walletStates, wait)
+          return { status: 200, body: undefined }
+        }
         return {
           status: 200,
           body: this.work(route, { ...query, ...body }, objectId ?? '')
@@ -766,17 +809,24 @@ export class FakeEngine {
         throw error
       }
     }
-    const callId = String(request.headers['x-test-call'])
+    if (this.callMs > 0) {
+      this.onPark(callId, true)
+      const turn = this.lastCall.then(async () => {
+        await wait(this.callMs)
+      })
+      this.lastCall = turn
+      await turn
+    }
     const fault = this.faults.get(route)?.shift()
     switch (fault?.how) {
       case undefined:
-        return work()
+        return await work()
       case 'refuse':
         return failed(new FakeError(fault.status, fault.code, fault.message))
       case 'answer':
         return { status: 200, body: fault.body }
       case 'work, then fail': {
-        const done = work()
+        const done = await work()
         // The engine forgets that it sent it, so the next try sends the same
         // bytes again:
         const handle = this.handles.get(objectId ?? '')
@@ -786,7 +836,7 @@ export class FakeEngine {
           : done
       }
       case 'work, then hang':
-        work()
+        await work()
         this.onPark(callId, true)
         return
       case 'hang':
@@ -795,13 +845,14 @@ export class FakeEngine {
       case 'slow': {
         const handle = this.handles.get(objectId ?? '')
         if (handle != null) handle.busy = true
-        this.onPark(callId, true)
-        await new Promise<void>(resolve => {
-          this.opts.clock.after(fault.ms, resolve)
-        })
-        this.onPark(callId, false)
+        await wait(fault.ms)
         if (handle != null) handle.busy = false
-        return work()
+        return await work()
+      }
+      case 'work, then slow': {
+        const done = await work()
+        await wait(fault.ms)
+        return done
       }
     }
   }
@@ -837,7 +888,11 @@ export class FakeEngine {
     return wallet
   }
 
-  private work(route: FakeRoute, input: any, objectId: string): unknown {
+  private work(
+    route: Exclude<FakeRoute, 'changeWalletStates'>,
+    input: any,
+    objectId: string
+  ): unknown {
     switch (route) {
       case 'touch':
         return { sessionId: this.sessionId }
@@ -989,13 +1044,6 @@ export class FakeEngine {
       case 'renameWallet':
         this.find(input.walletId).name = input.name
         return undefined
-      case 'changeWalletStates':
-        for (const [id, state] of Object.entries<any>(input.walletStates)) {
-          const wallet = this.wallet(id)
-          if (wallet.archived && state.archived === false) wallet.ratio = 0
-          wallet.archived = state.archived ?? wallet.archived
-        }
-        return undefined
       case 'changeEnabledTokenIds': {
         const wallet = this.find(input.walletId)
         wallet.enabledTokenIds = input.tokenIds
@@ -1009,24 +1057,54 @@ export class FakeEngine {
     }
   }
 
+  /**
+   * As core does it (`changeWalletStates` in its account-files.js): it takes
+   * the states of all wallets as the call comes, writes its change, and then
+   * puts them all back with that change. So of two calls that overlap, the one
+   * that ends last undoes the other.
+   */
+  private async changeStates(
+    changes: Record<string, { archived: boolean }>,
+    wait: (ms: number) => Promise<void>
+  ): Promise<void> {
+    const states = new Map(
+      [...this.wallets.values()].map(({ id, archived }) => [id, archived])
+    )
+    const changed = Object.entries(changes).filter(
+      ([id, { archived }]) =>
+        !this.withState.has(id) || this.wallet(id).archived !== archived
+    )
+    if (changed.length === 0) return
+    for (const [id, { archived }] of changed) states.set(id, archived)
+    await wait(this.writes.shift() ?? WRITE_MS)
+    for (const [id] of changed) this.withState.add(id)
+    for (const [id, archived] of states) {
+      const wallet = this.wallet(id)
+      if (wallet.archived && !archived) wallet.ratio = 0
+      wallet.archived = archived
+    }
+  }
+
   private create(input: any): FakeWallet {
     const pluginId = String(input.walletType).replace(/^wallet:/, '')
-    const { importText } = input
+    const { importText, name } = input
+    // As the plugins keep them. The UTXO ones have one field for a seed, and
+    // import it in one format only:
+    const isSeed =
+      String(importText).includes(' ') &&
+      (!COINS.has(pluginId) || pluginId === 'cardano')
+    const imported = {
+      [`${pluginId}${isSeed ? 'Mnemonic' : 'Key'}`]: importText,
+      ...IMPORT_FORMATS[pluginId]
+    }
     const id = `${pluginId}-${randomUUID()}`
     return this.addWallet({
       id,
       pluginId,
-      name: input.name,
+      name,
       address:
         importText == null ? undefined : importedAddress(pluginId, importText),
-      keys:
-        importText == null
-          ? undefined
-          : {
-              [String(importText).includes(' ')
-                ? `${pluginId}Mnemonic`
-                : `${pluginId}Key`]: importText
-            }
+      keys: importText == null ? undefined : imported
     })
   }
 
@@ -1242,16 +1320,34 @@ export class FakeEngine {
         : fee
     if (this.seen(wallet, null) < coin) throw insufficient()
 
+    // The UTXO plugins take a fee for each byte, if they are told one:
+    const { customNetworkFee, networkFeeOption } = spendInfo
+    const feeRate =
+      networkFeeOption === 'custom' && !this.ignoresFeeRate
+        ? Number(customNetworkFee.satPerByte)
+        : null
+    const feeFor = (bytes: number): bigint =>
+      BigInt(Math.ceil((feeRate ?? 0) * bytes))
     const coins: string[] = []
     let picked = BigInt(0)
+    let least = coin
     for (const [id, value] of chain.hasCoins ? wallet.coins : []) {
-      if (picked >= coin) break
+      if (picked >= least) break
       if (wallet.usedCoins.has(id)) continue
       coins.push(id)
       picked += value
+      if (feeRate != null) least = amount + feeFor(bytesOf(coins.length))
     }
-    const change = picked - coin
-    const isLost = change > 0 && change <= (LOST_CHANGE[pluginId] ?? BigInt(0))
+    if (chain.hasCoins && picked < least) throw insufficient()
+    const bytes = bytesOf(coins.length) + OUTPUT_BYTES
+    if (feeRate != null) fee = feeFor(bytes)
+    // Change that is not worth its own bytes goes into the fee:
+    const change = chain.hasCoins ? picked - amount - fee : BigInt(0)
+    const lost =
+      pluginId === 'cardano'
+        ? Number(MIN_CARDANO) - 1
+        : (feeRate ?? Number(fee) / bytes) * OUTPUT_BYTES
+    const isLost = Number(change) <= lost
     const tx: ChainTx = {
       txid: '',
       from: wallet.address,
@@ -1361,7 +1457,13 @@ export class FakeEngine {
       tx.number = signingNumber(wallet)
       handle.signedTx = signCosmos(Number(tx.number))
     } else if (COINS.has(pluginId) && pluginId !== 'cardano') {
-      handle.signedTx = signCoins(tx.coins, tx.amount)
+      const sum = tx.coins.reduce(
+        (all, id) => all + (wallet.coins.get(id) ?? BigInt(0)),
+        BigInt(0)
+      )
+      handle.signedTx = signCoins(tx.coins, tx.amount, {
+        change: sum - tx.amount - tx.fee
+      })
     } else {
       handle.signedTx = hash('bytes', handle.objectId)
     }

@@ -825,13 +825,17 @@ export class Leases {
     const { engine, holdings, ledger } = this.parts
     const chain = this.chainOf(chainName)
     const wallets = await engine.currencyWallets()
-    // The engine may have archived it before its entry was written:
+    // By this service before a crash, or by a person. A look found it empty
+    // before it was replaced:
     if (isArchivedIn(wallets, walletId, chain.fundingWalletId)) {
       ledger.append({ kind: 'archived', walletId })
       return
     }
     const work = { chainName, walletId, leaseId: null, run: null, since }
-    await holdings.archive(chain, walletId, await this.bringHome(work))
+    const coinLeft = await this.bringHome(work)
+    if (!(await holdings.archive(chain, walletId, coinLeft))) {
+      throw loading("The wallet's balances are not current any more")
+    }
   }
 }
 

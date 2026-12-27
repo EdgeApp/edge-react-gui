@@ -74,6 +74,19 @@ export class WalletMaker {
     return wallets.filter(wallet => wallet.name === name)
   }
 
+  /** In its turn, or a creation could take the wallet for its own new one. */
+  async unarchive(walletId: string): Promise<void> {
+    const { engine, stopping } = this.parts
+    await this.inTurn(async () => {
+      await stopping.whileRunning(async () => {
+        await engine.setArchived(walletId, false, () => {
+          stopping.check()
+          return true
+        })
+      })
+    })
+  }
+
   private async inTurn<T>(work: () => Promise<T>): Promise<T> {
     const turn = this.last.then(work)
     this.last = turn.catch(() => {})

@@ -35,6 +35,7 @@ export const STATUSES = {
   'unknown lease': 404,
   'already recorded': 409,
   'blocked: no free spend wallet': 409,
+  'blocked: payment amount': 409,
   'blocked: pool budget': 409,
   'blocked: pool funds': 409,
   'lease over': 409,
@@ -66,8 +67,10 @@ interface Answer {
   body: object
 }
 
-/** The answer to an error, or undefined for one that nobody foresaw. */
-function refusalOf(error: any): Answer | undefined {
+/** An error's code and words, or undefined for one that nobody foresaw. */
+export function refusalOf(
+  error: any
+): { code: RefusalCode; text: string } | undefined {
   let code: unknown = error?.code
   let text = String(error?.message)
   if (error instanceof EngineRefused) {
@@ -78,10 +81,17 @@ function refusalOf(error: any): Answer | undefined {
     }
   }
   if (typeof code !== 'string' || !Object.hasOwn(STATUSES, code)) return
+  return { code: code as RefusalCode, text }
+}
+
+function answerTo(error: any): Answer | undefined {
+  const refusal = refusalOf(error)
+  if (refusal == null) return
+  const { code, text } = refusal
   const status =
     code === 'unresolved' && error instanceof RequestRefused
       ? 409
-      : STATUSES[code as RefusalCode]
+      : STATUSES[code]
   // An unresolved payment's own id, to settle it by:
   const id: unknown = code === 'unresolved' ? error.intentId : undefined
   return { status, body: { error: hide(text), code, id } }
@@ -296,7 +306,7 @@ export class PoolServer {
       answer = await work()
     } catch (error) {
       if (!(error instanceof Gone)) {
-        answer = refusalOf(error) ?? this.unforeseen(error)
+        answer = answerTo(error) ?? this.unforeseen(error)
       }
     }
     if (answer != null) {
