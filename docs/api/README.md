@@ -13,7 +13,7 @@ npm run docs:api:committed  # are the committed artifacts the current ones?
 ```
 
 The two answer different questions, and CI needs both. The five gates
-regenerate and compare, which catches a stale artifact locally — but Travis
+regenerate and compare, which catches a stale artifact locally — but CI
 runs `npm run prepare` first, and that regenerates in write mode, so by the
 time the gates run they are comparing fresh output against fresh output.
 `docs:api:committed` asks git instead: prepare skips a write when nothing
