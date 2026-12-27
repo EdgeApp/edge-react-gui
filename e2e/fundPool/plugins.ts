@@ -31,9 +31,11 @@ export interface LandingCheck {
 }
 
 export const IS_ABSENT = 'It must not be on the chain'
+/** For a chain that can take it long after its intent. */
+const IS_NOWHERE = `With no txid, look through all payments to its address from its \`at\` until now. ${IS_ABSENT}`
 /** A chain that stood still can take it as it goes on, so the look is last. */
 const thenAbsent = (enough: string): string =>
-  `${enough}. Only after that, look for the payment once more. With no txid, look through all payments to its address from its \`at\` until now. ${IS_ABSENT}`
+  `${enough}. Only after that, look for the payment once more. ${IS_NOWHERE}`
 const byNumber: LandingCheck = {
   waitMs: 0,
   words:
@@ -140,7 +142,7 @@ const RULES: Record<string, PluginRules> = {
     needsSearch: true,
     // CardanoEngine.js, `composeTransaction`:
     isUnread: message => message === 'No network params',
-    neverLands: { waitMs: 3 * HOURS, words: IS_ABSENT }
+    neverLands: { waitMs: 3 * HOURS, words: IS_NOWHERE }
   },
   cosmoshub: {
     readNumber: cosmosNumber,
