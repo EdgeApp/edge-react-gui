@@ -3,7 +3,7 @@ import { chmodSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import { inspect } from 'node:util'
 
 import {
@@ -17,19 +17,12 @@ import {
 } from './engineClient'
 import { EACH_ROUTE } from './test/eachRoute'
 import type { Fault } from './test/fakeEngine'
-import { Pool } from './test/helpers'
+import { closingPools, type Pool } from './test/helpers'
 
-const open: Pool[] = []
+const openPool = closingPools()
 
-async function poolOf(...plugins: string[]): Promise<Pool> {
-  const pool = await Pool.open(undefined, plugins)
-  open.push(pool)
-  return pool
-}
-
-afterEach(async () => {
-  for (const pool of open.splice(0)) await pool.close()
-})
+const poolOf = async (...plugins: string[]): Promise<Pool> =>
+  await openPool(undefined, plugins)
 
 const unavailable = (error: unknown): boolean =>
   error instanceof EngineUnavailable && error.code === 'engine unavailable'
@@ -62,15 +55,20 @@ describe('engineClient', () => {
       denominations: [{ name: 'USDC', multiplier: '1000000' }]
     })
     assert.deepEqual(await clock.run(engine.balances('spend')), [
-      { tokenId: null, nativeAmount: '5000', displayAmount: null },
+      {
+        tokenId: null,
+        nativeAmount: '5000',
+        displayAmount: '0.000000000000005'
+      },
       {
         tokenId: 'base-usdcId',
         nativeAmount: '1000000000',
-        displayAmount: null
+        displayAmount: '1000'
       }
     ])
     assert.equal(await clock.run(engine.countTransactions('spend', null)), 0)
-    assert.deepEqual(await clock.run(engine.enableTokens('spend', [])), [])
+    await clock.run(engine.enableTokens('spend', []))
+    assert.deepEqual(fake.wallet('spend').enabledTokenIds, [])
     const made = await clock.run(
       engine.createWallet({
         walletType: 'wallet:base',
@@ -80,8 +78,12 @@ describe('engineClient', () => {
     )
     assert.equal(made.name, 'made')
     assert.deepEqual(await clock.run(engine.rawPrivateKey(made.walletId)), {
-      baseMnemonic: 'seed words'
+      baseMnemonic: 'seed words',
+      format: undefined,
+      coinType: undefined
     })
+    await clock.run(engine.rename(made.walletId, 'another name'))
+    assert.equal(fake.wallet(made.walletId).name, 'another name')
     assert.equal(fake.running, 3)
     await clock.run(engine.setArchived(made.walletId, true))
     assert.equal(fake.running, 2)
@@ -105,68 +107,82 @@ describe('engineClient', () => {
     const { fake, engine, dir } = pool
     const run = join(dir, 'engine', 'engine.json')
     const session = join(dir, 'engine', 'session.json')
-    const spoils: Array<[string, () => void]> = [
+    const spoils: Array<[string, () => void, RegExp]> = [
       [
         'a wide-open run file',
         () => {
           chmodSync(run, 0o640)
-        }
+        },
+        /engine\.json .*open to other users/
       ],
       [
         'a wide-open session file',
         () => {
           chmodSync(session, 0o604)
-        }
+        },
+        /session\.json .*open to other users/
       ],
       [
         'no run file',
         () => {
           rmSync(run)
-        }
+        },
+        /engine\.json .*missing/
       ],
       [
         'no session file',
         () => {
           rmSync(session)
-        }
+        },
+        /session\.json .*missing/
       ],
       [
         'no JSON',
         () => {
           writeFileSync(run, `{"tcpToken":"${fake.token}`)
-        }
+        },
+        /engine\.json is malformed/
       ],
       [
         'no port',
         () => {
           fake.writeRunFile('engine.json', { tcpToken: 'a' })
-        }
+        },
+        /engine\.json is malformed/
       ],
       [
         'a null port',
         () => {
           fake.writeRunFile('engine.json', { tcpPort: null, tcpToken: 'a' })
-        }
+        },
+        /engine\.json is malformed/
       ],
       [
         'no token',
         () => {
           fake.writeRunFile('engine.json', { tcpPort: 1 })
-        }
+        },
+        /engine\.json is malformed/
       ],
       [
         'an empty session',
         () => {
           fake.writeRunFile('session.json', { sessionId: '' })
-        }
+        },
+        /session\.json is malformed/
       ]
     ]
-    for (const [what, spoil] of spoils) {
+    for (const [what, spoil, words] of spoils) {
       fake.writeRunFiles()
       await pool.clock.run(engine.touch())
       const calls = fake.calls.length
       spoil()
-      await assert.rejects(engine.touch(), unavailable, what)
+      await assert.rejects(engine.touch(), (error: Error) => {
+        assert.ok(unavailable(error), what)
+        assert.match(error.message, words)
+        assert.ok(!error.message.includes(dir))
+        return true
+      })
       assert.equal(fake.calls.length, calls)
     }
   })
@@ -218,7 +234,7 @@ describe('engineClient', () => {
       chain.pay({
         from: 'payer',
         to: 'litecoinFundingAddress',
-        amount: BigInt(1)
+        amount: BigInt(10000)
       })
     }
     pool.fake.pollAll()
@@ -330,10 +346,14 @@ describe('engineClient', () => {
         { how: 'answer', body: secrets },
         { how: 'hang' }
       ] satisfies Fault[]) {
-        // These two do not read their answer:
-        const isUnread = ['touch', 'resync', 'changeWalletStates'].includes(
-          name
-        )
+        // These do not read their answer:
+        const isUnread = [
+          'touch',
+          'resync',
+          'renameWallet',
+          'changeWalletStates',
+          'changeEnabledTokenIds'
+        ].includes(name)
         if (isUnread && fault.how === 'answer') continue
         fake.next(name, fault)
         await pool.clock.run(

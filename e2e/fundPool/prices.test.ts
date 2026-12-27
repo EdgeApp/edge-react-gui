@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 
 import { NoPrice, Prices } from './prices'
-import { Pool } from './test/helpers'
+import { codeOf, Pool } from './test/helpers'
 
 describe('prices', () => {
   let pool: Pool
@@ -96,22 +96,21 @@ describe('prices', () => {
     }
   })
 
-  it('has none after a call that failed or took too long', async () => {
-    const assets = [
-      { pluginId: 'base', tokenId: null },
-      { pluginId: 'litecoin', tokenId: null }
-    ]
+  it('gives why a call failed, which is not that there is no price', async () => {
+    const assets = [{ pluginId: 'base', tokenId: null }]
     pool.fake.next(
       'ratesQuery',
       { how: 'refuse', status: 503, code: 'NETWORK_ERROR', message: 'No' },
       { how: 'answer', body: { crypto: 7 } },
       { how: 'hang' }
     )
-    for (let i = 0; i < 3; ++i) {
-      assert.deepEqual(await pool.clock.run(pool.prices.rates(assets)), [
-        undefined,
-        undefined
-      ])
+    for (const code of [
+      'refused by the engine',
+      'engine unavailable',
+      'engine unavailable'
+    ]) {
+      const work = codeOf(pool.prices.rates(assets))
+      assert.equal(await pool.clock.run(work), code)
     }
   })
 })
