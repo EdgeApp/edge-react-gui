@@ -556,7 +556,7 @@ export const moonpayProvider: FiatProviderFactory = {
         }
 
         const response = await fetch(url).catch((e: unknown) => {
-          console.log(e)
+          console.warn('Moonpay getQuote fetch error:', e)
           return undefined
         })
 
@@ -645,7 +645,7 @@ export const moonpayProvider: FiatProviderFactory = {
               urlObj.set('query', queryObj)
               logUrl('Approving moonpay buy quote', urlObj.href)
               const signedUrl = await signMoonpayUrl(urlObj.href)
-              const handleBuyDeeplinkAsync = async (
+              const handleBuyDeeplink = async (
                 link: unknown
               ): Promise<void> => {
                 if (link == null || typeof link !== 'object') return
@@ -699,9 +699,6 @@ export const moonpayProvider: FiatProviderFactory = {
                   message
                 })
               }
-              const handleBuyDeeplink = (link: unknown): void => {
-                handleBuyDeeplinkAsync(link).catch(() => {})
-              }
               await showUi.openExternalWebView({
                 url: signedUrl,
                 providerId,
@@ -731,7 +728,7 @@ export const moonpayProvider: FiatProviderFactory = {
               let inPayment = false
 
               const openWebView = async (): Promise<void> => {
-                const onUrlChangeAsync = async (uri: string): Promise<void> => {
+                const onUrlChange = async (uri: string): Promise<void> => {
                   logUrl('Moonpay WebView url change', uri)
 
                   if (isReturnUrl(uri, 'payment')) {
@@ -873,9 +870,6 @@ export const moonpayProvider: FiatProviderFactory = {
                       await showUi.showError(e)
                     }
                   }
-                }
-                const onUrlChange = (uri: string): void => {
-                  onUrlChangeAsync(uri).catch(() => {})
                 }
                 await showUi.openWebView({
                   url: signedUrl,

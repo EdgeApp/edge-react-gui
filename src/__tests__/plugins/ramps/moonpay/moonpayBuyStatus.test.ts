@@ -11,7 +11,6 @@ import type { RampPluginConfig } from '../../../../plugins/ramps/rampPluginTypes
 import { openExternalWebView } from '../../../../plugins/ramps/utils/webViewUtils'
 import { btcCurrencyInfo } from '../../../../util/fake/fakeBtcInfo'
 import { makeFakeCurrencyConfig } from '../../../../util/fake/fakeCurrencyConfig'
-import { flushPromises } from '../../../../util/fake/flushPromises'
 
 jest.mock('../../../../components/services/AirshipInstance', () => ({
   showError: jest.fn(),
@@ -134,7 +133,10 @@ const buyWithRampPlugin = async (status: string): Promise<jest.Mock> => {
 }
 
 /** Buys through the legacy provider and returns to the app with a status. */
-const buyWithLegacyProvider = async (status: string): Promise<jest.Mock> => {
+const buyWithLegacyProvider = async (
+  status: string,
+  overrides: object = {}
+): Promise<jest.Mock> => {
   const provider = await moonpayProvider.makeProvider({
     deviceId: 'device-id',
     apiKeys: 'key',
@@ -157,12 +159,13 @@ const buyWithLegacyProvider = async (status: string): Promise<jest.Mock> => {
   const showUi = {
     buttonModal: async () => 'ok',
     openExternalWebView: async (params: {
-      deeplinkHandler: (link: unknown) => void
+      deeplinkHandler: (link: unknown) => Promise<void>
     }) => {
-      params.deeplinkHandler(makeLink(status))
-      await flushPromises()
+      // The app shows the errors of a link handler:
+      await params.deeplinkHandler(makeLink(status)).catch(showUi.showError)
     },
-    trackConversion
+    trackConversion,
+    ...overrides
   } as unknown as FiatPluginUi
   await quote.approveQuote({ showUi, coreWallet: wallet })
   return trackConversion
@@ -199,4 +202,20 @@ describe.each([
       })
     )
   })
+})
+
+it('shows why the legacy provider could not finish a buy', async () => {
+  const originalFetch = global.fetch
+  global.fetch = (async (url: string) => ({
+    ok: true,
+    json: async () => fakeMoonpayApi(url)
+  })) as unknown as typeof fetch
+  const showError = jest.fn(async (_error: unknown) => {})
+  const buttonModal = async (): Promise<void> => {
+    throw new Error('no modal')
+  }
+  await buyWithLegacyProvider('pending', { buttonModal, showError })
+  global.fetch = originalFetch
+  expect(showError).toHaveBeenCalledTimes(1)
+  expect(showError).toHaveBeenCalledWith(new Error('no modal'))
 })

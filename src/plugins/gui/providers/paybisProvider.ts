@@ -829,7 +829,7 @@ export const paybisProvider: FiatProviderFactory = {
               const failureReturnURL = encodeURIComponent(
                 'https://return.edge.app/fiatprovider/buy/paybis?transactionStatus=failure'
               )
-              const deeplinkHandlerAsync = async (link: {
+              const deeplinkHandler = async (link: {
                 query?: any
                 uri?: string
               }): Promise<void> => {
@@ -889,12 +889,6 @@ export const paybisProvider: FiatProviderFactory = {
                   )
                 }
               }
-              const deeplinkHandler = (link: {
-                query?: any
-                uri?: string
-              }): void => {
-                deeplinkHandlerAsync(link).catch(() => {})
-              }
               await showUi.openExternalWebView({
                 url: `${widgetUrl}?requestId=${requestId}${ott}${promoCodeParam}&successReturnURL=${successReturnURL}&failureReturnURL=${failureReturnURL}`,
                 providerId,
@@ -910,9 +904,7 @@ export const paybisProvider: FiatProviderFactory = {
             let inPayment = false
 
             const openWebView = async (): Promise<void> => {
-              const onUrlChangeAsync = async (
-                newUrl: string
-              ): Promise<void> => {
+              const onUrlChange = async (newUrl: string): Promise<void> => {
                 logUrl('onUrlChange', newUrl)
                 if (isReturnUrl(newUrl, 'fail')) {
                   await showUi.exitScene()
@@ -1066,9 +1058,6 @@ export const paybisProvider: FiatProviderFactory = {
                     inPayment = false
                   }
                 }
-              }
-              const onUrlChange = (newUrl: string): void => {
-                onUrlChangeAsync(newUrl).catch(() => {})
               }
               await showUi.openWebView({
                 url: webviewUrl,

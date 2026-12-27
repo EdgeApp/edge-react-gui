@@ -427,13 +427,13 @@ const buyWithLegacyProvider = async (
 
   const logged = jest.fn()
   const showError = jest.fn(async () => {})
-  let deeplinkHandler: ((link: unknown) => void) | undefined
+  let deeplinkHandler: ((link: unknown) => Promise<void>) | undefined
   const showUi = {
     buttonModal: async () => {
       throw new Error('modal failed')
     },
     openExternalWebView: async (params: {
-      deeplinkHandler: (link: unknown) => void
+      deeplinkHandler: (link: unknown) => Promise<void>
     }) => {
       deeplinkHandler = params.deeplinkHandler
     },
@@ -445,10 +445,11 @@ const buyWithLegacyProvider = async (
     waitForAnimationFrame: async () => {}
   } as unknown as FiatPluginUi
   await quote.approveQuote({ showUi, coreWallet: makeWallet(btcSell) })
-  deeplinkHandler?.({
+  // The app shows the errors of a link handler:
+  await deeplinkHandler?.({
     query: { transactionStatus },
     uri: 'edge://fiatprovider/buy/paybis'
-  })
+  }).catch(showError)
   await flushPromises()
   return { logged, showError }
 }
