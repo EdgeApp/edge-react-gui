@@ -184,6 +184,21 @@ export const NPM_LOCK_ARGS = [
   '--no-fund'
 ]
 
+/**
+ * npm's arguments for installing a release's dependencies, as
+ * scripts/installCli.sh passes them. scripts/cliShrinkwrap.ts tries the
+ * staged package with the same ones before it is packed.
+ */
+export const NPM_CI_ARGS = [
+  'ci',
+  '--omit=dev',
+  '--omit=peer',
+  '--ignore-scripts',
+  '--legacy-peer-deps',
+  '--no-audit',
+  '--no-fund'
+]
+
 async function npmLock(dir: string): Promise<void> {
   await run('npm', NPM_LOCK_ARGS, { cwd: dir, maxBuffer: 64 * 1024 * 1024 })
 }

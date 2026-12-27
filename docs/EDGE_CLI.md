@@ -1149,7 +1149,9 @@ whatever its upstream's default branch does later. The script then refuses
 any entry whose version the app's lock does not hold, or whose source
 differs from the one the app's lock records, and any git dependency that is
 pinned to no commit or that npm could not fetch without `git`, so nothing
-reaches npm or a release that the app's tests did not run on.
+reaches npm or a release that the app's tests did not run on. Last, it runs
+`install.sh`'s `npm ci` as a dry run on the finished stage, so a package npm
+would refuse to install fails there, before anything is packed or uploaded.
 
 The Node.js runtime is pinned too. `CLI_NODE` names the version and each
 platform's tarball digest. To move it, verify the new release's

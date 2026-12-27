@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
+import { NPM_CI_ARGS } from '../../../scripts/buildCliRelease'
 import {
   dropUninstalled,
   fillFromRegistry,
@@ -13,6 +14,7 @@ import {
   type LockEntry,
   type Lockfile,
   main,
+  npmCiDryRun,
   packageName,
   shrinkwrapRefusals,
   type StageManifest
@@ -489,8 +491,10 @@ describe('cliShrinkwrap, git dependencies', () => {
 describe('finishShrinkwrap', () => {
   const dirs: string[] = []
   const realFetch = global.fetch
+  const realPath = process.env.PATH
   afterEach(() => {
     global.fetch = realFetch
+    process.env.PATH = realPath
     jest.restoreAllMocks()
     for (const dir of dirs.splice(0))
       fs.rmSync(dir, { recursive: true, force: true })
@@ -522,21 +526,38 @@ describe('finishShrinkwrap', () => {
     return lock
   }
 
-  it('writes the filled shrinkwrap', async () => {
+  /** Puts an `npm` that runs `script` first on the PATH. */
+  function standInNpm(script: string): void {
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-shrinkwrap-npm-'))
+    dirs.push(bin)
+    fs.writeFileSync(path.join(bin, 'npm'), `#!/bin/sh\n${script}\n`, {
+      mode: 0o755
+    })
+    process.env.PATH = `${bin}${path.delimiter}${String(realPath)}`
+  }
+
+  it('writes the filled shrinkwrap, then tries its install', async () => {
     const { stage, appLockFile, read } = stageOf(
       lockWithElliptic(),
       lockWithElliptic()
     )
     const lines: string[] = []
+    const checked: Array<[string, Lockfile]> = []
     const code = await finishShrinkwrap(stage, appLockFile, {
       fetchJson: registry().fetchJson,
+      checkInstall: async dir => {
+        checked.push([dir, read()])
+      },
       log: text => lines.push(text),
       error: text => lines.push(text)
     })
     expect(lines).toEqual([
-      "npm-shrinkwrap.json: 4 entries, each the app's (1 sources filled from the registry)"
+      "npm-shrinkwrap.json: 4 entries, each the app's (1 sources filled from the registry)",
+      "npm ci --dry-run: the staged package installs with install.sh's flags"
     ])
     expect(code).toBe(0)
+    // Once, on the file as it stays.
+    expect(checked).toEqual([[stage, read()]])
     const { packages } = read()
     expect(packages[bs58Key].resolved).toBe(bs58Git)
     expect(packages[groestlKey]).toEqual({
@@ -554,8 +575,10 @@ describe('finishShrinkwrap', () => {
     wrap.packages[groestlKey].version = '2.0.0'
     const { stage, appLockFile } = stageOf(wrap, groestlLock())
     const errors: string[] = []
+    const checkInstall = jest.fn(async () => {})
     const code = await finishShrinkwrap(stage, appLockFile, {
       fetchJson: registry().fetchJson,
+      checkInstall,
       error: text => errors.push(text)
     })
     expect(code).toBe(1)
@@ -564,6 +587,44 @@ describe('finishShrinkwrap', () => {
       `  ${bs58Key} (bs58grscheck@3.0.1): git+ssh://git@github.com/Groestlcoin/bs58grscheck.git is a git address with no pinned commit`,
       `  ${groestlKey} (groestl-hash-js@2.0.0): not a version the app's lock holds`
     ])
+    expect(checkInstall).not.toHaveBeenCalled()
+  })
+
+  it('fails when the install does', async () => {
+    const { stage, appLockFile } = stageOf(groestlLock(), groestlLock())
+    const logs: string[] = []
+    const errors: string[] = []
+    const code = await finishShrinkwrap(stage, appLockFile, {
+      fetchJson: registry().fetchJson,
+      checkInstall: async () => {
+        throw new Error('npm refuses it')
+      },
+      log: text => logs.push(text),
+      error: text => errors.push(text)
+    })
+    expect(code).toBe(1)
+    expect(errors).toEqual(['npm refuses it'])
+    expect(logs.join()).not.toContain('npm ci')
+  })
+
+  it('tries the installer’s npm ci in the stage, as a dry run', async () => {
+    const { stage } = stageOf(groestlLock(), groestlLock())
+    standInNpm('pwd -P > ran; echo "$@" >> ran')
+    await npmCiDryRun(stage)
+    expect(fs.readFileSync(path.join(stage, 'ran'), 'utf8')).toBe(
+      `${fs.realpathSync(stage)}\n${NPM_CI_ARGS.join(' ')} --dry-run\n`
+    )
+  })
+
+  it('gives npm’s output when the npm ci fails', async () => {
+    const { stage } = stageOf(groestlLock(), groestlLock())
+    standInNpm('echo "on stdout"; echo "npm error code EUSAGE" >&2; exit 1')
+    await expect(npmCiDryRun(stage)).rejects.toThrow(
+      /failed in the staged package[^]*on stdout\nnpm error code EUSAGE$/
+    )
+    // One that cannot start has no output.
+    process.env.PATH = path.join(stage, 'nowhere')
+    await expect(npmCiDryRun(stage)).rejects.toThrow('spawn npm ENOENT')
   })
 
   it('retries the registry twice, then fails', async () => {
@@ -572,6 +633,7 @@ describe('finishShrinkwrap', () => {
       lockWithElliptic()
     )
     jest.spyOn(console, 'log').mockImplementation(() => {})
+    standInNpm('exit 0')
     let calls = 0
     const answer = (failures: number): void => {
       calls = 0
