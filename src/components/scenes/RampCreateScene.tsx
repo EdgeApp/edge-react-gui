@@ -340,7 +340,9 @@ export const RampCreateScene: React.FC<Props> = (props: Props) => {
       setLastUsedInput('fiat')
     }
 
-    applyInitial().catch(() => {})
+    applyInitial().catch((error: unknown) => {
+      showError(error)
+    })
     return () => {
       abort = true
     }
