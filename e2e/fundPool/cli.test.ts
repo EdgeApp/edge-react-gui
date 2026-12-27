@@ -384,11 +384,16 @@ describe('settle', () => {
   const LONG = 3 * HOURS + MINUTES
 
   it('takes no payment for never sent while the chain can take it', async () => {
-    const again = 'Only after that, look for the payment once more'
+    const again =
+      'Only after that, look for the payment once more. With no txid, look through all payments to its address from its `at` until now'
     for (const [pluginId, waitMs, words] of [
       ['ripple', 10 * MINUTES, 'more than 20 ledgers since'],
       ['solana', 10 * MINUTES, 'more than 150 blocks'],
-      ['tron', 10 * MINUTES, 'a block that is dated more than 10 minutes'],
+      [
+        'tron',
+        10 * MINUTES,
+        "dated more than 10 minutes after the payment's `at`, both in UTC"
+      ],
       ['algorand', 3 * HOURS, 'more than 1,000 rounds'],
       ['cardano', 3 * HOURS, 'not be on the chain']
     ] as const) {
