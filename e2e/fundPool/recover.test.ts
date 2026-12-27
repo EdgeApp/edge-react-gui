@@ -13,7 +13,14 @@ import {
   IMPORT_FORMATS,
   importedAddress
 } from './test/fakeEngine'
-import { codeOf, Pool, RUN, TOKENS } from './test/helpers'
+import {
+  broadcastFailed,
+  closingPools,
+  codeOf,
+  type Pool,
+  RUN,
+  TOKENS
+} from './test/helpers'
 import { Service } from './test/service'
 
 const SECONDS = 1000
@@ -23,22 +30,20 @@ const NOON = '2026-12-10T12:00:00.000Z'
 const DAY = '2026-12-10'
 const TOP_UP = '30000'
 
-const open: Pool[] = []
 const services: Service[] = []
-
-async function poolOf(...plugins: string[]): Promise<Pool> {
-  const pool = await Pool.open(NOON, plugins)
-  open.push(pool)
-  for (const chain of pool.chains.values()) chain.feeCoinTopUp = TOP_UP
-  return pool
-}
 
 afterEach(async () => {
   for (const { server, pool } of services.splice(0)) {
     await pool.clock.run(server.stop())
   }
-  for (const pool of open.splice(0)) await pool.close()
 })
+const openPool = closingPools()
+
+async function poolOf(...plugins: string[]): Promise<Pool> {
+  const pool = await openPool(NOON, plugins)
+  for (const chain of pool.chains.values()) chain.feeCoinTopUp = TOP_UP
+  return pool
+}
 
 let counter = 0
 
@@ -120,8 +125,8 @@ const ends = async (pool: Pool, ...keys: KeyFile[]): Promise<string[]> =>
   outcomes(await recover(pool, folderOf(...keys)))
 
 const imported = (pool: Pool): FakeWallet[] =>
-  [...pool.fake.wallets.values()].filter(({ name }) =>
-    name.startsWith('recover-')
+  [...pool.fake.wallets.values()].filter(
+    ({ name }) => name?.startsWith('recover-') === true
   )
 
 const entries = (pool: Pool, kind: string): any[] =>
@@ -142,19 +147,8 @@ const refuse = (code: string, message = 'It failed'): Fault => ({
   code,
   message
 })
-const lost: Fault = {
-  how: 'work, then fail',
-  status: 502,
-  code: 'BROADCAST_FAILED',
-  message: 'timeout'
-}
-
-const failed = (): Fault => ({
-  how: 'refuse',
-  status: 502,
-  code: 'BROADCAST_FAILED',
-  message: 'No node took it'
-})
+const lost = broadcastFailed('work, then fail')
+const failed = broadcastFailed
 
 describe('a lone key', () => {
   it('is swept, and recovered once the sweep is in a block', async () => {
@@ -509,7 +503,7 @@ describe('a wallet’s key', () => {
     )
     for (const { archived, name, keys } of imported(pool)) {
       assert.ok(archived)
-      assert.match(name, /^recover-[0-9a-f]{64}$/)
+      assert.match(name ?? '', /^recover-[0-9a-f]{64}$/)
       assert.ok(Object.values(keys).length > 0)
     }
     assert.equal(entries(pool, 'imported').length, 2)
@@ -1365,7 +1359,7 @@ describe('the archive', () => {
   it('keeps one that shows nothing, and whose payment is in no block', async () => {
     const pool = await poolOf('cardano')
     const chain = pool.fake.chain('cardano')
-    const key = keyOf(pool, 'cardano', 50000)
+    const key = keyOf(pool, 'cardano', 5000000)
     pool.fake.onCall = route => {
       if (route === 'saveTx') chain.stalled = true
     }
@@ -1536,45 +1530,62 @@ describe('the archive', () => {
 })
 
 describe('a crash', () => {
-  /** Stops the service at a call, and starts it again. */
+  /** Stops the service at a call, and starts it again. Answers how it ended. */
   async function crashAt(
     pool: Pool,
     folder: Folder,
     route: FakeRoute,
     nth = 1
-  ): Promise<void> {
+  ): Promise<string> {
     let count = 0
     pool.fake.onCall = called => {
       if (called !== route || ++count !== nth) return
       // The engine does its work, and nobody hears of it:
       pool.ledger.close()
     }
-    const code = await pool.clock.run(codeOf(pool.recoveries.recover(folder)))
-    // An archive that is not entered takes nothing from the answer:
-    const isLast = route === 'changeWalletStates'
-    assert.equal(code, isLast ? 'done' : 'ledger unavailable', route)
+    let end = ''
+    const work = pool.recoveries.recover(folder).then(
+      ([{ outcome, reason = '', sent }]) => {
+        end = [outcome, reason, ...sent.map(paid => paid.currency)].join()
+      },
+      (error: unknown) => {
+        end = (error as { code: string }).code
+      }
+    )
+    await pool.clock.run(work)
     pool.fake.onCall = () => {}
     pool.restartService()
+    return end
   }
 
   it('at any step leaves one wallet, and each payment made once', async () => {
-    const steps: Array<[FakeRoute, number]> = [
-      ['createCurrencyWallet', 1],
+    // What was sent home before the crash is told, whatever the ledger has:
+    const steps: Array<[FakeRoute, number, string]> = [
+      ['createCurrencyWallet', 1, 'ledger unavailable'],
       // Before the entry of the top-up, the token and the coin:
-      ['signTx', 1],
-      ['signTx', 2],
-      ['signTx', 3],
-      ['changeWalletStates', 1]
+      ['signTx', 1, 'ledger unavailable'],
+      ['signTx', 2, 'ledger unavailable'],
+      ['signTx', 3, 'failed,ledger unavailable,base-usdc'],
+      ['broadcastTx', 1, 'failed,unresolved'],
+      ['broadcastTx', 2, 'failed,unresolved,base-usdc'],
+      ['broadcastTx', 3, 'failed,unresolved,base-usdc,base'],
+      ['saveTx', 1, 'failed,wallets loading'],
+      ['saveTx', 2, 'failed,wallet on hold,base-usdc'],
+      ['saveTx', 3, 'failed,wallet on hold,base-usdc,base'],
+      // An archive that is not entered takes nothing from the answer:
+      ['changeWalletStates', 1, 'recovered,,base-usdc,base']
     ]
-    for (const [route, nth] of steps) {
+    for (const [route, nth, told] of steps) {
       const pool = await poolOf('base')
       const key = keyOf(pool, 'base', 0, { 'base-usdcId': 700 })
       const folder = folderOf(key)
-      await crashAt(pool, folder, route, nth)
+      assert.equal(await crashAt(pool, folder, route, nth), told, route)
+      await pool.clock.pass(MINUTES)
+      await pool.clock.run(pool.spender.reconcile())
       const [end] = outcomes(await recover(pool, folder))
       assert.equal(
         end,
-        route === 'changeWalletStates' ? 'empty' : 'recovered',
+        told.endsWith(',base') ? 'empty' : 'recovered',
         `${route} ${nth}`
       )
       assert.equal(imported(pool).length, 1)
@@ -1679,13 +1690,14 @@ describe('a crash', () => {
           pool.addWallet('ripple', 'stranger', BigInt(77)).name = name
         }
       }
+      const key = keyOf(pool, 'ripple', 50000)
+      assert.deepEqual(await ends(pool, key), [`failed: ${code}`])
+      pool.fake.onCall = () => {}
+      assert.deepEqual(pool.kinds(), [])
+      assert.deepEqual(await ends(pool, key), ['recovered'])
+      const stranger = pool.fake.wallet('stranger')
+      assert.deepEqual([stranger.archived, stranger.name], [false, name])
     }
-    const key = keyOf(pool, 'ripple', 50000)
-    assert.deepEqual(await ends(pool, key), ['failed: engine unavailable'])
-    pool.fake.onCall = () => {}
-    assert.deepEqual(pool.kinds(), [])
-    assert.deepEqual(await ends(pool, key), ['recovered'])
-    assert.ok(!pool.fake.wallet('stranger').archived)
   })
 })
 
