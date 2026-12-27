@@ -111,6 +111,7 @@ export function getDeepLinkReadiness(link: DeepLink): DeepLinkReadiness {
     // caches from a stack service must carry its stack (`cacheStackTag`):
     case 'passwordRecovery':
     case 'noop':
+    case 'e2eComponent':
     case 'e2eStack':
       return 'loggedOut'
 
@@ -359,6 +360,12 @@ async function handleLink(
           passwordRecoveryKey: link.passwordRecoveryKey
         })
       )
+      break
+
+    // `ComponentTestGate` follows this link as the app launches. Here the
+    // normal app is already running:
+    case 'e2eComponent':
+      showError('Close the app, then open this link again')
       break
 
     case 'e2eStack': {

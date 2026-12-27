@@ -2,6 +2,11 @@ import { MasonError } from '@edge.app/mason'
 import { describe, expect, it } from '@jest/globals'
 import { asBoolean, asObject } from 'cleaners'
 
+import {
+  COMPONENT_LAUNCH_MS,
+  launchComponent,
+  waitForFieldText
+} from '../rigs/component'
 import { cliOk, cliRequirePlugins, cliWalletNames } from '../rigs/edgeCli'
 import {
   launchOffStack,
@@ -21,6 +26,7 @@ import {
 } from '../rigs/swap'
 import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
 import { callCli, type CliOptions, type CliRunner } from './cliCalls'
+import { componentLinkOf, componentTitleOf } from './componentLink'
 import type { EdgeE2eContext } from './context'
 import { CheckpointFailure, HarnessError } from './result'
 
@@ -107,6 +113,152 @@ describe('launchOffStack', () => {
       device.steps().filter(step => step.startsWith('launchApp'))
     ).toHaveLength(OFF_STACK_TRIES)
     expect(sleeps).toHaveLength(OFF_STACK_TRIES - 1)
+  })
+})
+
+describe('launchComponent', () => {
+  const LINK = 'edge://e2e/component?name=text-inputs'
+  const TITLE = 'Component test: text-inputs'
+  const request = (host: string, userAgent: string): string =>
+    JSON.stringify({
+      request: {
+        host,
+        method: 'GET',
+        uri: '/',
+        headers: { 'User-Agent': [userAgent] }
+      }
+    }) + '\n'
+
+  /**
+   * A phone and a stack whose access log starts with `before`. Opening the
+   * link adds `lines`, one to a read of the log.
+   */
+  function setup(
+    before: string,
+    lines: string[],
+    screen = [TITLE]
+  ): { ctx: EdgeE2eContext; device: FakeDevice } {
+    const device = makeFakeDevice({ screen })
+    let log = before
+    const ctx = {
+      ...contextOf(device),
+      stack: {
+        name: 'p07',
+        hosts: {
+          login: 'https://login.p07.example.com',
+          info: 'https://info.p07.example.com',
+          sync: 'https://sync.p07.example.com'
+        },
+        control: {
+          serverLog: async (unit: string, since: number | 'end') => {
+            device.log.push({
+              command: `serverLog ${unit}`,
+              params: { text: since }
+            })
+            if (since === 'end') return { to: log.length, text: '' }
+            log += lines.shift() ?? ''
+            return { to: log.length, text: log.slice(since) }
+          }
+        }
+      }
+    } as unknown as EdgeE2eContext
+    return { ctx, device }
+  }
+
+  it('spells the link and the title', () => {
+    expect(componentLinkOf('text-inputs')).toBe(LINK)
+    expect(componentLinkOf('a b&c')).toBe('edge://e2e/component?name=a%20b%26c')
+    expect(componentTitleOf('text-inputs')).toBe(TITLE)
+  })
+
+  it('closes the app, marks the log, opens the link, then waits for its request', async () => {
+    const { ctx, device } = setup('', [
+      '',
+      request('info.p07.example.com', 'Edge/1')
+    ])
+    const sleeps: number[] = []
+    await launchComponent(ctx, 'text-inputs', 'phone', async ms => {
+      sleeps.push(ms)
+    })
+    expect(device.steps()).toEqual([
+      `killApp ${APP}`,
+      'serverLog caddy end',
+      `openLink ${LINK}`,
+      'tapOn Just once',
+      `assertVisible ${TITLE}`,
+      'serverLog caddy 0',
+      'serverLog caddy 0'
+    ])
+    expect(device.log[3].params).toMatchObject({
+      optional: true,
+      platform: 'android'
+    })
+    expect(device.log[4].params).toMatchObject({ timeout: COMPONENT_LAUNCH_MS })
+    expect(sleeps).toEqual([2000])
+  })
+
+  it('fails when the only request is older than the launch, or is from Node', async () => {
+    const older = request('info.p07.example.com', 'Edge/1')
+    const fromNode = request('info.p07.example.com', 'node-fetch/1.0')
+    const otherHost = request('info.p08.example.com', 'Edge/1')
+    for (const lines of [[], [fromNode], [otherHost]]) {
+      const { ctx } = setup(older, lines)
+      let waited = 0
+      await expect(
+        launchComponent(ctx, 'text-inputs', 'phone', async ms => {
+          waited += ms
+        })
+      ).rejects.toThrow(
+        new CheckpointFailure(
+          'No request to the stack from the component launch within 30 s'
+        )
+      )
+      expect(waited).toBe(30000)
+    }
+  })
+
+  it('fails as the step does when the fixture never shows', async () => {
+    const { ctx } = setup('', [], [])
+    await expect(
+      launchComponent(ctx, 'text-inputs', 'phone', async () => {})
+    ).rejects.toMatchObject({ code: 'COMMAND_FAILED' })
+  })
+})
+
+describe('waitForFieldText', () => {
+  const screenOf = (field: string, held: string): FakeDevice =>
+    makeFakeDevice({
+      elements: [
+        { id: 'appSimple.held', text: held },
+        { id: 'appSimple.textInput', text: field }
+      ]
+    })
+
+  it('passes once the field and the app hold the text', async () => {
+    const device = screenOf('abc', '[abc]')
+    await waitForFieldText(contextOf(device), 'appSimple', 'abc', 'phone')
+    expect(device.steps()).toEqual(['hierarchy'])
+  })
+
+  it('fails with what each holds when one lacks a letter', async () => {
+    for (const [field, held] of [
+      ['ab', '[abc]'],
+      ['abc', '[ab]']
+    ]) {
+      await expect(
+        waitForFieldText(
+          contextOf(screenOf(field, held)),
+          'appSimple',
+          'abc',
+          'phone',
+          async () => {}
+        )
+      ).rejects.toThrow(
+        new CheckpointFailure(
+          `No appSimple with the text "abc" within 14 s: the field shows "${field}" and the app holds "${held}"`
+        )
+      )
+    }
   })
 })
 

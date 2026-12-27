@@ -951,6 +951,7 @@ describe('validate', () => {
     expect(report.problems).toEqual([])
     expect(report.specs.map(({ spec }) => spec.id)).toEqual([
       'accounts/login/wallets',
+      'components/textInputs/launch',
       'platform/devices/largePhone',
       'platform/devices/tour',
       'platform/stack/servers'

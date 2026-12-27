@@ -9,6 +9,7 @@ import { ReducedMotionConfig, ReduceMotion } from 'react-native-reanimated'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 
 import { useHandler } from '../hooks/useHandler'
+import { ComponentTestGate } from '../testing/ComponentTestGate'
 import { getTestAnimationsMode } from '../util/testAnimations'
 import { CrashScene } from './scenes/CrashScene'
 import { EdgeCoreManager } from './services/EdgeCoreManager'
@@ -49,7 +50,7 @@ const MainApp: React.FC = () => {
             >
               <StatusBarManager />
               <QuickActionsManager />
-              <EdgeCoreManager />
+              <ComponentTestGate NormalApp={EdgeCoreManager} />
             </ErrorBoundary>
           </GestureHandlerRootView>
         </ThemeProvider>
