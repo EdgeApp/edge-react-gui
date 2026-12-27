@@ -315,7 +315,6 @@ export interface RetirementState {
   readonly chain: string
   replacement?: {
     walletId: string
-    reserve: string
     inServiceSince: string
     /** The time of its `replaced` line. */
     at: string
@@ -603,7 +602,6 @@ export class LedgerState {
       case 'replaced':
         found(this.retirements, line.walletId).replacement = {
           walletId: line.replacement,
-          reserve: line.reserve,
           inServiceSince: line.day,
           at: line.at
         }
