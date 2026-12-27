@@ -21,7 +21,8 @@ import {
   EngineRefused,
   isArchivedIn
 } from './engineClient'
-import { currencyOf, type Holdings } from './holdings'
+import { OwnError, wordsOf } from './errors'
+import { currencyOf, type Holdings, isRest } from './holdings'
 import { type IntentLine, type Ledger, LedgerUnavailable } from './ledger'
 import type { Payment, Requests } from './requests'
 import { Refusal, refusalOf } from './server'
@@ -91,6 +92,10 @@ interface Job {
   walletId?: string
   /** The tokens whose fee it was given the coin for. */
   toppedUp: Set<string>
+  /** The tokens that came back as next to nothing, which stays. */
+  rests: Set<string>
+  /** The currency that is being sent home. */
+  sending?: string
   sent: KeyResult['sent']
   dust: KeyResult['dust']
   /** Nothing is left to send. Until then its key has failed. */
@@ -220,6 +225,7 @@ export class Recoveries {
           : undefined,
       keyHash,
       toppedUp: new Set(),
+      rests: new Set(),
       sent: [],
       dust: [],
       over: false
@@ -407,14 +413,19 @@ export class Recoveries {
    * the key is the one copy, and a chain can drop a payment it took.
    */
   private async sweep(job: Job, wif: string): Promise<void> {
-    const { spender } = this.parts
+    const { ledger, spender } = this.parts
     const { chainName: chain, keyHash, run } = job
     const currency = this.currencyOf(job, null)
     const tell = (payments: Payment[]): void => {
       job.sent = payments.map(({ id, ...paid }) => ({ currency, ...paid }))
     }
+    // An earlier sweep that lost its coins to another payment is open no more,
+    // and would keep a new one from being made:
+    if (ledger.state.holdOn(keyHash) != null)
+      await spender.lookAtSweeps(keyHash)
     let isDust = false
     try {
+      job.sending = currency
       const paid = await spender.sweep({
         chain,
         currency,
@@ -424,44 +435,64 @@ export class Recoveries {
       })
       tell([paid])
     } catch (error) {
-      if (
-        !(error instanceof EngineRefused) ||
-        error.route !== 'sweepPrivateKeys'
-      ) {
-        throw error
-      }
-      const { engineCode, engineMessage } = error
-      isDust = engineCode === 'INSUFFICIENT_FUNDS'
+      const isRefused =
+        error instanceof EngineRefused && error.route === 'sweepPrivateKeys'
+      isDust = isRefused
+        ? error.engineCode === 'INSUFFICIENT_FUNDS'
+        : error instanceof SpendRefused && error.code === 'nothing to send'
       const isEmpty =
-        engineCode === 'INTERNAL_ERROR' &&
-        engineMessage === 'Private key has no funds'
+        isRefused &&
+        error.engineCode === 'INTERNAL_ERROR' &&
+        error.engineMessage === KEY_IS_EMPTY
       if (!isDust && !isEmpty) throw error
     }
     const { landed, waiting } = await spender.lookAtSweeps(keyHash)
     tell(waiting.length > 0 ? waiting : landed)
     this.refuseHold(keyHash)
     if (waiting.length > 0) throw new KeyFailed('sent, not confirmed')
-    if (isDust) this.enterDust(job, null)
+    if (isDust) this.enterDust(job, null, null)
   }
 
   /**
    * Sends every token of a wallet and then its coin to the funding wallet. It
-   * is over when the coin is sent or cannot be, or when nothing is left.
+   * is over when the coin is sent or cannot be, or when nothing is left. A
+   * token that cannot be sent holds up no other one, and holds up the coin
+   * only when that may have to pay for it later. Its key has failed.
    */
   private async bringHome(job: Job, checkTime: () => void): Promise<void> {
-    const { holdings, spender, log } = this.parts
+    const { holdings, ledger, spender } = this.parts
     const { chainName, chain, run } = job
     const walletId = walletOf(job)
+    const sent = new Set<string>()
+    const refused = new Map<string, unknown>()
     for (;;) {
       checkTime()
       const held = await holdings.read(chain, walletId)
+      const token = held.find(
+        ({ tokenId }) =>
+          tokenId != null && !job.rests.has(tokenId) && !refused.has(tokenId)
+      )
       // The coin last, since it pays for the tokens:
-      const next = held.find(({ tokenId }) => tokenId != null) ?? held[0]
-      if (next == null) return
+      if (token == null) {
+        for (const error of refused.values()) {
+          if (!isNotAccepted(chain.pluginId, error)) throw error
+        }
+      }
+      const next = token ?? held.find(({ tokenId }) => tokenId == null)
+      if (next == null) break
       const { tokenId, nativeAmount } = next
+      if (tokenId != null && sent.has(tokenId)) {
+        if (!isRest(ledger.state, walletId, next)) {
+          throw loading('The wallet still shows a token that was sent')
+        }
+        this.enterDust(job, tokenId, nativeAmount)
+        job.rests.add(tokenId)
+        continue
+      }
       const currency = this.currencyOf(job, tokenId)
       try {
         checkTime()
+        job.sending = currency
         const paid = await spender.sendHome({
           purpose: 'recovery',
           leaseId: null,
@@ -472,52 +503,79 @@ export class Recoveries {
           run
         })
         this.enterSent(job, currency, paid)
-        if (tokenId == null) return
-        continue
+        if (tokenId == null) break
+        sent.add(tokenId)
       } catch (error) {
-        if (!cannotPay(error)) throw error
-        // Only a current view can say so:
-        if (!spender.isCurrent(walletId)) {
-          throw loading("The wallet's balances are not current any more")
-        }
         if (tokenId == null) {
-          // The engine named an amount and then refused it, which says nothing:
-          if (
-            error instanceof EngineRefused &&
-            error.route !== 'getMaxSpendable'
-          ) {
-            throw error
-          }
+          if (!hasNothing(error)) throw error
+          this.checkCurrent(walletId)
           // What a coin leaves behind, as a chain's reserve, is no news:
-          if (job.sent.every(sent => sent.currency !== currency)) {
-            this.enterDust(job, nativeAmount)
+          if (job.sent.every(payment => payment.currency !== currency)) {
+            this.enterDust(job, null, nativeAmount)
           }
-          return
+          break
+        }
+        if (cannotPay(error)) {
+          this.checkCurrent(walletId)
+          await this.payFee(job, tokenId, currency, refused)
+        } else if (error instanceof EngineRefused) {
+          refused.set(tokenId, error)
+          if (isNotAccepted(chain.pluginId, error)) {
+            this.parts.log(
+              `The ${currency} of wallet ${walletId} cannot be sent home: the funding wallet does not accept it. Activate the token there`
+            )
+          }
+        } else {
+          throw error
         }
       }
-      if (job.toppedUp.has(tokenId)) {
-        log(
-          `The ${currency} of wallet ${walletId} cannot be sent home: its coin does not pay the fee. Send it some with fund`
-        )
-        throw new Refusal(
-          'blocked: pool funds',
-          `The wallet has too little of its coin to send its ${currency} home`
-        )
-      }
-      checkTime()
+    }
+    const [refusal]: unknown[] = [...refused.values()]
+    if (refused.size > 0) throw refusal
+  }
+
+  /** Only a current view can say that a balance cannot pay. */
+  private checkCurrent(walletId: string): void {
+    if (!this.parts.spender.isCurrent(walletId)) {
+      throw loading("The wallet's balances are not current any more")
+    }
+  }
+
+  /** Has a token's fee paid for once, and refuses the token after that. */
+  private async payFee(
+    job: Job,
+    tokenId: string,
+    currency: string,
+    refused: Map<string, unknown>
+  ): Promise<void> {
+    if (!job.toppedUp.has(tokenId)) {
       await this.topUp(job, tokenId)
       job.toppedUp.add(tokenId)
+      return
     }
+    this.parts.log(
+      `The ${currency} of wallet ${walletOf(
+        job
+      )} cannot be sent home: its coin does not pay the fee. Send it some with fund`
+    )
+    refused.set(
+      tokenId,
+      new Refusal(
+        'blocked: pool funds',
+        `The wallet has too little of its coin to send its ${currency} home`
+      )
+    )
   }
 
   /** Gives a wallet the coin for a token's fee: once for the key and token. */
   private async topUp(job: Job, tokenId: string): Promise<void> {
     const { engine, ledger, spender, stopping } = this.parts
     const { chainName, chain, keyHash, run } = job
+    job.sending = undefined
     const key = `feeCoinTopUp:${keyHash}:${tokenId}`
     // One made before the settings changed is still the one:
-    const nativeAmount =
-      ledger.state.paymentFor(key)?.line.nativeAmount ?? chain.feeCoinTopUp
+    if (paymentMade(ledger.state, key) != null) return
+    const nativeAmount = chain.feeCoinTopUp
     if (nativeAmount == null) {
       throw new Refusal(
         'blocked: pool funds',
@@ -657,6 +715,7 @@ export class Recoveries {
           keyHash,
           walletId,
           toppedUp: new Set(),
+          rests: new Set(),
           sent: [],
           dust: [],
           over: false
