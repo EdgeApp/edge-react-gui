@@ -5,6 +5,7 @@ import { describe, it } from 'node:test'
 
 import { isRemembered } from '../runner/redact'
 import { dayCap } from './budget'
+import { LedgerUnavailable } from './ledger'
 import { rulesOf } from './plugins'
 import type { Folder, KeyResult } from './recover'
 import type { KeyFile } from './routes'
@@ -1887,6 +1888,35 @@ describe('the archive', () => {
       [1, 1]
     )
     assert.ok(wallets.every(({ archived }) => !archived))
+  })
+
+  it('that a stop or the ledger ends is logged, and ends nothing else', async () => {
+    for (const how of ['stop', 'ledger']) {
+      const pool = await poolOf('stellar')
+      const key = keyOf(pool, 'stellar', 0)
+      pool.fake.next('changeWalletStates', refuse('NETWORK_ERROR'))
+      assert.deepEqual(await ends(pool, key), ['empty'])
+      pool.fake.chain('stellar').add(key.address, null, BigInt(5e6))
+      await pool.clock.pass(4 * DAYS)
+      const [wallet] = imported(pool)
+      const before = pool.logs.length
+      pool.fake.onCall = route => {
+        if (how === 'stop' && route === 'resync') pool.stopping.begin()
+        if (how === 'ledger' && route === 'signTx') {
+          pool.ledger.append = () => {
+            throw new LedgerUnavailable('The ledger cannot be written')
+          }
+        }
+      }
+      // An error that nobody takes would fail this test, and stop the service:
+      pool.startJobs()
+      await pool.clock.pass(4 * MINUTES)
+      const lines = pool.logs
+        .slice(before)
+        .filter(line => line.includes(`Wallet ${wallet.id} is not finished`))
+      assert.equal(lines.length, 1, how)
+      assert.equal(wallet.archived, false)
+    }
   })
 
   it('is entered once when the list of wallets is older', async () => {
