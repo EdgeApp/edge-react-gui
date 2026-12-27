@@ -231,6 +231,7 @@ const strings = {
   fragment_request_address_uri_copied:
     'Request address URI copied to clipboard',
   fragment_copied: 'Successfully copied to clipboard',
+  fragment_copied_clears: 'Copied. The clipboard will clear in 1 minute.',
   fragment_aggregate_id: 'Aggregate ID',
   fragment_copy_aggregate_id: 'Copy Aggregate ID',
   fragment_copy_event_id: 'Copy Event ID',
