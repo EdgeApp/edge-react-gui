@@ -448,7 +448,6 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                 {
                   "value": {
                     "marginRight": 0,
-                    "opacity": 1,
                     "transform": [
                       {
                         "scale": 1,
@@ -473,7 +472,6 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                   },
                   {
                     "marginRight": 0,
-                    "opacity": 1,
                     "transform": [
                       {
                         "scale": 1,
@@ -565,7 +563,6 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                   {
                     "value": {
                       "marginRight": -22,
-                      "opacity": 1,
                       "transform": [
                         {
                           "scale": 0,
@@ -590,7 +587,6 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                     },
                     {
                       "marginRight": -22,
-                      "opacity": 1,
                       "transform": [
                         {
                           "scale": 0,
@@ -659,7 +655,6 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                 {
                   "value": {
                     "color": "rgba(255, 255, 255, 1)",
-                    "opacity": 1,
                   },
                 }
               }
@@ -695,7 +690,6 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                   },
                   {
                     "color": "rgba(255, 255, 255, 1)",
-                    "opacity": 1,
                   },
                 ]
               }
@@ -750,7 +744,6 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                   {
                     "value": {
                       "marginLeft": -22,
-                      "opacity": 1,
                       "transform": [
                         {
                           "scale": 0,
@@ -775,7 +768,6 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                     },
                     {
                       "marginLeft": -22,
-                      "opacity": 1,
                       "transform": [
                         {
                           "scale": 0,

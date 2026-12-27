@@ -4,12 +4,10 @@ import { Platform, TextInput, TouchableOpacity, View } from 'react-native'
 import Animated, {
   interpolate,
   interpolateColor,
-  ReduceMotion,
   type SharedValue,
   useAnimatedRef,
   useAnimatedStyle,
   useDerivedValue,
-  useReducedMotion,
   useSharedValue,
   withDelay,
   withTiming
@@ -32,7 +30,7 @@ import {
 } from '../icons/ThemedIcons'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { UnscaledText } from '../text/UnscaledText'
-import { opacityAt, sizeAt, textInputTiming } from './textInputMotion'
+import { getTextInputTiming } from './textInputMotion'
 
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput)
 
@@ -151,9 +149,7 @@ export const SimpleTextInput = React.forwardRef<
   // has changed to expecting 0.5rem default margins.
   const layoutStyle = useLayoutStyle({ aroundRem: 0, ...layoutProps })
 
-  const hasIcon = Icon != null
   const isIos = Platform.OS === 'ios'
-  const isReducedMotion = useReducedMotion()
 
   const [isFocused, setIsFocused] = React.useState(false)
 
@@ -199,7 +195,7 @@ export const SimpleTextInput = React.forwardRef<
   // mounted state so the input doesn't flash its enabled look on entry:
   const disableAnimation = useSharedValue(disabled ? 1 : 0)
   React.useEffect(() => {
-    disableAnimation.value = withTiming(disabled ? 1 : 0, textInputTiming)
+    disableAnimation.value = withTiming(disabled ? 1 : 0, getTextInputTiming())
   }, [disableAnimation, disabled])
 
   // Animates between 0 and 1 based on focus:
@@ -210,12 +206,14 @@ export const SimpleTextInput = React.forwardRef<
   const animationDelay = 0.4 * DEFAULT_ANIMATION_DURATION_MS
 
   const handleBlur = useHandler(() => {
-    if (active == null)
+    if (active == null) {
+      const timing = getTextInputTiming()
       focusAnimation.value = withDelay(
         animationDelay,
-        withTiming(0, textInputTiming),
-        ReduceMotion.Never
+        withTiming(0, timing),
+        timing.reduceMotion
       )
+    }
 
     if (onBlur != null) onBlur()
     setIsFocused(false)
@@ -229,7 +227,8 @@ export const SimpleTextInput = React.forwardRef<
     if (props.onCancel != null) props.onCancel()
   })
   const handleFocus = useHandler(() => {
-    if (active == null) focusAnimation.value = withTiming(1, textInputTiming)
+    if (active == null)
+      focusAnimation.value = withTiming(1, getTextInputTiming())
     if (onFocus != null) onFocus()
     setIsFocused(true)
   })
@@ -239,13 +238,10 @@ export const SimpleTextInput = React.forwardRef<
 
   React.useEffect(() => {
     if (active == null) return
+    const timing = getTextInputTiming()
     focusAnimation.value = active
-      ? withTiming(1, textInputTiming)
-      : withDelay(
-          animationDelay,
-          withTiming(0, textInputTiming),
-          ReduceMotion.Never
-        )
+      ? withTiming(1, timing)
+      : withDelay(animationDelay, withTiming(0, timing), timing.reduceMotion)
   }, [active, focusAnimation, animationDelay])
 
   // --------------------------------------------------------------------
@@ -299,34 +295,25 @@ export const SimpleTextInput = React.forwardRef<
     Math.max(focusAnimation.value, textProgress.value)
   )
 
-  // Fades the clear icon out while Cancel's slot moves it in one step:
-  const slotOpacity = useSharedValue(1)
-
   const backIconStyle = useAnimatedStyle(() => {
-    const scale = isIos ? 0 : sizeAt(focusAnimation.value, isReducedMotion)
+    const scale = isIos ? 0 : focusAnimation.value
     return {
-      opacity: opacityAt(focusAnimation.value, isReducedMotion),
       transform: [{ scale }],
       marginRight: (scale - 1) * themeRem
     }
   })
 
   const leftIconStyle = useAnimatedStyle(() => {
-    const scale = 1 - sizeAt(usedProgress.value, isReducedMotion)
+    const scale = 1 - usedProgress.value
     return {
-      opacity: opacityAt(usedProgress.value, isReducedMotion),
       transform: [{ scale }],
       marginRight: (scale - 1) * themeRem
     }
   })
 
   const clearIconStyle = useAnimatedStyle(() => {
-    const scale = sizeAt(usedProgress.value, isReducedMotion)
+    const scale = usedProgress.value
     return {
-      opacity: Math.min(
-        slotOpacity.value,
-        opacityAt(usedProgress.value, isReducedMotion)
-      ),
       transform: [{ scale }],
       marginLeft: (scale - 1) * themeRem
     }
@@ -350,13 +337,8 @@ export const SimpleTextInput = React.forwardRef<
     }
   })
 
-  // The text fades with whatever moves it, which is the icons on its left:
   const textInputStyle = useAnimatedStyle(() => ({
-    color: interpolateTextColor(focusAnimation, disableAnimation),
-    opacity: Math.min(
-      hasIcon ? opacityAt(usedProgress.value, isReducedMotion) : 1,
-      isIos ? 1 : opacityAt(focusAnimation.value, isReducedMotion)
-    )
+    color: interpolateTextColor(focusAnimation, disableAnimation)
   }))
 
   return (
@@ -426,10 +408,7 @@ export const SimpleTextInput = React.forwardRef<
         </Animated.View>
       </EdgeTouchableWithoutFeedback>
       {isIos ? (
-        <AnimatedWidthSlot
-          neighborOpacity={slotOpacity}
-          visible={isFocused || active === true}
-        >
+        <AnimatedWidthSlot visible={isFocused || active === true}>
           <TouchableOpacity
             accessible
             onPress={handleCancelPress}

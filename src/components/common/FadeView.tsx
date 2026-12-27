@@ -10,11 +10,11 @@ import Animated, {
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
-  withDelay,
   withTiming
 } from 'react-native-reanimated'
 
 import { getDeviceSettings } from '../../actions/DeviceSettingsActions'
+import { useMount } from '../../hooks/useMount'
 import {
   type Anim,
   DEFAULT_ANIMATION_DURATION_MS,
@@ -25,16 +25,10 @@ import {
 interface FadeInViewProps {
   children: React.ReactNode
 
-  /** How long to wait before the fade in, in milliseconds. */
-  delay?: number
-
   /** Shows the children at once. They still fade out. */
   noFadeIn?: boolean
 
   onLayout?: (event: LayoutChangeEvent) => void
-
-  /** Holds the fade in back, its delay included, while set. */
-  waiting?: boolean
 }
 
 interface Props extends FadeInViewProps {
@@ -67,27 +61,16 @@ export const FadeView: React.FC<Props> = props => {
  * opens, iOS animates the hiding too, and the child flashes.
  */
 const FadeInView: React.FC<FadeInViewProps> = props => {
-  const {
-    children,
-    delay = 0,
-    noFadeIn = false,
-    onLayout,
-    waiting = false
-  } = props
+  const { children, noFadeIn = false, onLayout } = props
   const { disableAnimations } = getDeviceSettings()
   const opacity = useSharedValue(noFadeIn || disableAnimations ? 1 : 0)
 
-  React.useEffect(() => {
-    if (waiting) return
-    opacity.value = withDelay(
-      delay,
-      withTiming(1, {
-        duration: DEFAULT_ANIMATION_DURATION_MS,
-        reduceMotion: ReduceMotion.Never
-      }),
-      ReduceMotion.Never
-    )
-  }, [delay, opacity, waiting])
+  useMount(() => {
+    opacity.value = withTiming(1, {
+      duration: DEFAULT_ANIMATION_DURATION_MS,
+      reduceMotion: ReduceMotion.Never
+    })
+  })
 
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (

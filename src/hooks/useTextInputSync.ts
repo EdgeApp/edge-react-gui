@@ -12,12 +12,12 @@ import {
   type TextInputChangeEvent
 } from 'react-native'
 import {
-  ReduceMotion,
   type SharedValue,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
 
+import { getTextInputTiming } from '../components/themed/textInputMotion'
 import { useHandler } from './useHandler'
 
 export interface TextInputSync {
@@ -190,10 +190,7 @@ function useTextProgress(
     const hasText = text !== ''
     if (hasText === hadText.current) return
     hadText.current = hasText
-    // The fields turn it into fades under Reduce Motion, so it always runs:
-    textProgress.value = withTiming(hasText ? 1 : 0, {
-      reduceMotion: ReduceMotion.Never
-    })
+    textProgress.value = withTiming(hasText ? 1 : 0, getTextInputTiming())
   })
   return [textProgress, followText]
 }

@@ -11,20 +11,21 @@ import {
   type SimpleTextInputRef
 } from '../../components/themed/SimpleTextInput'
 
-let mockReducedMotion = false
-jest.mock('react-native-reanimated', () => ({
-  ...jest.requireActual<object>('react-native-reanimated'),
-  __esModule: true,
-  useReducedMotion: () => mockReducedMotion
-}))
 const { ReducedMotionManager } = jest.requireActual<{
   ReducedMotionManager: { setEnabled: (enabled: boolean) => void }
 }>('react-native-reanimated/lib/module/ReducedMotion')
-/** Both what the field asks for, and what Reanimated follows by itself. */
+/** The system's Reduce Motion, as Reanimated follows it. */
 const setReducedMotion = (enabled: boolean): void => {
-  mockReducedMotion = enabled
   ReducedMotionManager.setEnabled(enabled)
 }
+
+const mockDisableAnimations = { current: false }
+jest.mock('../../actions/DeviceSettingsActions', () => ({
+  ...jest.requireActual<object>('../../actions/DeviceSettingsActions'),
+  getDeviceSettings: () => ({
+    disableAnimations: mockDisableAnimations.current
+  })
+}))
 
 const SearchIcon: AnimatedIconComponent = () => <Text testID="searchIcon" />
 
@@ -78,29 +79,26 @@ const animatedAround = (id: string): Instance => {
   return node
 }
 
-interface Part {
-  size: number
-  opacity: number
-}
+/** The size of each icon, and what else moves. */
 interface Frame {
-  search: Part
-  back: Part
-  clear: Part
-  text: number
+  search: number
+  back: number
+  clear: number
+  border: string
+  text: string
   slot?: number
 }
-const partOf = (instance: Instance): Part => {
-  const { opacity, transform } = styleOf(instance)
-  return { opacity, size: transform[0].scale }
-}
+const sizeOf = (instance: Instance): number =>
+  styleOf(instance).transform[0].scale
 const frame = (): Frame => {
   // The first child is the field, and on iPhone the second is Cancel's slot:
-  const [, slot] = screen.root.children as Instance[]
+  const [field, slot] = screen.root.children as Instance[]
   return {
-    search: partOf(animatedAround('searchIcon')),
-    back: partOf(animatedIn(screen.getByTestId('field.doneButton'))),
-    clear: partOf(animatedIn(screen.getByTestId('field.clearIcon'))),
-    text: styleOf(input()).opacity,
+    search: sizeOf(animatedAround('searchIcon')),
+    back: sizeOf(animatedIn(screen.getByTestId('field.doneButton'))),
+    clear: sizeOf(animatedIn(screen.getByTestId('field.clearIcon'))),
+    border: styleOf(animatedIn(field)).borderColor,
+    text: styleOf(input()).color,
     slot: slot == null ? undefined : styleOf(animatedIn(slot)).width
   }
 }
@@ -133,6 +131,7 @@ const blur = (): void => {
 beforeEach(() => {
   Platform.OS = 'ios'
   setReducedMotion(false)
+  mockDisableAnimations.current = false
 })
 
 type NativeMethods = Record<
@@ -248,35 +247,34 @@ describe('SimpleTextInput', () => {
 
   const last = <T,>(list: T[]): T => list[list.length - 1]
   const sizes = (list: Frame[], part: 'search' | 'back' | 'clear'): number[] =>
-    list.map(frame => frame[part].size)
+    list.map(frame => frame[part])
 
   it('moves the icons when a text comes or goes without the focus', () => {
     render(<Screen />)
-    expect(frame()).toMatchObject({ search: { size: 1 }, clear: { size: 0 } })
+    expect(frame()).toMatchObject({ search: 1, clear: 0 })
     screen.rerender(<Screen text="set" />)
     const coming = frames()
     expect(new Set(sizes(coming, 'search')).size).toBeGreaterThan(10)
-    for (const { clear, search, text } of coming) {
-      expect(clear.size).toBeCloseTo(1 - search.size)
-      expect([clear.opacity, search.opacity, text]).toEqual([1, 1, 1])
+    for (const { clear, search } of coming) {
+      expect(clear).toBeCloseTo(1 - search)
     }
     expect(last(coming)).toMatchObject({
-      search: { size: 0 },
-      clear: { size: 1 }
+      search: 0,
+      clear: 1
     })
 
     press('field.clearIcon')
     const going = frames()
     expect(new Set(sizes(going, 'clear')).size).toBeGreaterThan(10)
     expect(last(going)).toMatchObject({
-      search: { size: 1 },
-      clear: { size: 0 }
+      search: 1,
+      clear: 0
     })
   })
 
   it('starts with the icons of the text it mounts with', () => {
     render(<Screen text="500" />)
-    expect(frame()).toMatchObject({ search: { size: 0 }, clear: { size: 1 } })
+    expect(frame()).toMatchObject({ search: 0, clear: 1 })
   })
 
   it.each<['ios' | 'android', number]>([
@@ -289,25 +287,25 @@ describe('SimpleTextInput', () => {
     const focusing = frames()
     expect(new Set(sizes(focusing, 'clear')).size).toBeGreaterThan(10)
     expect(last(focusing)).toMatchObject({
-      search: { size: 0 },
-      back: { size: back },
-      clear: { size: 1 },
+      search: 0,
+      back,
+      clear: 1,
       slot: os === 'ios' ? 60 : undefined
     })
     blur()
     expect(last(frames())).toMatchObject({
-      search: { size: 1 },
-      back: { size: 0 },
-      clear: { size: 0 },
+      search: 1,
+      back: 0,
+      clear: 0,
       slot: os === 'ios' ? 0 : undefined
     })
   })
 
   it('hides the search icon while a search is active', () => {
     render(<Screen active />)
-    expect(last(frames()).search.size).toBe(0)
+    expect(last(frames()).search).toBe(0)
     screen.rerender(<Screen active text="abc" />)
-    expect(last(frames()).search.size).toBe(0)
+    expect(last(frames()).search).toBe(0)
   })
 
   it('keeps it hidden throughout while a field with text turns active', () => {
@@ -318,98 +316,64 @@ describe('SimpleTextInput', () => {
     }
   })
 
-  describe('under Reduce Motion', () => {
+  /** Everything that moves the field, each with the frames after it. */
+  const film = (): Frame[][] => {
+    render(<Screen />)
+    const steps: Array<() => void> = [
+      focus,
+      blur,
+      () => {
+        screen.rerender(<Screen text="set" />)
+      },
+      focus,
+      () => {
+        press('field.clearIcon')
+      },
+      blur,
+      () => {
+        screen.rerender(<Screen active />)
+        measureCancel()
+      },
+      () => {
+        screen.rerender(<Screen active={false} />)
+      },
+      () => {
+        screen.rerender(<Screen disabled />)
+      }
+    ]
+    const all = steps.map(step => {
+      step()
+      return frames()
+    })
+    screen.unmount()
+    return all
+  }
+
+  describe.each(['ios', 'android'] as const)('on %s', os => {
     beforeEach(() => {
-      setReducedMotion(true)
+      Platform.OS = os
     })
 
-    /**
-     * Everything that changed its size or place between two frames was hidden
-     * in both of them.
-     */
-    const expectNoVisibleMove = (all: Frame[]): void => {
-      for (let i = 1; i < all.length; ++i) {
-        const [before, after] = [all[i - 1], all[i]]
-        for (const part of ['search', 'back', 'clear'] as const) {
-          expect([0, 1]).toContain(after[part].size)
-          if (before[part].size === after[part].size) continue
-          expect([before[part].opacity, after[part].opacity]).toEqual([0, 0])
-          // The two icons before the text move it:
-          if (part === 'clear') continue
-          expect([before.text, after.text]).toEqual([0, 0])
-        }
-        if (before.slot !== after.slot) {
-          expect(after.clear.opacity).toBeLessThan(0.01)
-        }
+    it('moves the same under Reduce Motion', () => {
+      setReducedMotion(true)
+      const reduced = film()
+      const between = (part: keyof Frame): number =>
+        new Set(reduced.flat().map(frame => frame[part])).size
+      for (const part of ['search', 'clear', 'border', 'text'] as const) {
+        expect(between(part)).toBeGreaterThan(10)
       }
-      const { back, clear, search, text } = last(all)
-      expect([back.opacity, clear.opacity, search.opacity, text]).toEqual([
-        1, 1, 1, 1
-      ])
-    }
-    const steps = (all: Frame[], part: 'search' | 'back' | 'clear'): number =>
-      all.filter(
-        (frame, i) => i > 0 && frame[part].size !== all[i - 1][part].size
-      ).length
+      expect(between(os === 'ios' ? 'slot' : 'back')).toBeGreaterThan(10)
+      setReducedMotion(false)
+      expect(reduced).toEqual(film())
+    })
 
-    describe.each(['ios', 'android'] as const)('on %s', os => {
-      beforeEach(() => {
-        Platform.OS = os
-      })
-
-      it.each(['', 'abc'])('focus and blur, with the text "%s"', text => {
-        render(<Screen text={text} />)
-        for (const act of [focus, blur]) {
-          act()
-          const all = frames()
-          expectNoVisibleMove(all)
-          const moves = text === '' ? 1 : 0
-          expect(steps(all, 'search')).toBe(moves)
-          expect(steps(all, 'clear')).toBe(moves)
-          expect(steps(all, 'back')).toBe(os === 'android' ? 1 : 0)
-          expect(new Set(all.map(frame => frame.slot)).size).toBe(
-            os === 'ios' ? 2 : 1
-          )
-          // The text fades only for an icon that moves it:
-          const lowest = Math.min(...all.map(frame => frame.text))
-          expect(lowest).toBe(text === '' || os === 'android' ? 0 : 1)
-        }
-      })
-
-      it('a text set and cleared', () => {
-        render(<Screen />)
-        screen.rerender(<Screen text="set" />)
-        const coming = frames()
-        expectNoVisibleMove(coming)
-        expect(steps(coming, 'search')).toBe(1)
-        press('field.clearIcon')
-        const going = frames()
-        expectNoVisibleMove(going)
-        expect(steps(going, 'clear')).toBe(1)
-      })
-
-      it.each(['', 'abc'])('active on and off, with the text "%s"', text => {
-        render(<Screen active={false} text={text} />)
-        for (const active of [true, false]) {
-          screen.rerender(<Screen active={active} text={text} />)
-          measureCancel()
-          const all = frames()
-          expectNoVisibleMove(all)
-          expect(steps(all, 'search')).toBe(text === '' ? 1 : 0)
-        }
-      })
-
-      it('typing in a focused field, whose letters never fade', () => {
-        render(<Screen />)
-        focus()
-        frames()
-        for (const text of ['a', 'ab', '', 'b']) {
-          fireEvent.changeText(input(), text)
-          for (const frame of frames(320)) {
-            expect(frame.text).toBe(1)
-            expect(frame.clear).toEqual({ opacity: 1, size: 1 })
-          }
-        }
+    it('sets everything at once with "disable animations" on', () => {
+      const settled = film().map(last)
+      // What `App` makes of the setting:
+      setReducedMotion(true)
+      mockDisableAnimations.current = true
+      film().forEach((all, step) => {
+        for (const now of all.slice(1)) expect(now).toEqual(settled[step])
       })
     })
   })
