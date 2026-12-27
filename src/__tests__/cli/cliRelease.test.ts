@@ -526,8 +526,12 @@ describe('installCli.sh', () => {
       expect(
         fs.readFileSync(path.join(pinnedGit.prefix, '1.2.3/no-prepare'), 'utf8')
       ).toBe(`${one}\n${two}\n`)
+    }
+  )
 
-      // A package-lock.json, with no git source: an empty list.
+  itInstalls(
+    'gives npm an empty list for a package-lock.json with no git source',
+    async () => {
       const none = await setUp()
       const plain = await install(['--user'], {
         ...none.env,
