@@ -22,7 +22,9 @@ import {
 } from 'edge-core-js'
 import * as React from 'react'
 import { TextInput } from 'react-native'
+import { useDispatch } from 'react-redux'
 
+import { asExchangeInfo } from '../../actions/ExchangeInfoActions'
 import { FlipInputModal2 } from '../../components/modals/FlipInputModal2'
 import type { RecipientAssetRow } from '../../components/modals/RecipientAssetListModal'
 import { EdgeRow } from '../../components/rows/EdgeRow'
@@ -31,6 +33,7 @@ import { Airship } from '../../components/services/AirshipInstance'
 import { AddressTile2 } from '../../components/tiles/AddressTile2'
 import { EN_US_LOCALE, setIntlLocale } from '../../locales/intl'
 import { lstrings } from '../../locales/strings'
+import type { Dispatch } from '../../types/reduxTypes'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { avaxCurrencyInfo } from '../../util/fake/fakeAvaxInfo'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
@@ -177,6 +180,22 @@ async function settleUntil(done: () => boolean): Promise<void> {
   while (!done() && Date.now() < deadline) await settle(20)
 }
 
+let sceneDispatch: Dispatch | undefined
+
+/** Shares the scene's store with the test. */
+const DispatchGrabber: React.FC = () => {
+  sceneDispatch = useDispatch<Dispatch>()
+  return null
+}
+
+/** Stores a newly parsed copy, as each info server refresh does. */
+async function refreshExchangeInfo(raw: object): Promise<void> {
+  const data = asExchangeInfo(raw)
+  await act(async () => {
+    sceneDispatch?.({ type: 'UPDATE_EXCHANGE_INFO', data })
+  })
+}
+
 /** An amount modal the scene opened, rendered so a test can type into it. */
 interface OpenAmountModal {
   type: (text: string) => Promise<void>
@@ -299,6 +318,7 @@ describe('SendScene2 swap quotes', () => {
     if (btcWallet == null) throw new Error('No wallet')
     const rendered = render(
       <FakeProviders initialState={makeState()}>
+        <DispatchGrabber />
         <SendScene2
           {...fakeEdgeAppSceneProps('send2', {
             walletId: btcWallet.id,
@@ -602,6 +622,49 @@ describe('SendScene2 swap quotes', () => {
     await settle()
     expect(requests.length).toBe(2)
     expect(scene.hasQuote()).toBe(true)
+    scene.unmount()
+  })
+
+  it('ignores a refresh that changes nothing for the quote', async () => {
+    const scene = await renderSwapSend()
+    await refreshExchangeInfo({ swap: { disablePlugins: { changelly: true } } })
+    const modal = await scene.openAmount(lstrings.stealth_you_send)
+    await modal.type('12')
+    await modal.close()
+    await settleUntil(() => scene.hasQuote())
+
+    for (const disablePlugins of [
+      { changelly: true },
+      { changelly: true, godex: true }
+    ]) {
+      await refreshExchangeInfo({ swap: { disablePlugins } })
+      await settle()
+      expect(requests.length).toBe(1)
+      expect(scene.hasQuote()).toBe(true)
+    }
+    scene.unmount()
+  })
+
+  it.each([
+    { disablePlugins: { houdini: true } },
+    {
+      disableAssets: {
+        source: [],
+        destination: [{ pluginId: 'ethereum', tokenId: 'allCoins' }]
+      }
+    }
+  ])('drops the quote when a refresh bans it: %j', async swap => {
+    const scene = await renderSwapSend()
+    const modal = await scene.openAmount(lstrings.stealth_you_send)
+    await modal.type('12')
+    await modal.close()
+    await settleUntil(() => scene.hasQuote())
+    expect(scene.hasQuote()).toBe(true)
+
+    await refreshExchangeInfo({ swap })
+    await settleUntil(() => !scene.hasQuote())
+    expect(scene.hasQuote()).toBe(false)
+    expect(requests.length).toBe(1)
     scene.unmount()
   })
 })

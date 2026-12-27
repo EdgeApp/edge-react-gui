@@ -32,6 +32,7 @@ import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controlle
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { sprintf } from 'sprintf-js'
 
+import type { DisablePluginMap } from '../../actions/ExchangeInfoActions'
 import type { GuiExchangeRates } from '../../actions/ExchangeRateActions'
 import { showSendScamWarningModal } from '../../actions/ScamWarningActions'
 import {
@@ -484,7 +485,7 @@ const SendComponent: React.FC<Props> = props => {
   // The info server's swap kill switch. A send-to-address quote is a swap, so
   // a provider or asset switched off there must stop it the same as on the
   // Exchange scene:
-  const swapDisablePlugins = useSelector(
+  const swapDisablePlugins = useSelector<DisablePluginMap>(
     state => state.ui.exchangeInfo.swap.disablePlugins
   )
   const disableAssets = useSelector(
@@ -837,6 +838,21 @@ const SendComponent: React.FC<Props> = props => {
     }))
   }
 
+  // The kill switch's answers for this pair. The quote effect depends on these
+  // rather than on the lists, because each info server refresh stores new lists
+  // and must not cost a request:
+  const isSwapProviderDisabled = swapDisablePlugins[STEALTH_SWAP_PLUGIN_ID]
+  const isSourceBanned = disableAssetsCover(
+    swapDisableAssets.source,
+    pluginId,
+    tokenId
+  )
+  const isDestinationBanned = disableAssetsCover(
+    swapDisableAssets.destination,
+    destPluginId,
+    destTokenId
+  )
+
   /**
    * Why the Stealth toggle cannot be armed right now, or `undefined` when it
    * can. Ordered most specific first, so the user reads the reason that
@@ -844,17 +860,9 @@ const SendComponent: React.FC<Props> = props => {
    * An asset the info server bans for the provider on its side has no route
    * at all, the same reason the Exchange scene dims its toggle for.
    */
-  const stealthBlockedReason: string | undefined = disableAssetsCover(
-    swapDisableAssets.source,
-    pluginId,
-    tokenId
-  )
+  const stealthBlockedReason: string | undefined = isSourceBanned
     ? sprintf(lstrings.stealth_asset_unsupported_1s, currencyCode)
-    : disableAssetsCover(
-        swapDisableAssets.destination,
-        destPluginId,
-        destTokenId
-      )
+    : isDestinationBanned
     ? sprintf(
         lstrings.stealth_asset_unsupported_1s,
         destCurrencyCode ?? destTokenId ?? destPluginId
@@ -4214,17 +4222,9 @@ const SendComponent: React.FC<Props> = props => {
         return
       }
 
-      const disabledAsset = disableAssetsCover(
-        swapDisableAssets.source,
-        pluginId,
-        tokenId
-      )
+      const disabledAsset = isSourceBanned
         ? { currencyCode, networkName: coreWallet.currencyInfo.displayName }
-        : disableAssetsCover(
-            swapDisableAssets.destination,
-            destPluginId,
-            destTokenId
-          )
+        : isDestinationBanned
         ? // A destination the account cannot describe is still banned:
           // name it by its ids rather than let the ban lapse.
           destDescription ?? {
@@ -4426,8 +4426,9 @@ const SendComponent: React.FC<Props> = props => {
       destTokenId,
       destinationTag,
       recipientWalletAddresses,
-      swapDisablePlugins,
-      swapDisableAssets,
+      isSwapProviderDisabled,
+      isSourceBanned,
+      isDestinationBanned,
       swapQuoteNonce
     ],
     'SendComponent:swapQuote'
