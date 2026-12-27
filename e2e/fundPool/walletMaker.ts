@@ -68,6 +68,12 @@ export class WalletMaker {
     })
   }
 
+  /** Every wallet with the order's name. There can be two after a crash. */
+  async named({ walletType, name }: WalletOrder): Promise<WalletSummary[]> {
+    const wallets = await this.list(walletType)
+    return wallets.filter(wallet => wallet.name === name)
+  }
+
   private async inTurn<T>(work: () => Promise<T>): Promise<T> {
     const turn = this.last.then(work)
     this.last = turn.catch(() => {})

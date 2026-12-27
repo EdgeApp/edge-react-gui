@@ -1280,6 +1280,45 @@ describe('a retirement', () => {
     )
   })
 
+  it('is over for a history that takes longer to read than one try', async () => {
+    const pool = await poolOf(['stellar'])
+    makeOld(pool, 'stellar')
+    readSlowly(pool, pool.fake.wallet('stellar-spend-1'))
+    pool.startJobs()
+    await pool.clock.pass(90 * MINUTES)
+    assertRetired(pool, 'stellar')
+    // Before the coin, after it, and before the archive:
+    assert.equal(pool.fake.count('resync'), 3)
+  })
+
+  it('has the replacement that was paid, when two have its name', async () => {
+    const pool = await poolOf(['ripple'])
+    makeOld(pool, 'ripple')
+    await stopAfterActivation(pool)
+    const { wallets } = pool.fake
+    const [paid] = [...wallets.values()].filter(
+      ({ name }) => name?.startsWith('spend-after') === true
+    )
+    // Another creation came to its end after a crash, and is listed first:
+    const twin = pool.addWallet('ripple', 'twin', BigInt(0), BigInt(0))
+    twin.name = paid.name
+    const all = [...wallets].reverse()
+    wallets.clear()
+    for (const [id, wallet] of all) wallets.set(id, wallet)
+    // While the one that was paid is not listed, there is no replacement:
+    const { name } = paid
+    paid.name = 'lost'
+    pool.startJobs()
+    await pool.clock.pass(20 * MINUTES)
+    assert.equal(entries(pool, 'replaced'), 0)
+    assert.match(pool.logs.join(), /No wallet spend-after-ripple-spend-1 has/)
+    paid.name = name
+    await pool.clock.pass(10 * MINUTES)
+    assert.equal(replacementOf(pool, 'ripple-spend-1'), paid.id)
+    assert.equal(intentsOf(pool, 'activation').length, 1)
+    assert.deepEqual(paid.enabledTokenIds, ['xrp-rlusdId'])
+  })
+
   it('waits for a wallet that the engine has not loaded', async () => {
     const pool = await poolOf(['stellar'])
     makeOld(pool, 'stellar')
