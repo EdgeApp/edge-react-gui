@@ -669,6 +669,7 @@ exports[`DefaultFiatSettingComponent should render with loading props 1`] = `
                 ]
               }
               onBlur={[Function]}
+              onChange={[Function]}
               onChangeText={[Function]}
               onFocus={[Function]}
               onSubmitEditing={[Function]}
@@ -812,6 +813,44 @@ exports[`DefaultFiatSettingComponent should render with loading props 1`] = `
               </View>
             </View>
           </View>
+          <View
+            collapsable={false}
+            jestAnimatedProps={
+              {
+                "value": {},
+              }
+            }
+            jestAnimatedStyle={
+              {
+                "value": {
+                  "width": 0,
+                },
+              }
+            }
+            jestInlineStyle={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                  "flexShrink": 0,
+                  "overflow": "hidden",
+                },
+              ]
+            }
+            style={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                  "flexShrink": 0,
+                  "overflow": "hidden",
+                },
+                {
+                  "width": 0,
+                },
+              ]
+            }
+          />
         </View>
       </View>
       <ExpoLinearGradient
