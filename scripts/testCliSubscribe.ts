@@ -25,6 +25,7 @@ import http from 'http'
 import os from 'os'
 import path from 'path'
 
+import { cliLogsDir } from '../src/cli/engine/cliHome'
 import { TCP_TOKEN_HEADER } from '../src/cli/engine/transportAuth'
 import { errorMessage } from '../src/util/errorMessage'
 import { sleep } from '../src/util/sleep'
@@ -146,22 +147,45 @@ function registerChild(child: ChildProcess): void {
 }
 
 /**
- * The log of the engine that printed this `engine-status`, or `''`.
+ * The log of the engine that printed this `engine-status`, once it holds
+ * `wanted`, or as it stands after 10 seconds.
  *
- * Named by the engine's profile rather than taken from the newest files,
- * because other suites start engines at the same time.
+ * Polled, because the engine answers a request without waiting for its log
+ * line to reach the file. Named by the engine's profile rather than taken
+ * from the newest files, because other suites start engines at the same time.
+ *
+ * `detail` is for a failed check to print: the end of the log, or why there
+ * is none to read.
  */
-function engineLog(statusOutput: string): string {
-  const socketPath = /"socketPath":\s*"([^"]+)"/.exec(statusOutput)
-  if (socketPath == null) return ''
-  const profile = path.basename(runDirOfSocket(socketPathOf(socketPath[1])))
-  try {
-    return fs.readFileSync(
-      path.join(os.homedir(), '.edge-cli', 'logs', `engine-${profile}.log`),
-      'utf8'
-    )
-  } catch {
-    return ''
+async function engineLog(
+  statusOutput: string,
+  wanted: string
+): Promise<{ text: string; detail: string }> {
+  const socketPath = parseLeadingJson(statusOutput)?.socketPath
+  if (typeof socketPath !== 'string') {
+    return {
+      text: '',
+      detail: `no socketPath in: ${statusOutput.slice(0, 200)}`
+    }
+  }
+  const profile = path.basename(runDirOfSocket(socketPath))
+  const logPath = path.join(cliLogsDir(), `engine-${profile}.log`)
+
+  const deadline = Date.now() + 10_000
+  while (true) {
+    let text = ''
+    let detail: string
+    try {
+      text = fs.readFileSync(logPath, 'utf8')
+      detail =
+        text === ''
+          ? `${logPath} is empty`
+          : text.slice(-300).replace(/\s+/g, ' ')
+    } catch (error: unknown) {
+      detail = `cannot read ${logPath}: ${errorMessage(error)}`
+    }
+    if (text.includes(wanted) || Date.now() > deadline) return { text, detail }
+    await sleep(100)
   }
 }
 
@@ -534,11 +558,12 @@ async function main(): Promise<void> {
   // not reach `idle.touch()`, so the guard runs before the idle clock: a
   // rejection that pushed `idleShutdownAt` out by a full `--idle-timeout`
   // would let an unauthenticated poller hold the daemon open for good.
-  const logText = engineLog(viaUnix.stdout)
+  const rejected = 'Rejected a TCP request'
+  const tcpLog = await engineLog(viaUnix.stdout, rejected)
   check(
     'a rejected TCP request is logged',
-    logText.includes('Rejected a TCP request'),
-    logText.slice(-200).replace(/\s+/g, ' ')
+    tcpLog.text.includes(rejected),
+    tcpLog.detail
   )
 
   const wrongOrigin = await tcpRequest({
@@ -735,13 +760,16 @@ async function main(): Promise<void> {
   )
   // And it is reported in full. `String(error)` on a plain object is
   // `[object Object]`, which carries no plugin name, no chain and no stack.
-  const rejectLog = engineLog(afterReject.stdout)
+  const rejectLog = await engineLog(
+    afterReject.stdout,
+    'edge-cli-test-rejection'
+  )
   check(
     'the rejected value is logged, not "[object Object]"',
-    rejectLog.includes('unhandled rejection') &&
-      rejectLog.includes('edge-cli-test-rejection') &&
-      !rejectLog.includes('[object Object]'),
-    rejectLog.slice(-300)
+    rejectLog.text.includes('unhandled rejection') &&
+      rejectLog.text.includes('edge-cli-test-rejection') &&
+      !rejectLog.text.includes('[object Object]'),
+    rejectLog.detail
   )
   spawnSync('node', [...CLI, ...rejectBase, 'engine-stop'], {
     encoding: 'utf8'
