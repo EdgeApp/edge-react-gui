@@ -1668,7 +1668,7 @@ describe('the archive', () => {
     assert.ok(pool.logs.some(line => line.includes(`dropped ${id}`)))
     // Once the engine starts again, its plugin sees the coins:
     pool.fake.restart()
-    await pool.clock.pass(70 * MINUTES)
+    await pool.clock.pass(130 * MINUTES)
     assert.equal(wallet.archived, true)
     assert.equal(chain.balance(key.address), BigInt(0))
   })
@@ -1694,7 +1694,7 @@ describe('the archive', () => {
     }
     // As `settle --not-sent` does:
     pool.ledger.append({ kind: 'void', intent: id, reason: 'settled' })
-    await pool.clock.pass(70 * MINUTES)
+    await pool.clock.pass(130 * MINUTES)
     assert.equal(wallet.archived, true)
     assert.equal(chain.balance(key.address), BigInt(0))
   })
@@ -1715,7 +1715,7 @@ describe('the archive', () => {
     assert.equal(wallet.archived, false)
 
     setTopUp(pool, 'base', TOP_UP)
-    await pool.clock.pass(70 * MINUTES)
+    await pool.clock.pass(130 * MINUTES)
     assert.equal(wallet.archived, true)
     assert.equal(sentHome(pool).length, 2)
   })
@@ -1839,24 +1839,29 @@ describe('the archive', () => {
     }
   })
 
-  /** Keys with money that the upkeep has to finish, all due now. */
-  const dueOnXrp = async (
-    count: number
-  ): Promise<{ pool: Pool; wallets: FakeWallet[] }> => {
-    const pool = await poolOf('ripple')
-    const chain = pool.fake.chain('ripple')
-    chain.down = true
-    const keys = Array.from({ length: count }, () =>
-      keyOf(pool, 'ripple', 50000)
+  /** Keys that the upkeep has to finish, all due now, by chain and coin. */
+  const dueOn = async (
+    ...held: Array<[pluginId: string, coins: number[]]>
+  ): Promise<{ pool: Pool; wallets: FakeWallet[]; addresses: string[] }> => {
+    const pool = await poolOf(...held.map(([pluginId]) => pluginId))
+    const setDown = (down: boolean): void => {
+      for (const chain of pool.fake.chains.values()) chain.down = down
+    }
+    setDown(true)
+    const keys = held.flatMap(([pluginId, coins]) =>
+      coins.map(coin => keyOf(pool, pluginId, coin))
     )
     await ends(pool, ...keys)
-    chain.down = false
+    setDown(false)
     await pool.clock.pass(4 * DAYS)
-    return { pool, wallets: imported(pool) }
+    const addresses = keys.map(({ address }) => address)
+    return { pool, wallets: imported(pool), addresses }
   }
+  const many = (count: number): number[] =>
+    Array.from({ length: count }, () => 50000)
 
   it('is made in one pass for many wallets, and holds up no payment', async () => {
-    const { pool, wallets } = await dueOnXrp(20)
+    const { pool, wallets } = await dueOn(['ripple', many(20)])
     assert.equal(wallets.length, 20)
     pool.startJobs()
     await pool.clock.pass(MINUTES)
@@ -1869,8 +1874,96 @@ describe('the archive', () => {
     assert.equal(sentHome(pool).length, 20)
   })
 
+  it('waits on one chain for no send on another', async () => {
+    const { pool, wallets } = await dueOn(
+      ['ripple', many(20)],
+      ['stellar', many(3)]
+    )
+    pool.startJobs()
+    await pool.clock.pass(3 * MINUTES)
+    const left = (pluginId: string): number =>
+      wallets.filter(wallet => wallet.pluginId === pluginId && !wallet.archived)
+        .length
+    assert.equal(left('stellar'), 0)
+    assert.ok(left('ripple') > 10, String(left('ripple')))
+  })
+
+  it('has no call wait for the upkeep’s sends', async () => {
+    const { pool, wallets } = await dueOn(['ripple', many(20)])
+    const key = keyOf(pool, 'ripple', 50000)
+    pool.startJobs()
+    await pool.clock.pass(MINUTES)
+    const work = ends(pool, key)
+    const minutes = await pool.clock.minutes(work)
+    assert.deepEqual(await work, ['recovered'])
+    assert.ok(minutes <= 3, String(minutes))
+    assert.ok(wallets.some(({ archived }) => !archived))
+  })
+
+  it('takes none for dust that was seen before its wait in line', async () => {
+    const { pool, wallets, addresses } = await dueOn(['litecoin', [50000, 500]])
+    const chain = pool.fake.chain('litecoin')
+    pool.fake.next('broadcastTx', { how: 'slow', ms: 40 * SECONDS })
+    pool.startJobs()
+    while (sentHome(pool).length === 0) await pool.clock.pass(SECONDS)
+    chain.down = true
+    chain.add(addresses[1], null, BigInt(5e6))
+    await pool.clock.pass(20 * MINUTES)
+    assert.equal(wallets[1].archived, false)
+    assert.deepEqual(entries(pool, 'dust'), [])
+    chain.down = false
+    await pool.clock.pass(70 * MINUTES)
+    assert.equal(chain.balance(addresses[1]), BigInt(0))
+    assert.equal(wallets[1].archived, true)
+  })
+
+  it('takes one with dust that is still there after its wait', async () => {
+    const { pool, wallets } = await dueOn(['litecoin', [50000, 500, 500]])
+    pool.fake.next('broadcastTx', { how: 'slow', ms: 40 * SECONDS })
+    pool.startJobs()
+    await pool.clock.pass(10 * MINUTES)
+    assert.ok(wallets.every(({ archived }) => archived))
+    assert.equal(entries(pool, 'dust').length, 2)
+  })
+
+  it('has a wallet that is read again give up its turn', async () => {
+    const { pool, wallets } = await dueOn(['ripple', many(3)])
+    pool.fake.next('broadcastTx', { how: 'slow', ms: 40 * SECONDS })
+    pool.startJobs()
+    while (sentHome(pool).length === 0) await pool.clock.pass(SECONDS)
+    const second = wallets[1]
+    second.ratio = 0
+    second.slowPolls = 6
+    await pool.clock.pass(2 * MINUTES)
+    const senders = (): string[] =>
+      entries(pool, 'intent').map(({ source }) => source)
+    assert.deepEqual(senders(), [wallets[0].id, wallets[2].id])
+    await pool.clock.pass(10 * MINUTES)
+    assert.deepEqual(senders()[2], second.id)
+    assert.ok(wallets.every(({ archived }) => archived))
+  })
+
+  it('has no wallet send when its time ran out in line', async () => {
+    const { pool, wallets } = await dueOn(['ripple', many(3)])
+    const sendHome = pool.spender.sendHome.bind(pool.spender)
+    pool.spender.sendHome = async order => {
+      const paid = await sendHome(order)
+      await new Promise<void>(resolve => {
+        pool.clock.after(61 * MINUTES, resolve)
+      })
+      return paid
+    }
+    pool.startJobs()
+    await pool.clock.pass(130 * MINUTES)
+    assert.equal(sentHome(pool).length, 2)
+    const line = `failed for wallet ${wallets[2].id}: out of time`
+    assert.ok(pool.logs.some(log => log.endsWith(line)))
+    await pool.clock.pass(130 * MINUTES)
+    assert.equal(sentHome(pool).length, 3)
+  })
+
   it('has those that wait to send end at a stop', async () => {
-    const { pool, wallets } = await dueOnXrp(3)
+    const { pool, wallets } = await dueOn(['ripple', many(3)])
     pool.fake.next('broadcastTx', { how: 'slow', ms: 40 * SECONDS })
     pool.startJobs()
     while (sentHome(pool).length === 0) await pool.clock.pass(SECONDS)
