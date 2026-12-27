@@ -5,13 +5,14 @@
 import { asOptional, asString, type Cleaner } from 'cleaners'
 
 import type { Budget, Total } from './budget'
-import { asExact, type AssetConfig, type ChainConfig } from './config'
+import { asExact, asPlain, type AssetConfig, type ChainConfig } from './config'
 import {
   type Clock,
   type CurrencyWallets,
   type EngineClient,
   EngineUnavailable
 } from './engineClient'
+import { wordsOf } from './errors'
 import { dayOf, type Ledger, oneOf } from './ledger'
 import {
   asNativeAmount,
@@ -21,6 +22,7 @@ import {
   spreadMicros,
   valueMicros
 } from './money'
+import { rulesOf } from './plugins'
 import { multiplierOf, NoPrice, type Prices } from './prices'
 import { Refusal, route, type Routes } from './server'
 import type { Spender } from './spend'
@@ -37,6 +39,7 @@ export interface PoolParts {
   keeper: SessionKeeper
   clock: Clock
   stopping: Stopping
+  log: (line: string) => void
 }
 
 /** One currency of the pool's, with its chain. */
@@ -52,15 +55,6 @@ const asLabel: Cleaner<string> = raw => {
   const text = asString(raw)
   if (!/^\P{C}{1,200}$/u.test(text)) {
     throw new TypeError('Expected 1 to 200 characters')
-  }
-  return text
-}
-
-/** No `?` or `:`, so that a payment URI's own amount is never read. */
-const asPlain: Cleaner<string> = raw => {
-  const text = asString(raw)
-  if (!/^[a-z0-9]{1,200}$/i.test(text)) {
-    throw new TypeError('Expected letters and digits only')
   }
   return text
 }
@@ -103,6 +97,7 @@ const isSynced = (wallets: CurrencyWallets, walletId: string): boolean =>
 
 export function poolRoutes(parts: PoolParts): Routes {
   const { chains, engine, ledger, prices, spender, clock, stopping } = parts
+  const { log } = parts
 
   const assets = new Map<string, PoolAsset>()
   for (const [chainName, chain] of chains) {
@@ -112,9 +107,11 @@ export function poolRoutes(parts: PoolParts): Routes {
   }
 
   const asPoolAsset: Cleaner<PoolAsset> = raw => {
-    const found = assets.get(asString(raw))
-    if (found == null) throw new TypeError("Expected a currency of the pool's")
-    return found
+    const poolAsset = assets.get(asString(raw))
+    if (poolAsset == null) {
+      throw new TypeError("Expected a currency of the pool's")
+    }
+    return poolAsset
   }
 
   // -------------------------------------------------------------------------
@@ -128,23 +125,37 @@ export function poolRoutes(parts: PoolParts): Routes {
   })
   type FundBody = ReturnType<typeof asFundShape>
 
+  const checkAmount = (
+    { asset, chain }: PoolAsset,
+    nativeAmount: string
+  ): void => {
+    if (BigInt(nativeAmount) > BigInt(asset.maxFund)) {
+      throw new TypeError(`Expected ${asset.maxFund} at most at .nativeAmount`)
+    }
+    const { least } = rulesOf(chain.pluginId)
+    if (
+      asset.tokenId == null &&
+      least != null &&
+      BigInt(nativeAmount) < BigInt(least)
+    ) {
+      throw new TypeError(`Expected ${least} at least at .nativeAmount`)
+    }
+  }
+
   const asFund: Cleaner<FundBody> = raw => {
     const body = asFundShape(raw)
-    const { maxFund } = body.currency.asset
-    if (BigInt(body.nativeAmount) > BigInt(maxFund)) {
-      throw new TypeError(`Expected ${maxFund} at most at .nativeAmount`)
-    }
+    checkAmount(body.currency, body.nativeAmount)
     return body
   }
 
   const fund = async (body: FundBody): Promise<object> => {
-    const { requestId, currency: found, address, nativeAmount } = body
+    const { requestId, currency: poolAsset, address, nativeAmount } = body
     const paid = await spender.pay({
       purpose: 'fund',
       key: `fund:${requestId}`,
       leaseId: null,
-      chain: found.chainName,
-      currency: found.currency,
+      chain: poolAsset.chainName,
+      currency: poolAsset.currency,
       address,
       nativeAmount,
       run: runOf(body)
@@ -242,15 +253,21 @@ export function poolRoutes(parts: PoolParts): Routes {
           }
         } catch (error) {
           if (error instanceof EngineUnavailable) state = 'unavailable'
+          log(`The budget has no ${chain.pluginId}: ${wordsOf(error)}`)
         }
       }
       ;[rates] = await Promise.all([
-        prices.rates(
-          listed.map(({ chain, asset }) => ({
-            pluginId: chain.pluginId,
-            tokenId: asset.tokenId
-          }))
-        ),
+        prices
+          .rates(
+            listed.map(({ chain, asset }) => ({
+              pluginId: chain.pluginId,
+              tokenId: asset.tokenId
+            }))
+          )
+          .catch((error: unknown) => {
+            log(`The budget has no prices: ${wordsOf(error)}`)
+            return []
+          }),
         ...[...chains.values()].map(readChain)
       ])
     }
@@ -344,11 +361,11 @@ export function poolRoutes(parts: PoolParts): Routes {
 
   /** Prices amounts with one call for all their rates. */
   const price = async (
-    amounts: Array<{ found: PoolAsset; coin?: true; nativeAmount: string }>
+    amounts: Array<{ poolAsset: PoolAsset; coin?: true; nativeAmount: string }>
   ): Promise<PricedAmount[]> => {
-    const items = amounts.map(({ found, coin, nativeAmount }) => ({
-      chain: found.chain,
-      tokenId: coin === true ? null : found.asset.tokenId,
+    const items = amounts.map(({ poolAsset, coin, nativeAmount }) => ({
+      chain: poolAsset.chain,
+      tokenId: coin === true ? null : poolAsset.asset.tokenId,
       nativeAmount
     }))
     const used = [...new Set(items.map(({ chain }) => chain))]
@@ -375,9 +392,9 @@ export function poolRoutes(parts: PoolParts): Routes {
   }
 
   const record = async (body: RecordBody): Promise<object> => {
-    const { kind, currency: found, received, txid } = body
+    const { kind, currency: poolAsset, received, txid } = body
     const { nativeAmount, feeNative } = body
-    const { pluginId } = found.chain
+    const { pluginId } = poolAsset.chain
     const refuseKnown = (): void => {
       if (ledger.state.ownerOfTxid(pluginId, txid) != null) {
         throw new Refusal(
@@ -388,12 +405,15 @@ export function poolRoutes(parts: PoolParts): Routes {
     }
     refuseKnown()
     const [fee, sent, got] = await price([
-      { found, coin: true, nativeAmount: feeNative },
+      { poolAsset, coin: true, nativeAmount: feeNative },
       ...(received == null
         ? []
         : [
-            { found, nativeAmount },
-            { found: received.currency, nativeAmount: received.nativeAmount }
+            { poolAsset, nativeAmount },
+            {
+              poolAsset: received.currency,
+              nativeAmount: received.nativeAmount
+            }
           ])
     ])
     let costs: { feeMicros: number; spreadMicros: number }
@@ -412,10 +432,10 @@ export function poolRoutes(parts: PoolParts): Routes {
     const { id } = ledger.append({
       kind: 'record',
       what: kind,
-      chain: found.chainName,
+      chain: poolAsset.chainName,
       pluginId,
-      currency: found.currency,
-      tokenId: found.asset.tokenId,
+      currency: poolAsset.currency,
+      tokenId: poolAsset.asset.tokenId,
       nativeAmount,
       feeNative,
       ...costs,
