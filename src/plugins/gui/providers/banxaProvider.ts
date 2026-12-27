@@ -13,6 +13,7 @@ import type { EdgeTokenId } from 'edge-core-js'
 import URL from 'url-parse'
 
 import type { SendScene2Params } from '../../../components/scenes/SendScene2'
+import { showDevError } from '../../../components/services/AirshipInstance'
 import { lstrings } from '../../../locales/strings'
 import { getExchangeDenom } from '../../../selectors/DenominationSelectors'
 import type { FiatProviderLink } from '../../../types/DeepLinkTypes'
@@ -771,6 +772,11 @@ export const banxaProvider: FiatProviderFactory = {
 
             let interval: ReturnType<typeof setInterval> | undefined
             let insideInterval = false
+            // Set once the user leaves the widget, so a poll still in flight
+            // opens nothing:
+            let webViewClosed = false
+            // The poll repeats every few seconds, so each cause shows once:
+            let lastPollError: string | undefined
 
             if (direction === 'buy') {
               const handleBuyDeeplinkAsync = async (
@@ -881,9 +887,9 @@ export const banxaProvider: FiatProviderFactory = {
                 } else if (changeUrl.startsWith(`${banxaOrigin}/status/`)) {
                   interval ??= setInterval(() => {
                     ;(async () => {
+                      if (insideInterval) return
+                      insideInterval = true
                       try {
-                        if (insideInterval) return
-                        insideInterval = true
                         const orderResponse = await banxaFetch({
                           method: 'GET',
                           url,
@@ -891,7 +897,9 @@ export const banxaProvider: FiatProviderFactory = {
                           path: `api/orders/${id}`,
                           apiKey
                         })
+                        if (webViewClosed) return
                         const order = asBanxaOrderResponse(orderResponse)
+                        lastPollError = undefined
                         const {
                           coin_amount: coinAmount,
                           status,
@@ -967,7 +975,7 @@ export const banxaProvider: FiatProviderFactory = {
                             apiKey,
                             bodyParams
                           }).catch((e: unknown) => {
-                            console.error(String(e))
+                            showDevError(e)
                           })
                         }
                       } catch (e: unknown) {
@@ -984,13 +992,19 @@ export const banxaProvider: FiatProviderFactory = {
                           await showUi.showToast(
                             lstrings.fiat_plugin_sell_failed_to_send_try_again
                           )
-                        } else {
+                        } else if (
+                          !webViewClosed &&
+                          String(e) !== lastPollError
+                        ) {
+                          lastPollError = String(e)
                           await showUi.showError(e)
                         }
                       } finally {
                         insideInterval = false
                       }
-                    })().catch(() => {})
+                    })().catch(async (error: unknown) => {
+                      await showUi.showError(error)
+                    })
                   }, 3000)
                 }
               }
@@ -1004,6 +1018,7 @@ export const banxaProvider: FiatProviderFactory = {
               await showUi.openWebView({
                 url: checkoutUrl,
                 onClose: () => {
+                  webViewClosed = true
                   clearInterval(interval)
                 },
                 onUrlChange: handleUrlChange

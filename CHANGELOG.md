@@ -13,6 +13,8 @@
 - fixed: The buy and sell scene logs one Buy_Quote or Sell_Quote per visit, not one per re-render.
 - fixed: Swaps of user-added tokens, or with sides over 10x apart in dollars, log $0 dollar values.
 - fixed: API keys and wallet addresses in request URLs no longer reach the app log or Sentry
+- fixed: Banxa sells no longer repeat the same error or open the send scene after Banxa is closed
+- fixed: Failed Banxa, Kado, MoonPay and Paybis order steps show an error instead of nothing
 - fixed: Historical rate requests are capped below the rates server's 100-asset limit, where the previous check let a batch reach 101 and the rejection priced the whole page at zero.
 - fixed: An unusable OS number format no longer also falls the language back to English when resolving info-server localized strings.
 - fixed: `splitCategory` keeps an unrecognised category exactly as stored, where a one-character prefix such as `X:` was dropped and a bare name gained a trailing colon, and opening and saving the transaction wrote either change back.

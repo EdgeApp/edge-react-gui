@@ -1319,6 +1319,11 @@ export const banxaRampPlugin: RampPluginFactory = (
 
               let interval: ReturnType<typeof setInterval> | undefined
               let insideInterval = false
+              // Set once the user leaves the widget, so a poll still in
+              // flight opens nothing:
+              let webViewClosed = false
+              // The poll repeats every few seconds, so each cause shows once:
+              let lastPollError: string | undefined
 
               if (direction === 'buy') {
                 deeplinkToken = await openExternalWebView({
@@ -1401,6 +1406,7 @@ export const banxaRampPlugin: RampPluginFactory = (
                 navigation.navigate('guiPluginWebView', {
                   url: checkoutUrl,
                   onClose: () => {
+                    webViewClosed = true
                     clearInterval(interval)
                   },
                   onUrlChange: async (changeUrl: string): Promise<void> => {
@@ -1434,9 +1440,9 @@ export const banxaRampPlugin: RampPluginFactory = (
                         })
                       }, 3000)
                       async function checkOrderStatus(): Promise<void> {
+                        if (insideInterval) return
+                        insideInterval = true
                         try {
-                          if (insideInterval) return
-                          insideInterval = true
                           const orderResponse = await banxaFetch({
                             method: 'GET',
                             url: apiUrl,
@@ -1444,7 +1450,9 @@ export const banxaRampPlugin: RampPluginFactory = (
                             path: `api/orders/${id}`,
                             apiKey
                           })
+                          if (webViewClosed) return
                           const order = asBanxaOrderResponse(orderResponse)
+                          lastPollError = undefined
                           const {
                             coin_amount: coinAmount,
                             status,
@@ -1540,7 +1548,6 @@ export const banxaRampPlugin: RampPluginFactory = (
                               bodyParams
                             })
                           }
-                          insideInterval = false
                         } catch (e: unknown) {
                           if (
                             e instanceof Error &&
@@ -1555,9 +1562,14 @@ export const banxaRampPlugin: RampPluginFactory = (
                             showToast(
                               lstrings.fiat_plugin_sell_failed_to_send_try_again
                             )
-                          } else {
+                          } else if (
+                            !webViewClosed &&
+                            String(e) !== lastPollError
+                          ) {
+                            lastPollError = String(e)
                             showError(e)
                           }
+                        } finally {
                           insideInterval = false
                         }
                       }

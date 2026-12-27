@@ -8,6 +8,7 @@ import {
 } from '@jest/globals'
 import type { EdgeCurrencyWallet } from 'edge-core-js'
 
+import { showError } from '../../../components/services/AirshipInstance'
 import { banxaRampPlugin } from '../../../plugins/ramps/banxa/banxaRampPlugin'
 import type {
   RampPlugin,
@@ -18,7 +19,9 @@ import type {
 jest.mock('../../../components/services/AirshipInstance', () => ({
   ...jest.requireActual<object>('../../../components/services/AirshipInstance'),
   showError: jest.fn(),
-  showToast: jest.fn()
+  showToast: jest.fn(),
+  showToastSpinner: async (_message: string, promise: Promise<unknown>) =>
+    await promise
 }))
 jest.mock('../../../components/services/PermissionsManager', () => ({
   ...jest.requireActual<object>(
@@ -130,7 +133,10 @@ const fakeFetch = async (url: string): Promise<Response> => {
   throw new Error(`Unexpected fetch ${url}`)
 }
 
-const makePlugin = (): RampPlugin => {
+const makePlugin = (
+  navigation: object = {},
+  onLogEvent: RampPluginConfig['onLogEvent'] = () => {}
+): RampPlugin => {
   const config: RampPluginConfig = {
     initOptions: {
       apiKey: 'test-api-key',
@@ -149,9 +155,8 @@ const makePlugin = (): RampPlugin => {
         bitcoin: { allTokens: {}, currencyInfo: { currencyCode: 'BTC' } }
       }
     } as unknown as RampPluginConfig['account'],
-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-    navigation: {} as RampPluginConfig['navigation'],
-    onLogEvent: () => {},
+    navigation: navigation as RampPluginConfig['navigation'],
+    onLogEvent,
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
     disklet: {} as RampPluginConfig['disklet']
   }
@@ -206,5 +211,131 @@ describe('banxaRampPlugin VietQR', () => {
     expect(
       priceRequests.map(params => params.get('payment_method_id'))
     ).toEqual([String(CREDIT_ID)])
+  })
+})
+
+interface WebViewParams {
+  onClose: () => void
+  onUrlChange: (url: string) => Promise<void>
+}
+
+describe('banxaRampPlugin sell poll', () => {
+  const POLL_MS = 3000
+  const navigate = jest.fn<(scene: string, params: unknown) => void>()
+  let fetchOrder: () => Promise<Response>
+  let orderFetches = 0
+
+  const waitingOrder = {
+    data: {
+      order: {
+        id: 'order-1',
+        coin_amount: 0.001,
+        wallet_address: 'banxa-deposit-address',
+        status: 'waitingPayment'
+      }
+    }
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers()
+    navigate.mockClear()
+    jest.mocked(showError).mockClear()
+    orderFetches = 0
+    const fetchWithOrders = async (
+      url: string,
+      opts?: RequestInit
+    ): Promise<Response> => {
+      const { pathname } = new URL(url)
+      if (pathname === '/api/orders' && opts?.method === 'POST') {
+        return jsonResponse({
+          data: {
+            order: { id: 'order-1', checkout_url: 'https://pay.banxa.test/x' }
+          }
+        })
+      }
+      if (pathname === '/api/orders/order-1') {
+        orderFetches++
+        return await fetchOrder()
+      }
+      return await fakeFetch(url)
+    }
+    global.fetch = fetchWithOrders as typeof global.fetch
+  })
+
+  afterEach(() => {
+    global.fetch = realFetch
+    jest.useRealTimers()
+  })
+
+  /** Approves a sell and brings the widget to its status page. */
+  const openWidget = async (): Promise<WebViewParams> => {
+    const plugin = makePlugin({ navigate, pop: jest.fn() })
+    const [quote] = await plugin.fetchQuotes(makeRequest('sell'))
+    const coreWallet = {
+      id: 'wallet-1',
+      currencyConfig: {
+        allTokens: {},
+        currencyInfo: {
+          currencyCode: 'BTC',
+          denominations: [{ name: 'BTC', multiplier: '100000000' }]
+        }
+      },
+      getAddresses: async () => [
+        { addressType: 'segwitAddress', publicAddress: 'my-address' }
+      ]
+    } as unknown as EdgeCurrencyWallet
+    await quote.approveQuote({ coreWallet })
+    const call = navigate.mock.calls.find(
+      ([scene]) => scene === 'guiPluginWebView'
+    )
+    const webView = call?.[1] as WebViewParams
+    await webView.onUrlChange('https://pay.banxa.test/status/order-1')
+    return webView
+  }
+
+  const sendScenes = (): unknown[] =>
+    navigate.mock.calls.filter(([scene]) => scene === 'send2')
+
+  it('shows a repeated failure once, until a poll succeeds', async () => {
+    fetchOrder = async () => {
+      throw new Error('Banxa is down')
+    }
+    await openWidget()
+    await jest.advanceTimersByTimeAsync(POLL_MS * 3)
+    expect(orderFetches).toBe(3)
+    expect(showError).toHaveBeenCalledTimes(1)
+
+    const pending = { ...waitingOrder.data.order, status: 'pendingPayment' }
+    fetchOrder = async () => jsonResponse({ data: { order: pending } })
+    await jest.advanceTimersByTimeAsync(POLL_MS)
+    fetchOrder = async () => {
+      throw new Error('Banxa is down')
+    }
+    await jest.advanceTimersByTimeAsync(POLL_MS)
+    expect(showError).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens the send scene once when payment is due', async () => {
+    fetchOrder = async () => jsonResponse(waitingOrder)
+    await openWidget()
+    await jest.advanceTimersByTimeAsync(POLL_MS * 3)
+    expect(sendScenes()).toHaveLength(1)
+  })
+
+  it('opens nothing when the widget closes during a poll', async () => {
+    let reply: (response: Response) => void = () => {}
+    fetchOrder = async () =>
+      await new Promise<Response>(resolve => {
+        reply = resolve
+      })
+    const webView = await openWidget()
+    await jest.advanceTimersByTimeAsync(POLL_MS)
+    expect(orderFetches).toBe(1)
+
+    webView.onClose()
+    reply(jsonResponse(waitingOrder))
+    await jest.advanceTimersByTimeAsync(POLL_MS)
+    expect(sendScenes()).toHaveLength(0)
+    expect(showError).not.toHaveBeenCalled()
   })
 })
