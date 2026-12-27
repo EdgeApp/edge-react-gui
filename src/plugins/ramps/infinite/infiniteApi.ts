@@ -189,7 +189,9 @@ export const makeInfiniteApi = (config: InfiniteApiConfig): InfiniteApi => {
         )
 
         const data = await response.text()
-        console.log('getChallenge response:', data)
+        if (ENV.DEBUG_VERBOSE_LOGGING) {
+          console.log('getChallenge response:', data)
+        }
         return asInfiniteChallengeResponse(data)
       }
 
@@ -393,7 +395,9 @@ export const makeInfiniteApi = (config: InfiniteApiConfig): InfiniteApi => {
         })
 
         const data = await response.text()
-        console.log('createCustomer response:', data)
+        if (ENV.DEBUG_VERBOSE_LOGGING) {
+          console.log('createCustomer response:', data)
+        }
 
         // Check if OTP was sent (existing email case)
         const otpResponse = asMaybe(asInfiniteOtpSentResponse)(data)

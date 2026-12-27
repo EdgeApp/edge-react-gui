@@ -417,7 +417,7 @@ export function logEvent(
         // Notifications
         const notificationPermission = await checkNotifications()
         params.notificationStatus = notificationPermission.status
-        consify({ logEvent: { event, params } })
+        if (ENV.DEBUG_VERBOSE_LOGGING) consify({ logEvent: { event, params } })
 
         Promise.all([
           logToPosthog(event, params),

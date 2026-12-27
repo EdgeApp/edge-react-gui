@@ -18,6 +18,7 @@ import {
 import { ConfirmContinueModal } from '../components/modals/ConfirmContinueModal'
 import { SurveyModal } from '../components/modals/SurveyModal'
 import { Airship, showError } from '../components/services/AirshipInstance'
+import { ENV } from '../env'
 import { getExperimentConfig } from '../experimentConfig'
 import { lstrings } from '../locales/strings'
 import type { WalletCreateItem } from '../selectors/getCreateWalletList'
@@ -160,12 +161,14 @@ export function initializeAccount(
 
     const walletInfos = account.allKeys
     const filteredWalletInfos = walletInfos.map(({ keys, id, ...info }) => info)
-    console.log('Wallet Infos:', filteredWalletInfos)
+    if (ENV.DEBUG_VERBOSE_LOGGING) {
+      console.log('Wallet Infos:', filteredWalletInfos)
+    }
 
     // Run one-time migration to clean up denomination settings in background
     migrateDenominationSettings(account, syncedSettings).catch(
       (error: unknown) => {
-        console.log('Failed to migrate denomination settings:', error)
+        console.warn('Failed to migrate denomination settings:', error)
       }
     )
 
