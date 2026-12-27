@@ -44,6 +44,7 @@ import {
   getHistoricalCryptoRate,
   getHistoricalFiatRate
 } from '../../util/exchangeRates'
+import { redactUrl } from '../../util/redactUrl'
 import { getNavigationAbsolutePath } from '../../util/routerUtils'
 import type {
   BuyConversionValues,
@@ -205,7 +206,7 @@ export const executePlugin = async (params: {
 
     openExternalWebView: async (params): Promise<void> => {
       const { deeplinkHandler, providerId, redirectExternal, url } = params
-      datelog(`**** openExternalWebView ${url}`)
+      datelog(`**** openExternalWebView ${redactUrl(url)}`)
       if (deeplinkHandler != null) {
         if (providerId == null)
           throw new Error('providerId is required for deeplinkHandler')

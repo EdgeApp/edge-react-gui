@@ -92,6 +92,15 @@ describe('redactUrl', () => {
     expect(redacted).not.toContain('b2')
   })
 
+  it('hides the parameters that open a Banxa checkout', () => {
+    expect(
+      redactUrl('https://banxa.com/portal?expires=1&oid=order-1&signature=abc')
+    ).toBe('https://banxa.com/portal?expires=1&oid=order-1&signature=redacted')
+    expect(redactUrl('https://banxa.com/papi/transit/?initId=abc')).toBe(
+      'https://banxa.com/papi/transit/?initId=redacted'
+    )
+  })
+
   it('leaves a path that reads like a secret unchanged', () => {
     const url = 'https://example.com/session=abc/sell?amount=1'
     expect(redactUrl(url)).toBe(url)

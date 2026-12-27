@@ -20,7 +20,8 @@ import type { StringMap } from '../../../types/types'
 import { attestedJsonHeaders } from '../../../util/attestation'
 import { CryptoAmount } from '../../../util/CryptoAmount'
 import { fetchInfo } from '../../../util/network'
-import { consify, removeIsoPrefix } from '../../../util/utils'
+import { redactUrl } from '../../../util/redactUrl'
+import { removeIsoPrefix } from '../../../util/utils'
 import { SendErrorBackPressed, SendErrorNoTransaction } from '../fiatPlugin'
 import type { FiatDirection, FiatPaymentType } from '../fiatPluginTypes'
 import {
@@ -681,8 +682,6 @@ export const banxaProvider: FiatProviderFactory = {
         })
         const banxaPrices = asBanxaPricesResponse(response)
         const priceQuote = banxaPrices.data.prices[0]
-        console.log('Got Banxa Quote:')
-        consify(priceQuote)
 
         checkMinMax(priceQuote.fiat_amount, paymentObj, fiatCode)
         const chosenPaymentTypes: FiatPaymentType[] = []
@@ -928,7 +927,8 @@ export const banxaProvider: FiatProviderFactory = {
                     }
                     case 'cancelled': {
                       console.log(
-                        'Banxa WebView launch buy cancelled: ' + link.uri
+                        'Banxa WebView launch buy cancelled: ' +
+                          redactUrl(link.uri)
                       )
                       await showUi.showToast(
                         lstrings.fiat_plugin_buy_cancelled,
@@ -939,7 +939,8 @@ export const banxaProvider: FiatProviderFactory = {
                     }
                     case 'failure': {
                       console.log(
-                        'Banxa WebView launch buy failure: ' + link.uri
+                        'Banxa WebView launch buy failure: ' +
+                          redactUrl(link.uri)
                       )
                       await showUi.showToast(
                         lstrings.fiat_plugin_buy_failed_try_again,
@@ -969,7 +970,7 @@ export const banxaProvider: FiatProviderFactory = {
                 const handleUrlChangeAsync = async (
                   changeUrl: string
                 ): Promise<void> => {
-                  console.log(`onUrlChange url=${changeUrl}`)
+                  console.log(`onUrlChange url=${redactUrl(changeUrl)}`)
                   if (isReturnUrl(changeUrl, 'success')) {
                     clearInterval(interval)
 
