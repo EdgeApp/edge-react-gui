@@ -1148,7 +1148,10 @@ does record stays, so a git dependency keeps the commit the app's lock pins,
 whatever its upstream's default branch does later. The script then refuses
 any entry whose version the app's lock does not hold, or whose source
 differs from the one the app's lock records, and any git dependency that is
-pinned to no commit or that npm could not fetch without `git`, so nothing
+pinned to no commit or whose address the runtime's npm would not fetch as one
+tarball. That npm needs `git` for a host it does not know and for gitlab.com,
+and rewrites any spelling of a known host but its own, which
+`_PACOTE_NO_PREPARE_` would then not match. So nothing
 reaches npm or a release that the app's tests did not run on.
 
 The Node.js runtime is pinned too. `CLI_NODE` names the version and each

@@ -15,8 +15,8 @@
  * It then checks every entry the CLI's install places:
  *
  *   - its name and version are an entry of the app's lock;
- *   - a git source is the app's own, pinned to a full commit, in the form npm
- *     fetches as a tarball, so an install needs no git;
+ *   - a git source is the app's own, pinned to a full commit, in the form
+ *     install.sh's npm fetches as one tarball, so an install needs no git;
  *   - any other source has an integrity, and is the one the app's lock
  *     records, or https://registry.npmjs.org/ where the lock records none;
  *   - a dependency asked for as a git repository is a pinned git source.
@@ -77,16 +77,30 @@ export function isPinnedGit(resolved: string): boolean {
 }
 
 /**
- * Whether npm fetches a git source as a tarball. This is the one form npm
- * itself records for a host it knows. For any other it runs git, which a
- * user's machine may not have, and install.sh could not keep it from
- * installing the package's dev tree.
+ * The git hosts whose pinned commits the runtime's npm fetches as tarballs.
+ * gitlab.com is not one: the npm `CLI_NODE` carries asks it for an address
+ * it answers with 404, and then runs git.
+ */
+const TARBALL_HOSTS = [
+  'github.com',
+  'gist.github.com',
+  'bitbucket.org',
+  'git.sr.ht'
+]
+
+/**
+ * Whether install.sh's npm fetches a git source as one tarball. This is the
+ * one form npm itself records for a host it knows. For another host, or a
+ * 64-digit commit, npm runs git, which a user's machine may not have. Another
+ * spelling of a known host it rewrites to this form before it looks in the
+ * list install.sh takes from the lock, so it would not find the source there
+ * and would install the package's dev tree.
  */
 export function isTarballGit(resolved: string): boolean {
   const match = /^git\+ssh:\/\/git@([^/]+)\/[^#]+\.git#[0-9a-f]{40}$/.exec(
     resolved
   )
-  return match != null && Object.keys(GIT_HOST_FILES).includes(match[1])
+  return match != null && TARBALL_HOSTS.includes(match[1])
 }
 
 /**
@@ -200,7 +214,7 @@ function entryRefusal(
     if (!isPinnedGit(resolved))
       return `${resolved} is a git address with no pinned commit`
     if (!isTarballGit(resolved))
-      return `${resolved} is not in the form npm installs without git`
+      return `${resolved} is not in a form install.sh's npm fetches as one tarball`
     return candidates.some(
       a => a.resolved === resolved && a.integrity === integrity
     )

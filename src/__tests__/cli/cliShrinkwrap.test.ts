@@ -294,24 +294,27 @@ describe('cliShrinkwrap, git dependencies', () => {
     expect(judge({ resolved, integrity }, { resolved })).toEqual(refused)
   })
 
-  it('refuses a pin npm would need git to fetch, even the app’s own', () => {
+  it('refuses a pin install.sh’s npm would not fetch as one tarball, even the app’s own', () => {
     for (const resolved of [
+      // These two need git.
       `git+ssh://git@git.example.com/o/r.git#${BS58}`,
+      `git+ssh://git@github.com/o/r.git#${'a'.repeat(64)}`,
+      // GitLab answers the address npm asks it for with 404, so this does too.
+      `git+ssh://git@gitlab.com/group/sub/r.git#${BS58}`,
+      // npm rewrites these, so install.sh's list would miss them.
       `git+https://github.com/o/r.git#${BS58}`,
       `git://github.com/o/r.git#${BS58}`,
-      `git+ssh://git@github.com/o/r#${BS58}`,
-      `git+ssh://git@github.com/o/r.git#${'a'.repeat(64)}`
+      `git+ssh://git@github.com/o/r#${BS58}`
     ]) {
       expect(isPinnedGit(resolved)).toBe(true)
       expect(isTarballGit(resolved)).toBe(false)
       expect(judge({ resolved }, { resolved })).toEqual([
-        `${resolved} is not in the form npm installs without git`
+        `${resolved} is not in a form install.sh's npm fetches as one tarball`
       ])
     }
     for (const repo of [
       'github.com/o/r',
       'gist.github.com/0123abcd',
-      'gitlab.com/group/sub/r',
       'bitbucket.org/o/r',
       'git.sr.ht/~u/r'
     ]) {
