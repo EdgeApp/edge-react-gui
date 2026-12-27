@@ -10,7 +10,8 @@
  * The `edge://` protocol supports the following link types:
  *
  *   - buy: Buy flow entry, optionally pinning a ramp provider / payment type
- *   - e2e: End-to-end test stack (`e2e/stack?name=p07`), in e2e test builds only
+ *   - e2e: End-to-end test stack (`e2e/stack?name=p07`) or test component
+ *     (`e2e/component?name=text-inputs`), in e2e test builds only
  *   - edge: Edge login
  *   - exchange: Buy / sell / swap entry with the asset(s) pre-selected
  *   - pay: Payment request
@@ -49,6 +50,7 @@ import type {
   FiatDirection,
   FiatPaymentType
 } from '../plugins/gui/fiatPluginTypes'
+import type { ComponentFixtureName } from '../testing/fixtures'
 import type { AppParamList } from './routerTypes'
 import type { EdgeAsset } from './types'
 
@@ -87,6 +89,21 @@ export interface PaymentRedirectLink {
   providerId?: string
   asset?: EdgeAsset
   transactionId?: string
+}
+
+/**
+ * Launches an end-to-end test build with one component on screen, and no
+ * core, login or account:
+ *
+ *   edge://e2e/component?name=text-inputs
+ *
+ * Only builds with `ENABLE_E2E_STACKS` accept it, and only as the link that
+ * launches the app (`ComponentTestGate`). Every other build treats it as an
+ * unknown link.
+ */
+export interface E2eComponentLink {
+  type: 'e2eComponent'
+  name: ComponentFixtureName
 }
 
 /**
@@ -274,6 +291,7 @@ export type DeepLink =
   | AffiliateLink
   | AztecoLink
   | SceneLink
+  | E2eComponentLink
   | E2eStackLink
   | EdgeLoginLink
   | FiatPluginLink

@@ -108,9 +108,11 @@ export function getDeepLinkReadiness(link: DeepLink): DeepLinkReadiness {
     // or a login is saved, so it only switches a device with no logged-in
     // account and no saved login (one never signed in, or cleared). Such a
     // device can still hold caches from its last stack, so whatever the app
-    // caches from a stack service must carry its stack (`cacheStackTag`):
+    // caches from a stack service must carry its stack (`cacheStackTag`).
+    // A test component's link only shows a message here:
     case 'passwordRecovery':
     case 'noop':
+    case 'e2eComponent':
     case 'e2eStack':
       return 'loggedOut'
 
@@ -359,6 +361,13 @@ async function handleLink(
           passwordRecoveryKey: link.passwordRecoveryKey
         })
       )
+      break
+
+    // `ComponentTestGate` follows this link as the app launches. Here the
+    // normal app is already running:
+    case 'e2eComponent':
+      // An expected notice, so it stays out of Sentry:
+      showError(lstrings.e2e_component_restart_message, { trackError: false })
       break
 
     case 'e2eStack': {

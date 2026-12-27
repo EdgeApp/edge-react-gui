@@ -9,9 +9,11 @@ import {
 import type * as TestingLibrary from '@testing-library/react-native/pure'
 import type { Disklet } from 'disklet'
 import type * as ReactModule from 'react'
+import { Linking } from 'react-native'
 
 import type * as EdgeCoreManagerModule from '../../components/services/EdgeCoreManager'
 import type * as ConfigModule from '../../config'
+import type * as ComponentTestGateModule from '../../testing/ComponentTestGate'
 import {
   flushMicrotasks,
   makeDeferredStackDisklet,
@@ -119,8 +121,15 @@ jest.mock('react-native-device-info', () => ({
   getVersion: () => '1.2.3',
   getSystemVersion: () => '18.0.0'
 }))
+const mockProviders = jest.fn(() => null)
 jest.mock('../../components/services/Providers', () => ({
-  Providers: () => null
+  Providers: () => mockProviders()
+}))
+// The screen has its own tests. React Native's components load as they are
+// used, which would mix a case's own React with the shared one:
+const mockFixture = jest.fn((name: string) => null)
+jest.mock('../../testing/ComponentTestScreen', () => ({
+  ComponentTestScreen: (props: { name: string }) => mockFixture(props.name)
 }))
 jest.mock('../../components/progress-indicators/LoadingSplashScreen', () => ({
   LoadingSplashScreen: () => null
@@ -167,6 +176,7 @@ interface Request extends FakeFetchCall {
 interface Boot {
   config: typeof ConfigModule
   ecm: typeof EdgeCoreManagerModule
+  gate: typeof ComponentTestGateModule
   React: typeof ReactModule
   rtl: typeof TestingLibrary
   requests: Request[]
@@ -187,15 +197,18 @@ afterEach(() => {
   restoreFetch()
   mockContextProps.splice(0)
   mockKeysCacheReads.splice(0)
+  mockProviders.mockClear()
+  mockFixture.mockClear()
 })
 
 /**
  * Loads EdgeCoreManager, which starts the keys warm-up as it loads, in a fresh
  * registry with its own React and testing library, so each case has an empty
  * stack cache. `e2eStack.json` holds `file`, and its read waits for
- * `release()`. Every request goes through a recording `fetch`.
+ * `release()`. Every request goes through a recording `fetch`. The app is
+ * launched with `launchUrl`, or with no link.
  */
-function boot(flag: boolean, file?: string): Boot {
+function boot(flag: boolean, file?: string, launchUrl?: string): Boot {
   const { disklet, release, isRead } = makeDeferredStackDisklet(file)
   const getText = jest.fn(disklet.getText)
   disklet.getText = getText
@@ -215,6 +228,11 @@ function boot(flag: boolean, file?: string): Boot {
     | undefined
   let rebuild: { mock: { calls: unknown[] } } | undefined
   mockStackIsRead = isRead
+  // React Native looks its modules up as they are used, which is outside the
+  // case's own registry:
+  jest
+    .spyOn(Linking, 'getInitialURL')
+    .mockImplementation(async () => launchUrl ?? null)
   jest.isolateModules(() => {
     mockCaseDisklet = disklet
     const config: typeof ConfigModule = require('../../config')
@@ -232,7 +250,8 @@ function boot(flag: boolean, file?: string): Boot {
       React: require('react'),
       // The pure entry, since the main one adds hooks as it loads:
       rtl: require('@testing-library/react-native/pure'),
-      ecm: require('../../components/services/EdgeCoreManager')
+      ecm: require('../../components/services/EdgeCoreManager'),
+      gate: require('../../testing/ComponentTestGate')
     }
   })
   if (out == null) throw new Error('no modules')
@@ -349,6 +368,53 @@ describe('EdgeCoreManager boot order', () => {
       // With no stack, the plugins built at module load stand:
       expect(rebuilds()).toBe(0)
       rendered.unmount()
+    },
+    BOOT_TIMEOUT_MS
+  )
+})
+
+describe('a component launch', () => {
+  const launch = async (url?: string): Promise<Boot> => {
+    const out = boot(true, '{"name":"p07"}', url)
+    out.release()
+    const { React, rtl, ecm, gate, requests } = out
+    const rendered = rtl.render(
+      React.createElement(gate.ComponentTestGate, {
+        NormalApp: ecm.EdgeCoreManager
+      })
+    )
+    await rtl.waitFor(() => {
+      expect(
+        mockFixture.mock.calls.length + mockContextProps.length
+      ).toBeGreaterThan(0)
+      expect(requests.length).toBeGreaterThan(0)
+    }, waitOptions)
+    await flushMicrotasks()
+    rendered.unmount()
+    return out
+  }
+
+  it(
+    "starts no core and no app, and asks the stack's info host for keys",
+    async () => {
+      const { requests } = await launch('edge://e2e/component?name=text-inputs')
+      expect(mockFixture).toHaveBeenCalledWith('text-inputs')
+      expect(mockContextProps).toEqual([])
+      expect(mockProviders).not.toHaveBeenCalled()
+      for (const request of requests)
+        expect(request.url.startsWith('https://info.p07.edgetest.co/')).toBe(
+          true
+        )
+    },
+    BOOT_TIMEOUT_MS
+  )
+
+  it(
+    'starts the core as before on a launch with no link',
+    async () => {
+      await launch()
+      expect(mockFixture).not.toHaveBeenCalled()
+      expect(mockContextProps.length).toBeGreaterThan(0)
     },
     BOOT_TIMEOUT_MS
   )
