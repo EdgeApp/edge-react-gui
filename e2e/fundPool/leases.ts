@@ -304,17 +304,22 @@ export class Leases {
     let topUp: Payment | null = null
     if (currency != null && nativeAmount != null) {
       const { runId, lane, scenario, surface } = body
+      const key = `topUp:${leaseId}`
       try {
-        topUp = await spender.pay({
-          purpose: 'topUp',
-          key: `topUp:${leaseId}`,
-          leaseId,
-          chain: chainName,
-          currency,
-          address: opened.address,
-          nativeAmount,
-          run: { runId, lane, scenario, surface }
-        })
+        // Its key alone tells it: the lease has the rest of the request, and
+        // the wallet can have another address since.
+        topUp =
+          paymentMade(ledger.state, key) ??
+          (await spender.pay({
+            purpose: 'topUp',
+            key,
+            leaseId,
+            chain: chainName,
+            currency,
+            address: opened.address,
+            nativeAmount,
+            run: { runId, lane, scenario, surface }
+          }))
       } catch (error) {
         // After a stop this begins nothing, so a repeat can go on with it:
         this.returnSoon(leaseId)
@@ -322,8 +327,11 @@ export class Leases {
       }
       this.refuseOver(lease)
     }
+    // A wallet of Bitcoin's kind has another one now, and a repeat has the same:
+    const { address = opened.address } =
+      ledger.state.paymentFor(`topUp:${leaseId}`)?.line ?? {}
     const { walletType } = chain
-    return { leaseId, walletType, ...opened, expiresAt, topUp }
+    return { leaseId, walletType, ...opened, address, expiresAt, topUp }
   }
 
   /**
