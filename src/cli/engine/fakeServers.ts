@@ -1,8 +1,8 @@
 /**
  * The in-process fake server URLs, declared once.
  *
- * `src/cli/index.ts`, `src/cli/engine/index.ts` and `makeCoreContext.ts` all
- * read it, and the first two both feed `profileHash`, where a mismatch
+ * `serverMode.ts` and `makeCoreContext.ts` read it. `serverMode.ts` is what
+ * both the client and the engine feed `profileHash` from, where a mismatch
  * between the client's hash and the engine's means the client polls a socket
  * the engine never bound. It is to `--fake` what the shared
  * `TESTER_SERVERS` is to the tester arm beside it.

@@ -29,12 +29,22 @@ import type {
 import { lstrings } from '../locales/strings'
 import type { ThunkAction } from '../types/reduxTypes'
 import { getCurrencyCode } from '../util/CurrencyInfoHelpers'
+import { stackOr } from '../util/e2eStack'
 import { base58 } from '../util/encoding'
 import { clearLogs, logWithType, readLogs } from '../util/logger'
 import { getOsVersion } from '../util/rnUtils'
 import { getExchangeRateCacheDump } from './ExchangeRateActions'
 
-const logsUri = 'https://logs1.edge.app/v1/log/'
+/**
+ * Where log uploads go: the saved test stack's logs server, else production.
+ * A function, not a constant, because the saved stack is read asynchronously
+ * from the app's documents. It is read once per launch, so every upload goes
+ * to this launch's stack until the app restarts.
+ */
+export async function logsUri(): Promise<string> {
+  const [server] = await stackOr('logs', ['https://logs1.edge.app'])
+  return `${server}/v1/log/`
+}
 
 // The logs server answers 400 with this body when a log is dated more than
 // five minutes away from its own clock:
@@ -295,7 +305,8 @@ export const sendLogs = async (
     logs.userMessage += ' (DURESS MODE)'
   }
 
-  await fetch(logsUri, {
+  const uri = await logsUri()
+  await fetch(uri, {
     method: 'PUT',
     headers: {
       Accept: 'application/json',
@@ -309,13 +320,13 @@ export const sendLogs = async (
         if (response.status === 400 && text.trim() === LOGS_CLOCK_REFUSAL) {
           throw new LogsClockError()
         }
-        throw Error(`${logsUri} returned status ${response.status}`)
+        throw Error(`${uri} returned status ${response.status}`)
       }
       console.log(`====== SENDING LOGS SUCCESS ======`, response)
       return response
     })
     .catch((error: unknown) => {
-      console.log(`====== SENDING LOGS FAILURE ======`, error)
+      console.log(`====== SENDING LOGS FAILURE ======`, uri, error)
       throw error
     })
 }

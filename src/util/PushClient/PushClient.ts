@@ -11,10 +11,15 @@ import {
   wasLoginUpdatePayload,
   wasPushRequestBody
 } from '../../controllers/action-queue/types/pushApiTypes'
+import { stackOr } from '../e2eStack'
 import { resolveApiKey, resolveApiKeyAsync } from '../edgeApiSigner'
 import { base58 } from '../encoding'
 
-const { pushServerUri } = CONFIG.ACTION_QUEUE
+/** The push server: a saved test stack's, or else the configured one. */
+async function pushServerUri(): Promise<string> {
+  const [uri] = await stackOr('push', [CONFIG.ACTION_QUEUE.pushServerUri])
+  return uri
+}
 
 export interface PushClient {
   getPushEvents: () => Promise<LoginPayload>
@@ -35,7 +40,7 @@ export const makePushClient = (
         throw new Error('PushClient: missing Edge API key')
       }
 
-      const response = await fetch(`${pushServerUri}/v2/login`, {
+      const response = await fetch(`${await pushServerUri()}/v2/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: wasPushRequestBody(requestBody)
@@ -67,7 +72,7 @@ export const makePushClient = (
       if (requestBody.apiKey === '') {
         throw new Error('PushClient: missing Edge API key')
       }
-      const response = await fetch(`${pushServerUri}/v2/login/update`, {
+      const response = await fetch(`${await pushServerUri()}/v2/login/update`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'

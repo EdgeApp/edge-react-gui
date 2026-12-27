@@ -153,7 +153,7 @@
                     },
                     "testMode": {
                       "type": "boolean",
-                      "description": "True when the engine is not pointed at production: the tester fleet, or the in-process fake world under `--fake`."
+                      "description": "True when the engine is not pointed at production: the tester fleet, an end-to-end test stack under `--stack`, or the in-process fake world under `--fake`."
                     },
                     "idleShutdownAt": {
                       "anyOf": [
@@ -272,7 +272,7 @@
                     },
                     "testMode": {
                       "type": "boolean",
-                      "description": "True when the engine is not pointed at production: the tester fleet, or the in-process fake world under `--fake`. Read `servers` to tell those apart."
+                      "description": "True when the engine is not pointed at production: the tester fleet, an end-to-end test stack under `--stack`, or the in-process fake world under `--fake`. Read `servers` to tell those apart."
                     },
                     "directory": {
                       "type": "string",

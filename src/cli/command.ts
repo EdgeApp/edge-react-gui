@@ -20,7 +20,6 @@ export interface CliContext {
    * `EDGE_CLI_SESSION`, both of them: theirs, and never logged out by `-u`.
    */
   pinnedSessionIds?: readonly string[]
-  testMode: boolean
   /**
    * True inside the interactive prompt.
    *

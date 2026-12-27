@@ -1,0 +1,224 @@
+# The end-to-end suite
+
+A test here holds three things only: the app navigation, as Mason device
+commands on the devices it is handed; the scenario's declared needs; and its
+expected results. Where it runs is not its business. The runner lives beside
+it, in `runner/`. It imports a test file, procures what its spec declares (a
+stack at `https://<service>.<pool name>.edgetest.co`, phones leased through
+Mason, the app's `e2e` build), and calls `runScenario` in `core/harness.ts`
+with what it got:
+
+```sh
+npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
+  [--scenario s] [--surface s] [--with <module>=<ref>]… [--app <kind>=<app id>]…
+```
+
+Its flags, exit codes, keys and goldens commands are in
+[`runner/README.md`](runner/README.md). The runner runs the checkout it is in:
+`npm run -s e2e -- <command>` hands `run`, `stack`, `build`, `builds`,
+`devices`, `goldens` and `secrets` to it. Nothing outside `runner/` leases,
+installs or deploys anything, and the rest of the command line is the
+authoring commands:
+
+```sh
+npm run -s e2e -- list [--surface s] [--json]
+npm run -s e2e -- needs <test file | spec id> --json   # the needs as the runner reads them
+npm run -s e2e -- validate [--strict]
+npm run -s e2e -- manifest                             # rewrites e2e/manifest.json
+npm run -s e2e -- select --changed <file>… | --base <ref>
+npm run -s e2e -- world build|verify <world> --stack <handle file>
+```
+
+| Path                            | Holds                                                                                                                               |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                |
+| `rigs/`                         | shared navigation (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`) and fixed prices (`prices`)  |
+| `core/`                         | the spec, the harness, its context, checkpoints, goldens and media, world tooling, `validate`, the lint, `manifest` and `select`    |
+| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it |
+| `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, and one folder per world under `worlds/` |
+| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                            |
+| `manifest.json`                 | every spec's id, scenarios, surfaces, needs, `covers` and minutes                                                                   |
+| `stack/`                        | the control server, copied onto every stack                                                                                         |
+
+## Writing a spec
+
+`tests/<category>/<feature>/<behaviour>.e2e.ts` default-exports
+`defineHarness({...})` from `core/e2eSpec.ts`:
+
+- `id` (the file's path under `tests/`), `title`, `kind` (`e2e` or `integration`), and `covers`, the globs of the code it proves, which `select` reads.
+- `surfaces`: for `ios-app` and `android-app`, the device roles. A role is `{ role, needs: { class, features? }, simulator: 'never' }`. `class` is one of `DEVICE_CLASSES`, never a device's name; a new class goes in `runner/classes.json` too, which the runner leases by. No feature exists yet. Every role is a physical phone: the runner never makes a simulator.
+  - A surface's roles may need any class that runs it (`CLASS_SURFACE`): `ios-app` runs `ios-phone` (the iPhone 15) and `ios-phone-plus` (the larger iPhone 15 Plus); `android-app` runs `android-phone`. The runner leases a phone only of the exact class a role needs, so an `ios-phone` role never gets the Plus.
+  - To ask for the larger phone, give the iOS surface's role `{ role: 'phone', needs: { class: 'ios-phone-plus' }, simulator: 'never' }`, as `tests/platform/devices/largePhone.e2e.ts` does. Its goldens are keyed by that class (`…-ios-phone-plus-ios26`), so they are never compared with an iPhone 15's, and the first run accepts them with `--accept-goldens`.
+- `stack: 'isolated'`, a pool stack of the test's own.
+- `stackOptions` (optional): what a scenario's stack needs beyond the default, `{ <scenario>: { push: 'deliver' } }`. That scenario's stack sends pushes through Firebase to the phone; every other scenario's stack captures them. Validation refuses an entry that names no scenario, or an unknown option or push mode. See the runner README's Delivering push.
+- `fixtures`: the worlds the runner restores before the scenario; `apps`: `edge-ios` and `edge-android`, whose ids the caller passes; `secrets`: the third-party keys the test reads with `ctx.secret`, none today.
+- `cli: true` (optional): the scenario drives this checkout's own CLI with `ctx.cli`. The runner builds it (`npm run build:cli`, `lib/edgeCli.js`) before it procures anything, so a CLI that does not build costs no app build, stack or lease. See The CLI below.
+- `minutes`, and `scenarios`, named functions of the context.
+
+A scenario takes an `EdgeE2eContext`: `ctx.device(role)`, the Mason device the
+runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
+`ctx.account(role)`, from the world's `accounts.json`; `ctx.stack.control`, the
+stack's control routes; `ctx.secret(name)`, declared names only;
+`ctx.composition`, the modules the app was built from (module → commit, or
+`npm:<version>`; a module the run did not name may be absent);
+`ctx.checkpoint`, `ctx.recordScreen` and `ctx.streamScreen`; `ctx.cli`, for a
+spec that declares `cli: true`; and `ctx.runDir`, the only place a scenario
+writes.
+
+- Name a test for the behaviour it proves.
+- A scenario sets up its own state and depends on no other scenario.
+- Drive the app through the device's Mason commands. `ctx.device` has a method for every command the installed `@edge.app/mason-types` lists, with Mason's own fields, most often `tapOn`, `inputText`, `pressKey`, `swipe`, `scroll`, `scrollUntilVisible`, `assertVisible`, `assertNotVisible`, `waitForAnimationToEnd`, `openLink`, `launchApp` and `killApp`; `device.command(name, value)` sends one newer than those types. The reference is `engine/docs/daemon/commands.md` in the Mason repository (EdgeApp/mason). A command that takes no value is called with none: `device.hideKeyboard()`.
+- A command's local files go to the phone's node and back: an input (`addMedia`'s `files`, `assertScreenshot`'s `path`, a `runFlow`'s `file`) is uploaded, and an output (`takeScreenshot`'s `path`, `assertScreenshot`'s `captureOut`) is fetched. A relative path, of either kind, is under the run's directory, so name a file of the checkout by its full path (`join(__dirname, …)`). One file lands elsewhere: after a mismatch, `assertScreenshot` writes `<name>_diff.png` beside its reference `<name>.png`. `ctx.checkpoint` writes only in the run's directory, but a spec that calls `assertScreenshot` on a reference in the checkout finds that image in the checkout, and does not commit it.
+- Launch with `launchCleared` (`rigs/launch.ts`), never `clearState`. The runner has cleared the app and pointed it at the stack with `edge://e2e/stack?name=<pool name>`, and clearing again would erase the saved stack. The one exception is a scenario that checks the app off a stack, as its last step: `launchOffStack` (`rigs/launch.ts`) clears the app and launches it on no stack, trying the launch again while an iPhone's reinstall is still in progress.
+- Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. A form field is the other way round: tap its input's id (`usernameFormField.textInput`) only, never its label, since on an iPhone a tap on the field's label does not move focus and the text would go into another field. When a screen has nothing that holds still, ask for a `testID` in the app.
+- A signed-in account lands on Home: open the wallet list with `openAssets`. Go back with `goBack` (`rigs/navigation.ts`), never `back` alone: an iPhone's driver has no back, so it taps the header's chevron there.
+
+## The CLI
+
+`ctx.cli(args, { env })` runs the CLI built from this checkout, never one
+installed elsewhere, against the scenario's own stack, and answers `{ code,
+stdout, stderr, killed?, json? }`: `json` is stdout parsed when it is a JSON
+object or array, `killed` is set when the runner ended the call at its
+five-minute limit, and a nonzero exit is answered, not thrown. Calls run one at
+a time. `rigs/edgeCli.ts` has `cliOk` (a call that must succeed and answer JSON
+of the shape its cleaner names; a nonzero exit fails the scenario, since the
+CLI is the product's code, but a killed call, a usage error, exit 2, and a
+request that got no answer, exit 6, are harness errors; an engine that did not
+boot, exit 7, or that closed the connection mid-call or never answered within
+the runner's `--timeout=270` is the product's),
+`cliRequirePlugins(ctx, pluginIds)` (a harness error when one of the plugins is
+not on, naming the checkout's `config.json`, or the CLI's disabled plugins and
+the app's plugin table for one `config.json` cannot turn on), `cliSignIn(ctx,
+account)`, `cliWalletNames` and `cliLogout`.
+`tests/platform/devices/tour.e2e.ts` signs the CLI in to the world's account,
+after its first checkpoint, and checks it lists the wallets the app shows.
+
+- The first argument must be the command. The runner sets `--stack <the run's stack>`, `-d <a data directory of the scenario's own>` and `--timeout=270` on every call, and every global flag goes before the command, so none can be passed (`--stack`, `-t`, `--fake`, `-d`, `-a`, `-k`, `-c`, `--session`, …).
+- A password, PIN or key goes in an `EDGE_CLI_*` variable (`EDGE_CLI_PASSWORD`, and `EDGE_CLI_NEW_PASSWORD` and `EDGE_CLI_NEW_PIN` for `create-account`), never in the arguments. `ctx.cli` refuses every secret flag the CLI's own table (`src/cli/secretFlags.ts`) names, `-p` (as `-p=…` too) and `--session`; refuses `--api-key` (`-k`), whose value nothing remembers and which is the runner's to choose (every session signs with the stack's `cli` key); refuses, without quoting it, every single-dash argument after the command, which the CLI takes none of and would echo, and every flag with a capital letter, which the CLI takes none of and whose value the lowercase secret checks would let onto the logged command line; takes key material only as `@env`, on the commands the CLI's `KEY_MATERIAL_ENV` reads it on (`--spend-info` is key material on `sweep-private-keys` and an ordinary spend on `spend`); refuses `--out`, which writes outside the run directory, and the commands that print keys or the PIN (`all-keys`, `get-raw-private-key`, `get-display-private-key`, `get-login-key`, `otp-key`, `get-wallet-info`, `get-pin`, `admin-repo-get`), and those that take a repo's sync key on their command line (`admin-repo-get`, `admin-repo-list`, `admin-repo-set`, `admin-repo-delete`, `admin-sync-repo`). Only `EDGE_CLI_*` variables pass, and none of the runner's own environment but `PATH` reaches the CLI.
+- Its key is the stack's own `cli` pair, which `stack up` makes for that stack alone and keeps in its handle, and which the runner writes where `--stack` reads a stack's pairs (`~/.edge-cli/stacks/<name>.json` in the session's home). A stack brought up before stacks made their own pairs has none, and a `cli: true` run on it blocks. Its plugins are the ones this checkout's `config.json` turns on (`corePlugins`, `swapPlugins`, `BETA_FEATURES`), not the build's, which come from Mason's secret file. A stack's info server serves every key an empty layer, so the CLI has only the plugins that need no keys beyond those, and core hides a wallet whose plugin is off: a `cli: true` run whose checkout has no `config.json`, or no `corePlugins` in it, stops in its `cli` phase as a harness error, and a scenario that needs particular plugins checks them with `cliRequirePlugins` (the tour asks for bitcoin and ethereum), a harness error when one is off.
+- The CLI's requests never count as the app reaching the stack: the first checkpoint's check that the app sent a request to the stack's login, info or sync host leaves out every request whose user agent is Node's (the CLI engine's, which keeps syncing a signed-in account in the background, and the harness's own). So a scenario may seed state with the CLI before it launches the app, or call it between launch and the first checkpoint.
+- Its engine runs under a short private home, and the runner stops it after the scenario, whatever the scenario's end, keeping its logs in `<runDir>/cli-engine-logs/`. Every call is written to `<runDir>/cli.log`, its variables named and not shown, with every secret the runner knows, each value of 8 or more characters the call passed, each sessionId, each `…Key` field, `otpResetToken` and `pin` hidden.
+
+## The lint
+
+`validate` loads every spec and checks its shape: a role without
+`simulator: 'never'`, a class outside `DEVICE_CLASSES`, a duplicate role, a role
+whose class does not fit its surface, and a fixture that does not exist are
+each a problem. `validate --strict` also holds every `.ts`, `.tsx`, `.js`,
+`.jsx`, `.mjs`, `.cjs`, `.mts` and `.cts` file under `tests/` and `rigs/` to
+the no-infra rule. It
+rejects:
+
+- an import (a type-only one included), with or without `node:`, of `child_process`, `net`, `http`, `https`, `http2`, `tls`, `dns`, `dgram`, `worker_threads`, `os`, `fs` or `process`, or of `edge-core-js`, anything from `stack/` or `runner/`, or the Node-only `core/worlds`, `core/edgeNode` and `cli`;
+- any read of `process.env`, through optional chaining, an alias or the global object;
+- a hostname or IP outside a selector's visible text, a port, a device id or serial shape, an app id or a home path;
+- a `compare: 'ai'` without a `prompt`, and a golden `maxDifferingPercent` above 0.1 without a `reason` or above 1;
+- a golden pin that names no golden checkpoint of any spec: a key without its OS major (the old `…-<device class>` form) or with an OS its class does not run, an unknown spec, scenario or checkpoint, a class none of the spec's roles need, or a checkpoint with no `golden`.
+
+`core/` is held to one rule of these: it may not import `runner/`. The runner
+imports `core/harness.ts`, never the other way round.
+
+It fails, too, when `manifest.json` differs from the specs: run `manifest`.
+
+## Checkpoints and goldens
+
+`ctx.checkpoint(id, { on, systemScreen, expect, golden, compare, prompt, budgetUsd })`
+states what must be true of one role's screen (`on`, the only role by default).
+Its layers run in order, and `result.json` records each one's verdict:
+
+1. **Invariants**: no error banner or Error modal, the app in front by Mason's `foregroundApp`, and on the first checkpoint that the stack's access log shows a request from the app (any client but Node, which is the harness's and the CLI's) to its login, info or sync host since the scenario began. A build that ignored the stack link fails there. Their one opt-out is `systemScreen: true`, for a checkpoint of the phone's own screen, such as the notification shade, with the app behind it: it neither asks that the app be in front nor looks for an error banner or Error modal, since the shade lists other apps' notifications, whose texts are not Edge's. Its `expect` is what pins the screen.
+2. **`expect`**: selectors that must be on screen (`assertVisible`), or not with `absent: true` (`assertNotVisible`).
+3. **`golden`** (`{ regions, mask, maxDifferingPercent, reason }`): the checkpoint's screenshot against the image the runner fetched for the checkpoint's pin, `goldens/edge/<goldenKey>.sha256`, where the key is `<spec id>#<scenario>/<checkpoint>-<device class>-<os><major>`, e.g. `platform/devices/tour#tour/settings-scrolled-ios-phone-ios27` or `…-android-phone-android17`.
+   - **Per OS major.** One phone model draws differently on another major (iOS 27's toggles moved the Settings golden 0.66%), so a phone on a major with no pin yet is `unbaselined` for its key and a new OS is accepted once, alongside the others. The OS comes from the handoff.
+   - **Masks.** Both images are masked alike before they are compared:
+     - the status bar (its clock, signal and battery) is always left out: the top 6% of an iPhone's image, 4.8% of an Android phone's;
+     - `regions` are boxes in the full image's pixels: `{ include: { x, y, width, height } }` keeps a part (the whole image when there is no include), and `{ exclude: … }` then leaves one out, whatever order they are listed in;
+     - `mask` leaves out elements, by their box in the hierarchy; an element not on screen fails the golden.
+   - **The compare.** The harness compares the images itself, pixel by pixel with Mason's colour tolerance, until Mason's `assertScreenshot` takes region masks (EdgeApp/mason#45). It passes when at most `maxDifferingPercent` of the compared pixels differ, 0.1 by default; above that it needs a `reason`, and nothing above 1 is allowed. A screenshot of another size fails, and so does a golden whose masks leave no pixel to compare.
+   - **Pins.** A checkpoint with no pin is `unbaselined`; a pinned one whose image the runner did not hand is `blocked`, and an image that is not the pinned one is a harness error.
+   - **Files.** Every capture is saved as `<runDir>/goldens/<goldenKey>.png`, the candidate the runner's accept takes, with `<goldenKey>-diff.png` beside it: the capture as compared, masked pixels black and differing ones magenta. Review a golden change as the pin diff.
+4. **`compare: 'ai'`** with a `prompt`: Mason's `assertWithAI`, judged on the device's node within `budgetUsd` (0.25 by default). `pass` passes, `unsure` is `needs-review`, and `fail` fails the run. `result.json` records the verdict, confidence, model, observation and cost. It sees the live screen, unmasked: a masked one, and a comparison with a reference image, wait on EdgeApp/mason#45.
+
+The first two stop the scenario. A golden or AI miss fails the run at its end,
+so one run shows every screen that moved. Each checkpoint also saves a
+screenshot, `<runDir>/<checkpoint>-<role>.png`.
+
+The harness writes `result.json` whatever happens: `passed` (exit 0), `failed`
+(1), `blocked` (2, a need the run could not meet), `harness-error` (3, the
+device, the stack or the harness broke), or `unbaselined` and `needs-review`
+(4, waiting for a person).
+
+The runner's `Handoff` (`core/harness.ts`) gives each
+role's device as `{ id, deviceClass, lease, os, osMajor }`. `os` is `ios` or
+`android`, and `osMajor` is a positive integer (26 for iOS 26.4) from Mason's
+device listing; the golden key names both. A device on the chosen surface
+without them, with a major that is not a positive integer, or with an OS its
+class does not run is a `harness-error` naming the role, before any device is
+attached.
+
+## Media
+
+- `ctx.recordScreen(role, name, fn)` runs `startRecording`, then `fn`, then `stopRecording` even when `fn` throws, and saves the device's recording as `<runDir>/<name>.mp4`.
+- `ctx.streamScreen(role, name, { seconds }, fn)` reads the device's live screen while `fn` runs, for `seconds`, into `<runDir>/<name>.mp4`.
+
+A phone whose capture Mason refuses records the file as `not-available` and
+fails nothing.
+
+## Worlds
+
+A world is the CouchDB documents of its accounts plus `accounts.json`: their
+usernames, passwords, PINs, login ids, sync repositories and wallets. All of
+it is fixture data. The accounts exist only on test stacks, and no one funds
+their wallets. A world never names a real person.
+
+- `world.ts` declares the accounts and their wallets.
+- `world build <world> --stack <handle>` creates them on a running stack with edge-core-js in Node, signing with the stack's own `harness` key, which `stack up` makes for that stack alone and keeps in its handle (a handle from before stacks made their own keys is refused). It then writes every document those accounts own, read back through the control server.
+- `world verify <world> --stack <handle>` restores the world on a stack and signs in to each account, with its password and then its PIN.
+
+The handle is the runner's stack ledger. Restoring is exact: everything the
+world's accounts own is purged, including anything a scenario added, and the
+committed documents go back at their committed revisions. One field can differ:
+a login whose `createdByApiKey` is not a key this stack registered gets the
+stack's app key there. A world carries the key of the stack that built it, and
+the login server skips the IP challenge for a login whose key it does not know.
+An account with `ipValidation: 'bypass'` skips IP validation. An `enforce`
+account meets the IP challenge from a new phone, as a real account would.
+
+A world can also list databases that are not any account's. `couch/rates_data.jsonl`
+restores historical rates: the stack's rates server answers a historical
+query from those rows, and from its fixed rates where a row is missing. A
+scenario that sets fixed rates puts the stack's own back with
+`setFixedRates(null)` in a `finally`.
+
+## The control server
+
+`stack/` is a zero-dependency package. Each stack runs it as
+`node e2e/stack/server.js --config <file>`, using Node 24's type stripping.
+Behind a bearer token it answers:
+
+- `GET /health`: each unit's state and commit;
+- `POST /world/restore`: from the stack's copy of a world, or inline `files`;
+- `POST /couch/find`: a read-back query of any database but `db_api_keys`, which holds a delivering stack's Firebase sender;
+- `POST /login/api-keys` and `DELETE /login/api-keys/:apiKey`: register or remove a key with the login and info servers, and with the push server when the stack has one;
+- `GET /server-log?unit=&since=`: a unit's log from a byte offset, `caddy` for the access log;
+- `POST /rates/fixed { fixedRates }`: sets the rates server's fixed rates and waits for it to restart. `default` is the USD price of every crypto asset; an override is `{ rate, pluginId, tokenId }` (USD per unit of that asset) or `{ rate, fiatCurrency }` (units of that fiat per USD, such as `{ "rate": 0.9, "fiatCurrency": "iso:EUR" }`); any other fiat is 1:1 with USD. Any other key, or a `tokenId` on a fiat override, is refused. `{ "fixedRates": null }` puts back the stack's own, which `stack up` reads from `fixtures/stack/fixedRates.json`;
+- `POST /rates/coinrank { coinrank }`: sets the markets the rates server answers `/v2/coinrank`, `/v2/coinrankList` and `/v2/coinrankAsset` from, `{ markets: [{ assetId, currencyCode, currencyName, rank, price, … }] }`, with USD prices; any number a market leaves out is 0. It writes the rates server's Redis record (a stack runs no coinrank engine) and deletes the other fiats' cached conversions, so a request in another fiat converts the new list through the fixed rates. Nothing restarts. `{ "coinrank": null }` puts back the stack's own, which `stack up` reads from `fixtures/stack/coinrank.json` and the control server writes as it starts. A scenario that sets one calls `setCoinrank(null)` in a `finally`;
+- `POST /couch/docs { db, docs }` and `POST /couch/remove { db, ids }`: write documents into a stack database (never a system one, nor `db_api_keys`, which holds a delivering stack's Firebase sender), replacing any with the same `_id`, and delete them by id, as a test seeds what a server reads and removes it after. Nothing restarts. The rates server answers every rate older than a minute from its `rates_data` rows, so a test that writes yesterday's prices there changes the wallet list's 24-hour change; `rateHistoryDocs()` in `core/rateHistory.ts` turns `{ from, to, crypto, fiat }` entries (USD prices for every five-minute slot from `from` to `to`) into those rows;
+- `POST /push/notify { loginId, title, body }`: sends a push to a login (base64, as worlds store it) through the stack's push server. By default the stack's push server is capture-only: each would-be send is written to the `push-captures` database, which `POST /couch/find` reads, and nothing reaches a phone. A scenario whose `stackOptions` ask for `push: 'deliver'` gets a stack that sends through Firebase instead. Its publish log (`GET /server-log?unit=push-publish`) shows each message the publish daemon takes: `Send to login: <loginId>` for this route, `Send to device: <id>` for a device's own event such as a price alert. After it, a capture-only stack logs `Captured push`, or, when a capture cannot be written or its API key cannot be looked up, `Capture failed` and then `Failed to handle message`: the daemon tries such a message once more, and when that fails too it logs `Dropped message that failed again` and the capture never comes. A delivering stack logs any send error, a token Firebase called unregistered (`Disabling device`), or a message the daemon failed to handle (`Failed to handle message`). A successful send and a dropped one (a key row with no `adminsdk`, a device with no token) both log nothing, so only the phone shows that a push was delivered. The Couch routes refuse the push server's `db_api_keys` database, which on such a stack holds the Firebase service account.
+
+## Compositions
+
+`--with <module>=<ref>`, which may be repeated, runs a test against any module
+at any branch. Each module not named stays on the version this checkout uses.
+
+- a server branch (`--with edge-info-server=jon/myChange`) runs on the stack;
+- a library or native module branch (`--with edge-core-js=jon/myChange`) is packed and built into the app's `e2e` build on Mason;
+- a published version (`--with edge-core-js=2.56.0`) is pinned from npm.
+
+A spec cannot ask for a composition itself, so a scenario that needs one
+says so here and in a comment, reads the run's from `ctx.composition`, and
+its runs pass the `--with`:
+
+- `platform/stack/servers#swapQuote` needs the app built with an edge-exchange-plugins whose swap plugins take the info and rates server lists as init options ("Take the info and rates server lists as init options"), so they ask the stack's info and rates servers. The release this checkout's `package.json` pins asks production's, so the scenario is blocked on a composition that pins exchange-plugins from npm, a release with the change included. The block is for now only: no release has the change yet, and once one does and `package.json` pins it, the block goes. Until then, pass `--with edge-exchange-plugins=paul/e2eTesting`, the branch that carries it. On a stack the app runs with Rango off, and THORChain and Maya without their client ID (`stackSwapPlugins` in `src/util/e2eStack.ts`), since the stack's info server can name those plugins' hosts; the scenario needs neither.
+
+The unit tests of this directory run with `npm test -- --roots e2e`.

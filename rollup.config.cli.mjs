@@ -5,6 +5,7 @@ import { createRequire } from 'module'
 
 const require = createRequire(import.meta.url)
 const packageJson = require('./package.json')
+const { BUNDLE_INCLUDE } = require('./scripts/util/cliGatePaths')
 
 const extensions = ['.ts']
 const babelOpts = {
@@ -12,7 +13,8 @@ const babelOpts = {
   babelrc: false,
   configFile: false,
   extensions,
-  include: ['src/**/*'],
+  // Shared, so a test can ask whether it covers what the CLI imports:
+  include: BUNDLE_INCLUDE,
   presets: [
     [
       '@babel/preset-env',

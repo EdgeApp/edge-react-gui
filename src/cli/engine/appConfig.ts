@@ -6,7 +6,16 @@ import { asBoolean, asObject, asOptional, asUnknown } from 'cleaners'
 
 import { configSearchPaths, readJsonConfig } from './readJsonConfig'
 
-const asAppConfigFile = asObject({
+/**
+ * The file's cleaner. Exported for the e2e runner, which writes a CLI home's
+ * `config.json` through it, and for the drift test: `configSubsets.test.ts`
+ * feeds it what the app's own `config.json` / `keys.json` cleaner produces,
+ * so this narrower subset cannot stop accepting the file the app writes. The
+ * engine deliberately does not use the app's `makeConfig` loader, which
+ * fills defaults and writes the file back — a daemon asked to read a user's
+ * keys must not rewrite them.
+ */
+export const asAppConfigFile = asObject({
   BETA_FEATURES: asOptional(asBoolean),
   corePlugins: asOptional(asObject(asUnknown)),
   swapPlugins: asOptional(asObject(asUnknown))
@@ -71,14 +80,3 @@ export function loadAppConfigFrom(): {
   }
   return { config: asAppConfigFile({}), path: null }
 }
-
-/**
- * The cleaner itself, for the drift test.
- *
- * `configSubsets.test.ts` feeds it what the app's own `config.json` /
- * `keys.json` cleaner produces, so this narrower subset cannot stop
- * accepting the file the app writes. The engine deliberately does not use
- * the app's `makeConfig` loader, which fills defaults and writes the file
- * back — a daemon asked to read a user's keys must not rewrite them.
- */
-export const asAppConfigFileForTests = asAppConfigFile

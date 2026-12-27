@@ -265,7 +265,7 @@ h5.alt code {
 <tr>
   <td class="k"><code>testMode</code></td>
   <td class="ty"><span class="t">boolean</span></td>
-  <td class="doc">True when the engine is not pointed at production: the tester fleet, or the in-process fake world under <code>--fake</code>.</td>
+  <td class="doc">True when the engine is not pointed at production: the tester fleet, an end-to-end test stack under <code>--stack</code>, or the in-process fake world under <code>--fake</code>.</td>
 </tr>
 <tr>
   <td class="k"><code>idleShutdownAt</code></td>
@@ -378,7 +378,7 @@ h5.alt code {
 <tr>
   <td class="k"><code>testMode</code></td>
   <td class="ty"><span class="t">boolean</span></td>
-  <td class="doc">True when the engine is not pointed at production: the tester fleet, or the in-process fake world under <code>--fake</code>. Read <code>servers</code> to tell those apart.</td>
+  <td class="doc">True when the engine is not pointed at production: the tester fleet, an end-to-end test stack under <code>--stack</code>, or the in-process fake world under <code>--fake</code>. Read <code>servers</code> to tell those apart.</td>
 </tr>
 <tr>
   <td class="k"><code>directory</code></td>
@@ -403,7 +403,7 @@ h5.alt code {
   </div>
     
   </div>
-    <div class="pane notes"><h4>Notes</h4><ul><li>Outside <code>-t</code> / <code>--test</code> and <code>--fake</code>, <code>servers</code> is an empty object — core is using its built-in production defaults, so there is nothing to echo back.</li></ul></div>
+    <div class="pane notes"><h4>Notes</h4><ul><li>Outside <code>-t</code> / <code>--test</code>, <code>--stack</code> and <code>--fake</code>, <code>servers</code> is an empty object — core is using its built-in production defaults, so there is nothing to echo back.</li></ul></div>
   </section><section class="endpoint" id="engineStop">
     <header>
       <h3><a href="#engineStop">Stop the engine.</a></h3>

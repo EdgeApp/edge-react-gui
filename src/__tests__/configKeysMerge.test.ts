@@ -5,6 +5,7 @@ import path from 'path'
 import {
   asMergeableKeys,
   deepMerge,
+  dropOverlaidPlugins,
   mergeKeysOverlay,
   mergePluginInit,
   nestGlobalKeys,
@@ -159,6 +160,42 @@ describe('a keys overlay never destroys a baked value', () => {
 
   it('config.json can still disable a plugin', () => {
     expect(mergePluginInit(false, { apiKey: 'fresh' })).toBe(false)
+  })
+})
+
+describe('dropOverlaidPlugins', () => {
+  it('drops, from all four plugin maps, only an entry the overlay fills', () => {
+    const maps = ['corePlugins', 'swapPlugins', 'guiApiKeys', 'rampPlugins']
+    const inits = (): Record<string, unknown> => ({
+      overlaid: { apiKey: 'baked-1' },
+      empty: { apiKey: 'baked-2' },
+      off: { apiKey: 'baked-3' },
+      unnamed: { apiKey: 'baked-4' }
+    })
+    const baked = {
+      EDGE_API_KEY: 'baked-5',
+      ...Object.fromEntries(maps.map(name => [name, inits()]))
+    }
+    const overlay = Object.fromEntries(
+      maps.map(name => [
+        name,
+        {
+          overlaid: { apiUrl: 'https://other.example' },
+          empty: {},
+          off: false,
+          added: { apiKey: 'k' }
+        }
+      ])
+    )
+    const { overlaid: _overlaid, ...kept } = inits()
+    expect(dropOverlaidPlugins(baked, overlay)).toEqual({
+      EDGE_API_KEY: 'baked-5',
+      ...Object.fromEntries(maps.map(name => [name, kept]))
+    })
+    // The baked-in keys themselves are untouched, and stay whole without an
+    // overlay:
+    expect(baked).toMatchObject({ rampPlugins: inits() })
+    expect(dropOverlaidPlugins(baked, {})).toEqual(baked)
   })
 })
 

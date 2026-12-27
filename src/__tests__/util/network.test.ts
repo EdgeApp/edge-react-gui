@@ -14,6 +14,9 @@ import {
   configureNetwork,
   fetchInfo,
   fetchPublicRollup,
+  fetchPush,
+  fetchRates,
+  fetchReferral,
   fetchWaterfall,
   infoServerData,
   initInfoServer,
@@ -628,5 +631,41 @@ describe('initInfoServer', () => {
     infoServerData.rollup = undefined
     await initInfoServer(params)
     expect(asked).toBe(2)
+  })
+})
+
+describe('configureNetwork resolveServers', () => {
+  it('asks the resolver for each service, with the list it would use', async () => {
+    const asked: string[] = []
+    configureNetwork({
+      infoServers: ['https://info.example'],
+      referralServers: ['https://referral.example'],
+      notificationServers: ['https://push.example'],
+      resolveServers: async (service, servers) => {
+        asked.push(`${service} ${servers.join(',')}`)
+        return [`https://${service}.resolved.example`]
+      }
+    })
+    const urls: string[] = []
+    const doFetch = (async (uri: string) => {
+      urls.push(uri)
+      return { ok: true, status: 200 }
+    }) as unknown as EdgeFetchFunction
+    await fetchInfo('v1/ping', undefined, 5000, doFetch)
+    await fetchRates('v3/rates', undefined, 5000, doFetch)
+    await fetchPush('v2/device', undefined, 5000, doFetch)
+    await fetchReferral('ref', undefined, 5000, doFetch)
+    expect(asked[0]).toBe('info https://info.example')
+    expect(asked[1]).toMatch(/^rates https:\/\/rates[34]\.edge\.app/)
+    expect(asked.slice(2)).toEqual([
+      'push https://push.example',
+      'referral https://referral.example'
+    ])
+    expect(urls).toEqual([
+      'https://info.resolved.example/v1/ping',
+      'https://rates.resolved.example/v3/rates',
+      'https://push.resolved.example/v2/device',
+      'https://referral.resolved.example/ref'
+    ])
   })
 })
