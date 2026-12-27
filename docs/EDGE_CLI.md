@@ -964,8 +964,10 @@ trusted.
 | `npm run test:cli:node-hmac` | The Node HMAC addon against a JS reference, and `makeCoreContext` signing a real `infoRollup` fetch. Needs `npm run build:cli:all` first, so it is in neither hook nor CI. |
 
 The husky `precommit` hook runs the gates, `cli:manifest:check`,
-`cli:plugins:check`, `test:cli:node-safe` and `test:cli:offline` only when
-the commit stages one of the paths `scripts/util/cliGatePaths.js` names —
+`cli:plugins:check`, `test:cli:node-safe`, `build:cli` with
+`verify:bundle:tables` (the check that the client bundle carries no
+translation table), and `test:cli:offline` only when the commit stages one
+of the paths `scripts/util/cliGatePaths.js` names —
 `src/cli`, `scripts`, `docs/api`, `docs/EDGE_CLI.md`, `src/util`,
 `src/locales`, `package.json`, `package-lock.json` and the four single
 modules outside those trees that the CLI's graph reaches
