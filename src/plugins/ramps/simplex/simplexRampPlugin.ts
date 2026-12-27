@@ -8,6 +8,7 @@ import { attestedJsonHeaders } from '../../../util/attestation'
 import { CryptoAmount } from '../../../util/CryptoAmount'
 import { fetchInfo } from '../../../util/network'
 import { makeUuid } from '../../../util/rnUtils'
+import { MAX_ERROR_BODY_LENGTH, truncateString } from '../../../util/utils'
 import { FiatProviderError } from '../../gui/fiatProviderTypes'
 import {
   addExactRegion,
@@ -306,7 +307,12 @@ export const simplexRampPlugin: RampPluginFactory = (
       },
       3000
     )
-    if (!response?.ok) throw new Error('Simplex: Failed to fetch JWT token')
+    if (!response.ok) {
+      const text = await response.text()
+      throw new Error(
+        `Simplex: Failed to fetch JWT token: ${response.status} ${truncateString(text, MAX_ERROR_BODY_LENGTH)}`
+      )
+    }
     const result = await response.json()
     const { token } = asInfoJwtSignResponse(result)
     return token

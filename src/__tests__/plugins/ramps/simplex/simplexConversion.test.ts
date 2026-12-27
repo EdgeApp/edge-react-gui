@@ -32,10 +32,15 @@ jest.mock('../../../../util/attestation', () => ({
   attestedJsonHeaders: async () => ({})
 }))
 const mockSignedBodies: string[] = []
+/** Which signing request fails: the quote signs first, then the approval. */
+let mockRejectedSigning: 1 | 2 | undefined
 jest.mock('../../../../util/network', () => ({
   infoServerData: {},
   fetchInfo: async (_path: string, opts: { body: string }) => {
     mockSignedBodies.push(opts.body)
+    if (mockSignedBodies.length === mockRejectedSigning) {
+      return { ok: false, status: 403, text: async () => 'bad attestation' }
+    }
     return { ok: true, json: async () => ({ token: 'jwt' }) }
   }
 }))
@@ -74,6 +79,7 @@ const fakeSimplexApi = async (url: string): Promise<unknown> => {
 const originalFetch = global.fetch
 beforeEach(() => {
   mockSignedBodies.length = 0
+  mockRejectedSigning = undefined
   global.fetch = (async (url: string) => ({
     ok: true,
     json: async () => await fakeSimplexApi(url)
@@ -151,6 +157,16 @@ describe('Simplex ramp plugin', () => {
       status: 'failure?orderId=order-1'
     })
     expect(onLogEvent).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['quote', 1 as const],
+    ['approval', 2 as const]
+  ])('reports why the %s could not be signed', async (_name, signing) => {
+    mockRejectedSigning = signing
+    await expect(approveAndReturn(malformedQuery)).rejects.toThrow(
+      '403 bad attestation'
+    )
   })
 
   it('logs nothing for an unknown status', async () => {
@@ -242,5 +258,15 @@ describe('Simplex fiat provider', () => {
         orderId: undefined
       })
     })
+  })
+
+  it.each([
+    ['quote', 1 as const],
+    ['approval', 2 as const]
+  ])('reports why the %s could not be signed', async (_name, signing) => {
+    mockRejectedSigning = signing
+    await expect(approveAndReturn(malformedQuery)).rejects.toThrow(
+      '403 bad attestation'
+    )
   })
 })

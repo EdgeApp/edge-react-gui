@@ -9,6 +9,7 @@ import { attestedJsonHeaders } from '../../../util/attestation'
 import { CryptoAmount } from '../../../util/CryptoAmount'
 import { fetchInfo } from '../../../util/network'
 import { logUrl } from '../../../util/stripUrlQuery'
+import { MAX_ERROR_BODY_LENGTH, truncateString } from '../../../util/utils'
 import { asFiatPaymentType, type FiatPaymentType } from '../fiatPluginTypes'
 import {
   type FiatProvider,
@@ -355,12 +356,15 @@ export const simplexProvider: FiatProviderFactory = {
             })
           },
           3000
-        ).catch((e: unknown) => {
-          console.log(e)
-          return undefined
-        })
-        if (response?.ok !== true)
-          throw new Error('Simplex failed to fetch jwttoken')
+        )
+        if (!response.ok) {
+          const text = await response.text()
+          throw new Error(
+            `Simplex failed to fetch jwttoken: ${
+              response.status
+            } ${truncateString(text, MAX_ERROR_BODY_LENGTH)}`
+          )
+        }
         const result = await response.json()
         const { token } = asInfoJwtSignResponse(result)
 
@@ -444,15 +448,16 @@ export const simplexProvider: FiatProviderFactory = {
               method: 'POST',
               headers: await attestedJsonHeaders(),
               body: JSON.stringify({ data })
-            }).catch((e: unknown) => {
-              console.log(e)
-              return undefined
             })
-            // Surface the failure (mirrors the quote-fetch step above) so the
-            // user sees an error instead of the approval silently no-oping. A
-            // 403 here means attestation was required but missing/rejected.
-            if (response?.ok !== true)
-              throw new Error('Simplex failed to sign approval request')
+            // A 403 here means attestation was required but missing/rejected.
+            if (!response.ok) {
+              const text = await response.text()
+              throw new Error(
+                `Simplex failed to sign approval request: ${
+                  response.status
+                } ${truncateString(text, MAX_ERROR_BODY_LENGTH)}`
+              )
+            }
             const result = await response.json()
             const { token } = asInfoJwtSignResponse(result)
 
