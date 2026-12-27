@@ -646,6 +646,7 @@ exports[`LogsModal should render with a logs modal 1`] = `
             >
               <View
                 collapsable={false}
+                fade={1}
                 jestAnimatedProps={
                   {
                     "value": {},
@@ -654,6 +655,7 @@ exports[`LogsModal should render with a logs modal 1`] = `
                 jestAnimatedStyle={
                   {
                     "value": {
+                      "opacity": 1,
                       "transform": [
                         {
                           "translateY": 0,
@@ -695,6 +697,7 @@ exports[`LogsModal should render with a logs modal 1`] = `
                       "top": 0,
                     },
                     {
+                      "opacity": 1,
                       "transform": [
                         {
                           "translateY": 0,
@@ -805,6 +808,7 @@ exports[`LogsModal should render with a logs modal 1`] = `
                 maxLength={1000}
                 multiline={false}
                 onBlur={[Function]}
+                onChange={[Function]}
                 onChangeText={[Function]}
                 onFocus={[Function]}
                 onSubmitEditing={[Function]}
@@ -837,6 +841,44 @@ exports[`LogsModal should render with a logs modal 1`] = `
                 textAlignVertical="top"
               />
             </View>
+            <View
+              collapsable={false}
+              jestAnimatedProps={
+                {
+                  "value": {},
+                }
+              }
+              jestAnimatedStyle={
+                {
+                  "value": {
+                    "width": 0,
+                  },
+                }
+              }
+              jestInlineStyle={
+                [
+                  {
+                    "alignSelf": "stretch",
+                    "flexDirection": "row",
+                    "flexShrink": 0,
+                    "overflow": "hidden",
+                  },
+                ]
+              }
+              style={
+                [
+                  {
+                    "alignSelf": "stretch",
+                    "flexDirection": "row",
+                    "flexShrink": 0,
+                    "overflow": "hidden",
+                  },
+                  {
+                    "width": 0,
+                  },
+                ]
+              }
+            />
             <View
               accessibilityState={
                 {
@@ -974,6 +1016,7 @@ exports[`LogsModal should render with a logs modal 1`] = `
               ]
             }
             noLayoutFlow={false}
+            pointerEvents="none"
             style={
               [
                 {
@@ -986,32 +1029,79 @@ exports[`LogsModal should render with a logs modal 1`] = `
               ]
             }
           >
-            <Text
-              allowFontScaling={false}
-              minimumFontScale={0.65}
+            <View
               style={
                 {
-                  "color": "#3dd9f4",
-                  "fontFamily": "Quicksand-Regular",
-                  "fontSize": 17,
-                  "includeFontPadding": false,
+                  "flexShrink": 1,
                 }
               }
             />
-            <Text
-              allowFontScaling={false}
-              minimumFontScale={0.65}
-              style={
-                {
-                  "color": "#3dd9f4",
-                  "fontFamily": "Quicksand-Regular",
-                  "fontSize": 17,
-                  "includeFontPadding": false,
+            <View>
+              <View
+                collapsable={false}
+                exiting={
+                  FadeOut {
+                    "build": [Function],
+                    "delayV": 0,
+                    "durationV": 200,
+                    "easingV": [Function],
+                    "randomizeDelay": false,
+                    "reduceMotionV": "never",
+                  }
                 }
-              }
-            >
-              1000
-            </Text>
+                jestAnimatedProps={
+                  {
+                    "value": {},
+                  }
+                }
+                jestAnimatedStyle={
+                  {
+                    "value": {},
+                  }
+                }
+                style={[]}
+              >
+                <View
+                  collapsable={false}
+                  jestAnimatedProps={
+                    {
+                      "value": {},
+                    }
+                  }
+                  jestAnimatedStyle={
+                    {
+                      "value": {
+                        "opacity": 1,
+                      },
+                    }
+                  }
+                  jestInlineStyle={{}}
+                  style={
+                    [
+                      {
+                        "opacity": 1,
+                      },
+                    ]
+                  }
+                >
+                  <Text
+                    allowFontScaling={false}
+                    minimumFontScale={0.65}
+                    style={
+                      {
+                        "color": "#3dd9f4",
+                        "fontFamily": "Quicksand-Regular",
+                        "fontSize": 17,
+                        "height": 22,
+                        "includeFontPadding": false,
+                      }
+                    }
+                  >
+                    1000
+                  </Text>
+                </View>
+              </View>
+            </View>
           </View>
         </View>
         <View
