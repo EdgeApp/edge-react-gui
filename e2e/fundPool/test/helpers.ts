@@ -16,6 +16,7 @@ import {
   type Transport
 } from '../engineClient'
 import { initLedger, Ledger } from '../ledger'
+import { PLUGIN_IDS } from '../plugins'
 import { Prices } from '../prices'
 import { Requests } from '../requests'
 import { type PaymentOrder, Spender } from '../spend'
@@ -103,6 +104,10 @@ export class TestClock implements Clock {
   }
 }
 
+/** When a test begins, unless it says so. */
+export const NOON = '2026-12-10T12:00:00.000Z'
+export const DAY = '2026-12-10'
+
 export const RUN = {
   runId: 'run-1',
   lane: 'lane-1',
@@ -118,22 +123,6 @@ export const TOKENS: Record<string, string> = {
   solana: 'sol-usdc',
   thorchainrune: 'tcy'
 }
-
-export const PLUGINS = [
-  'algorand',
-  'base',
-  'bitcoin',
-  'cardano',
-  'cosmoshub',
-  'dogecoin',
-  'litecoin',
-  'osmosis',
-  'ripple',
-  'solana',
-  'stellar',
-  'thorchainrune',
-  'tron'
-]
 
 const root = mkdtempSync(join(tmpdir(), 'fund-pool-'))
 process.on('exit', () => {
@@ -169,7 +158,7 @@ export class Pool {
   keeper!: SessionKeeper
   private callCount = 0
 
-  constructor(start = '2026-12-10T12:00:00.000Z', plugins = PLUGINS) {
+  constructor(start = NOON, plugins = PLUGIN_IDS) {
     this.clock = new TestClock(start)
     const { active } = this.clock
     // A call that passed its limit is no more, whatever the engine still does:

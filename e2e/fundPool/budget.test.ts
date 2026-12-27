@@ -12,6 +12,7 @@ import {
   type ReservedIntent
 } from './budget'
 import { initLedger, Ledger, LedgerUnavailable } from './ledger'
+import { DAY, NOON } from './test/helpers'
 
 const root = mkdtempSync(join(tmpdir(), 'fund-pool-budget-'))
 const opened: Ledger[] = []
@@ -83,9 +84,6 @@ const intent = (over: Partial<ReservedIntent> = {}): ReservedIntent => ({
   coins: null,
   ...over
 })
-
-const NOON = '2026-12-10T12:00:00.000Z'
-const DAY = '2026-12-10'
 
 after(() => {
   for (const ledger of opened) ledger.close()

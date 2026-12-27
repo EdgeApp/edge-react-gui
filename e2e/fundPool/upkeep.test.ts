@@ -5,13 +5,13 @@ import { OwnError } from './errors'
 import {
   broadcastFailed,
   closingPools,
+  NOON,
   type Pool,
   TestClock
 } from './test/helpers'
 import { SessionKeeper, Upkeep } from './upkeep'
 
 const MINUTES = 60 * 1000
-const NOON = '2026-12-10T12:00:00.000Z'
 
 const openPool = closingPools()
 
