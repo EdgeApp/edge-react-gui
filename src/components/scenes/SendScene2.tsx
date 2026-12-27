@@ -390,6 +390,8 @@ const SendComponent: React.FC<Props> = props => {
 
   // -1 = no max spend, otherwise equal to the index the spendTarget that requested the max spend.
   const [maxSpendSetter, setMaxSpendSetter] = useState<number>(-1)
+  // The plain send's amount modal writes every keystroke to `spendInfo`:
+  const [isAmountModalOpen, setIsAmountModalOpen] = useState<boolean>(false)
 
   // Send-to-address swap state (Stealth Send / cross-asset recipient). The
   // recipient asset defaults to the source asset (undefined); picking another
@@ -1810,6 +1812,7 @@ const SendComponent: React.FC<Props> = props => {
       // target there is nothing left over for the others, so the button is
       // hidden rather than allowed to produce an insufficient-funds spend.
       const isMultipleTargets = spendInfo.spendTargets.length > 1
+      setIsAmountModalOpen(true)
       Airship.show<FlipInputModalResult>(bridge => (
         <FlipInputModal2
           ref={flipInputModalRef}
@@ -1834,6 +1837,7 @@ const SendComponent: React.FC<Props> = props => {
           showError(error)
         })
         .finally(() => {
+          setIsAmountModalOpen(false)
           const insufficientFunds = pendingInsufficientFees.current
           if (insufficientFunds != null) {
             pendingInsufficientFees.current = undefined
@@ -2198,9 +2202,10 @@ const SendComponent: React.FC<Props> = props => {
   // (the picker, a detected or "Myself" destination, a cleared address), when
   // a swap-send becomes possible (the served Houdini list can land after the
   // mount seed found none), and when a blocked reason clears with nothing
-  // else changing, as an amount raised past the private minimum does. One
-  // effect, so a render doing two of these seeds once and cannot flip the
-  // toggle back.
+  // else changing, as an amount raised past the private minimum does. A seed
+  // waits for the plain amount modal to close, since arming under it would
+  // quote every further keystroke. One effect, so a render doing two of these
+  // seeds once and cannot flip the toggle back.
   const reseedStealthRef = React.useRef(true)
   const seededSwapSendAllowedRef = React.useRef(false)
   const seededBlockedRef = React.useRef(stealthBlockedReason != null)
@@ -2210,6 +2215,7 @@ const SendComponent: React.FC<Props> = props => {
       : recipientAssetKey(pickedRecipientAsset)
   const seededRecipientKeyRef = React.useRef(pickedRecipientKey)
   React.useEffect(() => {
+    if (isAmountModalOpen) return
     const becameAllowed = swapSendAllowed && !seededSwapSendAllowedRef.current
     seededSwapSendAllowedRef.current = swapSendAllowed
     const recipientChanged =
@@ -2234,6 +2240,7 @@ const SendComponent: React.FC<Props> = props => {
     pickedRecipientKey,
     swapSendAllowed,
     stealthBlockedReason,
+    isAmountModalOpen,
     seedStealth
   ])
 

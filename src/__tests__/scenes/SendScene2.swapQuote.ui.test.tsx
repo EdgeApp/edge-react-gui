@@ -31,6 +31,7 @@ import { EdgeRow } from '../../components/rows/EdgeRow'
 import { SendScene2 } from '../../components/scenes/SendScene2'
 import { Airship } from '../../components/services/AirshipInstance'
 import { AddressTile2 } from '../../components/tiles/AddressTile2'
+import { EditableAmountTile } from '../../components/tiles/EditableAmountTile'
 import { EN_US_LOCALE, setIntlLocale } from '../../locales/intl'
 import { lstrings } from '../../locales/strings'
 import type { Dispatch } from '../../types/reduxTypes'
@@ -49,6 +50,7 @@ jest.useRealTimers()
 
 const EVM_ADDRESS = '0xF0825Aec2c79189C6bB1FEe9293F9478103c9B9e'
 const OTHER_EVM_ADDRESS = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045'
+const BTC_ADDRESS = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq'
 
 const houdiniChains = asHoudiniChains({
   avalanche: {
@@ -666,5 +668,70 @@ describe('SendScene2 swap quotes', () => {
     expect(scene.hasQuote()).toBe(false)
     expect(requests.length).toBe(1)
     scene.unmount()
+  })
+
+  it('waits for the plain amount modal to close before Stealth arms', async () => {
+    if (btcWallet == null) throw new Error('No wallet')
+    // The account saved Stealth on, but the served chains arrive only after an
+    // amount under its minimum was entered:
+    const state = makeState()
+    const rendered = render(
+      <FakeProviders
+        initialState={{
+          ...state,
+          ui: {
+            ...state.ui,
+            houdiniChains: new Map(),
+            settings: { ...state.ui?.settings, stealthSendEnabled: true }
+          }
+        }}
+      >
+        <DispatchGrabber />
+        <SendScene2
+          {...fakeEdgeAppSceneProps('send2', {
+            walletId: btcWallet.id,
+            tokenId: null,
+            doCheckAndShowGetCryptoModal: false
+          })}
+        />
+      </FakeProviders>
+    )
+    const openAmount = async (): Promise<OpenAmountModal> => {
+      await act(async () => {
+        rendered.UNSAFE_getByType(EditableAmountTile).props.onPress()
+      })
+      return await nextAmountModal()
+    }
+    const isStealthOn = (): boolean =>
+      rendered.UNSAFE_getByProps({ label: lstrings.stealth_send_toggle }).props
+        .value
+    await settle()
+    await act(async () => {
+      await rendered.UNSAFE_getByType(AddressTile2).props.onChangeAddress({
+        parsedUri: { publicAddress: BTC_ADDRESS },
+        addressEntryMethod: 'other'
+      })
+    })
+    await settle()
+    const small = await openAmount()
+    await small.type('1')
+    await small.close()
+    await act(async () => {
+      sceneDispatch?.({ type: 'UPDATE_HOUDINI_CHAINS', data: houdiniChains })
+    })
+    await settle()
+    expect(isStealthOn()).toBe(false)
+
+    const modal = await openAmount()
+    await modal.type('1234')
+    await settle()
+    expect(requests.length).toBe(0)
+
+    await modal.close()
+    await settleUntil(() => requests.length > 0)
+    await settle()
+    expect(isStealthOn()).toBe(true)
+    expect(requests.length).toBe(1)
+    rendered.unmount()
   })
 })
