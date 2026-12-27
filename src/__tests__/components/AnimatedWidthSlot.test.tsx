@@ -235,6 +235,24 @@ describe('AnimatedWidthSlot', () => {
       expect(childOpacity()).toBe(1)
     })
 
+    it.each([false, true])(
+      'keeps the child unseen until a late measurement, alone %s',
+      alone => {
+        render(<Row visible={false} alone={alone} />)
+        screen.rerender(<Row visible alone={alone} />)
+        // A busy screen can take this long to lay the child out:
+        for (const { child, width } of frames(400)) {
+          expect(width).toBe(0)
+          expect(child).toBe(0)
+        }
+        measure()
+        const opening = frames(700)
+        const step = opening.findIndex(frame => frame.width === WIDTH)
+        expect(opening[step].child).toBeLessThan(0.2)
+        expect(childOpacity()).toBe(1)
+      }
+    )
+
     it.each([48, 160, 240, 400])('is turned back after %d ms', ms => {
       render(<Row visible={false} />)
       const all: Frame[] = []

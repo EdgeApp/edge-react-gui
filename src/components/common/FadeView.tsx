@@ -15,7 +15,6 @@ import Animated, {
 } from 'react-native-reanimated'
 
 import { getDeviceSettings } from '../../actions/DeviceSettingsActions'
-import { useMount } from '../../hooks/useMount'
 import {
   type Anim,
   DEFAULT_ANIMATION_DURATION_MS,
@@ -33,6 +32,9 @@ interface FadeInViewProps {
   noFadeIn?: boolean
 
   onLayout?: (event: LayoutChangeEvent) => void
+
+  /** Holds the fade in back, its delay included, while set. */
+  waiting?: boolean
 }
 
 interface Props extends FadeInViewProps {
@@ -60,16 +62,23 @@ export const FadeView: React.FC<Props> = props => {
 }
 
 /**
- * Fades in as it mounts. An entering animation would mount the view opaque and
- * then hide it. When that happens while the iPhone's keyboard opens, iOS
- * animates the hiding too, and the child flashes.
+ * Fades in once it has mounted. An entering animation would mount the view
+ * opaque and then hide it. When that happens while the iPhone's keyboard
+ * opens, iOS animates the hiding too, and the child flashes.
  */
 const FadeInView: React.FC<FadeInViewProps> = props => {
-  const { children, delay = 0, noFadeIn = false, onLayout } = props
+  const {
+    children,
+    delay = 0,
+    noFadeIn = false,
+    onLayout,
+    waiting = false
+  } = props
   const { disableAnimations } = getDeviceSettings()
   const opacity = useSharedValue(noFadeIn || disableAnimations ? 1 : 0)
 
-  useMount(() => {
+  React.useEffect(() => {
+    if (waiting) return
     opacity.value = withDelay(
       delay,
       withTiming(1, {
@@ -78,7 +87,7 @@ const FadeInView: React.FC<FadeInViewProps> = props => {
       }),
       ReduceMotion.Never
     )
-  })
+  }, [delay, opacity, waiting])
 
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
