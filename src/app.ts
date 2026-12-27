@@ -117,7 +117,7 @@ console.log('***********************')
 console.log('App directory: ' + RNFS.DocumentDirectoryPath)
 console.log('***********************')
 
-// @ts-expect-error
+// @ts-expect-error: clog is a debug global
 global.clog = console.log
 
 if (!__DEV__) {
@@ -127,7 +127,7 @@ if (!__DEV__) {
   console.error = log
 }
 
-if (ENV.LOG_SERVER) {
+if (ENV.LOG_SERVER != null) {
   console.log = function () {
     logToServer(arguments)
   }
@@ -146,12 +146,12 @@ if (PERF_LOGGING_ONLY) {
 }
 
 if (ENABLE_PERF_LOGGING) {
-  // @ts-expect-error
-  if (!global.nativePerformanceNow && window?.performance) {
-    // @ts-expect-error
+  // @ts-expect-error: nativePerformanceNow is a debug global
+  if (global.nativePerformanceNow == null && window?.performance != null) {
+    // @ts-expect-error: nativePerformanceNow is a debug global
     global.nativePerformanceNow = () => window.performance.now()
   }
-  const makeDate = () => {
+  const makeDate = (): string => {
     const d = new Date(Date.now())
     const h = ('0' + d.getHours().toString()).slice(-2)
     const m = ('0' + d.getMinutes().toString()).slice(-2)
@@ -160,33 +160,33 @@ if (ENABLE_PERF_LOGGING) {
     return `${h}:${m}:${s}.${ms}`
   }
 
-  // @ts-expect-error
+  // @ts-expect-error: pnow is a debug global
   global.pnow = function (label: string) {
     const d = makeDate()
     clog(`${d} PTIMER PNOW: ${label}`)
   }
 
-  // @ts-expect-error
+  // @ts-expect-error: pstart is a debug global
   global.pstart = function (label: string) {
     const d = makeDate()
-    if (!perfTotals[label]) {
+    if (perfTotals[label] == null) {
       perfTotals[label] = 0
       perfCounters[label] = 0
     }
     if (typeof perfTimers.get(label) === 'undefined') {
-      // @ts-expect-error
+      // @ts-expect-error: nativePerformanceNow is a debug global
       perfTimers.set(label, global.nativePerformanceNow())
     } else {
       clog(`${d}: PTIMER Error: PTimer already started: ${label}`)
     }
   }
 
-  // @ts-expect-error
+  // @ts-expect-error: pend is a debug global
   global.pend = function (label: string) {
     const d = makeDate()
     const timer = perfTimers.get(label)
     if (typeof timer === 'number') {
-      // @ts-expect-error
+      // @ts-expect-error: nativePerformanceNow is a debug global
       const elapsed = global.nativePerformanceNow() - timer
       perfTotals[label] += elapsed
       perfCounters[label]++
@@ -199,7 +199,7 @@ if (ENABLE_PERF_LOGGING) {
     }
   }
 
-  // @ts-expect-error
+  // @ts-expect-error: pcount is a debug global
   global.pcount = function (label: string) {
     const d = makeDate()
     if (typeof perfCounters[label] === 'undefined') {
@@ -212,25 +212,25 @@ if (ENABLE_PERF_LOGGING) {
     }
   }
 } else {
-  // @ts-expect-error
+  // @ts-expect-error: pnow is a debug global
   global.pnow = function (label: string) {}
-  // @ts-expect-error
+  // @ts-expect-error: pstart is a debug global
   global.pstart = function (label: string) {}
-  // @ts-expect-error
+  // @ts-expect-error: pend is a debug global
   global.pend = function (label: string) {}
-  // @ts-expect-error
+  // @ts-expect-error: pcount is a debug global
   global.pcount = function (label: string) {}
 }
 
 const realFetch = fetch
-// @ts-expect-error
+// @ts-expect-error: The wrapper takes any arguments
 // eslint-disable-next-line no-global-assign
 fetch = async (...args: any) => {
-  // @ts-expect-error
-  return await realFetch(...args).catch(e => {
+  // @ts-expect-error: The arguments are untyped
+  return await realFetch(...args).catch((e: unknown) => {
     Sentry.addBreadcrumb({
-      event_id: e.name,
-      message: e.message,
+      event_id: e instanceof Error ? e.name : undefined,
+      message: e instanceof Error ? e.message : String(e),
       data: args[0]
     })
     throw e
@@ -238,7 +238,7 @@ fetch = async (...args: any) => {
 }
 
 if (ENV.DEBUG_THEME) {
-  const themeFunc = async () => {
+  const themeFunc = async (): Promise<void> => {
     try {
       const oldTheme = getTheme()
       const { host, port } = asServerDetails(ENV.THEME_SERVER)
@@ -259,10 +259,15 @@ if (ENV.DEBUG_THEME) {
         method: 'GET'
       }
       let themeJson = ''
+      let isThemeServerDown = false
       const updateTheme = async (): Promise<void> => {
         try {
           const response = await realFetch(url, getOptions)
           const overrideTheme = await response.json()
+          if (isThemeServerDown) {
+            isThemeServerDown = false
+            console.log('Theme server is back')
+          }
           const newTheme = { ...oldTheme, ...overrideTheme }
           const newThemeJson = JSON.stringify(newTheme, null, 2)
           if (newThemeJson !== themeJson) {
@@ -270,8 +275,12 @@ if (ENV.DEBUG_THEME) {
             changeTheme(newTheme)
             themeJson = newThemeJson
           }
-        } catch (e: any) {
-          console.log(`Failed get theme`, e.message)
+        } catch (error: unknown) {
+          // The poll repeats every few seconds, so log only the first failure:
+          if (!isThemeServerDown) {
+            isThemeServerDown = true
+            console.log('Failed to get the theme:', String(error))
+          }
         }
       }
       setInterval(() => {
@@ -279,11 +288,11 @@ if (ENV.DEBUG_THEME) {
           showError(error)
         })
       }, 3000)
-    } catch (e: any) {
+    } catch (error: unknown) {
       console.log(`Failed to access theme server`)
     }
   }
-  themeFunc().catch(err => {
+  themeFunc().catch((err: unknown) => {
     console.error(err)
   })
 }
@@ -320,8 +329,8 @@ initDeviceSettings()
       }
     })
   })
-  .catch(err => {
-    console.log(err)
+  .catch((err: unknown) => {
+    console.warn('Failed to load the device settings:', err)
   })
 
 // Set up network state change listener to refresh data when connectivity is restored
@@ -329,12 +338,14 @@ let previousConnectionState = false
 NetInfo.addEventListener(state => {
   const currentConnectionState = state.isConnected ?? false
   if (!previousConnectionState && currentConnectionState) {
-    console.log('Network connected, refreshing info and coinrank...')
-    initInfoServer().catch(err => {
-      console.log(err)
+    if (ENV.DEBUG_VERBOSE_LOGGING) {
+      console.log('Network connected, refreshing info and coinrank...')
+    }
+    initInfoServer().catch((err: unknown) => {
+      console.warn('Failed to refresh the info server data:', err)
     })
-    initCoinrankList().catch(err => {
-      console.log(err)
+    initCoinrankList().catch((err: unknown) => {
+      console.warn('Failed to refresh the coin ranks:', err)
     })
   }
   previousConnectionState = currentConnectionState
