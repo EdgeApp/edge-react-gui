@@ -13,6 +13,7 @@ import {
   asBoolean,
   asEither,
   asJSON,
+  asMaybe,
   asNull,
   asNumber,
   asObject,
@@ -22,7 +23,13 @@ import {
   type Cleaner
 } from 'cleaners'
 
-import { asText, readPrivateFile } from './config'
+import {
+  REQUEST_BUDGET_HEADER,
+  requestBudgetFor
+} from '../../src/cli/requestBudget'
+import { remember } from '../runner/redact'
+import { asText, PrivateFileError, readPrivateFile } from './config'
+import { OwnError } from './errors'
 import { asNativeAmount } from './money'
 
 /** The time and its timers, so that no test waits for a real one. */
@@ -92,6 +99,7 @@ export const ENGINE_ROUTES = {
   saveTx: account('POST', 'save-tx/{objectId}'),
 
   createCurrencyWallet: account('POST', 'create-currency-wallet', 2 * MINUTES),
+  renameWallet: account('POST', 'wallet/rename-wallet'),
   changeWalletStates: account('POST', 'change-wallet-states'),
   changeEnabledTokenIds: account('POST', 'wallet/change-enabled-token-ids'),
   getRawPrivateKey: account('GET', 'get-raw-private-key')
@@ -100,7 +108,7 @@ export const ENGINE_ROUTES = {
 export type RouteName = keyof typeof ENGINE_ROUTES
 
 /** No usable answer came from the engine. */
-export class EngineUnavailable extends Error {
+export class EngineUnavailable extends OwnError {
   readonly code = 'engine unavailable'
 
   /** `sessionGone` when the engine answered that it has no such session. */
@@ -110,11 +118,11 @@ export class EngineUnavailable extends Error {
 }
 
 /** The engine answered with an error of its own. */
-export class EngineRefused extends Error {
+export class EngineRefused extends OwnError {
   readonly code = 'refused by the engine'
 
   constructor(
-    route: RouteName,
+    readonly route: RouteName,
     readonly engineCode: string,
     /** The engine's words, for telling its errors apart and not for a log. */
     readonly engineMessage: string
@@ -192,7 +200,9 @@ const walletShape = {
   blockHeight: asNumber,
   syncStatus: asObject({ totalRatio: asNumber }),
   enabledTokenIds: asArray(asString),
-  detectedTokenIds: asArray(asString)
+  detectedTokenIds: asArray(asString),
+  /** Enabled, and not accepted on the chain, as with an XRP trust line. */
+  unactivatedTokenIds: asArray(asString)
 }
 const asWalletSummary = asObject(walletShape)
 
@@ -211,9 +221,7 @@ const asCurrencyWallets = asObject({
 const asWalletTokens = asObject({
   allTokens: asObject(
     asObject({ currencyCode: asString, denominations: asDenominations })
-  ),
-  enabledTokenIds: asArray(asString),
-  detectedTokenIds: asArray(asString)
+  )
 })
 
 const asBalances = asObject({
@@ -232,7 +240,12 @@ const asAddresses = asObject({
 
 const asTransactions = asObject({
   transactions: asArray(
-    asObject({ txid: asString, blockHeight: asNumber, isSend: asBoolean })
+    asObject({
+      txid: asString,
+      blockHeight: asNumber,
+      isSend: asBoolean,
+      ourReceiveAddresses: asOptional(asArray(asString), () => [])
+    })
   ),
   total: asNumber
 })
@@ -242,8 +255,9 @@ const asRates = asObject({
     asObject({
       pluginId: asString,
       tokenId: asTokenId,
-      rate: asUnknown,
-      unavailable: asUnknown
+      // One that is no number loses only itself:
+      rate: asMaybe(asNumber),
+      unavailable: asMaybe(asBoolean, true)
     })
   )
 })
@@ -266,6 +280,18 @@ const asStagedTx = asObject({
 
 const asSaved = asObject({ saved: asBoolean })
 
+/**
+ * A wallet's private keys, as its plugin keeps them. The two that decide a
+ * UTXO wallet's addresses beside its seed have a type.
+ */
+export type PrivateKeys = Partial<ReturnType<typeof asFormat>> &
+  Record<string, unknown>
+const asFormat = asObject({
+  format: asOptional(asString),
+  coinType: asOptional(asNumber)
+})
+export const asPrivateKeys: Cleaner<PrivateKeys> = asFormat.withRest
+
 export type WalletSummary = ReturnType<typeof asWalletSummary>
 export type EngineWallet = ReturnType<typeof asWallet>
 export type CurrencyWallets = ReturnType<typeof asCurrencyWallets>
@@ -284,6 +310,23 @@ export interface SpendInfo {
   tokenId: string | null
   spendTargets: Array<{ publicAddress: string; nativeAmount?: string }>
   memos?: Array<{ type: 'text'; value: string }>
+}
+
+/**
+ * Whether the account has archived a wallet. The list holds every wallet that
+ * is not, once the account is the pool's, as its funding wallet tells.
+ */
+export const isArchivedIn = (
+  { currencyWallets, unloadedWallets }: CurrencyWallets,
+  walletId: string,
+  fundingWalletId: string
+): boolean => {
+  const loaded = currencyWallets.map(wallet => wallet.walletId)
+  return (
+    loaded.includes(fundingWalletId) &&
+    !loaded.includes(walletId) &&
+    unloadedWallets.every(wallet => wallet.walletId !== walletId)
+  )
 }
 
 const PAGE = 99
@@ -460,10 +503,14 @@ export class EngineClient {
     })
   }
 
-  /** Whether the wallet recorded the transaction. */
-  async save(objectId: string): Promise<boolean> {
+  /** Has the wallet record the transaction. Throws when it did not. */
+  async save(objectId: string): Promise<void> {
     const { saved } = await this.call('saveTx', { objectId, answer: asSaved })
-    return saved
+    if (!saved) {
+      throw new OwnError(
+        "the engine answered a saveError, which the engine's own log shows"
+      )
+    }
   }
 
   async createWallet(opts: {
@@ -477,6 +524,13 @@ export class EngineClient {
     })
   }
 
+  async rename(walletId: string, name: string): Promise<void> {
+    await this.call('renameWallet', {
+      body: { walletId, name },
+      answer: asNothing
+    })
+  }
+
   async setArchived(walletId: string, archived: boolean): Promise<void> {
     await this.call('changeWalletStates', {
       body: { walletStates: { [walletId]: { archived } } },
@@ -484,16 +538,15 @@ export class EngineClient {
     })
   }
 
-  async enableTokens(walletId: string, tokenIds: string[]): Promise<string[]> {
-    const { enabledTokenIds } = await this.call('changeEnabledTokenIds', {
+  async enableTokens(walletId: string, tokenIds: string[]): Promise<void> {
+    await this.call('changeEnabledTokenIds', {
       body: { walletId, tokenIds },
-      answer: asObject({ enabledTokenIds: asArray(asString) })
+      answer: asNothing
     })
-    return enabledTokenIds
   }
 
   /** A spend or recovery wallet's keys; never a funding wallet's. */
-  async rawPrivateKey(walletId: string): Promise<Record<string, unknown>> {
+  async rawPrivateKey(walletId: string): Promise<PrivateKeys> {
     // The engine takes any unique beginning of an id for the whole one:
     for (const fundingWalletId of this.opts.fundingWalletIds) {
       if (fundingWalletId.startsWith(walletId)) {
@@ -502,7 +555,7 @@ export class EngineClient {
     }
     return await this.call('getRawPrivateKey', {
       query: { walletId },
-      answer: asObject(asUnknown)
+      answer: asPrivateKeys
     })
   }
 
@@ -534,10 +587,9 @@ export class EngineClient {
           path: search.size > 0 ? `${path}?${search.toString()}` : path,
           headers: {
             'x-edge-token': token,
-            // A little less, so that an answer without its rates can arrive:
-            'x-edge-timeout-ms': String(
-              Math.max(1, limitMs - Math.min(2 * SECONDS, limitMs / 10))
-            ),
+            // `get-transactions` gives up on its rates at this, so that its
+            // answer still comes in time:
+            [REQUEST_BUDGET_HEADER]: String(requestBudgetFor(limitMs)),
             ...(body == null ? {} : { 'content-type': 'application/json' })
           },
           body: body == null ? undefined : JSON.stringify(body)
@@ -578,7 +630,7 @@ export class EngineClient {
       )
     }
     try {
-      return answer(text === '' ? undefined : JSON.parse(text))
+      return text === '' ? answer(undefined) : asJSON(answer)(text)
     } catch {
       // Not the cleaner's message, which quotes the answer:
       throw new EngineUnavailable(
@@ -595,10 +647,10 @@ export class EngineClient {
     const read = <T>(name: string, clean: Cleaner<T>): T => {
       try {
         return clean(readPrivateFile(join(this.opts.engineRunDir, name)))
-      } catch {
-        throw new EngineUnavailable(
-          `The engine's ${name} is missing, malformed or open to other users`
-        )
+      } catch (error) {
+        const reason =
+          error instanceof PrivateFileError ? error.reason : 'is malformed'
+        throw new EngineUnavailable(`The engine's ${name} ${reason}`)
       }
     }
     const { tcpPort, tcpToken } = read('engine.json', asRunFile)
@@ -607,6 +659,8 @@ export class EngineClient {
     if (credentials !== this.lastCredentials) {
       if (this.lastCredentials != null) this.restarts += 1
       this.lastCredentials = credentials
+      // So that no log can show them:
+      remember([tcpToken, sessionId])
     }
     return { port: tcpPort, token: tcpToken, sessionId }
   }
