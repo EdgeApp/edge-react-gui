@@ -581,6 +581,8 @@ describe('manifest', () => {
       'components/textInputs/launch#opens',
       'components/textInputs/typing#appFilled',
       'components/textInputs/typing#appSimple',
+      'components/textInputs/typing#loginFilled',
+      'components/textInputs/typing#loginSimple',
       'platform/devices/largePhone#walletList',
       'platform/devices/tour#tour',
       'platform/stack/servers#helpStack',

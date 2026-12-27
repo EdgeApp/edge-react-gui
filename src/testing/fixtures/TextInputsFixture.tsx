@@ -1,7 +1,7 @@
 import { FilledTextInput as LoginFilledTextInput } from 'edge-login-ui-rn/lib/components/themed/FilledTextInput'
 import { SimpleTextInput as LoginSimpleTextInput } from 'edge-login-ui-rn/lib/components/themed/SimpleTextInput'
 import * as React from 'react'
-import { View } from 'react-native'
+import { useWindowDimensions, View } from 'react-native'
 
 import { EdgeButton } from '../../components/buttons/EdgeButton'
 import { SectionHeader } from '../../components/common/SectionHeader'
@@ -197,6 +197,7 @@ type RenderFields = () => React.ReactNode
  * its fields over from an effect, so they render one commit after it does.
  */
 const TextInputsFixture: React.FC = () => {
+  const { height } = useWindowDimensions()
   const [slow, setSlow] = React.useState(false)
   const [renderFields, setRenderFields] = React.useState<RenderFields>(
     () => () => null
@@ -218,6 +219,8 @@ const TextInputsFixture: React.FC = () => {
       />
       <SlowScreen slow={slow} onRenderFields={handleRenderFields} />
       {renderFields()}
+      {/* Room to drag the last field clear of the keyboard: */}
+      <View style={{ height: height / 2 }} />
     </>
   )
 }
