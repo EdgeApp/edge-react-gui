@@ -19,18 +19,21 @@ import {
   type EngineClient,
   EngineRefused,
   EngineUnavailable,
-  isArchivedIn
+  isArchivedIn,
+  type WalletSummary
 } from './engineClient'
 import { OwnError, wordsOf } from './errors'
 import { currencyOf, type Holdings, isRest } from './holdings'
 import {
   dayOf,
   type IntentLine,
+  type IntentState,
   type LeaseLine,
   type LeaseState,
   type Ledger,
   LedgerUnavailable,
-  type RetirementState
+  type RetirementState,
+  sameAddress
 } from './ledger'
 import {
   checkSameBody,
@@ -49,7 +52,7 @@ import {
 } from './spend'
 import { Stopped, type Stopping } from './stopping'
 import type { Upkeep } from './upkeep'
-import { importTextOf, type WalletMaker } from './walletMaker'
+import { importTextOf, type WalletMaker, type WalletOrder } from './walletMaker'
 
 const MINUTES = 60 * 1000
 const DAYS = 24 * 60 * MINUTES
@@ -103,8 +106,8 @@ interface HomeWork {
   walletId: string
   leaseId: string | null
   run: IntentLine['run']
-  /** Whether no earlier view of the wallet will do. */
-  afresh?: true
+  /** No view of the wallet that was begun before this will do. */
+  since?: number
 }
 
 /** What became of a wallet's tokens in one try to empty it. */
@@ -551,8 +554,8 @@ export class Leases {
         addresses: await spender.addressesOf(wallet)
       }
     })
-    if (enabled || work.afresh === true) {
-      await spender.makeCurrent(walletId, this.now())
+    if (enabled || work.since != null) {
+      await spender.makeCurrent(walletId, enabled ? this.now() : work.since)
     }
     const paidIn = (): number =>
       [...addresses].reduce((sum, to) => sum + state.paymentsTo(to).length, 0)
@@ -745,7 +748,7 @@ export class Leases {
       const lookedAt = this.parts.spender.currentSince(walletId) ?? -Infinity
       const again = lookedAt + LOOK_AGAIN_MS
       if (lookedAt > Date.parse(replacement.at) && this.now() < again) return
-      await this.archive(chainName, walletId)
+      await this.archive(chainName, walletId, replacement)
     }
   }
 
@@ -760,18 +763,20 @@ export class Leases {
     await this.bringHome({ chainName, walletId, leaseId: null, run: null })
 
     // The name and the key come from the old wallet, so both are found again:
-    const { walletId: replacement } = await maker.make({
-      walletType,
-      name: `spend-after-${walletId}`
-    })
+    const order = { walletType, name: `spend-after-${walletId}` }
+    const key = `activation:${walletId}`
+    const paid = paymentMade(ledger.state, key)
+    const { walletId: replacement } =
+      paid == null
+        ? await maker.make(order)
+        : await this.walletPaid(order, ledger.state.paymentFor(key))
     const [address] = await stopping.whileRunning(async () => {
       await holdings.enableTokens(chain, await engine.wallet(replacement))
       return await engine.addresses(replacement)
     })
     if (address == null) throw loading('The replacement has no address yet')
-    const key = `activation:${walletId}`
-    const paid =
-      paymentMade(ledger.state, key) ??
+    const { nativeAmount: reserve } =
+      paid ??
       (await spender.pay({
         purpose: 'activation',
         key,
@@ -782,28 +787,51 @@ export class Leases {
         nativeAmount: activation,
         run: null
       }))
-    ledger.append({
-      kind: 'replaced',
-      walletId,
-      replacement,
-      reserve: paid.nativeAmount
-    })
+    ledger.append({ kind: 'replaced', walletId, replacement, reserve })
+  }
+
+  /**
+   * The replacement that has its activation. A creation that outlives the
+   * service can leave two wallets with one name, and only one was paid.
+   */
+  private async walletPaid(
+    order: WalletOrder,
+    activation?: IntentState
+  ): Promise<WalletSummary> {
+    const { maker, spender, stopping } = this.parts
+    const address = sameAddress(activation?.line.address ?? '')
+    for (const wallet of await maker.named(order)) {
+      const addresses = await stopping.whileRunning(
+        async () => await spender.addressesOf(wallet)
+      )
+      if (addresses.has(address)) return wallet
+    }
+    throw loading(
+      `No wallet ${order.name} has the address that its activation went to`
+    )
   }
 
   /** Archives a replaced wallet, once a fresh look finds nothing to send. */
-  private async archive(chainName: string, walletId: string): Promise<void> {
+  private async archive(
+    chainName: string,
+    walletId: string,
+    { at }: { at: string }
+  ): Promise<void> {
     const { engine, ledger, spender, stopping } = this.parts
     const { fundingWalletId } = this.chainOf(chainName)
     const wallets = await engine.currencyWallets()
     // The engine may have archived it before its entry was written:
     if (!isArchivedIn(wallets, walletId, fundingWalletId)) {
-      // A lane's money can come in unseen, so no earlier view will do:
+      // A lane's money can come in unseen, so no earlier view will do. One
+      // that an earlier try began, and that is still being read, is new enough:
       await this.bringHome({
         chainName,
         walletId,
         leaseId: null,
         run: null,
-        afresh: true
+        since: spender.isCurrent(walletId)
+          ? this.now()
+          : Date.parse(at) + ARCHIVE_AFTER_MS
       })
       await spender.checkLanded(walletId)
       stopping.check()
