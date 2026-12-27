@@ -9,7 +9,6 @@ import Animated, {
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
-  withDelay,
   withTiming
 } from 'react-native-reanimated'
 
@@ -18,7 +17,9 @@ import {
   type LayoutStyleProps,
   useLayoutStyle
 } from '../../hooks/useLayoutStyle'
+import { useTextInputSync } from '../../hooks/useTextInputSync'
 import { lstrings } from '../../locales/strings'
+import { AnimatedWidthSlot } from '../common/AnimatedWidthSlot'
 import { EdgeTouchableWithoutFeedback } from '../common/EdgeTouchableWithoutFeedback'
 import {
   type AnimatedIconComponent,
@@ -27,6 +28,7 @@ import {
 } from '../icons/ThemedIcons'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { UnscaledText } from '../text/UnscaledText'
+import { getTextInputTiming, withFocusLoss } from './textInputMotion'
 
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput)
 
@@ -145,19 +147,22 @@ export const SimpleTextInput = React.forwardRef<
   // has changed to expecting 0.5rem default margins.
   const layoutStyle = useLayoutStyle({ aroundRem: 0, ...layoutProps })
 
-  const hasIcon = Icon != null
   const isIos = Platform.OS === 'ios'
 
   const [isFocused, setIsFocused] = React.useState(false)
 
-  const valueRef = useSharedValue(value)
+  const inputRef = useAnimatedRef<TextInput>()
+  const { reportText, textProgress, textProps } = useTextInputSync(
+    inputRef,
+    // Untyped data can hand over a missing value, whatever the props say:
+    value ?? ''
+  )
   const handleChangeText = (value: string): void => {
-    valueRef.value = value
+    reportText(value, value)
     if (onChangeText != null) onChangeText(value)
   }
 
   // Imperative methods:
-  const inputRef = useAnimatedRef<TextInput>()
   function blur(): void {
     if (inputRef.current != null) inputRef.current.blur()
   }
@@ -177,18 +182,6 @@ export const SimpleTextInput = React.forwardRef<
     if (inputRef.current != null) inputRef.current.setNativeProps(nativeProps)
   }
 
-  // This fixes RN bugs with controlled TextInput components.
-  // By avoiding the `value` prop for the TextInput, we can avoid the bugs.
-  // So an alternative to using the `value` prop, is to imperatively set the,
-  // TextInput's text value using `setNativeProps({ text: value })`.
-  // We do this only if the `value` prop from this component has changed.
-  React.useEffect(() => {
-    if (inputRef.current != null && value !== valueRef.value) {
-      valueRef.value = value
-      inputRef.current.setNativeProps({ text: value })
-    }
-  }, [inputRef, value, valueRef])
-
   React.useImperativeHandle(ref, () => ({
     blur,
     clear,
@@ -201,24 +194,14 @@ export const SimpleTextInput = React.forwardRef<
   // mounted state so the input doesn't flash its enabled look on entry:
   const disableAnimation = useSharedValue(disabled ? 1 : 0)
   React.useEffect(() => {
-    disableAnimation.value = withTiming(disabled ? 1 : 0)
+    disableAnimation.value = withTiming(disabled ? 1 : 0, getTextInputTiming())
   }, [disableAnimation, disabled])
 
   // Animates between 0 and 1 based on focus:
-  const baseDuration = 300
   const focusAnimation = useSharedValue(0)
 
-  // A delayed focus animation is required for closing the top border when
-  // animating everything back to their original positions.
-  const animationDelay = 0.4 * baseDuration
-
   const handleBlur = useHandler(() => {
-    if (active == null)
-      focusAnimation.value = withDelay(
-        animationDelay,
-        withTiming(0, { duration: baseDuration })
-      )
-
+    if (active == null) focusAnimation.value = withFocusLoss()
     if (onBlur != null) onBlur()
     setIsFocused(false)
   })
@@ -232,7 +215,7 @@ export const SimpleTextInput = React.forwardRef<
   })
   const handleFocus = useHandler(() => {
     if (active == null)
-      focusAnimation.value = withTiming(1, { duration: baseDuration })
+      focusAnimation.value = withTiming(1, getTextInputTiming())
     if (onFocus != null) onFocus()
     setIsFocused(true)
   })
@@ -243,9 +226,9 @@ export const SimpleTextInput = React.forwardRef<
   React.useEffect(() => {
     if (active == null) return
     focusAnimation.value = active
-      ? withTiming(1, { duration: baseDuration })
-      : withDelay(animationDelay, withTiming(0, { duration: baseDuration }))
-  }, [active, focusAnimation, baseDuration, animationDelay])
+      ? withTiming(1, getTextInputTiming())
+      : withFocusLoss()
+  }, [active, focusAnimation])
 
   // --------------------------------------------------------------------
   // Colors
@@ -292,6 +275,12 @@ export const SimpleTextInput = React.forwardRef<
   // Styles
   // --------------------------------------------------------------------
 
+  // The back icon follows the focus alone. With the focus, or with a text in a
+  // field without it, the search icon makes way and the clear icon comes in:
+  const usedProgress = useDerivedValue(() =>
+    Math.max(focusAnimation.value, textProgress.value)
+  )
+
   const backIconStyle = useAnimatedStyle(() => {
     const scale = isIos ? 0 : focusAnimation.value
     return {
@@ -301,11 +290,7 @@ export const SimpleTextInput = React.forwardRef<
   })
 
   const leftIconStyle = useAnimatedStyle(() => {
-    const scale = !hasIcon
-      ? 0
-      : valueRef.value !== '' && active !== true
-      ? 0
-      : 1 - focusAnimation.value
+    const scale = 1 - usedProgress.value
     return {
       transform: [{ scale }],
       marginRight: (scale - 1) * themeRem
@@ -313,7 +298,7 @@ export const SimpleTextInput = React.forwardRef<
   })
 
   const clearIconStyle = useAnimatedStyle(() => {
-    const scale = valueRef.value !== '' ? 1 : focusAnimation.value
+    const scale = usedProgress.value
     return {
       transform: [{ scale }],
       marginLeft: (scale - 1) * themeRem
@@ -376,13 +361,13 @@ export const SimpleTextInput = React.forwardRef<
             returnKeyType={returnKeyType}
             accessibilityState={{ disabled }}
             autoFocus={autoFocus}
-            defaultValue={value}
             placeholder={placeholder}
             placeholderTextColor={placeholderTextColor}
             selectionColor={theme.textInputSelectionColor}
             style={[styles.textInput, textInputStyle]}
             testID={`${testID}.textInput`}
             textAlignVertical="top"
+            {...textProps}
             // Callbacks:
             onBlur={handleBlur}
             onChangeText={handleChangeText}
@@ -408,21 +393,23 @@ export const SimpleTextInput = React.forwardRef<
           </TouchableOpacity>
         </Animated.View>
       </EdgeTouchableWithoutFeedback>
-      {isIos && (isFocused || active === true) ? (
-        <TouchableOpacity
-          accessible
-          onPress={handleCancelPress}
-          testID={`${testID}.cancelButton`}
-          style={styles.cancelButton}
-        >
-          <UnscaledText
-            ellipsizeMode="clip"
-            numberOfLines={1}
-            style={styles.cancelText}
+      {isIos ? (
+        <AnimatedWidthSlot visible={isFocused || active === true}>
+          <TouchableOpacity
+            accessible
+            onPress={handleCancelPress}
+            testID={`${testID}.cancelButton`}
+            style={styles.cancelButton}
           >
-            {lstrings.string_cancel_cap}
-          </UnscaledText>
-        </TouchableOpacity>
+            <UnscaledText
+              ellipsizeMode="clip"
+              numberOfLines={1}
+              style={styles.cancelText}
+            >
+              {lstrings.string_cancel_cap}
+            </UnscaledText>
+          </TouchableOpacity>
+        </AnimatedWidthSlot>
       ) : null}
     </View>
   )
