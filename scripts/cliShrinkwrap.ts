@@ -27,6 +27,8 @@
 import fs from 'fs'
 import path from 'path'
 
+import { fetchBytes, HttpError } from './buildCliRelease'
+
 export const REGISTRY = 'https://registry.npmjs.org/'
 
 export interface LockEntry {
@@ -135,14 +137,19 @@ export function dropUninstalled(lock: Lockfile): void {
   )
 }
 
+/** A registry document, or undefined when the registry does not have it. */
+export type FetchJson = (url: string) => Promise<any>
+
 /**
  * Fills what the lock leaves out of each downloaded entry, from the
  * registry's record of its exact version: the source of one that has none,
- * and the integrity of a registry source. Any other source stays as it is.
+ * and the integrity of a registry source. Any other source stays as it is, and
+ * so does an entry the registry does not have, for the checks to refuse.
+ * Returns how many it filled.
  */
 export async function fillFromRegistry(
   lock: Lockfile,
-  fetchJson: (url: string) => Promise<any>,
+  fetchJson: FetchJson,
   concurrency = 16
 ): Promise<number> {
   const missing = Object.entries(lock.packages).filter(
@@ -153,6 +160,7 @@ export async function fillFromRegistry(
         (entry.integrity == null && entry.resolved.startsWith(REGISTRY)))
   )
   let next = 0
+  let filled = 0
   const worker = async (): Promise<void> => {
     while (next < missing.length) {
       const [key, entry] = missing[next++]
@@ -160,7 +168,9 @@ export async function fillFromRegistry(
       const url = `${REGISTRY}${name.replace('/', '%2f')}/${String(
         entry.version
       )}`
-      const { dist } = await fetchJson(url)
+      const found = await fetchJson(url)
+      if (found == null) continue
+      const { dist } = found
       if (
         typeof dist?.tarball !== 'string' ||
         typeof dist?.integrity !== 'string'
@@ -169,10 +179,11 @@ export async function fillFromRegistry(
       }
       entry.resolved ??= dist.tarball
       entry.integrity ??= dist.integrity
+      ++filled
     }
   }
   await Promise.all(Array.from({ length: concurrency }, worker))
-  return missing.length
+  return filled
 }
 
 /** Why the app's lock does not vouch for an entry, if it does not. */
@@ -266,59 +277,54 @@ export function shrinkwrapRefusals(
     tested.set(id, [...(tested.get(id) ?? []), entry])
   }
 
-  // By install path, so an entry is refused once, for the first reason.
-  const refusals = new Map<string, string>()
-  for (const [key, entry] of Object.entries(wrap.packages)) {
-    if (!downloaded(key, entry)) continue
-    const reason = entryRefusal(entry, tested.get(idOf(key, entry)) ?? [])
-    if (reason != null) refusals.set(key, reason)
-  }
-
   // A git dependency whose entry records no source would have been filled
   // from the registry, which does not satisfy it: npm would go and ask the
-  // repository for its default branch.
+  // repository for its default branch. By install path, for the first parent.
+  const unpinned = new Map<string, string>()
   for (const [parentKey, parent] of Object.entries(wrap.packages)) {
     const ranges = { ...parent.dependencies, ...parent.optionalDependencies }
     for (const [name, range] of Object.entries(ranges)) {
       const spec = effectiveSpec(manifest, name, range)
       if (!isGitSpec(spec)) continue
       const key = placedKey(wrap, parentKey, name)
-      if (key == null || refusals.has(key)) continue
+      if (key == null || unpinned.has(key)) continue
       const entry = wrap.packages[key]
       if (!downloaded(key, entry) || isPinnedGit(entry.resolved ?? '')) continue
       const by = parentKey === '' ? 'the package' : parentKey
-      refusals.set(
+      unpinned.set(
         key,
         `asked for by ${by} as ${spec}, and pinned to no commit`
       )
     }
   }
+  // Each entry is refused once. Where it has no source at all, what asks for
+  // it as a git repository says more than that.
+  const refusals: string[] = []
+  for (const [key, entry] of Object.entries(wrap.packages)) {
+    if (!downloaded(key, entry)) continue
+    const id = idOf(key, entry)
+    const own = entryRefusal(entry, tested.get(id) ?? [])
+    const asked = unpinned.get(key)
+    const reason = entry.resolved == null ? asked ?? own : own ?? asked
+    if (reason != null) refusals.push(`${key} (${id}): ${reason}`)
+  }
   const unfollowed = Object.entries(manifest.overrides ?? {})
     .filter(([, override]) => typeof override !== 'string')
     .map(([name]) => `the override of ${name}: not a plain range`)
-  return [
-    ...unfollowed,
-    ...[...refusals].map(
-      ([key, reason]) => `${key} (${idOf(key, wrap.packages[key])}): ${reason}`
-    )
-  ]
+  return [...unfollowed, ...refusals]
 }
 
-/** A registry document, with two retries for a dropped connection. */
-async function fetchRegistryJson(url: string): Promise<any> {
-  for (let attempt = 0; ; ++attempt) {
-    try {
-      const response = await fetch(url)
-      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
-      return await response.json()
-    } catch (error: unknown) {
-      if (attempt >= 2) throw error
-    }
+const fetchRegistryJson: FetchJson = async url => {
+  try {
+    return JSON.parse((await fetchBytes(url)).toString('utf8'))
+  } catch (error: unknown) {
+    if (error instanceof HttpError && error.status === 404) return
+    throw error
   }
 }
 
 export interface FinishOptions {
-  fetchJson?: (url: string) => Promise<any>
+  fetchJson?: FetchJson
   log?: (text: string) => void
   error?: (text: string) => void
 }
