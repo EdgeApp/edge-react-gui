@@ -957,7 +957,7 @@ trusted.
 | Script | What it runs |
 |--------|--------------|
 | `npm run test:cli:offline` | `testCliFake` + `testCliSubscribe` against the sources, through `sucrase/register`. No network, no Edge API key. |
-| `npm run test:cli:offline:built` | The same suites against `lib/edgeCli.js`, the bundle `build:cli` produces — which is how the CLI is run until a package is published. Part of `verify` and of Travis's `script`. |
+| `npm run test:cli:offline:built` | The same suites against `lib/edgeCli.js`, the bundle `build:cli` produces — which is how the CLI is run until a package is published. Part of `verify`, which is what CI runs. |
 | `npm run test:cli:node-safe` | Loads the GUI modules the CLI shares under plain Node, then runs both CLI entry points — `src/cli/index.ts` and `src/cli/engine/index.ts` — with `--help` under the same poison hook, so a `react-native` import at module scope fails here on either half's graph. |
 | `npm run test:cli:network` | One-shot, CAPTCHA and Edge-login suites. Needs the network and an Edge API key. |
 | `npm run docs:api:gates` | The five documentation gates: `check`, `verify`, `contracts`, `core` and `coverage`. `cli:manifest:check` and `cli:plugins:check` run beside them in both `verify` and `precommit:cli`; `docs:api:committed` only in `verify`, which is what CI runs. |
@@ -977,7 +977,7 @@ points and fails on any module no gate path covers — about two and a half
 minutes
 that the great majority of commits in this repository have no reason to pay,
 and a hook people skip with `--no-verify` also skips the `tsc` and `jest` that
-were there before the CLI existed. Travis runs all of them unconditionally.
+were there before the CLI existed. CI runs all of them unconditionally.
 
 Both offline suites run with `EDGE_CLI_CHECK_RESPONSES=strict`, so every
 response they provoke is checked against its route's own `returns` cleaner and

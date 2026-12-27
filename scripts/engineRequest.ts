@@ -9,7 +9,7 @@
  * get the same `res.on('error')`, `res.on('aborted')` and `timeout` as every
  * other request. Without them, an engine that accepts the connection and dies
  * mid-answer hangs `npm run test:cli:offline` in `precommit:cli` and in
- * Travis instead of failing a check.
+ * CI instead of failing a check.
  */
 import http from 'http'
 
