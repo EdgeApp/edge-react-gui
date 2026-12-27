@@ -14,7 +14,7 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 
 import type { Clock } from '../engineClient'
-import { signCosmos, signStellar, signXrp } from './signPayment'
+import { signCoins, signCosmos, signStellar, signXrp } from './signPayment'
 
 /** The routes the service may use. A call to any other one fails the test. */
 export const FAKE_ROUTES = {
@@ -35,6 +35,7 @@ export const FAKE_ROUTES = {
   broadcastTx: 'POST /account/{sessionId}/broadcast-tx/{objectId}',
   saveTx: 'POST /account/{sessionId}/save-tx/{objectId}',
   createCurrencyWallet: 'POST /account/{sessionId}/create-currency-wallet',
+  renameWallet: 'POST /account/{sessionId}/wallet/rename-wallet',
   changeWalletStates: 'POST /account/{sessionId}/change-wallet-states',
   changeEnabledTokenIds:
     'POST /account/{sessionId}/wallet/change-enabled-token-ids',
@@ -49,6 +50,24 @@ const SIMULATES = new Set(['cosmoshub', 'osmosis'])
 const NUMBERED = new Set(['base', 'ripple', 'stellar', ...COSMOS])
 /** The chains whose txid is a hash of the payment and the block it names. */
 const REPEATS = new Set(['algorand', 'tron'])
+/**
+ * The plugins with a maximum of their own. For every other one core tries
+ * amounts, and takes any error at all for too much.
+ */
+const HAS_MAXIMUM = new Set(['algorand', 'base', 'ripple', 'solana', 'tron'])
+/** The chains whose plugin refuses a token that its receiver never accepted. */
+const TOKEN_REFUSALS: Record<string, string> = {
+  algorand: 'Algorand: recipient must optin asset',
+  ripple: 'Recipient has not set up trust line'
+}
+/** The smallest payment that the nodes of a chain with coins take. */
+const DUST: Record<string, bigint> = {
+  bitcoin: BigInt(546),
+  dogecoin: BigInt(1000000),
+  litecoin: BigInt(5460)
+}
+/** Cardano's library builds no smaller output. */
+const MIN_CARDANO = BigInt(849070)
 const EARLY_TXID = new Set([
   'base',
   'ripple',
@@ -129,6 +148,7 @@ export class FakeChain {
   answersRepeats = false
   txs: ChainTx[] = []
   readonly coins = new Map<string, Coin>()
+  private readonly spentCoins = new Map<string, Coin>()
   private readonly balances = new Map<string, bigint>()
   private readonly numbers = new Map<string, bigint>()
   private readonly dropped = new Map<string, ChainTx>()
@@ -147,11 +167,16 @@ export class FakeChain {
     if (this.hasCoins && tokenId == null) {
       let sum = BigInt(0)
       for (const coin of this.coins.values()) {
-        if (coin.owner === address) sum += coin.value
+        if (isOf(address, coin.owner)) sum += coin.value
       }
       return sum
     }
     return this.balances.get(`${address} ${tokenId ?? ''}`) ?? BigInt(0)
+  }
+
+  /** Whether an address has a token, or once said that it takes it. */
+  accepts(address: string, tokenId: string): boolean {
+    return this.balances.has(`${address} ${tokenId}`)
   }
 
   tokensOf(address: string): string[] {
@@ -167,7 +192,7 @@ export class FakeChain {
   add(address: string, tokenId: TokenId, amount: bigint, coin?: string): void {
     if (this.hasCoins && tokenId == null) {
       if (amount > BigInt(0)) {
-        this.coins.set(coin ?? hash('coin', randomUUID()), {
+        this.coins.set(coin ?? `${hash('coin', randomUUID())}:0`, {
           owner: address,
           value: amount
         })
@@ -204,11 +229,15 @@ export class FakeChain {
     if (tx.expires != null && tx.expires < this.height) {
       throw new Error('The transaction is past its last block')
     }
+    if (tx.amount < (DUST[this.pluginId] ?? BigInt(0))) {
+      throw new Error('Blockbook Error: -26: dust')
+    }
     let change = BigInt(0)
     if (this.hasCoins && tx.tokenId == null) {
       for (const id of tx.coins) {
         const coin = this.coins.get(id)
         if (coin == null) throw new Error('A coin is spent already')
+        this.spentCoins.set(id, coin)
         change += coin.value
       }
       change -= tx.amount + tx.fee
@@ -223,7 +252,7 @@ export class FakeChain {
     }
     if (this.hasCoins && tx.tokenId == null) {
       for (const id of tx.coins) this.coins.delete(id)
-      this.add(tx.from, null, change, `${tx.txid}:change`)
+      this.add(tx.from, null, change, `${tx.txid}:1`)
     } else {
       this.add(tx.from, tx.tokenId, -tx.amount)
       this.add(tx.from, null, -tx.fee)
@@ -244,15 +273,23 @@ export class FakeChain {
   /** Forgets a payment it took, as a chain drops one from its pool. */
   drop(txid: string): void {
     const tx = this.txs.find(item => item.txid === txid)
-    if (tx == null || this.hasCoins) throw new Error('No payment to drop')
+    if (tx == null) throw new Error('No payment to drop')
     this.txs = this.txs.filter(item => item !== tx)
+    this.dropped.set(txid, tx)
+    if (this.hasCoins) {
+      for (const n of [0, 1]) this.coins.delete(`${txid}:${n}`)
+      for (const id of tx.coins) {
+        const coin = this.spentCoins.get(id)
+        if (coin != null) this.coins.set(id, coin)
+      }
+      return
+    }
     this.add(tx.from, tx.tokenId, tx.amount)
     this.add(tx.from, null, tx.fee)
     this.add(tx.to, tx.tokenId, -tx.amount)
     if (tx.number != null && tx.number < this.next(tx.from)) {
       this.numbers.set(tx.from, tx.number)
     }
-    this.dropped.set(txid, tx)
   }
 
   /** Gives it a dropped payment again, as a node that kept it does. */
@@ -271,7 +308,7 @@ export class FakeChain {
   }): string {
     const { from, to, amount, tokenId = null } = opts
     const coins = [...this.coins]
-      .filter(([, coin]) => coin.owner === from)
+      .filter(([, coin]) => isOf(from, coin.owner))
       .map(([id]) => id)
     return this.accept({
       txid: hash('by hand', randomUUID()),
@@ -296,8 +333,15 @@ export interface FakeWallet {
   id: string
   type: string
   pluginId: string
-  name: string
+  /** Null when its creation failed before it had one. */
+  name: string | null
+  /** Its first address. */
   address: string
+  /**
+   * The one it gives now. A UTXO plugin gives the next one as soon as the
+   * wallet shows a payment to the last.
+   */
+  freshAddress: string
   keys: Record<string, string>
   archived: boolean
   /** Whether its engine has started since the sign-in. */
@@ -515,6 +559,7 @@ export class FakeEngine {
       pluginId,
       name: opts.name ?? id,
       address: opts.address ?? `${id}Address`,
+      freshAddress: opts.address ?? `${id}Address`,
       keys: opts.keys ?? { [`${pluginId}Key`]: hash('key', id) },
       archived: false,
       loaded: true,
@@ -573,7 +618,7 @@ export class FakeEngine {
     const number = chain.shownNumber(address)
     const { height } = chain
     const txs = chain.txs.filter(
-      ({ from, to }) => from === address || to === address
+      ({ from, to }) => isOf(address, from) || isOf(address, to)
     )
     const balances = new Map<TokenId, bigint>(
       [null, ...wallet.enabledTokenIds].map(id => [
@@ -583,7 +628,7 @@ export class FakeEngine {
     )
     const coins = new Map(
       [...chain.coins]
-        .filter(([, coin]) => coin.owner === address)
+        .filter(([, coin]) => isOf(address, coin.owner))
         .map(([id, coin]) => [id, coin.value])
     )
     const detected = chain
@@ -605,6 +650,13 @@ export class FakeEngine {
           wallet.coins = coins
           wallet.detectedTokenIds = detected
           wallet.txs = txs.map(tx => ({ ...tx }))
+          if (chain.hasCoins && pluginId !== 'cardano') {
+            let used = 0
+            while (txs.some(({ to }) => to === nthAddress(address, used))) {
+              used += 1
+            }
+            wallet.freshAddress = nthAddress(address, used)
+          }
           wallet.savedTxs = wallet.savedTxs.filter(
             saved => !txs.some(tx => tx.txid === saved.txid)
           )
@@ -694,7 +746,8 @@ export class FakeEngine {
         return { status: 200, body: fault.body }
       case 'work, then fail': {
         const done = work()
-        // The engine took the answer for a failure, so it sent nothing:
+        // The engine forgets that it sent it, so the next try sends the same
+        // bytes again:
         const handle = this.handles.get(objectId ?? '')
         if (handle != null) handle.sentTxid = undefined
         return done.status === 200
@@ -763,6 +816,9 @@ export class FakeEngine {
         wallet.balances = new Map()
         wallet.txs = []
         wallet.savedTxs = []
+        wallet.freshAddress = wallet.address
+        // The UTXO plugins forget all of it, and Cardano's keeps what it spent:
+        if (wallet.pluginId !== 'cardano') wallet.usedCoins.clear()
         if (wallet.pluginId === 'ripple') wallet.signHeight = 0
         if (wallet.pluginId === 'base') wallet.number = BigInt(0)
         return undefined
@@ -772,7 +828,9 @@ export class FakeEngine {
           wallet => !wallet.archived
         )
         return {
-          currencyWallets: active.filter(({ loaded }) => loaded).map(summary),
+          currencyWallets: active
+            .filter(({ loaded }) => loaded)
+            .map(wallet => this.summary(wallet)),
           unloadedWallets: active
             .filter(({ loaded }) => !loaded)
             .map(({ id, type, pluginId }) => ({
@@ -787,7 +845,7 @@ export class FakeEngine {
       case 'wallet': {
         const wallet = this.find(input.walletId)
         return {
-          ...summary(wallet),
+          ...this.summary(wallet),
           denominations: [
             { name: 'small', multiplier: '1' },
             {
@@ -832,7 +890,7 @@ export class FakeEngine {
             tokenId,
             currencyCode: codeOf(wallet.pluginId),
             nativeAmount: this.seen(wallet, tokenId).toString(),
-            displayAmount: null,
+            displayAmount: this.display(wallet, tokenId),
             unknownToken: false
           }))
         }
@@ -842,7 +900,7 @@ export class FakeEngine {
           addresses: [
             {
               addressType: 'publicAddress',
-              publicAddress: this.find(input.walletId).address
+              publicAddress: this.find(input.walletId).freshAddress
             }
           ]
         }
@@ -880,6 +938,9 @@ export class FakeEngine {
         const wallet = this.find(input.walletId)
         const { tokenId } = input.spendInfo
         const chain = this.chain(wallet.pluginId)
+        if (!HAS_MAXIMUM.has(wallet.pluginId)) {
+          return { nativeAmount: this.searchMaximum(wallet, input.spendInfo) }
+        }
         if (tokenId != null) this.checkPending(wallet)
         this.checkUnread(wallet)
         const has = this.seen(wallet, tokenId)
@@ -887,7 +948,9 @@ export class FakeEngine {
         return { nativeAmount: (most > BigInt(0) ? most : 0).toString() }
       }
       case 'makeSpend':
-        return this.makeSpend(this.find(input.walletId), input.spendInfo)
+        return this.stage(
+          ...this.compose(this.find(input.walletId), input.spendInfo)
+        )
       case 'sweepPrivateKeys':
         return this.sweep(this.find(input.walletId), input.spendInfo)
       case 'signTx':
@@ -897,7 +960,10 @@ export class FakeEngine {
       case 'saveTx':
         return this.save(this.handle(objectId))
       case 'createCurrencyWallet':
-        return summary(this.create(input))
+        return this.summary(this.create(input))
+      case 'renameWallet':
+        this.find(input.walletId).name = input.name
+        return undefined
       case 'changeWalletStates':
         for (const [id, state] of Object.entries<any>(input.walletStates)) {
           const wallet = this.wallet(id)
@@ -939,6 +1005,46 @@ export class FakeEngine {
     })
   }
 
+  private summary(wallet: FakeWallet): object {
+    const { pluginId } = wallet
+    return {
+      walletId: wallet.id,
+      id: wallet.id,
+      type: wallet.type,
+      name: wallet.name,
+      pluginId,
+      currencyCode: codeOf(pluginId),
+      fiatCurrencyCode: 'iso:USD',
+      blockHeight: wallet.height,
+      syncStatus: { totalRatio: wallet.ratio },
+      // Rounded, as the engine's is, so it says 100% too early:
+      syncRatio: `${Math.round(wallet.ratio * 100)}%`,
+      paused: false,
+      created: null,
+      enabledTokenIds: wallet.enabledTokenIds,
+      detectedTokenIds: wallet.detectedTokenIds,
+      unactivatedTokenIds: wallet.enabledTokenIds.filter(tokenId =>
+        this.isRefused(pluginId, wallet.address, tokenId)
+      )
+    }
+  }
+
+  /** The same balance in display units; null for a token with no settings. */
+  private display(wallet: FakeWallet, tokenId: TokenId): string | null {
+    const { pluginId } = wallet
+    const decimals =
+      tokenId == null
+        ? DECIMALS[pluginId] ?? 8
+        : this.tokens.get(`${pluginId} ${tokenId}`)?.decimals
+    if (decimals == null) return null
+    const digits = this.seen(wallet, tokenId)
+      .toString()
+      .padStart(decimals + 1, '0')
+    const whole = digits.slice(0, digits.length - decimals)
+    const rest = digits.slice(digits.length - decimals).replace(/0+$/, '')
+    return rest === '' ? whole : `${whole}.${rest}`
+  }
+
   /** A balance as the wallet sees it. */
   private seen(wallet: FakeWallet, tokenId: TokenId): bigint {
     if (tokenId == null && this.chain(wallet.pluginId).hasCoins) {
@@ -965,6 +1071,13 @@ export class FakeEngine {
       .map(tx => ({
         txid: tx.txid,
         blockHeight: tx.height,
+        // A chain with coins gives the change back to the first address:
+        ourReceiveAddresses: [
+          ...(isOf(wallet.address, tx.to) ? [tx.to] : []),
+          ...(tx.from === wallet.address && tx.coins.length > 0
+            ? [wallet.address]
+            : [])
+        ],
         date: tx.at / 1000,
         isSend: tx.from === wallet.address,
         nativeAmount: tx.amount.toString(),
@@ -996,7 +1109,29 @@ export class FakeEngine {
     }
   }
 
-  private makeSpend(wallet: FakeWallet, spendInfo: any): unknown {
+  /** As core's `max-spend.js` does: no error is too much of an amount. */
+  private searchMaximum(wallet: FakeWallet, spendInfo: any): string {
+    const [target] = spendInfo.spendTargets
+    let min = BigInt(0)
+    let max = this.seen(wallet, spendInfo.tokenId ?? null) + BigInt(1)
+    while (max - min > BigInt(1)) {
+      const mid = min + (max - min) / BigInt(2)
+      const nativeAmount = mid.toString()
+      try {
+        this.compose(wallet, {
+          ...spendInfo,
+          spendTargets: [{ ...target, nativeAmount }]
+        })
+        min = mid
+      } catch {
+        max = mid
+      }
+    }
+    return min.toString()
+  }
+
+  /** What `makeSpend` builds, or the error it answers. */
+  private compose(wallet: FakeWallet, spendInfo: any): [FakeWallet, ChainTx] {
     const { pluginId } = wallet
     const chain = this.chain(pluginId)
     const tokenId: TokenId = spendInfo.tokenId ?? null
@@ -1006,12 +1141,22 @@ export class FakeEngine {
     if (to.includes('invalid')) throw internal('Invalid address')
     this.checkPending(wallet)
     this.checkUnread(wallet)
+    // These ask a node, Stellar for every payment:
+    const simulates = SIMULATES.has(pluginId) && !wallet.feeCache.has(to)
+    if ((pluginId === 'stellar' || simulates) && chain.down) {
+      throw new FakeError(503, 'NETWORK_ERROR', 'fetch failed')
+    }
+    if (pluginId === 'cardano' && amount < MIN_CARDANO) {
+      throw internal(
+        `Value ${amount} less than the minimum UTXO value ${MIN_CARDANO}`
+      )
+    }
     const coin =
       tokenId == null ? amount + chain.fee + chain.reserve : chain.fee
     if (this.seen(wallet, null) < coin || this.seen(wallet, tokenId) < amount) {
       throw insufficient()
     }
-    if (SIMULATES.has(pluginId) && !wallet.feeCache.has(to)) {
+    if (simulates) {
       const number = signingNumber(wallet)
       const wanted = chain.next(wallet.address)
       if (number !== wanted) {
@@ -1030,7 +1175,7 @@ export class FakeEngine {
       coins.push(id)
       picked += value
     }
-    return this.stage(wallet, {
+    const tx: ChainTx = {
       txid: '',
       from: wallet.address,
       to,
@@ -1044,7 +1189,8 @@ export class FakeEngine {
       memo: (spendInfo.memos ?? []).map((memo: any) => memo.value).join(),
       height: 0,
       at: this.now()
-    })
+    }
+    return [wallet, tx]
   }
 
   private sweep(wallet: FakeWallet, spendInfo: any): unknown {
@@ -1066,6 +1212,15 @@ export class FakeEngine {
       height: 0,
       at: this.now()
     })
+  }
+
+  /** An address that is no wallet's here is its owner's business. */
+  private isRefused(pluginId: string, to: string, tokenId: string): boolean {
+    return (
+      Object.hasOwn(TOKEN_REFUSALS, pluginId) &&
+      [...this.wallets.values()].some(({ address }) => address === to) &&
+      !this.chain(pluginId).accepts(to, tokenId)
+    )
   }
 
   private stage(wallet: FakeWallet, tx: ChainTx): unknown {
@@ -1096,6 +1251,9 @@ export class FakeEngine {
   private sign(handle: Handle): unknown {
     const { wallet, tx } = handle
     const { pluginId } = wallet
+    if (tx.tokenId != null && this.isRefused(pluginId, tx.to, tx.tokenId)) {
+      throw internal(TOKEN_REFUSALS[pluginId])
+    }
     if (pluginId === 'solana') {
       if (this.chain(pluginId).down) {
         throw new FakeError(503, 'NETWORK_ERROR', 'fetch failed')
@@ -1115,6 +1273,8 @@ export class FakeEngine {
     } else if (COSMOS.has(pluginId)) {
       tx.number = signingNumber(wallet)
       handle.signedTx = signCosmos(Number(tx.number))
+    } else if (COINS.has(pluginId) && pluginId !== 'cardano') {
+      handle.signedTx = signCoins(tx.coins, tx.amount)
     } else {
       handle.signedTx = hash('bytes', handle.objectId)
     }
@@ -1173,7 +1333,7 @@ export class FakeEngine {
     }
     this.handles.delete(objectId)
     for (const id of tx.coins) wallet.usedCoins.add(id)
-    const change = `${sentTxid}:change`
+    const change = `${sentTxid}:1`
     const coin = this.chain(wallet.pluginId).coins.get(change)
     if (coin?.owner === wallet.address) wallet.coins.set(change, coin.value)
     if (!wallet.txs.some(({ txid }) => txid === sentTxid)) {
@@ -1199,24 +1359,15 @@ const signingNumber = (wallet: FakeWallet): bigint =>
     ? wallet.number
     : wallet.numberAtBroadcast + BigInt(1)
 
-const summary = (wallet: FakeWallet): object => ({
-  walletId: wallet.id,
-  id: wallet.id,
-  type: wallet.type,
-  name: wallet.name,
-  pluginId: wallet.pluginId,
-  currencyCode: codeOf(wallet.pluginId),
-  fiatCurrencyCode: 'iso:USD',
-  blockHeight: wallet.height,
-  syncStatus: { totalRatio: wallet.ratio },
-  // Rounded, as the engine's is, so it says 100% too early:
-  syncRatio: `${Math.round(wallet.ratio * 100)}%`,
-  paused: false,
-  created: null,
-  enabledTokenIds: wallet.enabledTokenIds,
-  detectedTokenIds: wallet.detectedTokenIds,
-  unactivatedTokenIds: []
-})
+/** The addresses of one wallet, the first one with no number. */
+const nthAddress = (first: string, n: number): string =>
+  n === 0 ? first : `${first}x${n}`
+
+/** Whether an address is one of the wallet's whose first one is given. */
+const isOf = (first: string, address: string): boolean =>
+  address === first ||
+  (address.startsWith(`${first}x`) &&
+    /^\d+$/.test(address.slice(first.length + 1)))
 
 function staged(handle: Handle): object {
   const { objectId, wallet, tx, signed, signedTx, sentTxid } = handle
