@@ -1811,6 +1811,8 @@ describe('a wallet’s whole balance', () => {
     const all = pool.spender.makeAllCurrent({
       walletIds: ['spend'],
       made: new Set(),
+      // It was begun before this, and ends after it:
+      endedSince: pool.clock.now().getTime(),
       limitMs: 10 * MINUTES,
       prepare: async () => false
     })
@@ -1829,7 +1831,7 @@ describe('a wallet’s whole balance', () => {
         pool.spender.makeAllCurrent({
           walletIds: ['spend'],
           made: new Set(),
-          since,
+          endedSince: since,
           limitMs: 10 * MINUTES,
           prepare: async () => false
         })
@@ -1847,6 +1849,10 @@ describe('a wallet’s whole balance', () => {
     assert.equal(await readLate(), 1)
     await pool.clock.pass(70 * MINUTES)
     assert.equal(await readAll(), 1)
+    // That it was looked at again makes it no newer:
+    const now = pool.clock.now().getTime()
+    assert.equal(pool.spender.isReadSince('spend', now - 60 * MINUTES), false)
+    assert.equal(pool.spender.isReadSince('spend', now - 80 * MINUTES), true)
     // The next one is not given what this one was:
     assert.equal(await readAll(), 2)
     assert.equal(await readLate(), 3)

@@ -107,13 +107,13 @@ export class Holdings {
    * The one test that a wallet has nothing to bring home. No payment out of it
    * or to it is open or in no block. A view that was begun after all of them,
    * and after its tokens last changed, shows only the rests of tokens and what
-   * the engine just said its coin cannot pay with.
+   * the engine just said its coin cannot pay with. Answers those.
    */
   async checkEmptied(
     chain: ChainConfig,
     walletId: string,
     coinLeft: string
-  ): Promise<void> {
+  ): Promise<Balance[]> {
     const { ledger, spender } = this.parts
     await spender.checkLanded(walletId)
     const held = await this.read(chain, walletId)
@@ -128,6 +128,7 @@ export class Holdings {
         'Something came in to the wallet since it was emptied'
       )
     }
+    return held
   }
 
   /** Archives a wallet that passes the test. Nobody looks at it after this. */
