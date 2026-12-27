@@ -132,18 +132,6 @@ export const cannotPay = (error: unknown): boolean =>
     error instanceof SpendRefused ? error.code : engineCodeOf(error)
   )
 
-/**
- * Whether it says that its wallet holds nothing to send. A coin whose maximum
- * the engine named and then refused is no such thing.
- */
-export const hasNothing = (error: unknown): boolean =>
-  error instanceof SpendRefused && error.code === 'nothing to send'
-
-/** Whether a chain said that the receiver does not accept a token. */
-export const isNotAccepted = (pluginId: string, error: unknown): boolean =>
-  error instanceof EngineRefused &&
-  rulesOf(pluginId).isNotAccepted?.(error.engineMessage) === true
-
 /** What a spend is signed with may be old. The same spend is tried again. */
 class NotYet extends OwnError {
   constructor(
@@ -256,9 +244,21 @@ interface Reading {
   walletId: string
   /** The wallet was just made, so what it reads first is new. */
   isNew: boolean
+  addresses?: ReadonlySet<string>
   view?: View
-  /** Why the last look at it failed. */
-  error?: unknown
+}
+
+/** Several wallets whose views are made current in one wait. */
+export interface ViewsOrder {
+  walletIds: Iterable<string>
+  /** Those just made. Their first view is new, so it is not read again. */
+  made: ReadonlySet<string>
+  limitMs: number
+  /**
+   * Told of each look at a wallet. Answers whether it changed what the wallet
+   * has to read, which is then read again.
+   */
+  prepare: (wallet: WalletSummary) => Promise<boolean>
 }
 
 export class Spender {
@@ -647,7 +647,13 @@ export class Spender {
         memos: needsMemo === true ? [{ type: 'text', value: id }] : undefined
       })
       const nativeAmount =
-        order.nativeAmount ?? (await this.largestOf(order, spendInfo))
+        order.nativeAmount ?? (await engine.maxSpendable(walletId, spendInfo()))
+      if (nativeAmount === '0') {
+        if (order.purpose === 'recovery') {
+          await this.checkNothing(walletId, spendInfo('1'))
+        }
+        throw new SpendRefused('nothing to send', 'The wallet can send nothing')
+      }
       const staged = await engine.makeSpend(walletId, spendInfo(nativeAmount))
       return { staged, nativeAmount }
     } catch (error) {
@@ -670,67 +676,21 @@ export class Spender {
   }
 
   /**
-   * All that a wallet can send of an asset. Where a plugin has no maximum of
-   * its own, core tries amounts and takes any error for too much, so its
-   * answer can be too low, or zero, for a node that did not reply. So the
-   * engine must also say that the wallet cannot pay more than that. No wallet
-   * is taken for empty before it says that of the least payment.
+   * Has the engine say why a wallet can send nothing. Where a plugin has no
+   * maximum of its own, core tries amounts and takes any error for too much,
+   * so its zero can also be a node that did not answer.
    */
-  private async largestOf(
-    { walletId, tokenId, chain }: Order,
-    spendInfo: (nativeAmount?: string) => SpendInfo
-  ): Promise<string> {
-    const { engine } = this.parts
-    const rules = rulesOf(chain.pluginId)
-    const least = BigInt(tokenId == null ? rules.least ?? '1' : '1')
-    const maximum = async (): Promise<string> => {
-      try {
-        return await engine.maxSpendable(walletId, spendInfo())
-      } catch (error) {
-        const isBelowFee =
-          error instanceof EngineRefused &&
-          error.engineCode === 'INTERNAL_ERROR' &&
-          rules.isBelowFee?.(error.engineMessage) === true
-        if (isBelowFee || cannotPay(error)) return '0'
-        throw error
-      }
-    }
-    const most = BigInt(await maximum())
-    const canPay = async (amount: bigint): Promise<boolean> => {
-      try {
-        await engine.makeSpend(walletId, spendInfo(amount.toString()))
-        return true
-      } catch (error) {
-        if (cannotPay(error)) return false
-        throw error
-      }
-    }
-    if (most >= least && rules.hasMaximum === true) return most.toString()
-    const more = most >= least ? most + BigInt(1) : least
-    if (!(await canPay(more))) {
-      if (most >= least) return most.toString()
-      throw new SpendRefused('nothing to send', 'The wallet can send nothing')
-    }
-    if (rules.needsSearch !== true || tokenId != null || most >= least) {
-      throw new NotYet('the wallet can send more than it says')
-    }
-    let low = least
-    let high = await this.balanceOf(walletId, tokenId)
-    while (high - low > NEAR) {
-      const middle = (low + high) / BigInt(2)
-      if (await canPay(middle)) low = middle
-      else high = middle
-    }
-    return low.toString()
-  }
-
-  private async balanceOf(
+  private async checkNothing(
     walletId: string,
-    tokenId: string | null
-  ): Promise<bigint> {
-    const balances = await this.parts.engine.balances(walletId)
-    const balance = balances.find(item => item.tokenId === tokenId)
-    return BigInt(balance?.nativeAmount ?? 0)
+    least: SpendInfo
+  ): Promise<void> {
+    try {
+      await this.parts.engine.makeSpend(walletId, least)
+    } catch (error) {
+      if (cannotPay(error)) return
+      throw error
+    }
+    throw new NotYet('the wallet can send more than it says')
   }
 
   private async price(
@@ -1138,31 +1098,22 @@ export class Spender {
   }
 
   /**
-   * Every address that a wallet has had, as far as is known. A wallet of
-   * Bitcoin's kind gives another address once one is used, and a payment to
-   * the old one still comes in. Its own transactions name them all.
+   * The same for several wallets, with one look at all of them every five
+   * seconds. It is over when every view is current, or at the limit: ask
+   * `isCurrent` which ones are.
    */
-  async addressesOf(wallet: {
-    walletId: string
-    pluginId: string
-  }): Promise<ReadonlySet<string>> {
-    const { engine } = this.parts
-    const { walletId, pluginId } = wallet
-    const [given, history] = await Promise.all([
-      engine.addresses(walletId),
-      rulesOf(pluginId).isBitcoinLike === true
-        ? engine.transactions({ walletId, tokenId: null })
-        : []
-    ])
-    const known = this.addresses.get(walletId) ?? new Set()
-    this.addresses.set(walletId, known)
-    for (const address of [
-      ...given,
-      ...history.flatMap(tx => tx.ourReceiveAddresses)
-    ]) {
-      known.add(sameAddress(address))
-    }
-    return known
+  async makeAllCurrent(order: ViewsOrder): Promise<void> {
+    const { clock, stopping } = this.parts
+    const limit = { passed: false }
+    await stopping.whileRunning(async () => {
+      await new Promise<void>((resolve, reject) => {
+        const cancel = clock.after(order.limitMs, () => {
+          limit.passed = true
+          resolve()
+        })
+        this.pollViews(order, limit).then(resolve, reject).finally(cancel)
+      })
+    })
   }
 
   /** Whether what the wallet shows is still what `makeCurrent` made it read. */
@@ -1207,16 +1158,63 @@ export class Spender {
     reading: Reading,
     limit: { passed: boolean }
   ): Promise<void> {
-    const { clock, engine, stopping } = this.parts
-    while (!limit.passed && !stopping.begun) {
-      await this.beginView(reading, limit)
-      if (this.isBegun(reading) && !limit.passed && !stopping.begun) {
-        const wallet = await engine.wallet(reading.walletId)
-        if (await this.finishView(reading, wallet, limit)) return
+    const { clock, engine } = this.parts
+    const reading: Reading = { walletId, isNew: false }
+    while (!limit.passed) {
+      await this.settle(reading, limit)
+      if (this.isSettledIn(reading)) {
+        const { syncStatus } = await engine.wallet(walletId)
+        if (this.finishView(reading, syncStatus.totalRatio)) return
       }
       await sleep(clock, POLL_MS)
     }
     if (!stopping.begun) throw tooSlow()
+  }
+
+  private async pollViews(
+    { walletIds, made, prepare }: ViewsOrder,
+    limit: { passed: boolean }
+  ): Promise<void> {
+    const { clock, engine, stopping } = this.parts
+    const readings = new Set<Reading>()
+    for (const walletId of walletIds) {
+      readings.add({ walletId, isNew: made.has(walletId) })
+    }
+    while (readings.size > 0 && !limit.passed && !stopping.begun) {
+      // One that fails is tried again until the limit, and holds up no other:
+      const each = async (
+        work: (reading: Reading) => Promise<void>
+      ): Promise<void> => {
+        await Promise.all(
+          [...readings].map(async reading => {
+            await work(reading).catch(() => {})
+          })
+        )
+      }
+      await each(async reading => {
+        await this.settle(reading, limit)
+      })
+      // A look counts only for the wallets that were read again before it:
+      const settled = new Set([...readings].filter(r => this.isSettledIn(r)))
+      const list = await engine.currencyWallets().catch(() => undefined)
+      const wallets = new Map(
+        list?.currencyWallets.map(wallet => [wallet.walletId, wallet])
+      )
+      await each(async reading => {
+        const wallet = wallets.get(reading.walletId)
+        if (wallet == null) return
+        if (await prepare(wallet)) {
+          reading.view = undefined
+          reading.isNew = false
+        } else if (
+          settled.has(reading) &&
+          this.finishView(reading, wallet.syncStatus.totalRatio)
+        ) {
+          readings.delete(reading)
+        }
+      })
+      if (readings.size > 0) await sleep(clock, POLL_MS)
+    }
   }
 
   /** Whether nothing happened to a view since it was begun. */
@@ -1228,7 +1226,7 @@ export class Spender {
     )
   }
 
-  private isBegun(reading: Reading): boolean {
+  private isSettledIn(reading: Reading): boolean {
     return this.isWhole(reading) && reading.view?.settled === true
   }
 
@@ -1236,33 +1234,29 @@ export class Spender {
    * Begins a view, or begins it again, and has the wallet read the chain once
    * every payment out of it and to it is confirmed.
    */
-  private async beginView(
+  private async settle(
     reading: Reading,
     limit: { passed: boolean }
   ): Promise<void> {
     const { engine } = this.parts
     const { walletId } = reading
-    if ((this.addresses.get(walletId)?.size ?? 0) === 0) {
-      await this.addressesOf(await engine.wallet(walletId))
-    }
-    if (limit.passed) return
+    reading.addresses ??= new Set(
+      (await engine.addresses(walletId)).map(sameAddress)
+    )
+    const { addresses } = reading
     if (reading.view == null || !this.isWhole(reading)) {
       reading.view = {
+        addresses,
         engine: engine.restarts,
         at: this.now(),
         settled: false,
-        addressCount: 0,
-        tokens: '',
         current: false
       }
       // Entered first, so that a payment made meanwhile drops it:
       this.views.set(walletId, reading.view)
     }
     const { view } = reading
-    if (view.settled) return
-    const addressCount = this.addresses.get(walletId)?.size ?? 0
-    if (!(await this.isSettled(walletId))) return
-    const { enabledTokenIds } = await engine.wallet(walletId)
+    if (view.settled || !(await this.isSettled(walletId, addresses))) return
     if (limit.passed) return
     if (!reading.isNew) await engine.resync(walletId)
     reading.isNew = false
@@ -1272,43 +1266,23 @@ export class Spender {
   }
 
   /** Makes a settled view current, if the wallet has read all of the chain. */
-  private async finishView(
-    reading: Reading,
-    wallet: WalletSummary,
-    limit: { passed: boolean }
-  ): Promise<boolean> {
-    const { view, walletId } = reading
+  private finishView(reading: Reading, totalRatio: number): boolean {
+    const { addresses, view } = reading
     if (
+      totalRatio !== 1 ||
       view == null ||
-      wallet.syncStatus.totalRatio !== 1 ||
+      addresses == null ||
       !this.isWhole(reading) ||
-      !this.isClosed(walletId)
+      this.isAwaited(addresses)
     ) {
-      return false
-    }
-    if (view.tokens !== textOf(wallet.enabledTokenIds)) {
-      this.views.delete(walletId)
-      return false
-    }
-    if (rulesOf(wallet.pluginId).isBitcoinLike === true) {
-      // Only now does it show every address that it has had. A payment to one
-      // that was not known may not be in what it read:
-      const { size } = await this.addressesOf(wallet)
-      if (size !== view.addressCount && !(await this.isSettled(walletId))) {
-        view.settled = false
-        return false
-      }
-    }
-    if (limit.passed || !this.isWhole(reading) || !this.isClosed(walletId)) {
       return false
     }
     view.current = true
     return true
   }
 
-  /** Whether a payment to a wallet has yet to be made. */
-  private isAwaited(walletId: string): boolean {
-    const addresses = this.addresses.get(walletId)
+  /** Whether a payment to one of these addresses has yet to be made. */
+  private isAwaited(addresses: ReadonlySet<string>): boolean {
     return [...this.queues.values()].some(queue =>
       queue.some(
         ({ order }) =>
