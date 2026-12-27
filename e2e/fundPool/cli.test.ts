@@ -385,9 +385,9 @@ describe('settle', () => {
 
   it('takes no payment for never sent while the chain can take it', async () => {
     for (const [pluginId, waitMs, words] of [
-      ['ripple', 10 * MINUTES, 'not be on the chain'],
+      ['ripple', 10 * MINUTES, 'more than 20 ledgers since'],
       ['solana', 10 * MINUTES, 'more than 150 blocks'],
-      ['tron', 10 * MINUTES, 'not be on the chain'],
+      ['tron', 10 * MINUTES, 'a block that is dated more than 10 minutes'],
       ['algorand', 3 * HOURS, 'more than 1,000 rounds'],
       ['cardano', 3 * HOURS, 'not be on the chain']
     ] as const) {
