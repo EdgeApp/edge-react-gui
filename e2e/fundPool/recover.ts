@@ -413,14 +413,15 @@ export class Recoveries {
     const { chainName, walletId, keyHash, run } = job
     const currency = this.currencyOf(job, tokenId)
     this.parts.stopping.check()
-    this.parts.ledger.append({
-      kind: 'dust',
+    this.parts.ledger.appendDust({
       chain: chainName,
       currency,
       nativeAmount,
       source: walletId ?? keyHash,
       run
     })
+    // A second look finds the same coin again, or some more of it:
+    job.dust = job.dust.filter(dust => dust.currency !== currency)
     job.dust.push({ currency, nativeAmount })
   }
 
@@ -473,8 +474,8 @@ export class Recoveries {
   /**
    * Sends every token of a wallet and then its coin to the funding wallet. It
    * is over when the coin is sent or cannot be, or when nothing is left. A
-   * token that cannot be sent holds up no other one, and holds up the coin
-   * only when that may have to pay for it later. Its key has failed.
+   * token that cannot be sent holds up no other one. It holds up the coin,
+   * which has to pay for it later, and its key has failed.
    */
   private async bringHome(job: Job, checkTime: () => void): Promise<void> {
     const { holdings, ledger, spender } = this.parts
@@ -490,11 +491,7 @@ export class Recoveries {
           tokenId != null && !job.rests.has(tokenId) && !refused.has(tokenId)
       )
       // The coin last, since it pays for the tokens:
-      if (token == null) {
-        for (const error of refused.values()) {
-          if (!isNotAccepted(chain.pluginId, error)) throw error
-        }
-      }
+      if (token == null && refused.size > 0) break
       const next = token ?? held.find(({ tokenId }) => tokenId == null)
       if (next == null) break
       const { tokenId, nativeAmount } = next

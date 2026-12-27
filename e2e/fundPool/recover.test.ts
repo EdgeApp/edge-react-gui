@@ -711,21 +711,68 @@ describe('a wallet’s key', () => {
     }
   })
 
-  it('sends all the rest when the pool does not accept a token', async () => {
-    const pool = await poolOf('ripple')
-    const key = keyOf(pool, 'ripple', 50000, { issued: 5, 'xrp-rlusdId': 700 })
-    const folder = folderOf(key)
-    const [result] = await recover(pool, folder)
-    assert.equal(result.reason, 'refused by the engine')
-    const currencies = result.sent.map(({ currency }) => currency)
-    assert.deepEqual(currencies, ['xrp-rlusd', 'ripple'])
-    assert.match(pool.logs.join(), /ripple\/issued .* does not accept it/)
-    assert.equal(imported(pool)[0].archived, false)
-    // Once the pool accepts it, its fee is paid for:
-    const { address } = pool.funding('ripple')
-    pool.fake.chain('ripple').add(address, 'issued', BigInt(0))
-    assert.deepEqual(await ends(pool, key), ['recovered'])
-    assert.equal(topUps(pool).length, 1)
+  it('keeps its coin until the pool accepts every token', async () => {
+    for (const pluginId of ['ripple', 'algorand']) {
+      const pool = await poolOf(pluginId)
+      const chain = pool.fake.chain(pluginId)
+      // Algorand takes no token's fee out of it:
+      chain.reserve = BigInt(20000)
+      const token = TOKENS[pluginId]
+      const key = keyOf(pool, pluginId, 50000, {
+        issued: 5,
+        [`${token}Id`]: 700
+      })
+      for (const sent of [[token], [], []]) {
+        const [result] = await recover(pool, folderOf(key))
+        assert.equal(result.reason, 'refused by the engine')
+        assert.deepEqual(
+          result.sent.map(({ currency }) => currency),
+          sent
+        )
+      }
+      assert.match(pool.logs.join(), /\/issued .* does not accept it/)
+      assert.equal(imported(pool)[0].archived, false)
+      // Its coin is still there for its fee:
+      chain.add(pool.funding(pluginId).address, 'issued', BigInt(0))
+      const [result] = await recover(pool, folderOf(key))
+      assert.equal(result.outcome, 'recovered')
+      assert.deepEqual(
+        result.sent.map(({ currency }) => currency),
+        [`${pluginId}/issued`, pluginId]
+      )
+      assert.equal(topUps(pool).length, 0)
+      assert.ok(imported(pool)[0].archived)
+    }
+  })
+
+  it('is done with on Base below one fee, and with nothing', async () => {
+    const pool = await poolOf('base')
+    const full = keyOf(pool, 'base', 50000)
+    const small = keyOf(pool, 'base', 400)
+    assert.deepEqual(await ends(pool, full, small), ['recovered', 'dust'])
+    assert.deepEqual(await ends(pool, full, small), ['empty', 'dust'])
+    assert.ok(imported(pool).every(({ archived }) => archived))
+  })
+
+  it('has its dust entered once, however often it is looked at', async () => {
+    const pool = await poolOf('base')
+    // The coin that the token's fee leaves is too little to send:
+    const key = keyOf(pool, 'base', 1500, { 'base-usdcId': 500 })
+    const dust = [{ currency: 'base', nativeAmount: '500' }]
+    const [first] = await recover(pool, folderOf(key))
+    assert.equal(first.outcome, 'recovered')
+    assert.deepEqual(first.dust, dust)
+    pool.restartService()
+    const [again] = await recover(pool, folderOf(key))
+    assert.deepEqual([again.outcome, again.dust], ['dust', dust])
+    assert.equal(entries(pool, 'dust').length, 1)
+    // Another amount is another entry:
+    pool.fake.chain('base').add(key.address, null, BigInt(1))
+    await recover(pool, folderOf(key))
+    assert.deepEqual(
+      entries(pool, 'dust').map(({ nativeAmount }) => nativeAmount),
+      ['500', '501']
+    )
   })
 
   it('sends a token that grows by itself once in a call', async () => {
