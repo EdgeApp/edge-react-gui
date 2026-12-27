@@ -287,6 +287,23 @@ export interface SpendInfo {
   memos?: Array<{ type: 'text'; value: string }>
 }
 
+/**
+ * Whether the account has archived a wallet. The list holds every wallet that
+ * is not, once the account is the pool's, as its funding wallet tells.
+ */
+export const isArchivedIn = (
+  { currencyWallets, unloadedWallets }: CurrencyWallets,
+  walletId: string,
+  fundingWalletId: string
+): boolean => {
+  const loaded = currencyWallets.map(wallet => wallet.walletId)
+  return (
+    loaded.includes(fundingWalletId) &&
+    !loaded.includes(walletId) &&
+    unloadedWallets.every(wallet => wallet.walletId !== walletId)
+  )
+}
+
 const PAGE = 99
 
 interface CallOptions<T> {

@@ -34,6 +34,7 @@ import {
   asCount,
   asDay,
   asExact,
+  asList,
   asText,
   PrivateFileError,
   readPrivateFile
@@ -147,7 +148,12 @@ const LINES = {
     /** Null where the chain learns it only at the broadcast. */
     txid: orNull(asText),
     /** The sequence or nonce it was signed with, where the chain has one. */
-    signedWith: orNull(asNativeAmount)
+    signedWith: orNull(asNativeAmount),
+    /**
+     * The coins a sweep spends, and null for any other payment. Of two sweeps
+     * that share one, only one can ever land.
+     */
+    coins: orNull(asList(asText))
   }),
   sent: asExact({
     ...asHead,
@@ -162,7 +168,7 @@ const LINES = {
     ...asHead,
     kind: oneOf('void'),
     intent: asText,
-    reason: oneOf('settled', 'repeated txid')
+    reason: oneOf('settled', 'repeated txid', 'coins spent')
   }),
 
   /** A transaction the service did not make. */

@@ -1415,12 +1415,23 @@ describe('a swept key', () => {
     const pool = await withKeys('one', 'two')
     pool.fake.next('broadcastTx', failed(), failed(), failed())
     assert.equal(await pool.clock.run(codeOf(sweep(pool, 'one'))), 'unresolved')
+    pool.fake.chain('litecoin').fee += BigInt(1)
     assert.equal(
       await pool.clock.run(codeOf(sweep(pool, 'one'))),
       'wallet on hold'
     )
     await pool.clock.run(sweep(pool, 'two'))
     await pool.clock.run(pool.pay('litecoin'))
+  })
+
+  it('never takes the bytes of another key’s sweep for its own', async () => {
+    const pool = await withKeys('one')
+    const chain = pool.fake.chain('litecoin')
+    const { txid } = await pool.clock.run(sweep(pool, 'one'))
+    chain.drop(txid)
+    pool.fake.paperKeys.set('two', 'oneAddress')
+    assert.equal(await pool.clock.run(codeOf(sweep(pool, 'two'))), 'busy')
+    assert.deepEqual(pool.kinds(), ['intent', 'sent', 'saved'])
   })
 
   it('answers what the engine says of an empty one, at once', async () => {

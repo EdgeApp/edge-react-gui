@@ -14,6 +14,7 @@ import {
   loopback,
   type Transport
 } from '../engineClient'
+import { Holdings } from '../holdings'
 import { Leases } from '../leases'
 import { initLedger, Ledger } from '../ledger'
 import { Prices } from '../prices'
@@ -271,6 +272,12 @@ export class Pool {
       ledger: this.ledger,
       requests: this.requests,
       spender: this.spender,
+      holdings: new Holdings({
+        engine,
+        spender: this.spender,
+        clock,
+        stopping
+      }),
       maker: new WalletMaker({ engine, clock, stopping }),
       clock,
       stopping,

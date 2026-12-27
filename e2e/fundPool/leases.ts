@@ -12,13 +12,15 @@
 
 import { remember } from '../runner/redact'
 import type { Budget } from './budget'
-import type { AssetConfig, ChainConfig } from './config'
+import type { ChainConfig } from './config'
 import {
   type Clock,
   type CurrencyWallets,
   type EngineClient,
-  EngineUnavailable
+  EngineUnavailable,
+  isArchivedIn
 } from './engineClient'
+import { currencyOf, type Holdings } from './holdings'
 import {
   dayOf,
   type IntentLine,
@@ -102,6 +104,7 @@ export class Leases {
       budget: Budget
       requests: Requests
       spender: Spender
+      holdings: Holdings
       /** The one of the whole service. */
       maker: WalletMaker
       clock: Clock
@@ -426,11 +429,13 @@ export class Leases {
 
   /**
    * Sends every token of a wallet and then its coin to the funding wallet, and
-   * answers how many payments that took. `done` runs in the same tick as the
-   * check that nothing is on its way out of the wallet or to it.
+   * answers how many payments that took. A token that the settings do not name
+   * goes too, so that no wallet is lent or archived with one. `done` runs in
+   * the same tick as the check that nothing is on its way out of the wallet or
+   * to it.
    */
   private async bringHome(work: HomeWork, done?: () => void): Promise<number> {
-    const { engine, ledger, spender, stopping } = this.parts
+    const { engine, holdings, ledger, spender, stopping } = this.parts
     const { chainName, walletId } = work
     const chain = this.chainOf(chainName)
     const { state } = ledger
@@ -441,7 +446,10 @@ export class Leases {
       )
     }
     const { addresses, enabled } = await stopping.whileRunning(async () => ({
-      enabled: await this.enableTokens(chain, walletId),
+      enabled: await holdings.enableTokens(
+        chain,
+        await engine.wallet(walletId)
+      ),
       addresses: new Set((await engine.addresses(walletId)).map(sameAddress))
     }))
     if (enabled || work.afresh === true) {
@@ -450,16 +458,22 @@ export class Leases {
     const paidIn = (): number =>
       [...addresses].reduce((sum, to) => sum + state.paymentsTo(to).length, 0)
 
-    // The coin last, since it pays for the tokens:
-    const assets = [...chain.assets].sort(
-      ([, a], [, b]) => Number(a.tokenId == null) - Number(b.tokenId == null)
-    )
     let sent = 0
     for (;;) {
       const before = paidIn()
-      for (const [currency, asset] of assets) {
-        if (await this.sendHome(work, currency, asset)) sent += 1
+      const sentTokens = new Set<string>()
+      for (;;) {
+        const held = await holdings.read(chain, walletId)
+        const tokenId = held.find(item => item.tokenId != null)?.tokenId
+        if (tokenId == null) break
+        if (sentTokens.has(tokenId)) {
+          throw loading('The wallet still shows a token that was sent')
+        }
+        sentTokens.add(tokenId)
+        if (await this.sendHome(work, tokenId)) sent += 1
       }
+      // The coin last, since it pays for the tokens:
+      if (await this.sendHome(work, null)) sent += 1
       this.stranded.delete(walletId)
       // The upkeep counts it too, so this may fail:
       await this.count(chain, walletId).catch(() => {})
@@ -474,22 +488,10 @@ export class Leases {
   /** Sends one asset home. Answers false when there is none to send. */
   private async sendHome(
     { chainName, walletId, leaseId, run }: HomeWork,
-    currency: string,
-    { tokenId }: AssetConfig
+    tokenId: string | null
   ): Promise<boolean> {
-    const { engine, log, spender } = this.parts
-    /** Only a current view can say that there is nothing. */
-    const nothing = (): false => {
-      if (spender.isCurrent(walletId)) return false
-      throw loading("The wallet's balances are not current any more")
-    }
-    await spender.makeCurrent(walletId)
-    if (tokenId != null) {
-      const balances = await engine.balances(walletId)
-      const balance = balances.find(item => item.tokenId === tokenId)
-      if (balance == null) throw loading('The wallet shows no such token yet')
-      if (balance.nativeAmount === '0') return nothing()
-    }
+    const { log, spender } = this.parts
+    const currency = currencyOf(chainName, this.chainOf(chainName), tokenId)
     try {
       await spender.sendHome({
         purpose: 'return',
@@ -503,7 +505,10 @@ export class Leases {
       return true
     } catch (error) {
       if (!cannotPay(error)) throw error
-      nothing()
+      // Only a current view can say so:
+      if (!spender.isCurrent(walletId)) {
+        throw loading("The wallet's balances are not current any more")
+      }
       if (tokenId == null) return false
       this.stranded.add(walletId)
       log(
@@ -514,24 +519,6 @@ export class Leases {
         `The wallet has too little of its coin to send its ${currency} home`
       )
     }
-  }
-
-  /**
-   * Enables the chain's tokens, since one that is not has no balance to see.
-   * Answers whether there were any to enable.
-   */
-  private async enableTokens(
-    chain: ChainConfig,
-    walletId: string
-  ): Promise<boolean> {
-    const { engine } = this.parts
-    const { enabledTokenIds } = await engine.wallet(walletId)
-    const missing = [...chain.assets.values()].flatMap(({ tokenId }) =>
-      tokenId == null || enabledTokenIds.includes(tokenId) ? [] : [tokenId]
-    )
-    if (missing.length === 0) return false
-    await engine.enableTokens(walletId, [...enabledTokenIds, ...missing])
-    return true
   }
 
   // -------------------------------------------------------------------------
@@ -598,7 +585,7 @@ export class Leases {
   }
 
   private async replace(chainName: string, walletId: string): Promise<void> {
-    const { engine, ledger, maker, spender, stopping } = this.parts
+    const { engine, holdings, ledger, maker, spender, stopping } = this.parts
     const chain = this.chainOf(chainName)
     const { activation, walletType } = chain
     const coin = [...chain.assets].find(([, { tokenId }]) => tokenId == null)
@@ -613,7 +600,7 @@ export class Leases {
       name: `spend-after-${walletId}`
     })
     const [address] = await stopping.whileRunning(async () => {
-      await this.enableTokens(chain, replacement)
+      await holdings.enableTokens(chain, await engine.wallet(replacement))
       return await engine.addresses(replacement)
     })
     if (address == null) throw loading('The replacement has no address yet')
@@ -637,8 +624,11 @@ export class Leases {
 
   /** Archives a replaced wallet, once a fresh look finds nothing to send. */
   private async archive(chainName: string, walletId: string): Promise<void> {
-    const { engine, ledger, stopping } = this.parts
-    if (!(await this.isArchived(chainName, walletId))) {
+    const { engine, ledger, spender, stopping } = this.parts
+    const { fundingWalletId } = this.chainOf(chainName)
+    const wallets = await engine.currencyWallets()
+    // The engine may have archived it before its entry was written:
+    if (!isArchivedIn(wallets, walletId, fundingWalletId)) {
       // A lane's money can come in unseen, so no earlier view will do:
       const sent = await this.bringHome({
         chainName,
@@ -648,28 +638,11 @@ export class Leases {
         afresh: true
       })
       if (sent > 0) return
+      await spender.checkLanded(walletId)
       stopping.check()
       await engine.setArchived(walletId, true)
     }
     ledger.append({ kind: 'archived', walletId })
-  }
-
-  /**
-   * Whether the engine archived a wallet before its entry was written. The
-   * list holds every wallet that is not, once the account is the pool's.
-   */
-  private async isArchived(
-    chainName: string,
-    walletId: string
-  ): Promise<boolean> {
-    const { currencyWallets, unloadedWallets } =
-      await this.parts.engine.currencyWallets()
-    const loaded = currencyWallets.map(wallet => wallet.walletId)
-    return (
-      loaded.includes(this.chainOf(chainName).fundingWalletId) &&
-      !loaded.includes(walletId) &&
-      unloadedWallets.every(wallet => wallet.walletId !== walletId)
-    )
   }
 }
 

@@ -106,6 +106,7 @@ const intent = (over: Partial<NewIntent> = {}): NewIntent => ({
   run,
   txid: null,
   signedWith: null,
+  coins: null,
   ...over
 })
 
@@ -725,7 +726,9 @@ describe('ledger lock', () => {
     const child = spawn(
       process.execPath,
       ['-r', 'sucrase/register', HOLD, dir],
-      { stdio: ['ignore', 'pipe', 'inherit'] }
+      {
+        stdio: ['ignore', 'pipe', 'inherit']
+      }
     )
     const exited = once(child, 'exit')
     const [data] = await once(child.stdout, 'data')

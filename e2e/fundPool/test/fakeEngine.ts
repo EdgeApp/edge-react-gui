@@ -14,7 +14,7 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 
 import type { Clock } from '../engineClient'
-import { signCosmos, signStellar, signXrp } from './signPayment'
+import { signCoins, signCosmos, signStellar, signXrp } from './signPayment'
 
 /** The routes the service may use. A call to any other one fails the test. */
 export const FAKE_ROUTES = {
@@ -136,6 +136,7 @@ export class FakeChain {
   answersRepeats = false
   txs: ChainTx[] = []
   readonly coins = new Map<string, Coin>()
+  private readonly spentCoins = new Map<string, Coin>()
   private readonly balances = new Map<string, bigint>()
   private readonly numbers = new Map<string, bigint>()
   private readonly dropped = new Map<string, ChainTx>()
@@ -174,7 +175,7 @@ export class FakeChain {
   add(address: string, tokenId: TokenId, amount: bigint, coin?: string): void {
     if (this.hasCoins && tokenId == null) {
       if (amount > BigInt(0)) {
-        this.coins.set(coin ?? hash('coin', randomUUID()), {
+        this.coins.set(coin ?? `${hash('coin', randomUUID())}:0`, {
           owner: address,
           value: amount
         })
@@ -216,6 +217,7 @@ export class FakeChain {
       for (const id of tx.coins) {
         const coin = this.coins.get(id)
         if (coin == null) throw new Error('A coin is spent already')
+        this.spentCoins.set(id, coin)
         change += coin.value
       }
       change -= tx.amount + tx.fee
@@ -230,7 +232,7 @@ export class FakeChain {
     }
     if (this.hasCoins && tx.tokenId == null) {
       for (const id of tx.coins) this.coins.delete(id)
-      this.add(tx.from, null, change, `${tx.txid}:change`)
+      this.add(tx.from, null, change, `${tx.txid}:1`)
     } else {
       this.add(tx.from, tx.tokenId, -tx.amount)
       this.add(tx.from, null, -tx.fee)
@@ -251,15 +253,23 @@ export class FakeChain {
   /** Forgets a payment it took, as a chain drops one from its pool. */
   drop(txid: string): void {
     const tx = this.txs.find(item => item.txid === txid)
-    if (tx == null || this.hasCoins) throw new Error('No payment to drop')
+    if (tx == null) throw new Error('No payment to drop')
     this.txs = this.txs.filter(item => item !== tx)
+    this.dropped.set(txid, tx)
+    if (this.hasCoins) {
+      for (const n of [0, 1]) this.coins.delete(`${txid}:${n}`)
+      for (const id of tx.coins) {
+        const coin = this.spentCoins.get(id)
+        if (coin != null) this.coins.set(id, coin)
+      }
+      return
+    }
     this.add(tx.from, tx.tokenId, tx.amount)
     this.add(tx.from, null, tx.fee)
     this.add(tx.to, tx.tokenId, -tx.amount)
     if (tx.number != null && tx.number < this.next(tx.from)) {
       this.numbers.set(tx.from, tx.number)
     }
-    this.dropped.set(txid, tx)
   }
 
   /** Gives it a dropped payment again, as a node that kept it does. */
@@ -774,6 +784,8 @@ export class FakeEngine {
         wallet.balances = new Map()
         wallet.txs = []
         wallet.savedTxs = []
+        // The UTXO plugins forget all of it, and Cardano's keeps what it spent:
+        if (wallet.pluginId !== 'cardano') wallet.usedCoins.clear()
         if (wallet.pluginId === 'ripple') wallet.signHeight = 0
         if (wallet.pluginId === 'base') wallet.number = BigInt(0)
         return undefined
@@ -1144,6 +1156,8 @@ export class FakeEngine {
     } else if (COSMOS.has(pluginId)) {
       tx.number = signingNumber(wallet)
       handle.signedTx = signCosmos(Number(tx.number))
+    } else if (COINS.has(pluginId) && pluginId !== 'cardano') {
+      handle.signedTx = signCoins(tx.coins, tx.amount)
     } else {
       handle.signedTx = hash('bytes', handle.objectId)
     }
@@ -1202,7 +1216,7 @@ export class FakeEngine {
     }
     this.handles.delete(objectId)
     for (const id of tx.coins) wallet.usedCoins.add(id)
-    const change = `${sentTxid}:change`
+    const change = `${sentTxid}:1`
     const coin = this.chain(wallet.pluginId).coins.get(change)
     if (coin?.owner === wallet.address) wallet.coins.set(change, coin.value)
     if (!wallet.txs.some(({ txid }) => txid === sentTxid)) {

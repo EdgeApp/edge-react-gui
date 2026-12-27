@@ -729,6 +729,46 @@ describe('a return', () => {
       'sol-usdcId'
     ])
   })
+
+  it('sends a token home that the settings do not name', async () => {
+    const pool = await poolOf(['base'])
+    const { leaseId, address } = await lend(pool, 'base')
+    pool.fake.chain('base').add(address, 'odd', BigInt(4242))
+    const returned = await pool.clock.run(pool.leases.release(leaseId))
+    assert.deepEqual(returned.map(({ currency }) => currency).sort(), [
+      'base',
+      'base-usdc',
+      'base/odd'
+    ])
+    assert.equal(returned[2].currency, 'base')
+    assert.deepEqual(pool.fake.chain('base').tokensOf(address), [])
+  })
+
+  it('never ends while such a token cannot leave', async () => {
+    const pool = await poolOf(['base'])
+    pool.startJobs()
+    const { leaseId, address } = await lend(pool, 'base')
+    const chain = pool.fake.chain('base')
+    chain.pay({
+      from: address,
+      to: 'lane',
+      amount: BigInt(1e9),
+      tokenId: 'base-usdcId'
+    })
+    chain.pay({ from: address, to: 'lane', amount: BigInt(COIN - 2000 - 400) })
+    chain.add(address, 'odd', BigInt(4242))
+    assert.equal(
+      await pool.clock.run(codeOf(pool.leases.release(leaseId))),
+      'blocked: pool funds'
+    )
+    assert.match(pool.logs.join(), /base\/odd of wallet base-spend-1 cannot/)
+    await pool.clock.pass(20 * MINUTES)
+    assert.equal(leaseOf(pool, 'base-spend-1'), 'returning')
+    assert.equal(
+      await codeOf(lend(pool, 'base')),
+      'blocked: no free spend wallet'
+    )
+  })
 })
 
 /** The one wallet that took another one's place. */
@@ -916,6 +956,42 @@ describe('a retirement', () => {
     chain.down = false
     await pool.clock.pass(30 * MINUTES)
     assertRetired(pool, 'stellar')
+  })
+
+  it('takes along a token that the settings do not name', async () => {
+    const pool = await poolOf(['base'])
+    makeOld(pool, 'base')
+    const { address } = pool.fake.wallet('base-spend-1')
+    pool.fake.chain('base').add(address, 'odd', BigInt(4242))
+    pool.startJobs()
+    await pool.clock.pass(40 * MINUTES)
+    assertRetired(pool, 'base')
+    assert.deepEqual(pool.fake.chain('base').tokensOf(address), [])
+    assert.ok(
+      intentsOf(pool, 'return').some(({ currency }) => currency === 'base/odd')
+    )
+  })
+
+  it('archives nothing while its last payment is in no block', async () => {
+    const pool = await poolOf(['cardano'])
+    makeOld(pool, 'cardano')
+    pool.startJobs()
+    while (entries(pool, 'replaced') === 0) await pool.clock.pass(20 * SECONDS)
+    const chain = pool.fake.chain('cardano')
+    const wallet = pool.fake.wallet('cardano-spend-1')
+    const [{ id }] = intentsOf(pool, 'return')
+    const { txid } =
+      pool.lines().find(line => line.kind === 'sent' && line.intent === id) ??
+      {}
+    // Its plugin goes on taking the coins for spent, so it shows nothing:
+    chain.drop(txid)
+    await pool.clock.pass(40 * MINUTES)
+    assert.equal(wallet.archived, false)
+    assert.ok(pool.logs.some(line => line.includes(`dropped ${id}`)))
+    // A person restarts the engine, and then it sees them:
+    pool.fake.restart()
+    await pool.clock.pass(40 * MINUTES)
+    assertRetired(pool, 'cardano')
   })
 
   it('looks again for a token it had to enable first', async () => {

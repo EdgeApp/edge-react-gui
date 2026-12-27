@@ -80,6 +80,7 @@ const intent = (over: Partial<ReservedIntent> = {}): ReservedIntent => ({
   run: null,
   txid: null,
   signedWith: null,
+  coins: null,
   ...over
 })
 
