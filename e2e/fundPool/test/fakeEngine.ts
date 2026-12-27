@@ -858,7 +858,6 @@ export class FakeEngine {
         wallet.balances = new Map()
         wallet.txs = []
         wallet.savedTxs = []
-        wallet.freshAddress = wallet.address
         // The UTXO plugins forget all of it, and Cardano's keeps what it spent:
         if (wallet.pluginId !== 'cardano') wallet.usedCoins.clear()
         if (wallet.pluginId === 'ripple') wallet.signHeight = 0

@@ -46,7 +46,7 @@ import {
   replayPayment,
   type Requests
 } from './requests'
-import { signedCoins } from './signedWith'
+import { COIN_PLUGINS, signedCoins, signedNumber } from './signedWith'
 import type { Stopping } from './stopping'
 
 const SECONDS = 1000
@@ -215,6 +215,14 @@ interface Turn {
   /** A number past the next one, and when it was first read. */
   jump?: { number: string; at: number }
   confirmedSends?: number
+}
+
+/** How far the sweeps of a key have come. */
+export interface Sweeps {
+  /** In a block. */
+  landed: Payment[]
+  /** In no block, and with nothing in one that spent the same coins. */
+  waiting: Payment[]
 }
 
 /** One reading of a wallet's balances. */
@@ -539,7 +547,7 @@ export class Spender {
         // entry and no other fee. One with a key belongs to its own request.
         const line = ledger.state.intents.get(owner)?.line
         const spendsCoins =
-          order.privateKeys != null || rules.isBitcoinLike === true
+          order.privateKeys != null || COIN_PLUGINS.has(pluginId)
         if (
           !spendsCoins ||
           order.key != null ||
@@ -596,10 +604,7 @@ export class Spender {
     }
   }
 
-  /**
-   * The coins that a new sweep spends. Refused while an earlier sweep of the
-   * key is open.
-   */
+  /** The coins of a sweep that no earlier one was. */
   private checkSweep(order: Order, signedTx: string): string[] {
     this.refuseHold(order.source)
     const coins = signedCoins(signedTx)
@@ -787,16 +792,13 @@ export class Spender {
   private async send(line: IntentLine, objectId: string): Promise<Payment> {
     const { engine, ledger, log } = this.parts
     const { id, pluginId } = line
-    // Looked up anew after every wait, since it can be closed meanwhile. One
-    // that is broadcast again is sent already, and it may be saved:
-    const known = (): Partial<IntentState> => ledger.state.intents.get(id) ?? {}
-    if (known().sentTxid != null) this.sentAgainAt.set(id, this.now())
-    let sent: Payment | undefined
+    // Both are there already for a payment that is broadcast again:
+    const { sentTxid, saved } = ledger.state.intents.get(id) ?? {}
+    if (sentTxid != null) this.sentAgainAt.set(id, this.now())
     try {
       const answer = await this.broadcast(line, objectId)
       if (answer.txid == null) {
         // As when a node has it already. What became of it, the chain shows:
-        const { sentTxid } = known()
         if (sentTxid != null) return paymentOf(line, sentTxid)
         const txid = await this.shownTxid(line, answer.error)
         sent = paymentOf(line, txid)
@@ -808,11 +810,8 @@ export class Spender {
         ledger.append({ kind: 'void', intent: id, reason: 'repeated txid' })
         throw sameBytes()
       }
-      sent = paymentOf(line, txid)
-      if (known().sentTxid == null) {
-        ledger.append({ kind: 'sent', intent: id, txid })
-      }
-      if (known().saved === true) return sent
+      if (sentTxid == null) ledger.append({ kind: 'sent', intent: id, txid })
+      if (saved === true) return paymentOf(line, txid)
 
       // The money moved, so nothing after this can fail the payment:
       try {
@@ -1014,6 +1013,58 @@ export class Spender {
       'wallets loading',
       `${what} is in no block. The chain may have dropped ${left.line.id}`
     )
+  }
+
+  /**
+   * Looks in the funding wallet for every sweep of a key. One that shares a
+   * coin with a sweep that landed can never land itself: it is not waited
+   * for, and an open one is closed as never sent.
+   */
+  async lookAtSweeps(keyHash: string): Promise<Sweeps> {
+    const { ledger, stopping } = this.parts
+    const sweeps = ledger.state.paymentsFrom(keyHash).flatMap(payment => {
+      const { line, sentTxid, void: gone } = payment
+      const txid = sentTxid ?? line.txid
+      return gone || txid == null ? [] : [{ payment, line, txid }]
+    })
+    const heights = new Map<string, number>()
+    for (const walletId of new Set(sweeps.map(({ line }) => line.walletId))) {
+      const shown = await stopping.whileRunning(
+        async () =>
+          await this.findTxs(
+            walletId,
+            null,
+            sweeps
+              .filter(({ line }) => line.walletId === walletId)
+              .map(({ line, txid }) => ({ txid, at: line.at }))
+          )
+      )
+      for (const [txid, tx] of shown) heights.set(txid, tx.blockHeight)
+    }
+
+    const spent = new Set<string>()
+    const landed = sweeps.filter(({ line, txid }) => {
+      if ((heights.get(sameTxid(txid)) ?? 0) <= 0) return false
+      for (const coin of line.coins ?? []) spent.add(coin)
+      return true
+    })
+    const waiting = sweeps.filter(sweep => !landed.includes(sweep))
+    for (const { payment, line, txid } of sweeps) {
+      const isShown = heights.has(sameTxid(txid))
+      if (!payment.saved && isShown) this.close(line, txid)
+    }
+    const isBeaten = ({ line }: (typeof sweeps)[number]): boolean =>
+      line.coins?.some(coin => spent.has(coin)) === true
+    for (const { payment, line } of waiting.filter(isBeaten)) {
+      if (payment.saved) continue
+      ledger.append({ kind: 'void', intent: line.id, reason: 'coins spent' })
+    }
+    const paymentsOf = (some: typeof sweeps): Payment[] =>
+      some.map(({ line, txid }) => paymentOf(line, txid))
+    return {
+      landed: paymentsOf(landed),
+      waiting: paymentsOf(waiting.filter(sweep => !isBeaten(sweep)))
+    }
   }
 
   // -------------------------------------------------------------------------
