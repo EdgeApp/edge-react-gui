@@ -62,7 +62,10 @@ function toMicros(amount: PricedAmount, round: 'up' | 'down'): number {
   const bottom = multiplier * rate.bottom
   const down = top / bottom
   const micros = round === 'up' && top % bottom > 0 ? down + BigInt(1) : down
-  return asMicros(Number(micros))
+  if (micros > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new RangeError('It is worth more than can be counted')
+  }
+  return Number(micros)
 }
 
 /** The number JavaScript prints for a rate, as a fraction of whole numbers. */
