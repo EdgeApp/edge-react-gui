@@ -4,7 +4,8 @@ import type { EdgeCurrencyWallet } from 'edge-core-js'
 import type { PluginViewParams } from '../../../components/scenes/GuiPluginViewScene'
 import type {
   RampPluginConfig,
-  RampQuoteRequest
+  RampQuoteRequest,
+  SettlementRange
 } from '../../../plugins/ramps/rampPluginTypes'
 import {
   createExternalRampPlugin,
@@ -87,6 +88,55 @@ describe('createExternalRampPlugin approveQuote', () => {
     const deepQuery = await approveWith(async () => undefined)
 
     expect(deepQuery).toEqual({ wallet: 'Edge', lang: 'en' })
+  })
+})
+
+describe('createExternalRampPlugin settlementRange', () => {
+  const buyRange: SettlementRange = {
+    min: { value: 10, unit: 'minutes' },
+    max: { value: 30, unit: 'minutes' }
+  }
+  const sellRange: SettlementRange = {
+    min: { value: 1, unit: 'days' },
+    max: { value: 3, unit: 'days' }
+  }
+
+  const quotedRanges = async (
+    settlementRange: DirectionSupportData['settlementRange'],
+    direction: 'buy' | 'sell'
+  ): Promise<SettlementRange[]> => {
+    const support: DirectionSupportData = {
+      paymentTypes: ['sepa'],
+      countries: ['DE'],
+      cryptoAssets: [{ pluginId: 'bitcoin', tokenId: null }],
+      settlementRange,
+      deepPath: '/'
+    }
+    const plugin = createExternalRampPlugin(
+      'test-ramp',
+      {
+        partnerIcon: 'icon.png',
+        guiPlugin: GUI_PLUGIN,
+        buy: support,
+        sell: support
+      },
+      {} as unknown as RampPluginConfig
+    )
+    const quotes = await plugin.fetchQuotes({ ...REQUEST, direction })
+    return quotes.map(quote => quote.settlementRange)
+  }
+
+  it('shows a fixed range on every quote', async () => {
+    expect(await quotedRanges(sellRange, 'buy')).toEqual([sellRange])
+    expect(await quotedRanges(sellRange, 'sell')).toEqual([sellRange])
+  })
+
+  it('asks a range function for each request', async () => {
+    const pickRange = (request: RampQuoteRequest): SettlementRange =>
+      request.direction === 'buy' ? buyRange : sellRange
+
+    expect(await quotedRanges(pickRange, 'buy')).toEqual([buyRange])
+    expect(await quotedRanges(pickRange, 'sell')).toEqual([sellRange])
   })
 })
 
