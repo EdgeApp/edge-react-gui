@@ -19,7 +19,7 @@ import { ClientKeys, hashKey } from './clientKeys'
 import { readPoolConfig } from './config'
 import { type Clock, realClock } from './engineClient'
 import { canVoidSaved, Ledger, type NewEntry } from './ledger'
-import { PLUGIN_IDS, rulesOf } from './plugins'
+import { leastPaid, PLUGIN_IDS } from './plugins'
 import { pinOf, STATUSES } from './server'
 import { FakeEngine } from './test/fakeEngine'
 import { PLUGINS } from './test/helpers'
@@ -700,7 +700,7 @@ describe('the hand install', () => {
       ].sort()
     )
     for (const pluginId of PLUGIN_IDS) {
-      const { least = '1' } = rulesOf(pluginId)
+      const least = leastPaid(pluginId)
       const row = new RegExp(
         `^\\| .*\`${pluginId}\`.* \\| \`${least}\` \\|$`,
         'm'
