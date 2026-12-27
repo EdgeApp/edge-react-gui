@@ -1,0 +1,197 @@
+// The number a signed payment carries, on the chains that count a wallet's
+// payments: XRP's and Stellar's sequence, a Cosmos signer's, Base's nonce. It
+// is read back from what `sign-tx` answers, since no route shows the plugin's
+// own. Bytes that are cut, or in any form but the plugins', give no number.
+
+import { asMaybe, asObject } from 'cleaners'
+
+import { asNativeAmount } from './money'
+
+/** What `sign-tx` answers of the transaction. */
+export interface SignedTx {
+  signedTx: string
+  otherParams?: unknown
+}
+
+type Reader = (tx: SignedTx) => string | undefined
+
+/** By plugin, for `COUNTING_PLUGINS`. */
+const READERS: Record<string, Reader> = {
+  base: tx => asMaybe(asBaseParams)(tx.otherParams)?.nonceUsed,
+  cosmoshub: tx => cosmosSequence(fromHex(tx.signedTx)),
+  osmosis: tx => cosmosSequence(fromHex(tx.signedTx)),
+  ripple: tx => xrpSequence(fromHex(tx.signedTx)),
+  stellar: tx => stellarSequence(fromBase64(tx.signedTx)),
+  thorchainrune: tx => cosmosSequence(fromHex(tx.signedTx))
+}
+
+const asBaseParams = asObject({ nonceUsed: asNativeAmount })
+
+/** The number, or undefined when it cannot be read. */
+export function signedNumber(
+  pluginId: string,
+  tx: SignedTx
+): string | undefined {
+  try {
+    return READERS[pluginId](tx)
+  } catch {
+    // A reader ran past the end of the bytes.
+  }
+}
+
+function fromHex(text: string): Bytes {
+  if (!/^([0-9a-f]{2})+$/i.test(text)) throw new TypeError('Expected hex')
+  return new Bytes(Buffer.from(text, 'hex'))
+}
+
+function fromBase64(text: string): Bytes {
+  const bytes = Buffer.from(text, 'base64')
+  if (bytes.toString('base64') !== text) throw new TypeError('Expected base64')
+  return new Bytes(bytes)
+}
+
+/** Bytes read from the front. Reading past the end throws. */
+class Bytes {
+  private at = 0
+
+  constructor(private readonly bytes: Buffer) {}
+
+  get left(): number {
+    return this.bytes.length - this.at
+  }
+
+  take(length: number): Buffer {
+    if (length > this.left) throw new RangeError('The bytes are cut')
+    this.at += length
+    return this.bytes.subarray(this.at - length, this.at)
+  }
+
+  byte(): number {
+    return this.take(1)[0]
+  }
+
+  uint32(): number {
+    return this.take(4).readUInt32BE()
+  }
+
+  /** A protobuf number: seven bits a byte, the lowest first. */
+  varint(): bigint {
+    let value = BigInt(0)
+    for (let shift = 0; shift < 70; shift += 7) {
+      const byte = this.byte()
+      value |= BigInt(byte & 0x7f) << BigInt(shift)
+      if (byte < 0x80) return value
+    }
+    throw new RangeError('The number is too long')
+  }
+}
+
+// ---------------------------------------------------------------------------
+// XRP: fields in the order of their types, each with a one- or two-byte header
+// (https://xrpl.org/docs/references/protocol/binary-format)
+
+const XRP_SEQUENCE = '2.4'
+const XRP_SIGNATURE = '7.4'
+/** The last field of a payment with no memo. */
+const XRP_DESTINATION = '8.3'
+
+function xrpSequence(blob: Bytes): string | undefined {
+  const fields = new Map<string, Buffer>()
+  while (blob.left > 0) {
+    const header = blob.byte()
+    const type = header >> 4 === 0 ? blob.byte() : header >> 4
+    const field = (header & 15) === 0 ? blob.byte() : header & 15
+    fields.set(`${type}.${field}`, xrpValue(type, blob))
+  }
+  if (!fields.has(XRP_SIGNATURE) || !fields.has(XRP_DESTINATION)) return
+  return fields.get(XRP_SEQUENCE)?.readUInt32BE().toString()
+}
+
+function xrpValue(type: number, blob: Bytes): Buffer {
+  switch (type) {
+    case 1:
+      return blob.take(2)
+    case 2:
+      return blob.take(4)
+    case 6: {
+      // The top bit is set for a token, whose code and issuer follow:
+      const amount = blob.take(8)
+      if (amount[0] >= 0x80) blob.take(40)
+      return amount
+    }
+    case 7:
+    case 8: {
+      const length = blob.byte()
+      return blob.take(
+        length <= 192 ? length : 193 + (length - 193) * 256 + blob.byte()
+      )
+    }
+    default:
+      throw new TypeError('A payment has no such field')
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Stellar: an envelope of version 1, in XDR
+
+const ENVELOPE_TX = 2
+const ED25519 = 0
+const MUXED_ED25519 = 0x100
+
+/** One signature: how many, whose, how long, and its 64 bytes. */
+const STELLAR_SIGNATURE = 4 + 4 + 4 + 64
+
+function stellarSequence(envelope: Bytes): string | undefined {
+  if (envelope.uint32() !== ENVELOPE_TX) return
+  const account = envelope.uint32()
+  if (account === MUXED_ED25519) envelope.take(8)
+  else if (account !== ED25519) return
+  envelope.take(32)
+  envelope.take(4) // the fee
+  const sequence = envelope.take(8).readBigInt64BE()
+
+  // The operations are not read, but the end must be one whole signature:
+  envelope.take(envelope.left - STELLAR_SIGNATURE)
+  if (envelope.uint32() !== 1) return
+  envelope.take(4)
+  if (envelope.uint32() !== 64) return
+  return sequence.toString()
+}
+
+// ---------------------------------------------------------------------------
+// Cosmos: a `TxRaw`, in protobuf
+
+/** A message's fields. One that is given twice, or no such form, throws. */
+function protobuf(message: Bytes): Map<number, bigint | Buffer> {
+  const fields = new Map<number, bigint | Buffer>()
+  while (message.left > 0) {
+    const tag = Number(message.varint())
+    const field = tag >> 3
+    if (fields.has(field)) throw new TypeError('A field is given twice')
+    if ((tag & 7) === 0) fields.set(field, message.varint())
+    else if ((tag & 7) === 2)
+      fields.set(field, message.take(Number(message.varint())))
+    else throw new TypeError('A payment has no such field')
+  }
+  return fields
+}
+
+function inner(message: Map<number, bigint | Buffer>, field: number): Bytes {
+  const value = message.get(field)
+  if (!Buffer.isBuffer(value)) throw new TypeError('A field is missing')
+  return new Bytes(value)
+}
+
+function cosmosSequence(raw: Bytes): string | undefined {
+  // body_bytes = 1, auth_info_bytes = 2, signatures = 3:
+  const tx = protobuf(raw)
+  if (inner(tx, 1).left === 0 || inner(tx, 3).left !== 64) return
+  // signer_infos = 1, fee = 2:
+  const signer = protobuf(inner(protobuf(inner(tx, 2)), 1))
+  // public_key = 1, mode_info = 2, sequence = 3:
+  inner(signer, 1)
+  inner(signer, 2)
+  // Protobuf leaves out a number that is zero:
+  const sequence = signer.get(3) ?? BigInt(0)
+  return typeof sequence === 'bigint' ? sequence.toString() : undefined
+}
