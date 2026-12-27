@@ -345,7 +345,7 @@ The `link.promoId == null` guard is the precedence rule from [decision 7.3](#73-
 
 `checkAndAddExpiredPromos` writes the same `promoId` onto the notification it stores for an expired card, so a promo tapped after it lapses attributes to the card it came from just as the carousel copy does.
 
-The notification center previously sent every card call-to-action straight to `openBrowserUri`, which meant an `edge://exchange/...` card in that surface opened a browser. It now routes through `linkReferralWithCurrencies` like the carousel does; a non-Edge URL still ends up at `Linking.openURL` through that function's own `type === 'other'` fallback. The scene also completes the notification only when the launch returned `true`, so backing out of the wallet picker no longer retires the promo unread.
+The notification center previously sent every card call-to-action straight to `openBrowserUri`, which meant an `edge://exchange/...` card in that surface opened a browser. It now routes through `linkReferralWithCurrencies` like the carousel does; a non-Edge URL still ends up at `Linking.openURL` through that function's own `type === 'other'` fallback. The scene also completes the notification only when the launch returned `true`, so backing out of the wallet picker, or following a link that is refused with an error message, no longer retires the promo unread.
 
 ### 4.5 Outcomes
 
@@ -579,13 +579,13 @@ Reopen if: link assets need a field wallets do not have, such as a preferred pro
 
 ### 7.8 handleLink returns a boolean
 
-Chosen: `handleLink` and `launchDeepLink` return `Promise<boolean>`, false meaning the user backed out of a prompt the link raised.
+Chosen: `handleLink` and `launchDeepLink` return `Promise<boolean>`, false meaning the user backed out of a prompt the link raised, or the link was refused with an error message.
 
 Rejected: keeping `void` and having the notification center complete the notification unconditionally. Dismissing the wallet picker would then retire an unread promo, and the user has no way to get the card back.
 
 Rejected: throwing on dismissal. Dismissal is a normal outcome, and every existing caller would need a catch that swallows it.
 
-Reopen if: callers need to distinguish more outcomes than "followed" and "backed out", which would argue for a result object.
+Reopen if: callers need to distinguish more outcomes than "followed" and "not followed", which would argue for a result object.
 
 ### 7.9 A ramp link that names no asset replaces an earlier forced wallet
 

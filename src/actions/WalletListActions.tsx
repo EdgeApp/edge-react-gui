@@ -39,9 +39,9 @@ export function updateWalletsSort(walletsSort: SortOption): ThunkAction<void> {
  * the URL itself wins, because an external link has no other way to name one,
  * so an explicit value there is a deliberate override.
  *
- * Returns false when the user backed out of a prompt the link raised, so a
- * caller that retires a surface on tap (the notification center) can leave it
- * in place.
+ * Returns false when the user backed out of a prompt the link raised, or when
+ * the link was refused with an error message. A caller that retires a surface
+ * on tap (the notification center) can then leave it in place.
  */
 export function linkReferralWithCurrencies(
   navigation: NavigationBase,

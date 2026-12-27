@@ -1,3 +1,4 @@
+import type { NavigationState, PartialState } from '@react-navigation/native'
 import { floor, mul } from 'biggystring'
 import { asMaybe } from 'cleaners'
 import type {
@@ -57,7 +58,7 @@ import { logEvent } from '../util/tracking'
 import { base58ToUuid, isEmail } from '../util/utils'
 import { activatePromotion } from './AccountReferralActions'
 import { checkAndShowLightBackupModal } from './BackupModalActions'
-import { logoutRequest } from './LoginActions'
+import { getRootNavigation, logoutRequest } from './LoginActions'
 import { launchPaymentProto } from './PaymentProtoActions'
 import { updateFiatPurchaseCount } from './RequestReviewActions'
 import { doRequestAddress, handleWalletUris } from './ScanActions'
@@ -330,10 +331,31 @@ async function watchWallets(account: EdgeAccount): Promise<boolean> {
 }
 
 /**
+ * False if neither this navigator nor one mounted inside it has the scene.
+ * `DeepLinkingManager` borrows the login scene's navigation prop, which does
+ * not report what is mounted inside `edgeApp`. Any scene might be there.
+ */
+function mightHaveScene(
+  state: NavigationState | PartialState<NavigationState>,
+  sceneName: string
+): boolean {
+  return (
+    // A navigator that has not mounted yet has no route names:
+    state.routeNames?.includes(sceneName) === true ||
+    state.routes.some(route =>
+      route.state != null
+        ? mightHaveScene(route.state, sceneName)
+        : route.name === 'edgeApp'
+    )
+  )
+}
+
+/**
  * Follow a link.
  * @returns false when the user backed out of a prompt the link raised (a
- * wallet picker they dismissed), so callers can leave whatever surface sent
- * them here untouched. True otherwise.
+ * wallet picker they dismissed), or when the link was refused with an error
+ * message. Callers can then leave whatever surface sent them here untouched.
+ * True otherwise.
  */
 async function handleLink(
   navigation: NavigationBase,
@@ -387,7 +409,7 @@ async function handleLink(
       const plugin = guiPlugins[pluginId]
       if (plugin?.pluginId == null || plugin?.pluginId === 'custom') {
         showError(`No plugin named "${pluginId}" exists`)
-        break
+        return false
       }
 
       // Check the disabled status:
@@ -396,7 +418,7 @@ async function handleLink(
         state.ui.exchangeInfo.sell.disablePlugins[pluginId] === true
       ) {
         showError(`Plugin "${pluginId}" is disabled`)
-        break
+        return false
       }
 
       navigation.push('pluginView', {
@@ -417,7 +439,7 @@ async function handleLink(
       const plugin = guiPlugins[pluginId]
       if (plugin?.nativePlugin == null) {
         showError(new Error(`No fiat plugin named "${pluginId}" exists`))
-        break
+        return false
       }
 
       // Check the disabled status:
@@ -425,7 +447,7 @@ async function handleLink(
         state.ui.exchangeInfo[direction].disablePlugins[pluginId] ?? {}
       if (disableProviders === true) {
         showError(`Plugin "${pluginId}" is disabled`)
-        break
+        return false
       }
 
       await executePlugin({
@@ -466,8 +488,7 @@ async function handleLink(
         break
       }
       // Handle with legacy fiat plugin handler
-      fiatProviderDeeplinkHandler(link)
-      break
+      return fiatProviderDeeplinkHandler(link)
     }
 
     case 'promotion':
@@ -559,7 +580,7 @@ async function handleLink(
       const [address] = await wallet.getAddresses({ tokenId: null })
       if (address == null) {
         showError(lstrings.alert_deep_link_no_wallet_for_uri)
-        break
+        return false
       }
       const response = await fetch(`${link.uri}${address.publicAddress}`)
       if (response.ok) {
@@ -570,7 +591,7 @@ async function handleLink(
         showError(lstrings.azteco_service_unavailable)
       }
       navigation.navigate('home')
-      break
+      return response.ok
     }
 
     case 'walletConnect':
@@ -879,7 +900,7 @@ async function handleLink(
 
       if (matchingWalletIdsAndUris.length === 0 && createWalletAsset == null) {
         showToast(lstrings.alert_deep_link_no_wallet_for_uri)
-        break
+        return false
       }
 
       if (matchingWalletIdsAndUris.length === 1) {
@@ -912,13 +933,15 @@ async function handleLink(
     }
 
     case 'scene': {
-      try {
-        navigation.navigate(link.sceneName as any, link.query as any)
-      } catch (e) {
+      // Navigating to an unknown scene does nothing in a release build:
+      const rootState = getRootNavigation(navigation).getState()
+      if (!mightHaveScene(rootState, link.sceneName)) {
         showError(
           `Deep link failed. Unable to navigate to: '${link.sceneName}'`
         )
+        return false
       }
+      navigation.navigate(link.sceneName as any, link.query as any)
       break
     }
 
@@ -931,6 +954,7 @@ async function handleLink(
           break
         default:
           showError(`Unknown modal: '${link.modalName}'`)
+          return false
       }
       break
     }
@@ -977,7 +1001,7 @@ async function handleLink(
       if (!result.success) {
         showError(result.error)
       }
-      break
+      return result.success
     }
 
     case 'rewards': {

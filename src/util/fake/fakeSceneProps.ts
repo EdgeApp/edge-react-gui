@@ -16,6 +16,18 @@ import type {
   WalletsTabSceneProps
 } from '../../types/routerTypes'
 
+type FakeNavigatorState = ReturnType<typeof fakeNavigation.getState>
+
+/** A navigator with these scenes, whose open scene may hold another one. */
+export const fakeNavigatorState = (
+  routeNames: FakeNavigatorState['routeNames'],
+  nested?: FakeNavigatorState
+): FakeNavigatorState => ({
+  ...fakeNavigation.getState(),
+  routes: [{ key: `${routeNames[0]}-0`, name: routeNames[0], state: nested }],
+  routeNames
+})
+
 export const fakeNavigation: NavigationProp<any> = {
   addListener() {
     return () => undefined
