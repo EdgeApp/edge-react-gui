@@ -452,7 +452,6 @@ export default [
 
       'src/plugins/gui/RewardsCardPlugin.tsx',
 
-      'src/plugins/gui/util/fetchRevolut.ts',
       'src/plugins/gui/util/initializeProviders.ts',
 
       'src/plugins/stake-plugins/generic/policyAdapters/CardanoKilnAdaptor.ts',
