@@ -1401,11 +1401,12 @@ describe('a wallet’s whole balance', () => {
     chain.pay({ from: 'spendAddress', to: 'lane', amount: BigInt(5e5) })
     chain.down = true
     assert.equal(wallet.ratio, 1)
-    for (const resyncs of [1, 2]) {
+    // The second one goes on with the first one's look:
+    for (let i = 0; i < 2; ++i) {
       const work = codeOf(pool.spender.sendHome(home('solana', null)))
       assert.equal(await pool.clock.minutes(work), 3)
       assert.equal(await work, 'wallets loading')
-      assert.equal(pool.fake.count('resync'), resyncs)
+      assert.equal(pool.fake.count('resync'), 1)
       assert.equal(pool.fake.count('signTx'), 0)
       assertUntouched(pool, 'solana')
     }
@@ -1510,6 +1511,23 @@ describe('a wallet’s whole balance', () => {
     await pool.clock.run(Promise.all([first, second]))
     assert.equal(pool.fake.count('resync'), 2)
     assert.ok((pool.spender.currentSince('spend') ?? 0) >= since)
+  })
+
+  it('goes on with a look that took too long, unless it needs a newer one', async () => {
+    for (const isNewer of [false, true]) {
+      const pool = await withSpendWallet('solana')
+      const wallet = pool.fake.wallet('spend')
+      wallet.held.add('balance')
+      const first = codeOf(pool.spender.makeCurrent('spend'))
+      assert.equal(await pool.clock.run(first), 'wallets loading')
+      wallet.held.clear()
+      await pool.clock.pass(MINUTES)
+      assert.equal(pool.spender.isCurrent('spend'), false)
+      const since = isNewer ? pool.clock.now().getTime() : 0
+      await pool.clock.run(pool.spender.makeCurrent('spend', since))
+      assert.equal(pool.fake.count('resync'), isNewer ? 2 : 1)
+      assert.ok((pool.spender.currentSince('spend') ?? 0) >= since)
+    }
   })
 
   it('is refused when the engine restarted since it was read', async () => {
