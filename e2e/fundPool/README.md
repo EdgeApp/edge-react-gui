@@ -23,6 +23,8 @@ step fails and its text does not help, stop there. Nothing is lost by waiting.
 - [Repairs](#repairs): [an open payment](#an-open-payment),
   [a payment the chain dropped](#a-payment-the-chain-dropped),
   [a wallet that waits](#a-wallet-that-waits),
+  [a wallet that will not load](#a-wallet-that-will-not-load),
+  [money that comes late to a worn-out wallet](#money-that-comes-late-to-a-worn-out-wallet),
   [a recovered key's wallet that stays](#a-recovered-keys-wallet-that-stays),
   [a token that cannot be sent home](#a-token-that-cannot-be-sent-home),
   [a ledger that will not load](#a-ledger-that-will-not-load)
@@ -885,9 +887,10 @@ paid twice.
 it once it is saved. It stays in the ledger and counts. Make
 [the chain's check](#the-check-for-each-chain), and have the caller ask again
 with a **new** `requestId`. On Litecoin, Dogecoin and Bitcoin it must ask for
-**another amount** too, if only by one unit. The same coins, address and amount
-give the same transaction, which belongs to the first request, and the answer is
-`blocked: payment amount` each time. If the wallet's balance stays too low, its
+**another amount** too, less by the chain's [least payment](#add-another-chain)
+or by more. The same coins, address and amount give the same transaction, which
+belongs to the first request, and the answer is `blocked: payment amount` each
+time. If the wallet's balance stays too low, its
 coins are still marked as used. On Litecoin, Dogecoin and Bitcoin type
 `edge-cli --no-spawn resync-blockchain --wallet-id='<wallet id>'`. On Cardano,
 restart the engine, as in step 6 of [an open payment](#an-open-payment).
@@ -974,8 +977,9 @@ ids of the wallets that did not load:
 edge-cli --no-spawn wait-for-all-wallets | jq -r '.unloadedWallets[].walletId'
 ```
 
-**If its id is there**, it did not load: archive it again. Otherwise it did, and
-the service goes on with a spend wallet in service by itself, and with a
+**If its id is there, or the command ended with an error**, take it for not
+loaded: archive it again. With no error and without its id there, it did load.
+The service goes on with a spend wallet in service by itself, and with a
 recovered key at its next `recover`, or by itself four days later. A worn-out one
 you empty by hand: in the Edge app, signed in to the pool account, send its
 tokens and then all of its coin to the funding wallet. Enter each payment with
@@ -999,7 +1003,9 @@ is missing, and after a time in which the engine or a chain's nodes were away.
 
 2. Look each one's address up, as in step 2 of
    [the part before](#a-wallet-that-will-not-load). That works for an archived
-   wallet too. Go on with each one that holds something.
+   wallet too. Most of them still hold their chain's reserve, which cannot be
+   sent. So go on only with one that holds a token, or more of its coin than the
+   reserve and a fee.
 3. Take it out of the archive:
 
    ```sh
@@ -1013,8 +1019,9 @@ is missing, and after a time in which the engine or a chain's nodes were away.
 
 `recover` puts a wallet's key into the pool account, and takes the wallet out
 again when it is empty. Four days after a `recover` that could not do that, the
-service tries by itself once an hour. It sends home what the wallet holds. One
-that it cannot empty stays, and the log names it each time:
+service tries by itself, and again an hour after each try ended. It sends home
+what the wallet holds. One that it cannot empty stays, and the log names it each
+time:
 
 - `Its last payment is in no block`: look for that payment in a block explorer.
   While the chain has it, wait. **On Cardano**, if the chain has dropped it,
@@ -1433,10 +1440,10 @@ this.** A person does, in one of two ways:
   [a wallet that will not load](#a-wallet-that-will-not-load) shows, or the
   second way.
 - Or leave it to the service, and call no more with this key. Four days after
-  the first call it reads the wallet once an hour with more time, up to 45
-  minutes, sends home what it finds, and takes the wallet out of the account.
-  The log names the wallet at each failed call. This shows the last thing that
-  happened to it:
+  the first call it reads the wallet with more time, up to 45 minutes, and again
+  an hour after each try ended. It sends home what it finds, and takes the wallet
+  out of the account. The log names the wallet at each failed call. This shows
+  the last thing that happened to it:
 
   ```sh
   grep -hE '"(imported|archived)"' "$POOL"/ledger/*.jsonl | grep '<wallet id>' | tail -n 1 | jq -r .kind
