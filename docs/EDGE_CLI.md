@@ -979,7 +979,7 @@ points and fails on any module no gate path covers — about two and a half
 minutes
 that the great majority of commits in this repository have no reason to pay,
 and a hook people skip with `--no-verify` also skips the `tsc` and `jest` that
-were there before the CLI existed. Travis runs all of them unconditionally.
+were there before the CLI existed. CI runs all of them unconditionally.
 
 Both offline suites run with `EDGE_CLI_CHECK_RESPONSES=strict`, so every
 response they provoke is checked against its route's own `returns` cleaner and
