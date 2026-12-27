@@ -31,6 +31,9 @@ export interface LandingCheck {
 }
 
 export const IS_ABSENT = 'It must not be on the chain'
+/** A chain that stood still can take it as it goes on, so the look is last. */
+const thenAbsent = (enough: string): string =>
+  `${enough}. Only after that, look for the payment once more. ${IS_ABSENT}`
 const byNumber: LandingCheck = {
   waitMs: 0,
   words:
@@ -115,7 +118,9 @@ const RULES: Record<string, PluginRules> = {
     isNotAccepted: message => message.includes('recipient must optin asset'),
     neverLands: {
       waitMs: 3 * HOURS,
-      words: `${IS_ABSENT}, and the chain must have made more than 1,000 rounds since then`
+      words: thenAbsent(
+        "The chain must have made more than 1,000 rounds since the payment's `at`"
+      )
     }
   },
   base: {
@@ -178,7 +183,9 @@ const RULES: Record<string, PluginRules> = {
     // It signs with a `LastLedgerSequence` 20 past the height that it knows:
     neverLands: {
       waitMs: 10 * MINUTES,
-      words: `${IS_ABSENT}, and the ledger must have validated more than 20 ledgers since the payment's \`at\`. README.md, "The check for each chain", has the command that shows it`
+      words: thenAbsent(
+        'The ledger must have validated more than 20 ledgers since the payment\'s `at`. README.md, "The check for each chain", has the command that shows it'
+      )
     }
   },
   solana: {
@@ -189,7 +196,9 @@ const RULES: Record<string, PluginRules> = {
     leastToOpen: '1238880',
     neverLands: {
       waitMs: 10 * MINUTES,
-      words: `${IS_ABSENT}, and the chain must have made more than 150 blocks since then`
+      words: thenAbsent(
+        "The chain must have made more than 150 blocks since the payment's `at`"
+      )
     }
   },
   stellar: { readNumber: stellarNumber, lateTxid: true, neverLands: byNumber },
@@ -205,7 +214,9 @@ const RULES: Record<string, PluginRules> = {
     // It runs out by the date of the newest block, and not by the clock:
     neverLands: {
       waitMs: 10 * MINUTES,
-      words: `${IS_ABSENT}, and the chain must have a block that is dated more than 10 minutes after the payment's \`at\``
+      words: thenAbsent(
+        "The chain must have a block that is dated more than 10 minutes after the payment's `at`, both in UTC"
+      )
     }
   }
 }
