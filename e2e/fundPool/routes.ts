@@ -24,6 +24,7 @@ import {
 } from './money'
 import { leastPaid } from './plugins'
 import { multiplierOf, NoPrice, type Prices } from './prices'
+import { RequestRefused } from './requests'
 import { Refusal, route, type Routes } from './server'
 import type { Spender } from './spend'
 import type { Stopping } from './stopping'
@@ -420,6 +421,25 @@ export function poolRoutes(parts: PoolParts): Routes {
         throw new Refusal(
           'already recorded',
           'The ledger has this transaction already'
+        )
+      }
+      // The pool's own payment may be entered here in place of `settle`, which
+      // could then never have its txid. A wallet shows the fee with the amount:
+      const own = [...ledger.state.open.values()].find(
+        ({ line, sentTxid }) =>
+          line.pluginId === pluginId &&
+          (sentTxid ?? line.txid) == null &&
+          line.currency === poolAsset.currency &&
+          [
+            BigInt(line.nativeAmount),
+            BigInt(line.nativeAmount) + BigInt(line.feeNative)
+          ].includes(BigInt(nativeAmount))
+      )
+      if (own != null) {
+        throw new RequestRefused(
+          'unresolved',
+          'This may be a payment of the pool that is open. A person closes that one with `pool settle`, and not with `record`',
+          own.line.id
         )
       }
     }

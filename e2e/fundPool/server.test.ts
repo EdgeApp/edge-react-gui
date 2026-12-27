@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { readdirSync } from 'node:fs'
 import { connect as connectTcp, type Socket } from 'node:net'
 import { describe, it } from 'node:test'
 import { connect as connectTls, type TLSSocket } from 'node:tls'
@@ -371,6 +372,13 @@ describe('the log', () => {
         )
       ],
       [
+        'GET /system',
+        route(
+          () => undefined,
+          async () => readdirSync('/planted words') as object
+        )
+      ],
+      [
         'GET /odd',
         route(
           () => undefined,
@@ -382,7 +390,7 @@ describe('the log', () => {
       ]
     ])
     const service = await serve({ routes: broken })
-    for (const name of ['GET /broken', 'GET /odd']) {
+    for (const name of ['GET /broken', 'GET /system', 'GET /odd']) {
       const { status, body } = await service.call(name)
       assert.equal(status, 500)
       assert.deepEqual(body, {
@@ -393,6 +401,11 @@ describe('the log', () => {
     assert.match(
       service.logs[0],
       /An unforeseen RangeError at server\.test\.ts:\d+$/
+    )
+    // One that Node threw is named by the line that called it:
+    assert.match(
+      service.logs.find(line => line.includes('unforeseen Error')) ?? '',
+      /An unforeseen Error at server\.test\.ts:\d+$/
     )
     assert.ok(!service.logs.join().includes('planted'))
   })
