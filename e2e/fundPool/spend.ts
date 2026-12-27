@@ -973,6 +973,32 @@ export class Spender {
     )
   }
 
+  /**
+   * Comes before a wallet is archived for being empty. Cardano's plugin does
+   * not show a coin that a dropped payment spent, until the engine restarts.
+   * So the last payment out of the wallet must be in a block.
+   */
+  async checkLanded(walletId: string): Promise<void> {
+    const { ledger, stopping } = this.parts
+    const last = ledger.state
+      .paymentsFrom(walletId)
+      .filter(payment => !payment.void)
+      .pop()
+    if (last == null) return
+    const { line, sentTxid: txid } = last
+    if (txid != null) {
+      const shown = await stopping.whileRunning(
+        async () =>
+          await this.findTxs(walletId, line.tokenId, [{ txid, at: line.at }])
+      )
+      if ((shown.get(sameTxid(txid))?.blockHeight ?? 0) > 0) return
+    }
+    throw new SpendRefused(
+      'wallets loading',
+      `Its last payment is in no block. The chain may have dropped ${line.id}`
+    )
+  }
+
   // -------------------------------------------------------------------------
   // A current view
 
@@ -984,11 +1010,12 @@ export class Spender {
    * before `since` is not good enough.
    */
   async makeCurrent(walletId: string, since = 0): Promise<void> {
-    this.parts.stopping.check()
-    let making = this.making.get(walletId)
-    if (making == null) {
-      making = this.readAgain(walletId, since).finally(() => {
-        this.making.delete(walletId)
+    const { stopping } = this.parts
+    stopping.check()
+    const underWay = this.making.get(walletId)
+    if (underWay != null) {
+      await stopping.whileRunning(async () => {
+        await underWay
       })
       if ((this.views.get(walletId)?.at ?? -1) >= since) return
       await this.makeCurrent(walletId, since)
@@ -1003,8 +1030,41 @@ export class Spender {
     })
   }
 
+  /**
+   * Every address that a wallet has had, as far as is known. A wallet of
+   * Bitcoin's kind gives another address once one is used, and a payment to
+   * the old one still comes in. Its own transactions name them all.
+   */
+  async addressesOf(wallet: {
+    walletId: string
+    pluginId: string
+  }): Promise<ReadonlySet<string>> {
+    const { engine } = this.parts
+    const { walletId, pluginId } = wallet
+    const [given, history] = await Promise.all([
+      engine.addresses(walletId),
+      rulesOf(pluginId).isBitcoinLike === true
+        ? engine.transactions({ walletId, tokenId: null })
+        : []
+    ])
+    const known = this.addresses.get(walletId) ?? new Set()
+    this.addresses.set(walletId, known)
+    for (const address of [
+      ...given,
+      ...history.flatMap(tx => tx.ourReceiveAddresses)
+    ]) {
+      known.add(sameAddress(address))
+    }
+    return known
+  }
+
   /** Whether what the wallet shows is still what `makeCurrent` made it read. */
   isCurrent(walletId: string): boolean {
+    return this.currentSince(walletId) != null
+  }
+
+  /** When the view that is current was begun, or undefined when none is. */
+  currentSince(walletId: string): number | undefined {
     const view = this.views.get(walletId)
     if (view?.current !== true) return
     if (view.engine === this.parts.engine.restarts) return view.at
@@ -1162,11 +1222,9 @@ export class Spender {
   }
 
   /** The payments out of a wallet or to its addresses, but void ones. */
-  private paymentsOf(
-    walletId: string,
-    addresses: ReadonlySet<string>
-  ): IntentState[] {
+  private paymentsOf(walletId: string): IntentState[] {
     const { state } = this.parts.ledger
+    const addresses = this.addresses.get(walletId) ?? []
     return [
       ...state.paymentsFrom(walletId),
       ...[...addresses].flatMap(address => state.paymentsTo(address))
@@ -1174,10 +1232,10 @@ export class Spender {
   }
 
   /** Whether no payment out of a wallet or to it is queued or open. */
-  isClosed(walletId: string, addresses: ReadonlySet<string>): boolean {
+  isClosed(walletId: string): boolean {
     return (
-      !this.isAwaited(addresses) &&
-      this.paymentsOf(walletId, addresses).every(({ saved }) => saved)
+      !this.isAwaited(walletId) &&
+      this.paymentsOf(walletId).every(({ saved }) => saved)
     )
   }
 
@@ -1185,16 +1243,14 @@ export class Spender {
    * Whether every payment out of a wallet and to it is closed, and the wallet
    * shows each one sent lately as confirmed.
    */
-  private async isSettled(
-    walletId: string,
-    addresses: ReadonlySet<string>
-  ): Promise<boolean> {
-    if (!this.isClosed(walletId, addresses)) return false
+  private async isSettled(walletId: string): Promise<boolean> {
+    if (!this.isClosed(walletId)) return false
     const recent = new Map<string | null, Array<{ txid: string; at: string }>>()
-    for (const payment of this.paymentsOf(walletId, addresses)) {
+    for (const payment of this.paymentsOf(walletId)) {
       const { line, sentTxid, sentAt } = payment
       if (sentTxid == null || sentAt == null) return false
-      if (this.now() - Date.parse(sentAt) > RECENT_MS) continue
+      const lastSentAt = this.sentAgainAt.get(line.id) ?? Date.parse(sentAt)
+      if (this.now() - lastSentAt > RECENT_MS) continue
       recent.set(line.tokenId, [
         ...(recent.get(line.tokenId) ?? []),
         { txid: sentTxid, at: line.at }
@@ -1210,9 +1266,6 @@ export class Spender {
     return true
   }
 }
-
-export const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : 'unknown'
 
 const sameBytes = (): SpendRefused =>
   new SpendRefused(

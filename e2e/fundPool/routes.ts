@@ -5,13 +5,20 @@
 import { asOptional, asString, type Cleaner } from 'cleaners'
 
 import type { Budget, Total } from './budget'
-import { asCount, asExact, type AssetConfig, type ChainConfig } from './config'
+import {
+  asCount,
+  asExact,
+  asPlain,
+  type AssetConfig,
+  type ChainConfig
+} from './config'
 import {
   type Clock,
   type CurrencyWallets,
   type EngineClient,
   EngineUnavailable
 } from './engineClient'
+import { wordsOf } from './errors'
 import type { Leases } from './leases'
 import { dayOf, type Ledger, oneOf } from './ledger'
 import {
@@ -108,7 +115,7 @@ const isSynced = (wallets: CurrencyWallets, walletId: string): boolean =>
 
 export function poolRoutes(parts: PoolParts): Routes {
   const { chains, engine, ledger, prices, spender, clock, stopping } = parts
-  const { leases, maxLeaseMinutes } = parts
+  const { leases, maxLeaseMinutes, log } = parts
 
   const assets = new Map<string, PoolAsset>()
   for (const [chainName, chain] of chains) {
@@ -136,27 +143,38 @@ export function poolRoutes(parts: PoolParts): Routes {
   })
   type FundBody = ReturnType<typeof asFundShape>
 
-  const checkMost = ({ asset }: PoolAsset, nativeAmount: string): void => {
+  const checkAmount = (
+    { asset, chain }: PoolAsset,
+    nativeAmount: string
+  ): void => {
     if (BigInt(nativeAmount) > BigInt(asset.maxFund)) {
       throw new TypeError(`Expected ${asset.maxFund} at most at .nativeAmount`)
+    }
+    const { least } = rulesOf(chain.pluginId)
+    if (
+      asset.tokenId == null &&
+      least != null &&
+      BigInt(nativeAmount) < BigInt(least)
+    ) {
+      throw new TypeError(`Expected ${least} at least at .nativeAmount`)
     }
   }
 
   const asFund: Cleaner<FundBody> = raw => {
     const body = asFundShape(raw)
-    checkMost(body.currency, body.nativeAmount)
+    checkAmount(body.currency, body.nativeAmount)
     return body
   }
 
   const fund = async (body: FundBody): Promise<object> => {
-    const { requestId, currency: found, address, nativeAmount } = body
+    const { requestId, currency: poolAsset, address, nativeAmount } = body
     return paidAnswer(
       await spender.pay({
         purpose: 'fund',
         key: `fund:${requestId}`,
         leaseId: null,
-        chain: found.chainName,
-        currency: found.currency,
+        chain: poolAsset.chainName,
+        currency: poolAsset.currency,
         address,
         nativeAmount,
         run: runOf(body)
@@ -192,25 +210,25 @@ export function poolRoutes(parts: PoolParts): Routes {
 
   const asLease: Cleaner<LeaseBody> = raw => {
     const body = asLeaseShape(raw)
-    const { chain, currency: found, nativeAmount } = body
-    if (found == null && nativeAmount == null) return body
+    const { chain, currency: poolAsset, nativeAmount } = body
+    if (poolAsset == null && nativeAmount == null) return body
     if (nativeAmount == null) {
       throw new TypeError('Expected the amount of .currency at .nativeAmount')
     }
-    if (found?.chainName !== chain) {
+    if (poolAsset?.chainName !== chain) {
       throw new TypeError('Expected a currency of .chain at .currency')
     }
-    checkMost(found, nativeAmount)
+    checkAmount(poolAsset, nativeAmount)
     return body
   }
 
   const lease = async (body: LeaseBody): Promise<object> => {
-    const { requestId, chain, ttlMinutes, currency: found, nativeAmount } = body
+    const { requestId, chain, ttlMinutes, currency, nativeAmount } = body
     const { topUp, ...lent } = await leases.lease({
       requestId,
       chain,
       ttlMinutes,
-      currency: found?.currency ?? null,
+      currency: currency?.currency ?? null,
       nativeAmount: nativeAmount ?? null,
       ...runOf(body)
     })
