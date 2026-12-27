@@ -1297,7 +1297,7 @@ describe('one transaction for one payment', () => {
     const order = { ...equal, key: 'fund:second' }
     assert.equal(
       await pool.clock.run(codeOf(pool.pay('solana', order))),
-      'blocked: payment amount'
+      'busy'
     )
     assert.deepEqual(pool.kinds(), [
       'intent',
@@ -1339,6 +1339,22 @@ describe('one transaction for one payment', () => {
     assert.equal(pool.fake.count('broadcastTx'), 1)
     await pool.clock.run(pool.pay('litecoin', order))
     assert.equal(pool.sent('litecoin').length, 2)
+  })
+
+  it('has a repeat go through on a chain without coins', async () => {
+    const pool = await poolOf(['base'])
+    const { txid } = await pool.clock.run(pool.pay('base', equal))
+    const sign = pool.engine.sign.bind(pool.engine)
+    pool.engine.sign = async objectId => {
+      const staged = await sign(objectId)
+      return { ...staged, transaction: { ...staged.transaction, txid } }
+    }
+    const order = { ...equal, key: 'fund:second' }
+    assert.equal(await pool.clock.run(codeOf(pool.pay('base', order))), 'busy')
+    assertUntouched(pool, 'base', 1)
+    pool.engine.sign = sign
+    await pool.clock.run(pool.pay('base', order))
+    assert.equal(pool.sent('base').length, 2)
   })
 
   it('sends a voided payment again with its own old txid', async () => {
