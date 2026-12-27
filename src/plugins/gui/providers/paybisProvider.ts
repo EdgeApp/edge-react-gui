@@ -900,7 +900,9 @@ export const paybisProvider: FiatProviderFactory = {
                 query?: any
                 uri?: string
               }): void => {
-                deeplinkHandlerAsync(link).catch(() => {})
+                deeplinkHandlerAsync(link).catch(async (error: unknown) => {
+                  await showUi.showError(error)
+                })
               }
               await showUi.openExternalWebView({
                 url: `${widgetUrl}?requestId=${requestId}${ott}${promoCodeParam}&successReturnURL=${successReturnURL}&failureReturnURL=${failureReturnURL}`,
@@ -1087,7 +1089,9 @@ export const paybisProvider: FiatProviderFactory = {
                 }
               }
               const onUrlChange = (newUrl: string): void => {
-                onUrlChangeAsync(newUrl).catch(() => {})
+                onUrlChangeAsync(newUrl).catch(async (error: unknown) => {
+                  await showUi.showError(error)
+                })
               }
               await showUi.openWebView({
                 url: webviewUrl,

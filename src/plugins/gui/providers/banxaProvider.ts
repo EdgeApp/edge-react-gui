@@ -843,7 +843,9 @@ export const banxaProvider: FiatProviderFactory = {
                 }
               }
               const handleBuyDeeplink = (link: FiatProviderLink): void => {
-                handleBuyDeeplinkAsync(link).catch(() => {})
+                handleBuyDeeplinkAsync(link).catch(async (error: unknown) => {
+                  await showUi.showError(error)
+                })
               }
               await showUi.openExternalWebView({
                 providerId,
@@ -993,7 +995,11 @@ export const banxaProvider: FiatProviderFactory = {
                 }
               }
               const handleUrlChange = (changeUrl: string): void => {
-                handleUrlChangeAsync(changeUrl).catch(() => {})
+                handleUrlChangeAsync(changeUrl).catch(
+                  async (error: unknown) => {
+                    await showUi.showError(error)
+                  }
+                )
               }
               await showUi.openWebView({
                 url: checkoutUrl,

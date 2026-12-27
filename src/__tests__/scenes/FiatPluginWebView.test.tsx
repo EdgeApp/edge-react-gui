@@ -3,11 +3,16 @@ import { render } from '@testing-library/react-native'
 import * as React from 'react'
 import { WebView } from 'react-native-webview'
 
+import { showError } from '../../components/services/AirshipInstance'
 import { FiatPluginWebViewComponent } from '../../plugins/gui/scenes/FiatPluginWebView'
 import { FakeProviders } from '../../util/fake/FakeProviders'
 import { fakeSellTabSceneProps } from '../../util/fake/fakeSceneProps'
 import { debugLog } from '../../util/logger'
 
+jest.mock('../../components/services/AirshipInstance', () => ({
+  ...jest.requireActual<object>('../../components/services/AirshipInstance'),
+  showError: jest.fn()
+}))
 jest.mock('../../util/logger', () => ({
   ...jest.requireActual<object>('../../util/logger'),
   debugLog: jest.fn()
@@ -86,6 +91,33 @@ describe('FiatPluginWebViewComponent', () => {
     )
     // The provider still gets the whole URL:
     expect(onUrlChange).toHaveBeenCalledWith(event.url)
+    rendered.unmount()
+  })
+
+  it('shows an error from the provider that handles a navigation', async () => {
+    const error = new Error('No order')
+    const rendered = render(
+      <FakeProviders>
+        <FiatPluginWebViewComponent
+          {...fakeSellTabSceneProps('guiPluginWebView', {
+            url: URL_WITH_SESSION,
+            onClose: () => {},
+            onUrlChange: async () => {
+              throw error
+            }
+          })}
+        />
+      </FakeProviders>
+    )
+    const { onNavigationStateChange }: React.ComponentProps<typeof WebView> =
+      rendered.UNSAFE_getByType(WebView).props
+
+    onNavigationStateChange?.({
+      url: 'https://sell.moonpay.com/'
+    } as unknown as Parameters<NonNullable<typeof onNavigationStateChange>>[0])
+    await jest.advanceTimersByTimeAsync(0)
+
+    expect(showError).toHaveBeenCalledWith(error)
     rendered.unmount()
   })
 })

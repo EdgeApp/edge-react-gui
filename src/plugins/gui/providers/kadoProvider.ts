@@ -819,8 +819,11 @@ export const kadoProvider: FiatProviderFactory = {
                     )
                     if (!response.ok) {
                       const text = await response.text()
-                      console.warn(`Error fetching kado blockchains: ${text}`)
-                      return
+                      throw new Error(
+                        `Kado order ${orderId} returned ${
+                          response.status
+                        }: ${text.slice(0, 200)}`
+                      )
                     }
                     const result = await response.json()
 

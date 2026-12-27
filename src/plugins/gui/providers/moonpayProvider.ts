@@ -679,7 +679,9 @@ export const moonpayProvider: FiatProviderFactory = {
                 })
               }
               const handleBuyDeeplink = (link: unknown): void => {
-                handleBuyDeeplinkAsync(link).catch(() => {})
+                handleBuyDeeplinkAsync(link).catch(async (error: unknown) => {
+                  await showUi.showError(error)
+                })
               }
               await showUi.openExternalWebView({
                 url: signedUrl,
@@ -866,7 +868,9 @@ export const moonpayProvider: FiatProviderFactory = {
                   }
                 }
                 const onUrlChange = (uri: string): void => {
-                  onUrlChangeAsync(uri).catch(() => {})
+                  onUrlChangeAsync(uri).catch(async (error: unknown) => {
+                    await showUi.showError(error)
+                  })
                 }
                 await showUi.openWebView({
                   url: signedUrl,
