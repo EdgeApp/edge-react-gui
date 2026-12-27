@@ -8,7 +8,6 @@ import type {
 import * as React from 'react'
 import { ActivityIndicator, type ListRenderItemInfo, View } from 'react-native'
 import { FlatList } from 'react-native-gesture-handler'
-import IonIcon from 'react-native-vector-icons/Ionicons'
 
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useAsyncEffect } from '../../hooks/useAsyncEffect'
@@ -22,6 +21,7 @@ import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { CreateWalletSelectCryptoRow } from '../themed/CreateWalletSelectCryptoRow'
 import { MainButton } from '../themed/MainButton'
 import { SceneHeader } from '../themed/SceneHeader'
+import { VectorIcon } from '../themed/VectorIcon'
 import type { SweepPrivateKeyItem } from './SweepPrivateKeyProcessingScene'
 
 export interface SweepPrivateKeyCompletionParams {
@@ -168,7 +168,8 @@ const SweepPrivateKeyCompletionComponent: React.FC<Props> = props => {
     )
     if (itemStatus.get(tx.tokenId) === 'complete')
       icon = (
-        <IonIcon
+        <VectorIcon
+          font="Ionicons"
           name="checkmark-circle-outline"
           size={theme.rem(1.5)}
           color={theme.iconTappable}
@@ -176,7 +177,8 @@ const SweepPrivateKeyCompletionComponent: React.FC<Props> = props => {
       )
     if (itemStatus.get(tx.tokenId) === 'error')
       icon = (
-        <IonIcon
+        <VectorIcon
+          font="Ionicons"
           name="warning-outline"
           style={{ paddingRight: theme.rem(0.0625) }}
           size={theme.rem(1.5)}
