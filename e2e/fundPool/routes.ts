@@ -35,7 +35,7 @@ import {
 } from './money'
 import { leastPaid } from './plugins'
 import { multiplierOf, NoPrice, type Prices } from './prices'
-import type { KeyFile, Recoveries } from './recover'
+import type { Recoveries } from './recover'
 import type { Payment } from './requests'
 import { Refusal, route, type Routes } from './server'
 import type { Spender } from './spend'
@@ -83,12 +83,19 @@ const asNoBody: Cleaner<undefined> = raw => {
 /** The most keys of one recovery. */
 const MAX_KEYS = 50
 
-const asKeyShape = asExact<KeyFile>({
+const asKeyShape = asExact({
+  /** The caller's own name for it. */
   name: asLabel,
   walletType: asLabel,
+  /** A wallet's private keys, as its plugin keeps them. */
   privateKeys: asOptional(asPrivateKeys),
+  /** One address's private key, of Bitcoin or a chain made from it. */
   wif: asOptional(asPlain)
 })
+type KeyShape = ReturnType<typeof asKeyShape>
+
+/** One key, as the run that made it kept it. */
+export type KeyFile = Pick<KeyShape, 'name' | 'walletType'> & Partial<KeyShape>
 
 const asKeyFile: Cleaner<KeyFile> = raw => {
   const file = asKeyShape(raw)

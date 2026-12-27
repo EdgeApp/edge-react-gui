@@ -27,6 +27,7 @@ import { currencyOf, type Holdings, isRest } from './holdings'
 import { type IntentLine, type Ledger, LedgerUnavailable } from './ledger'
 import { KEY_IS_EMPTY } from './plugins'
 import { type Payment, paymentMade, type Requests } from './requests'
+import type { KeyFile } from './routes'
 import { Refusal, refusalOf } from './server'
 import {
   cannotPay,
@@ -52,17 +53,6 @@ const ARCHIVE_AFTER_MS = 4 * DAYS
 const LOOK_AGAIN_MS = 60 * MINUTES
 
 const NAME = 'recover-'
-
-/** One key, as the run that made it kept it. */
-export interface KeyFile {
-  /** The caller's own name for it. */
-  name: string
-  walletType: string
-  /** A wallet's private keys, as its plugin keeps them. */
-  privateKeys?: PrivateKeys
-  /** One address's private key, of a chain with coins. */
-  wif?: string
-}
 
 export interface Folder {
   folder: string

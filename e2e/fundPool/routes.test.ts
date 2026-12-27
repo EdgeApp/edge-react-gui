@@ -635,7 +635,9 @@ describe('GET /budget', () => {
         ...RUN
       })
       assert.deepEqual(codeOf(reply), [400, 'bad request'])
-      assert.match(reply.body.error, /at \.keys\[0\]\.privateKeys$/)
+      assert.ok(
+        reply.body.error.endsWith(`.keys[0].privateKeys.${field}`) === true
+      )
     }
     assert.equal(service.pool.fake.calls.length, 0)
   })
