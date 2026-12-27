@@ -15,7 +15,8 @@ import {
 import type {
   EdgeAccount,
   EdgeCurrencyInfo,
-  EdgeCurrencyWallet
+  EdgeCurrencyWallet,
+  EdgeDataStore
 } from 'edge-core-js'
 import * as React from 'react'
 
@@ -23,14 +24,19 @@ import { StakeOverviewScene } from '../../components/scenes/Staking/StakeOvervie
 import * as AirshipInstance from '../../components/services/AirshipInstance'
 import { getStakePlugins } from '../../plugins/stake-plugins/stakePlugins'
 import type {
-  PositionAllocation,
   StakePlugin,
-  StakePolicy,
   StakePosition
 } from '../../plugins/stake-plugins/types'
+import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
+import { makeFakeDataStore } from '../../util/fake/fakeDataStore'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeNavigation, fakeSceneProps } from '../../util/fake/fakeSceneProps'
+import {
+  makeFakeAllocation,
+  makeFakeStakePolicy,
+  makeFakeStakePosition
+} from '../../util/fake/fakeStaking'
 
 jest.mock('../../plugins/stake-plugins/stakePlugins', () => ({
   getStakePlugins: jest.fn()
@@ -40,19 +46,23 @@ const mockGetStakePlugins = getStakePlugins as jest.MockedFunction<
   typeof getStakePlugins
 >
 const mockShowToast = jest
-  .spyOn(AirshipInstance, 'showToast')
-  .mockImplementation(() => {})
+  .spyOn(AirshipInstance, 'showToastAsync')
+  .mockImplementation(async () => {})
 const mockShowError = jest
   .spyOn(AirshipInstance, 'showError')
   .mockImplementation(() => {})
 
 const mockNavigate = jest.spyOn(fakeNavigation, 'navigate')
 
+const mockAirshipShow = jest
+  .spyOn(AirshipInstance.Airship, 'show')
+  .mockImplementation(async () => true)
+
 const DAY = 24 * 60 * 60 * 1000
 const POLICY_ID = 'test-policy'
 const WALLET_ID = 'wallet-id'
 const UNSTAKE_FIRST =
-  'Unstake TRX first. Reclaiming is available 14 days after unstaking.'
+  'Unstake TRX first. Reclaiming is available 14 days after unstaking. A recent unstake can take a minute to appear.'
 const TWO_DAYS_LEFT = 'Time until you can reclaim your unstaked TRX: 2 days'
 
 const currencyInfo: Partial<EdgeCurrencyInfo> = {
@@ -61,50 +71,24 @@ const currencyInfo: Partial<EdgeCurrencyInfo> = {
   denominations: [{ name: 'TRX', multiplier: '1000000' }]
 }
 
-const makePolicy = (unstakeLockDays?: number): StakePolicy => ({
-  apy: 0,
-  claimWarning: null,
-  hideUnstakeAndClaimAction: true,
-  rewardAssets: [{ pluginId: 'tron', currencyCode: 'TRX', tokenId: null }],
-  stakeAssets: [{ pluginId: 'tron', currencyCode: 'TRX', tokenId: null }],
-  stakePolicyId: POLICY_ID,
-  stakeProviderInfo: {
-    displayName: 'Test',
-    pluginId: 'tronResources',
-    stakeProviderId: 'tronResources'
-  },
-  stakeWarning: null,
-  unstakeLockDays,
-  unstakeWarning: null
-})
-
 /** A position with 1 TRX staked, plus 1 TRX per pending unlock time. */
-const makePosition = (...unlockMs: number[]): StakePosition => {
-  const base: PositionAllocation = {
-    allocationType: 'staked',
-    currencyCode: 'TRX',
-    nativeAmount: '1000000',
-    pluginId: 'tron',
-    tokenId: null
-  }
-  return {
+const makePosition = (...unlockMs: number[]): StakePosition =>
+  makeFakeStakePosition({
     allocations: [
-      base,
-      ...unlockMs.map(ms => ({
-        ...base,
-        allocationType: 'earned' as const,
-        locktime: new Date(Date.now() + ms)
-      }))
+      makeFakeAllocation(),
+      ...unlockMs.map(ms =>
+        makeFakeAllocation({
+          allocationType: 'earned',
+          locktime: new Date(Date.now() + ms)
+        })
+      )
     ],
-    canClaim: unlockMs.some(ms => ms <= 0),
-    canStake: true,
-    canUnstake: true,
-    canUnstakeAndClaim: false
-  }
-}
+    canClaim: unlockMs.some(ms => ms <= 0)
+  })
 
 interface Setup {
   fetched: StakePosition | Error
+  hideUnstakeAndClaimAction?: boolean
   isLoading?: boolean
   stored?: StakePosition
   syncRatio?: number
@@ -115,7 +99,12 @@ interface Setup {
 /** Shows the scene with one position in redux and another in the wallet. */
 const renderScene = async (setup: Setup): Promise<RenderResult> => {
   const { fetched, isLoading = false, stored, syncRatio = 1 } = setup
-  const stakePolicy = makePolicy(setup.unstakeLockDays)
+  const { hideUnstakeAndClaimAction = true, unstakeLockDays } = setup
+  const stakePolicy = makeFakeStakePolicy({
+    hideUnstakeAndClaimAction,
+    stakePolicyId: POLICY_ID,
+    unstakeLockDays
+  })
   let isMounting = true
   const stakePlugin: StakePlugin = {
     fetchChangeQuote: async () => {
@@ -146,7 +135,7 @@ const renderScene = async (setup: Setup): Promise<RenderResult> => {
   const account: Partial<EdgeAccount> = {
     currencyConfig: { tron: currencyConfig },
     currencyWallets: { [WALLET_ID]: wallet as EdgeCurrencyWallet },
-    disklet,
+    dataStore,
     watch: () => () => {}
   }
   const initialState: FakeState = {
@@ -183,20 +172,10 @@ const press = async (rendered: RenderResult, label: string): Promise<void> => {
   })
 }
 
-const files = new Map<string, string>()
-const disklet = {
-  getText: async (path: string): Promise<string> => {
-    const text = files.get(path)
-    if (text == null) throw new Error('Not found')
-    return text
-  },
-  setText: jest.fn(async (path: string, text: string) => {
-    files.set(path, text)
-  })
-}
+let dataStore: EdgeDataStore
 
 beforeEach(() => {
-  files.clear()
+  dataStore = makeFakeDataStore()
   jest.clearAllMocks()
 })
 
@@ -232,18 +211,28 @@ describe('StakeOverviewScene disabled claim', () => {
   })
 
   it('shows one toast at a time', async () => {
+    let closeToast = (): void => {}
+    mockShowToast.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => {
+        closeToast = resolve
+      })
+    })
     const rendered = await renderScene({
       fetched: makePosition(),
       stored: makePosition(),
       unstakeLockDays: 14
     })
     await press(rendered, CLAIM)
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60000)
+    })
     await press(rendered, CLAIM)
     expect(mockShowToast).toHaveBeenCalledTimes(1)
 
-    // The toast fades in and out in addition to its 5 seconds:
+    // The toast takes a second to fade out:
     await act(async () => {
-      await jest.advanceTimersByTimeAsync(6200)
+      closeToast()
+      await jest.advanceTimersByTimeAsync(900)
     })
     await press(rendered, CLAIM)
     expect(mockShowToast).toHaveBeenCalledTimes(1)
@@ -358,5 +347,111 @@ describe('StakeOverviewScene disabled claim', () => {
     // The next press must try again:
     await press(rendered, CLAIM)
     expect(mockShowError).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('StakeOverviewScene unstake', () => {
+  const UNSTAKE = 'Unstake'
+  const setup: Setup = {
+    fetched: makePosition(),
+    stored: makePosition(),
+    unstakeLockDays: 14
+  }
+  const unstakeRoute = expect.objectContaining({ modification: 'unstake' })
+
+  it('warns about the delay once', async () => {
+    const rendered = await renderScene(setup)
+    await press(rendered, UNSTAKE)
+    expect(mockAirshipShow).toHaveBeenCalledTimes(1)
+    expect(mockNavigate).toHaveBeenCalledWith('stakeModify', unstakeRoute)
+
+    await press(rendered, UNSTAKE)
+    expect(mockAirshipShow).toHaveBeenCalledTimes(1)
+    expect(mockNavigate).toHaveBeenCalledTimes(2)
+  })
+
+  it('names the asset, the delay, and the claim action', async () => {
+    const rendered = await renderScene(setup)
+    await press(rendered, UNSTAKE)
+    const renderModal = mockAirshipShow.mock.calls[0][0]
+    const modal = render(
+      <FakeProviders>{renderModal(fakeAirshipBridge)}</FakeProviders>
+    )
+    expect(modal.getByText('Reclaim Delay')).toBeTruthy()
+    expect(
+      modal.getByText(
+        'Unstaked TRX stays locked for 14 days. After that, return it to your spendable balance with Claim Rewards.'
+      )
+    ).toBeTruthy()
+  })
+
+  it.each([
+    ['warns', 14, 1],
+    ['does not warn without a delay', undefined, 0]
+  ])(
+    '%s before an unstake and claim',
+    async (_name, unstakeLockDays, warnings) => {
+      const rendered = await renderScene({
+        ...setup,
+        hideUnstakeAndClaimAction: false,
+        unstakeLockDays
+      })
+      await press(rendered, 'Unstake and Claim Rewards')
+      expect(mockAirshipShow).toHaveBeenCalledTimes(warnings)
+      expect(mockNavigate).toHaveBeenCalledWith('stakeModify', unstakeRoute)
+    }
+  )
+
+  it('warns again after the user backs out', async () => {
+    mockAirshipShow.mockResolvedValueOnce(false)
+    const rendered = await renderScene(setup)
+    await press(rendered, UNSTAKE)
+    expect(mockNavigate).not.toHaveBeenCalled()
+    expect(await dataStore.listStoreIds()).toEqual([])
+
+    await press(rendered, UNSTAKE)
+    expect(mockAirshipShow).toHaveBeenCalledTimes(2)
+    expect(mockNavigate).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores presses while the warning is open', async () => {
+    let answerModal = (isConfirmed: boolean): void => {}
+    mockAirshipShow.mockImplementationOnce(
+      async () =>
+        await new Promise<boolean>(resolve => {
+          answerModal = resolve
+        })
+    )
+    const rendered = await renderScene(setup)
+    await press(rendered, UNSTAKE)
+    await press(rendered, UNSTAKE)
+    expect(mockAirshipShow).toHaveBeenCalledTimes(1)
+    expect(mockNavigate).not.toHaveBeenCalled()
+
+    await act(async () => {
+      answerModal(true)
+    })
+    expect(mockAirshipShow).toHaveBeenCalledTimes(1)
+    expect(mockNavigate).toHaveBeenCalledTimes(1)
+  })
+
+  it('still unstakes if the warning state does not save', async () => {
+    const error = new Error('Disk full')
+    jest.spyOn(dataStore, 'setItem').mockRejectedValueOnce(error)
+    const rendered = await renderScene(setup)
+    await press(rendered, UNSTAKE)
+    expect(mockShowError).toHaveBeenCalledWith(error)
+    expect(mockNavigate).toHaveBeenCalledWith('stakeModify', unstakeRoute)
+  })
+
+  it('does not warn or wait for policies without a delay', async () => {
+    const rendered = await renderScene({
+      ...setup,
+      unstakeLockDays: undefined
+    })
+    // Navigates in the same tick as the press:
+    fireEvent.press(rendered.getByText(UNSTAKE))
+    expect(mockNavigate).toHaveBeenCalledWith('stakeModify', unstakeRoute)
+    expect(mockAirshipShow).not.toHaveBeenCalled()
   })
 })

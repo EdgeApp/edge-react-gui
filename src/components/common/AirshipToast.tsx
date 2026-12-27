@@ -15,11 +15,9 @@ interface Props {
 }
 
 const DEFAULT_AUTO_HIDE_MS = 3000
-const FADE_IN_MS = 300
-const FADE_OUT_MS = 1000
 
-/** How long a toast stays on screen in addition to its `autoHideMs`. */
-export const TOAST_FADE_MS = FADE_IN_MS + FADE_OUT_MS
+/** How long a toast stays on screen after it resolves. */
+export const TOAST_FADE_OUT_MS = 1000
 
 export const AirshipToast: React.FC<Props> = props => {
   const theme = useTheme()
@@ -36,7 +34,7 @@ export const AirshipToast: React.FC<Props> = props => {
     // Animate in:
     Animated.timing(opacity, {
       toValue: 0.9,
-      duration: FADE_IN_MS,
+      duration: 300,
       useNativeDriver: true
     }).start(() => {
       if (autoHideMs > 0) {
@@ -54,7 +52,7 @@ export const AirshipToast: React.FC<Props> = props => {
     const offResult = bridge.on('result', () => {
       Animated.timing(opacity, {
         toValue: 0,
-        duration: FADE_OUT_MS,
+        duration: TOAST_FADE_OUT_MS,
         useNativeDriver: true
       }).start(() => {
         bridge.remove()

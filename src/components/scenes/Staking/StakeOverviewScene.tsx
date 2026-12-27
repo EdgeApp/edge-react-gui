@@ -6,13 +6,11 @@ import { FlatList } from 'react-native-gesture-handler'
 import { sprintf } from 'sprintf-js'
 
 import { updateStakingPosition } from '../../../actions/scene/StakingActions'
-import {
-  SCROLL_INDICATOR_INSET_FIX,
-  UNSTAKE_LOCK_WARNING
-} from '../../../constants/constantSettings'
+import { SCROLL_INDICATOR_INSET_FIX } from '../../../constants/constantSettings'
 import { useAsyncEffect } from '../../../hooks/useAsyncEffect'
 import { useAsyncValue } from '../../../hooks/useAsyncValue'
 import { useHandler } from '../../../hooks/useHandler'
+import { formatTimeLeft } from '../../../locales/intl'
 import { lstrings } from '../../../locales/strings'
 import { getStakePlugins } from '../../../plugins/stake-plugins/stakePlugins'
 import type {
@@ -29,20 +27,18 @@ import { infoServerData } from '../../../util/network'
 import { makePeriodicTask } from '../../../util/PeriodicTask'
 import {
   enableStakeTokens,
-  formatStakeDuration,
   getAllocationLocktimeMessage,
   getClaimBlockedMessage,
   getPolicyIconUris,
   getPolicyTitleName,
-  getPositionAllocations,
-  MS_PER_DAY
+  getPositionAllocations
 } from '../../../util/stakeUtils'
-import { snooze } from '../../../util/utils'
+import { MILLISECONDS_PER_DAY, snooze } from '../../../util/utils'
 import { SceneButtons } from '../../buttons/SceneButtons'
 import { AlertCardUi4 } from '../../cards/AlertCard'
 import { InfoCardCarousel } from '../../cards/InfoCardCarousel'
 import { StakingReturnsCard } from '../../cards/StakingReturnsCard'
-import { TOAST_FADE_MS } from '../../common/AirshipToast'
+import { TOAST_FADE_OUT_MS } from '../../common/AirshipToast'
 import { fadeInDown10 } from '../../common/EdgeAnim'
 import { SceneWrapper } from '../../common/SceneWrapper'
 import { withWallet } from '../../hoc/withWallet'
@@ -50,7 +46,11 @@ import { SceneContainer } from '../../layout/SceneContainer'
 import { ConfirmContinueModal } from '../../modals/ConfirmContinueModal'
 import { FillLoader } from '../../progress-indicators/FillLoader'
 import { Shimmer } from '../../progress-indicators/Shimmer'
-import { Airship, showError, showToast } from '../../services/AirshipInstance'
+import {
+  Airship,
+  showError,
+  showToastAsync
+} from '../../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../../services/ThemeContext'
 import { CryptoFiatAmountTile } from '../../tiles/CryptoFiatAmountTile'
 
@@ -66,6 +66,10 @@ export interface StakeOverviewParams {
 
 // Long enough to read a two-sentence toast
 const CLAIM_TOAST_MS = 5000
+
+// Where the account remembers that the user agreed to the lock delay
+const WARNINGS_STORE_ID = 'stakeWarnings'
+const UNSTAKE_LOCK_ITEM_ID = 'unstakeLock'
 
 type DenomMap = Record<string, EdgeDenomination>
 
@@ -237,8 +241,8 @@ const StakeOverviewSceneComponent: React.FC<Props> = props => {
           wallet.syncStatus.totalRatio
         )
         if (message == null) return
-        showToast(message, CLAIM_TOAST_MS)
-        await snooze(CLAIM_TOAST_MS + TOAST_FADE_MS)
+        await showToastAsync(message, CLAIM_TOAST_MS)
+        await snooze(TOAST_FADE_OUT_MS)
       })
       .catch((error: unknown) => {
         showError(error)
@@ -250,18 +254,22 @@ const StakeOverviewSceneComponent: React.FC<Props> = props => {
 
   // Notes the lock delay before the user's first unstake from such a policy.
   // Resolves false if the user backs out.
-  const confirmUnstakeLock = async (): Promise<boolean> => {
-    if (stakePolicy?.unstakeLockDays == null) return true
-    const isWarned = await account.disklet.getText(UNSTAKE_LOCK_WARNING).then(
-      () => true,
-      () => false
-    )
+  const confirmUnstakeLock = async (
+    currencyCode: string,
+    lockDays: number
+  ): Promise<boolean> => {
+    const isWarned = await account.dataStore
+      .getItem(WARNINGS_STORE_ID, UNSTAKE_LOCK_ITEM_ID)
+      .then(
+        () => true,
+        () => false
+      )
     if (isWarned) return true
 
     const body = sprintf(
       lstrings.stake_reclaim_delay_message_3s,
-      stakePolicy.stakeAssets[0].currencyCode,
-      formatStakeDuration(stakePolicy.unstakeLockDays * MS_PER_DAY),
+      currencyCode,
+      formatTimeLeft(lockDays * MILLISECONDS_PER_DAY),
       claimLabel
     )
     const isConfirmed = await Airship.show<boolean>(bridge => (
@@ -273,18 +281,33 @@ const StakeOverviewSceneComponent: React.FC<Props> = props => {
         warning
       />
     ))
-    if (isConfirmed) await account.disklet.setText(UNSTAKE_LOCK_WARNING, '')
+    if (isConfirmed) {
+      // Failing to save this only means the user sees the warning again:
+      await account.dataStore
+        .setItem(WARNINGS_STORE_ID, UNSTAKE_LOCK_ITEM_ID, 'true')
+        .catch((error: unknown) => {
+          showError(error)
+        })
+    }
     return isConfirmed
   }
 
   const handleUnstakePress =
     (modification: 'unstake' | 'unstakeAndClaim') =>
-    async (): Promise<void> => {
-      const isConfirmed = await confirmUnstakeLock().catch((error: unknown) => {
-        showError(error)
-        return false
+    (): void | Promise<void> => {
+      const openModifyScene = handleModifyPress(modification)
+
+      // Returning a promise would flash the button spinner:
+      if (stakePolicy?.unstakeLockDays == null) {
+        openModifyScene()
+        return
+      }
+      return confirmUnstakeLock(
+        stakePolicy.stakeAssets[0].currencyCode,
+        stakePolicy.unstakeLockDays
+      ).then(isConfirmed => {
+        if (isConfirmed) openModifyScene()
       })
-      if (isConfirmed) handleModifyPress(modification)()
     }
 
   // Renderers

@@ -120,11 +120,22 @@ export function showWarning(
  * Used when some user-requested operation succeeds.
  */
 export function showToast(message: string, autoHideMs?: number): void {
-  Airship.show(bridge => (
-    <AirshipToast bridge={bridge} autoHideMs={autoHideMs} message={message} />
-  )).catch((err: unknown) => {
+  showToastAsync(message, autoHideMs).catch((err: unknown) => {
     console.error(err)
   })
+}
+
+/**
+ * Shows a message to the user, and resolves when it starts to fade out.
+ * That is after `autoHideMs`, or sooner if something clears Airship.
+ */
+export async function showToastAsync(
+  message: string,
+  autoHideMs?: number
+): Promise<void> {
+  await Airship.show(bridge => (
+    <AirshipToast bridge={bridge} autoHideMs={autoHideMs} message={message} />
+  ))
 }
 
 /**
