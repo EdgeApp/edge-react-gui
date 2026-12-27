@@ -8,7 +8,7 @@ import {
   asString,
   asValue
 } from 'cleaners'
-import type { EdgeTokenId } from 'edge-core-js'
+import type { EdgeTokenId, EdgeTransaction } from 'edge-core-js'
 import URL from 'url-parse'
 
 import type { SendScene2Params } from '../../../components/scenes/SendScene2'
@@ -42,6 +42,12 @@ import type {
   FiatProviderExactRegions
 } from '../../gui/fiatProviderTypes'
 import { FiatProviderError } from '../../gui/fiatProviderTypes'
+import {
+  type BoundBanxaOrder,
+  handleBanxaBuyReturn,
+  makeBanxaSellFlow,
+  placeBoundBanxaOrder
+} from '../../gui/providers/banxaOrders'
 import {
   addExactRegion,
   isReturnUrl,
@@ -284,6 +290,7 @@ const ensureIsoPrefix = (currencyCode: string): string => {
 
 interface BanxaPaymentIdLimit {
   id: number
+  paymentType: BanxaPaymentType
   type: FiatPaymentType
   min: string
   max: string
@@ -533,6 +540,7 @@ const buildPaymentsMap = (
           } else {
             const newMap: BanxaPaymentIdLimit = {
               id: pm.id,
+              paymentType,
               min: limit.min,
               max: limit.max,
               type: pt
@@ -1297,19 +1305,138 @@ export const banxaRampPlugin: RampPluginFactory = (
                 bodyParams.target_amount = queryParams.target_amount
               }
 
-              const promise = banxaFetch({
-                method: 'POST',
-                url: apiUrl,
-                hmacUser,
-                path: 'api/orders',
-                apiKey,
-                bodyParams
-              })
-              const response = await showToastSpinner(
+              const walletAddress: string =
+                bodyParams.wallet_address ?? bodyParams.refund_address
+              const createOrder = async (): Promise<
+                | { boundOrder: BoundBanxaOrder }
+                | { boundOrder?: undefined; response: unknown }
+              > => {
+                const boundOrder = await placeBoundBanxaOrder({
+                  hmacUser,
+                  direction,
+                  testnet,
+                  banxaCoin,
+                  banxaChain,
+                  fiatCode,
+                  sourceAmount: bodyParams.source_amount,
+                  targetAmount: bodyParams.target_amount,
+                  paymentType: paymentObj.paymentType,
+                  customerId: username,
+                  buyRedirectUrl: 'https://deep.edge.app/ramp/buy/banxa',
+                  walletAddress,
+                  wallet: coreWallet,
+                  tokenId
+                })
+                if (boundOrder != null) return { boundOrder }
+
+                // The info server does not offer bound orders:
+                const response = await banxaFetch({
+                  method: 'POST',
+                  url: apiUrl,
+                  hmacUser,
+                  path: 'api/orders',
+                  apiKey,
+                  bodyParams
+                })
+                return { response }
+              }
+              const created = await showToastSpinner(
                 lstrings.fiat_plugin_finalizing_quote,
-                promise
+                createOrder()
               )
-              const banxaQuote = asBanxaQuoteResponse(response)
+
+              if (created.boundOrder != null) {
+                const {
+                  checkoutUrl,
+                  confirmOrder,
+                  lookUpOrder,
+                  makeCryptoAmount,
+                  orderId
+                } = created.boundOrder
+
+                if (direction === 'buy') {
+                  deeplinkToken = await openExternalWebView({
+                    url: checkoutUrl,
+                    deeplink: {
+                      direction: 'buy',
+                      providerId: pluginId,
+                      handler: async () => {
+                        await handleBanxaBuyReturn({
+                          lookUpOrder,
+                          quotedCryptoAmount: quoteCryptoAmount,
+                          onSuccess: cryptoAmount => {
+                            onLogEvent('Buy_Success', {
+                              conversionValues: {
+                                conversionType: 'buy',
+                                sourceFiatCurrencyCode: fiatCurrencyCode,
+                                sourceFiatAmount: quoteFiatAmount,
+                                destAmount: makeCryptoAmount(cryptoAmount),
+                                fiatProviderId: pluginId,
+                                orderId
+                              }
+                            })
+                          },
+                          showToast,
+                          exitScene: () => {
+                            navigation.pop()
+                          }
+                        })
+                      }
+                    }
+                  })
+                  return
+                }
+
+                navigation.navigate(
+                  'guiPluginWebView',
+                  makeBanxaSellFlow({
+                    checkoutUrl,
+                    orderId,
+                    wallet: coreWallet,
+                    tokenId,
+                    lookUpOrder,
+                    confirmOrder,
+                    send: async sendParams =>
+                      await new Promise<EdgeTransaction>((resolve, reject) => {
+                        navigation.navigate('send2', {
+                          ...sendParams,
+                          onDone: (error, edgeTransaction) => {
+                            if (error != null) {
+                              reject(error)
+                            } else if (edgeTransaction != null) {
+                              resolve(edgeTransaction)
+                            } else {
+                              reject(new Error(SendErrorNoTransaction))
+                            }
+                          },
+                          onBack: () => {
+                            reject(new Error(SendErrorBackPressed))
+                          }
+                        })
+                      }),
+                    onSent: cryptoAmount => {
+                      onLogEvent('Sell_Success', {
+                        conversionValues: {
+                          conversionType: 'sell',
+                          destFiatCurrencyCode: fiatCurrencyCode,
+                          destFiatAmount: quoteFiatAmount,
+                          sourceAmount: makeCryptoAmount(cryptoAmount),
+                          fiatProviderId: pluginId,
+                          orderId
+                        }
+                      })
+                    },
+                    showToast,
+                    showError,
+                    exitScene: () => {
+                      navigation.pop()
+                    }
+                  })
+                )
+                return
+              }
+
+              const banxaQuote = asBanxaQuoteResponse(created.response)
 
               if ('errors' in banxaQuote) {
                 throw new Error(banxaQuote.errors.title)
