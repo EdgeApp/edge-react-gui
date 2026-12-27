@@ -660,17 +660,15 @@ describe('a return', () => {
     const order = { address, nativeAmount: '1500000' }
     let paid: Promise<any> | undefined
     pool.fake.onCall = route => {
-      if (paid != null || intentsOf(pool, 'return').length < 2) return
-      // The last count of the wallet takes longer than the payment does:
-      if (route === 'saveTx') {
-        pool.fake.next('getNumTransactions', {
-          how: 'slow',
-          ms: 20 * SECONDS
-        })
-        paid = pool.pay('solana', order)
-      }
+      if (paid != null || route !== 'getNumTransactions') return
+      if (intentsOf(pool, 'return').length < 2) return
+      // The last look found nothing, and the count after it takes longer than
+      // the payment does:
+      pool.fake.next(route, { how: 'slow', ms: 20 * SECONDS })
+      paid = pool.pay('solana', order)
     }
     const returned = await pool.clock.run(pool.leases.release(leaseId))
+    assert.ok(paid != null)
     assert.equal(returned.length, 3)
     assert.equal(balanceOf(pool, 'solana', 'solana-spend-1'), 0)
   })
