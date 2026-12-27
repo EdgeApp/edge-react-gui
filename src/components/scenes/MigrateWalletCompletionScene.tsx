@@ -1,7 +1,8 @@
-import { add, lt, sub } from 'biggystring'
+import { lt } from 'biggystring'
 import type {
   EdgeCurrencyWallet,
   EdgeSpendInfo,
+  EdgeTokenId,
   EdgeTransaction
 } from 'edge-core-js'
 import * as React from 'react'
@@ -23,7 +24,8 @@ import { lstrings } from '../../locales/strings'
 import { useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps } from '../../types/routerTypes'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
-import { convertNativeToDenomination } from '../../util/utils'
+import { subtractPaidFees } from '../../util/migrationFees'
+import { addMigrationFee, convertNativeToDenomination } from '../../util/utils'
 import { SceneButtons } from '../buttons/SceneButtons'
 import { SceneWrapper } from '../common/SceneWrapper'
 import { showError } from '../services/AirshipInstance'
@@ -238,7 +240,7 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
           }
 
           // Send tokens
-          let feeTotal = '0'
+          let feeTotals: ReadonlyMap<EdgeTokenId, string> = new Map()
           const hasError = false
           const successfullyTransferredTokenIds: string[] = []
           for (const item of tokenItems) {
@@ -252,7 +254,14 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
               tokenSpendInfo = {
                 ...tokenSpendInfo,
                 spendTargets: [
-                  { ...tokenSpendInfo.spendTargets[0], nativeAmount: maxAmount }
+                  {
+                    ...tokenSpendInfo.spendTargets[0],
+                    nativeAmount: subtractPaidFees(
+                      feeTotals,
+                      item.tokenId,
+                      maxAmount
+                    )
+                  }
                 ]
               }
               const tx = await makeSpendSignAndBroadcast(
@@ -260,9 +269,7 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
                 tokenSpendInfo
               )
               successfullyTransferredTokenIds.push(item.tokenId)
-              const txFee = tx.parentNetworkFee ?? tx.networkFee
-              feeTotal = add(feeTotal, txFee)
-
+              feeTotals = addMigrationFee(feeTotals, tx).totals
               handleItemStatus(item, 'complete')
             } catch (e: any) {
               handleItemStatus(item, 'error')
@@ -296,7 +303,7 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
                   { ...spendInfo.spendTargets[0], nativeAmount: maxAmount }
                 ]
               }
-              const amountToSend = sub(maxAmount, feeTotal)
+              const amountToSend = subtractPaidFees(feeTotals, null, maxAmount)
 
               // Validate that the new wallet will have sufficient balance after
               // migration to meet minimum balance requirements

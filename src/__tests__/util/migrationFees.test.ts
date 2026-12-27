@@ -5,7 +5,8 @@ import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
 import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import {
   checkMigrationFees,
-  formatMigrationFee
+  formatMigrationFee,
+  subtractPaidFees
 } from '../../util/migrationFees'
 
 const catchError = (f: () => void): unknown => {
@@ -52,6 +53,29 @@ describe('checkMigrationFees', () => {
       checkMigrationFees(new Map(), new Map([[null, '1']]))
     })
     expect(error).toMatchObject({ tokenId: null, networkFee: '1' })
+  })
+})
+
+describe('subtractPaidFees', () => {
+  const feeTotals = new Map<EdgeTokenId, string>([
+    [null, '7'],
+    ['usdc', '100']
+  ])
+
+  it('takes off only the fees paid in the same asset', () => {
+    expect(subtractPaidFees(feeTotals, null, '1000')).toBe('993')
+    expect(subtractPaidFees(feeTotals, 'usdc', '1000')).toBe('900')
+    expect(subtractPaidFees(feeTotals, 'purr', '1000')).toBe('1000')
+  })
+
+  it('throws when nothing is left to send', () => {
+    const error = catchError(() => {
+      subtractPaidFees(feeTotals, 'usdc', '100')
+    })
+    expect(error).toMatchObject({
+      name: 'InsufficientFundsError',
+      tokenId: 'usdc'
+    })
   })
 })
 

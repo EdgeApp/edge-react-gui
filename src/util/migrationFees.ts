@@ -1,4 +1,4 @@
-import { lt } from 'biggystring'
+import { lt, lte, sub } from 'biggystring'
 import {
   type EdgeCurrencyConfig,
   type EdgeTokenId,
@@ -25,6 +25,20 @@ export const checkMigrationFees = (
       throw new InsufficientFundsError({ tokenId, networkFee })
     }
   }
+}
+
+/**
+ * Takes the fees that earlier sends paid in an asset off its max send, for when
+ * the wallet's balance does not show those fees yet.
+ */
+export const subtractPaidFees = (
+  feeTotals: ReadonlyMap<EdgeTokenId, string>,
+  tokenId: EdgeTokenId,
+  maxAmount: string
+): string => {
+  const nativeAmount = sub(maxAmount, feeTotals.get(tokenId) ?? '0')
+  if (lte(nativeAmount, '0')) throw new InsufficientFundsError({ tokenId })
+  return nativeAmount
 }
 
 /**

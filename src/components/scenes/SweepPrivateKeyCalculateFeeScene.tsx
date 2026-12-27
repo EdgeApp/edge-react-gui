@@ -1,9 +1,7 @@
-import { add, lt, sub } from 'biggystring'
 import {
   asMaybeInsufficientFundsError,
   type EdgeCurrencyWallet,
   type EdgeMemoryWallet,
-  type EdgeSpendInfo,
   type EdgeTokenId,
   type EdgeTransaction,
   InsufficientFundsError
@@ -19,6 +17,10 @@ import { lstrings } from '../../locales/strings'
 import { useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
 import { formatMigrationFee } from '../../util/migrationFees'
+import {
+  makeSweepTransactions,
+  type SweepTransaction
+} from '../../util/sweepTransactions'
 import { getTxNetworkFee } from '../../util/utils'
 import { SceneWrapper } from '../common/SceneWrapper'
 import { showInsufficientFeesModal } from '../modals/InsufficientFeesModal'
@@ -37,7 +39,7 @@ export interface SweepPrivateKeyCalculateFeeParams {
 }
 
 type Props = EdgeAppSceneProps<'sweepPrivateKeyCalculateFee'>
-type AssetTxState = EdgeTransaction | Error | 'included'
+type AssetTxState = SweepTransaction | Error | 'included'
 type MakeMaxSpendMethod = (params: {
   tokenIds?: EdgeTokenId[]
   spendTargets: Array<{ publicAddress: string }>
@@ -125,7 +127,7 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
           currencyConfig: receivingWallet.currencyConfig,
           denominationSettings: displayDenominations,
           exchangeRates,
-          fee: getTxNetworkFee(tx),
+          fee: tx.rowFee,
           isoFiatCurrencyCode: defaultFiat
         })
         rightSide = (
@@ -162,7 +164,7 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
     for (const item of sweepPrivateKeyList) {
       const tx = transactionState.get(item.key)
       if (tx == null || tx instanceof Error || tx === 'included') continue
-      unsignedEdgeTransactions.push(tx)
+      unsignedEdgeTransactions.push(tx.transaction)
     }
     const hasIncludedAssets = sweepPrivateKeyList.some(
       item => transactionState.get(item.key) === 'included'
@@ -181,15 +183,20 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
   // track of which makeSpends are successful so we can enable the slider. A single failure from any of a wallet's assets will cast them all as failures.
   useAsyncEffect(
     async () => {
-      const tokenItems = [...sweepPrivateKeyList]
-      const mainnetItem = tokenItems.splice(
-        sweepPrivateKeyList.length - 1,
-        1
-      )[0]
       const publicAddress = (
         await receivingWallet.getReceiveAddress({ tokenId: null })
       ).publicAddress
       let enableSlider = false
+      const setAssetState = (
+        tokenId: EdgeTokenId,
+        assetState: AssetTxState
+      ): void => {
+        const item = sweepPrivateKeyList.find(item => item.tokenId === tokenId)
+        if (item == null) return
+        setTransactionState(
+          prevState => new Map([...prevState, [item.key, assetState]])
+        )
+      }
       if (
         ((memoryWallet as any).otherMethods?.makeMaxSpend as
           | MakeMaxSpendMethod
@@ -204,11 +211,15 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
             tokenIds,
             spendTargets: [{ publicAddress }]
           })
+          const sweepTransaction: SweepTransaction = {
+            transaction: edgeTransaction,
+            rowFee: getTxNetworkFee(edgeTransaction)
+          }
           setTransactionState(
             new Map(
               sweepPrivateKeyList.map(item => [
                 item.key,
-                item.tokenId == null ? edgeTransaction : 'included'
+                item.tokenId == null ? sweepTransaction : 'included'
               ])
             )
           )
@@ -223,90 +234,22 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
           )
         }
       } else {
-        let feeTotal = '0'
-        const getMax = async (
-          asset: SweepPrivateKeyItem,
-          numPendingTxs: number
-        ): Promise<void> => {
-          const fakeEdgeTransaction: EdgeTransaction = {
-            blockHeight: 0,
-            currencyCode: '',
-            date: 0,
-            memos: [],
-            isSend: true,
-            nativeAmount: '0',
-            networkFee: '0',
-            networkFees: [],
-            ourReceiveAddresses: [],
-            signedTx: '',
-            tokenId: null,
-            txid: '',
-            walletId: ''
-          }
-
-          const spendInfo: EdgeSpendInfo = {
-            tokenId: asset.tokenId,
-            spendTargets: [{ publicAddress }],
-            networkFeeOption: 'standard',
-            pendingTxs: Array.from(
-              { length: numPendingTxs },
-              () => fakeEdgeTransaction
-            )
-          }
-
-          try {
-            const maxAmount = await memoryWallet.getMaxSpendable(spendInfo)
-            if (maxAmount === '0') {
-              throw new InsufficientFundsError({ tokenId: asset.tokenId })
-            }
-            let nativeAmount = maxAmount
-            if (asset.tokenId === null) {
-              nativeAmount = sub(nativeAmount, feeTotal)
-            }
-            const maxSpendInfo = {
-              ...spendInfo,
-              spendTargets: [{ publicAddress, nativeAmount }]
-            }
-            const edgeTransaction = await memoryWallet.makeSpend(maxSpendInfo)
-            const txFee =
-              edgeTransaction.parentNetworkFee ?? edgeTransaction.networkFee
-            setTransactionState(
-              prevState => new Map([...prevState, [asset.key, edgeTransaction]])
-            )
-            feeTotal = add(feeTotal, txFee)
-            // While imperfect, sanity check that the total fee spent so far to send tokens + fee to send mainnet currency is under the total mainnet balance
-            if (lt(memoryWallet.balanceMap.get(null) ?? '0', feeTotal)) {
-              throw new InsufficientFundsError({
-                tokenId: null,
-                networkFee: feeTotal
-              })
-            }
+        await makeSweepTransactions({
+          wallet: memoryWallet,
+          publicAddress,
+          tokenIds: sweepPrivateKeyList.map(item => item.tokenId),
+          onTransaction: (tokenId, result) => {
             enableSlider = true
-          } catch (e) {
-            const insufficientFundsError = asMaybeInsufficientFundsError(e)
-            if (insufficientFundsError != null) {
-              setTransactionState(
-                prevState =>
-                  new Map([...prevState, [asset.key, insufficientFundsError]])
-              )
-            } else {
-              setTransactionState(
-                prevState =>
-                  new Map([
-                    ...prevState,
-                    [asset.key, Error(lstrings.migrate_unknown_error_fragment)]
-                  ])
-              )
-            }
+            setAssetState(tokenId, result)
+          },
+          onError: (tokenId, error) => {
+            setAssetState(
+              tokenId,
+              asMaybeInsufficientFundsError(error) ??
+                Error(lstrings.migrate_unknown_error_fragment)
+            )
           }
-        }
-
-        await Promise.all(
-          tokenItems.map(async (item, index) => {
-            await getMax(item, index)
-          })
-        )
-        await getMax(mainnetItem, tokenItems.length)
+        })
       }
 
       if (enableSlider && mounted.current) {
