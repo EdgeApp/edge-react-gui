@@ -13,13 +13,11 @@ import Animated, {
 
 import { getDeviceSettings } from '../../actions/DeviceSettingsActions'
 import { useHandler } from '../../hooks/useHandler'
-import { useMount } from '../../hooks/useMount'
 import {
-  type Anim,
   DEFAULT_ANIMATION_DURATION_MS,
-  EdgeAnim,
   EXIT_ANIMATION_DURATION_MS
 } from './EdgeAnim'
+import { FadeView } from './FadeView'
 
 interface Props {
   /** What comes and goes. Its width should not change while it shows. */
@@ -33,12 +31,6 @@ interface Props {
    * the neighbour is not seen to jump. It stays 1 otherwise.
    */
   neighborOpacity?: SharedValue<number>
-}
-
-const childExit: Anim = {
-  type: 'fadeOut',
-  duration: EXIT_ANIMATION_DURATION_MS,
-  reduceMotion: ReduceMotion.Never
 }
 
 /**
@@ -125,55 +117,15 @@ export const AnimatedWidthSlot: React.FC<Props> = props => {
 
   return (
     <Animated.View style={[styles.slot, slotStyle]}>
-      <EdgeAnim
-        exit={childExit}
-        noLayoutAnimation
+      <FadeView
+        delay={enterDelay}
+        noFadeIn={isSettled}
         style={isSettled ? styles.settledChild : styles.child}
         visible={visible}
+        onLayout={handleLayout}
       >
-        <FadeInView
-          delay={enterDelay}
-          disabled={isSettled || disableAnimations}
-          onLayout={handleLayout}
-        >
-          {children}
-        </FadeInView>
-      </EdgeAnim>
-    </Animated.View>
-  )
-}
-
-interface FadeInViewProps {
-  children: React.ReactNode
-  delay: number
-  disabled: boolean
-  onLayout: (event: LayoutChangeEvent) => void
-}
-
-/**
- * Fades in as it mounts. An entering animation would mount the view opaque and
- * then hide it. When that happens while the iPhone's keyboard opens, iOS
- * animates the hiding too, and the child flashes.
- */
-const FadeInView: React.FC<FadeInViewProps> = props => {
-  const { children, delay, disabled, onLayout } = props
-  const opacity = useSharedValue(disabled ? 1 : 0)
-
-  useMount(() => {
-    opacity.value = withDelay(
-      delay,
-      withTiming(1, {
-        duration: DEFAULT_ANIMATION_DURATION_MS,
-        reduceMotion: ReduceMotion.Never
-      }),
-      ReduceMotion.Never
-    )
-  })
-
-  const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
-  return (
-    <Animated.View style={style} onLayout={onLayout}>
-      {children}
+        {children}
+      </FadeView>
     </Animated.View>
   )
 }

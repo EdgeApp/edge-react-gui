@@ -12,8 +12,7 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withDelay,
-  withTiming,
-  type WithTimingConfig
+  withTiming
 } from 'react-native-reanimated'
 
 import { useHandler } from '../../hooks/useHandler'
@@ -33,29 +32,9 @@ import {
 } from '../icons/ThemedIcons'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { UnscaledText } from '../text/UnscaledText'
+import { opacityAt, sizeAt, textInputTiming } from './textInputMotion'
 
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput)
-
-/** Runs under Reduce Motion too, where the styles turn it into fades. */
-const timing: WithTimingConfig = {
-  duration: DEFAULT_ANIMATION_DURATION_MS,
-  reduceMotion: ReduceMotion.Never
-}
-
-/**
- * How large something is at a progress from 0 to 1. Under Reduce Motion it
- * changes in one step halfway, when `opacityAt` has faded it out.
- */
-function sizeAt(progress: number, isReducedMotion: boolean): number {
-  'worklet'
-  if (!isReducedMotion) return progress
-  return progress < 0.5 ? 0 : 1
-}
-
-function opacityAt(progress: number, isReducedMotion: boolean): number {
-  'worklet'
-  return isReducedMotion ? Math.abs(2 * progress - 1) : 1
-}
 
 export type SimpleTextInputReturnKeyType =
   | 'done'
@@ -220,7 +199,7 @@ export const SimpleTextInput = React.forwardRef<
   // mounted state so the input doesn't flash its enabled look on entry:
   const disableAnimation = useSharedValue(disabled ? 1 : 0)
   React.useEffect(() => {
-    disableAnimation.value = withTiming(disabled ? 1 : 0, timing)
+    disableAnimation.value = withTiming(disabled ? 1 : 0, textInputTiming)
   }, [disableAnimation, disabled])
 
   // Animates between 0 and 1 based on focus:
@@ -234,7 +213,7 @@ export const SimpleTextInput = React.forwardRef<
     if (active == null)
       focusAnimation.value = withDelay(
         animationDelay,
-        withTiming(0, timing),
+        withTiming(0, textInputTiming),
         ReduceMotion.Never
       )
 
@@ -250,7 +229,7 @@ export const SimpleTextInput = React.forwardRef<
     if (props.onCancel != null) props.onCancel()
   })
   const handleFocus = useHandler(() => {
-    if (active == null) focusAnimation.value = withTiming(1, timing)
+    if (active == null) focusAnimation.value = withTiming(1, textInputTiming)
     if (onFocus != null) onFocus()
     setIsFocused(true)
   })
@@ -261,8 +240,12 @@ export const SimpleTextInput = React.forwardRef<
   React.useEffect(() => {
     if (active == null) return
     focusAnimation.value = active
-      ? withTiming(1, timing)
-      : withDelay(animationDelay, withTiming(0, timing), ReduceMotion.Never)
+      ? withTiming(1, textInputTiming)
+      : withDelay(
+          animationDelay,
+          withTiming(0, textInputTiming),
+          ReduceMotion.Never
+        )
   }, [active, focusAnimation, animationDelay])
 
   // --------------------------------------------------------------------

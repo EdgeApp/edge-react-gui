@@ -324,23 +324,19 @@ describe('SimpleTextInput', () => {
     })
 
     /**
-     * Everything that changed its size or place between two frames was faded
-     * out. The frames fall on either side of the halfway point, so together
-     * they are at most one frame's worth of fading away from it.
+     * Everything that changed its size or place between two frames was hidden
+     * in both of them.
      */
-    const ONE_FRAME = 0.22
     const expectNoVisibleMove = (all: Frame[]): void => {
       for (let i = 1; i < all.length; ++i) {
         const [before, after] = [all[i - 1], all[i]]
         for (const part of ['search', 'back', 'clear'] as const) {
           expect([0, 1]).toContain(after[part].size)
           if (before[part].size === after[part].size) continue
-          expect(before[part].opacity + after[part].opacity).toBeLessThan(
-            ONE_FRAME
-          )
+          expect([before[part].opacity, after[part].opacity]).toEqual([0, 0])
           // The two icons before the text move it:
           if (part === 'clear') continue
-          expect(before.text + after.text).toBeLessThan(ONE_FRAME)
+          expect([before.text, after.text]).toEqual([0, 0])
         }
         if (before.slot !== after.slot) {
           expect(after.clear.opacity).toBeLessThan(0.01)
@@ -376,9 +372,7 @@ describe('SimpleTextInput', () => {
           )
           // The text fades only for an icon that moves it:
           const lowest = Math.min(...all.map(frame => frame.text))
-          if (text === '' || os === 'android')
-            expect(lowest).toBeLessThan(ONE_FRAME)
-          else expect(lowest).toBe(1)
+          expect(lowest).toBe(text === '' || os === 'android' ? 0 : 1)
         }
       })
 
