@@ -60,7 +60,10 @@ export interface CliNodeRuntime {
  * refused. To move to another version, take the digests from that
  * release's SHASUMS256.txt.asc only after verifying its signature with a
  * key from https://github.com/nodejs/release-keys (`gpg --verify`), and
- * change them here in a reviewed commit.
+ * change them here in a reviewed commit. Then install a release built with
+ * it and check that npm logs one tarball fetch per shrinkwrap entry and
+ * starts no second npm: install.sh relies on npm's internal
+ * `_PACOTE_NO_PREPARE_`, and a runtime whose npm lacks it is refused.
  *
  * 22.24.0: SHASUMS256.txt.asc signed by 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356.
  */
@@ -75,6 +78,26 @@ export const CLI_NODE: CliNodeRuntime = {
       'c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85',
     'linux-x64':
       '041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463'
+  }
+}
+
+/** The runtime's file that reads `_PACOTE_NO_PREPARE_`. */
+const PACOTE_GIT = 'lib/node_modules/npm/node_modules/pacote/lib/git.js'
+
+/**
+ * Refuses a runtime whose npm install.sh cannot keep from installing the dev
+ * tree of each git dependency, which no lockfile pins.
+ */
+function checkPacote(node: string): void {
+  const file = path.join(node, PACOTE_GIT)
+  if (
+    !fs.existsSync(file) ||
+    !fs.readFileSync(file, 'utf8').includes('_PACOTE_NO_PREPARE_')
+  ) {
+    throw new Error(
+      `The runtime's ${PACOTE_GIT} does not read _PACOTE_NO_PREPARE_, which ` +
+        "scripts/installCli.sh sets so npm installs no git dependency's dev tree"
+    )
   }
 }
 
@@ -127,20 +150,106 @@ export interface CliReleaseOptions {
 export const sha256 = (bytes: Buffer): string =>
   createHash('sha256').update(bytes).digest('hex')
 
-/** A URL's bytes, with two retries for a dropped connection. */
-async function fetchBytes(url: string): Promise<Buffer> {
+/** A URL answered with a status that is not a success. */
+export class HttpError extends Error {
+  readonly status: number
+
+  constructor(url: string, status: number, detail = '') {
+    super(`${url}: HTTP ${status}${detail === '' ? '' : ` (${detail})`}`)
+    this.name = 'HttpError'
+    this.status = status
+  }
+}
+
+/** The most of an error's body a message quotes, in characters. */
+const MAX_DETAIL = 300
+
+/** The longest body judged for one: a page longer than this says little. */
+const MAX_BODY = 8 * 1024
+
+/**
+ * What an error's body can hold that a build log must not: a credential or
+ * its name, an address with a query, which may be signed, or any run of
+ * characters long enough to be a key.
+ */
+const PRIVATE_DETAIL =
+  /token|secret|signature|credential|authorization|bearer|passw|\bsig\b|key\b|key.?id|cookie|:\/\/\S*[?@]|[\w+/=.~%-]{32,}/i
+
+/** The start of an error's body on one line, or nothing when it may be private. */
+async function errorDetail(response: Response): Promise<string> {
+  try {
+    const body = await response.text()
+    if (body.length > MAX_BODY) return 'body withheld, it is too long'
+    const text = body
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/[\s\p{C}]+/gu, ' ')
+      .trim()
+    // Judged whole and with its markup, since a tag can be all that names a
+    // secret, and as it would be quoted.
+    if (PRIVATE_DETAIL.test(body) || PRIVATE_DETAIL.test(text)) {
+      return 'body withheld, it may be private'
+    }
+    return text.length > MAX_DETAIL ? `${text.slice(0, MAX_DETAIL)}…` : text
+  } catch {
+    // The status is the error, whatever becomes of its body.
+    return ''
+  }
+}
+
+/** Why a fetch failed: its own message says no more than `fetch failed`. */
+function causeOf(error: unknown): string {
+  const { cause } = error as { cause?: unknown }
+  if (cause == null) return ''
+  const { code, errors, message } = cause as {
+    code?: string
+    /** Every address tried, when a host has more than one. */
+    errors?: Array<{ message?: string }>
+    message?: string
+  }
+  const tried = (errors ?? []).map(one => one.message ?? '').join(', ')
+  const reason = [message, tried, code].find(
+    text => text != null && text !== ''
+  )
+  return ` (${reason ?? 'no reason given'})`
+}
+
+/**
+ * What `read` makes of a URL's bytes, with two retries for a dropped
+ * connection, an error status, or bytes `read` throws on, such as a proxy's
+ * page. A 404 is an answer, and is not asked for again.
+ */
+export async function fetchParsed<T>(
+  url: string,
+  read: (bytes: Buffer) => T
+): Promise<T> {
   let last: unknown
   for (let attempt = 0; attempt < 3; ++attempt) {
     try {
       const response = await fetch(url)
-      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
-      return Buffer.from(await response.arrayBuffer())
+      if (!response.ok) {
+        throw new HttpError(url, response.status, await errorDetail(response))
+      }
+      return read(Buffer.from(await response.arrayBuffer()))
     } catch (error: unknown) {
-      last = error
+      if (error instanceof HttpError) {
+        if (error.status === 404) throw error
+        last = error
+        continue
+      }
+      // Neither fetch's own error nor a parser's names the URL.
+      const { message } = error as { message?: string }
+      last = Object.assign(
+        new Error(`${url}: ${message ?? String(error)}${causeOf(error)}`),
+        { cause: error }
+      )
     }
   }
   throw last
 }
+
+/** A URL's bytes, fetched as `fetchParsed` does. */
+export const fetchBytes = async (url: string): Promise<Buffer> =>
+  await fetchParsed(url, bytes => bytes)
 
 /**
  * npm's arguments for a package's lockfile, into `package-lock.json`, as
@@ -227,6 +336,7 @@ export async function buildCliRelease(
       const node = path.join(root, 'node')
       fs.mkdirSync(node)
       await run('tar', ['-xzf', archive, '-C', node, '--strip-components', '1'])
+      checkPacote(node)
       // npm stays: install.sh installs the dependencies with it. The headers
       // and manuals do not, since no dependency is compiled on install.
       for (const extra of ['include', 'share', 'CHANGELOG.md', 'README.md']) {

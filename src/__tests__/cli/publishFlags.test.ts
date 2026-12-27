@@ -1,5 +1,7 @@
 import { describe, expect, it } from '@jest/globals'
+import { spawnSync } from 'child_process'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
 
 import { NPM_LOCK_ARGS } from '../../../scripts/buildCliRelease'
@@ -62,18 +64,51 @@ describe('publishCli delegates its decisions', () => {
     expect(source).toContain('stopping before publish')
     expect(source).toMatch(/npm publish|'publish'/)
   })
+
+  it('asks whether npm would prepare a git source before it publishes', () => {
+    expect(source).toMatch(
+      /preparedGitRefusal\(\{[\s\S]*preparedGitSources\([\s\S]*if \(preparedRefusal != null\) throw[\s\S]*run\('npm', publishArgs, stage\)/
+    )
+  })
+
+  it('refuses a publish while the npm route is closed, before it runs anything', () => {
+    // The real script, where `npm` and `git` only record that they were run,
+    // so nothing could be published whatever it did.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-cli-'))
+    try {
+      const ran = path.join(dir, 'ran')
+      for (const name of ['npm', 'git', 'node']) {
+        const stub = `#!/bin/sh\necho "${name} $*" >> '${ran}'\nexit 1\n`
+        fs.writeFileSync(path.join(dir, name), stub, { mode: 0o755 })
+      }
+      const { status, stderr } = spawnSync(
+        process.execPath,
+        ['-r', 'sucrase/register', 'scripts/publishCli.ts'],
+        { cwd: ROOT, encoding: 'utf8', env: { ...process.env, PATH: dir } }
+      )
+      expect(stderr).toContain(
+        'Refusing to publish to npm: the CLI is released'
+      )
+      expect(status).toBe(1)
+      expect(fs.existsSync(ran)).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('takes the README’s header, and whether the route is open, from it', () => {
+    expect(source).toMatch(
+      /const header = readmeHeader\(\{\n +meta: CLI_PACKAGE_META,\n +npmRouteOpen: NPM_ROUTE_OPEN,\n +signed\n\}\)/
+    )
+    expect(source).toContain("'README.md'), header + guide)")
+    expect(source).toContain('NPM_ROUTE_OPEN ? closedRouteClaims(guide) : []')
+  })
 })
 
 describe('the published package installs no code of its own choosing', () => {
   it('tells every reader to install with scripts off, by npm and by npx', () => {
-    // The README's two commands, from INSTALL_FLAGS, and the guide's line,
-    // which publish:cli refuses to publish without.
-    expect(source).toContain(
-      "const INSTALL_FLAGS = '--omit=peer --ignore-scripts --legacy-peer-deps'"
-    )
-    expect(source).toMatch(
-      /`npx \$\{INSTALL_FLAGS\} \$\{CLI_PACKAGE_META\.name\} --help`/
-    )
+    // The guide's line, which publish:cli refuses to publish without. The
+    // README header's two commands are in publishArgs.test.ts.
     expect(guide).toContain(
       'npm install -g @edgeapp/cli --omit=peer --ignore-scripts --legacy-peer-deps'
     )
