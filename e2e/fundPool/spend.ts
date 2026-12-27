@@ -1252,7 +1252,8 @@ export class Spender {
           : lease.returningAt == null
           ? this.now()
           : Math.max(since, Date.parse(lease.returningAt) + QUIET_MS)
-      if (quietAt > this.now()) await sleep(clock, quietAt - this.now())
+      // A real timer can end a little before its time:
+      while (quietAt > this.now()) await sleep(clock, quietAt - this.now())
       if (
         this.isSince(walletId, quietAt) &&
         this.showsAll(await engine.wallet(walletId))
