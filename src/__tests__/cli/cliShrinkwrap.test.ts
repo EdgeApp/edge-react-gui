@@ -385,11 +385,53 @@ describe('cliShrinkwrap, git dependencies', () => {
     ).toEqual([
       `${hoisted} (g@1.0.0): asked for by node_modules/parent as github:fork/g, and pinned to no commit`
     ])
-    // Forms that are not followed leave the package's own range.
-    for (const g of ['$missing', { '.': '1.0.0' }])
+    // npm ignores an empty override and '*'. A reference to nothing leaves
+    // the package's own range too.
+    for (const g of ['', '*', '$missing'])
+      expect(await unsourced(hoisted, field, { overrides: { g } })).toEqual([
+        `${hoisted} (g@1.0.0): asked for by node_modules/parent as github:o/g, and pinned to no commit`
+      ])
+  })
+
+  it('finds the range a $name override refers to where npm does', async () => {
+    const git = 'github:fork/g'
+    const fields = [
+      'devDependencies',
+      'optionalDependencies',
+      'dependencies',
+      'peerDependencies'
+    ] as const
+    const overrides = { g: '$g' }
+    for (const [i, field] of fields.entries()) {
+      const only = { [field]: { g: '^1.0.0' }, overrides }
+      expect(await unsourced(hoisted, 'dependencies', only)).toEqual([])
+      // The earlier field wins over every later one.
+      const manifest: StageManifest = { ...only }
+      for (const later of fields.slice(i + 1)) manifest[later] = { g: git }
+      expect(await unsourced(hoisted, 'dependencies', manifest)).toEqual([])
+    }
+  })
+
+  it('refuses an override that is not a plain range', () => {
+    // Under a range that is a version, each would hide a git dependency.
+    const lock = (): Lockfile => ({
+      packages: {
+        '': { dependencies: { g: '^1.0.0' } },
+        [hoisted]: {
+          version: '1.0.0',
+          resolved: tgz('g', '1.0.0'),
+          integrity: 'sha512-g'
+        }
+      }
+    })
+    expect(shrinkwrapRefusals(lock(), lock(), {})).toEqual([])
+    for (const [name, override] of [
+      ['g', { '.': 'github:fork/g' }],
+      ['parent', { g: 'github:fork/g' }]
+    ] as const)
       expect(
-        await unsourced(hoisted, field, { overrides: { g } })
-      ).toHaveLength(1)
+        shrinkwrapRefusals(lock(), lock(), { overrides: { [name]: override } })
+      ).toEqual([`the override of ${name}: not a plain range`])
   })
 
   it('accepts a git dependency bundled in its parent, which npm does not fetch', async () => {
@@ -559,7 +601,7 @@ describe('finishShrinkwrap', () => {
       error: text => errors.push(text)
     })
     expect(code).toBe(1)
-    expect(errors[0]).toContain('npm-shrinkwrap.json holds 2 entries')
+    expect(errors[0]).toContain('(2 refused)')
     expect(errors.slice(1)).toEqual([
       `  ${bs58Key} (bs58grscheck@3.0.1): git+ssh://git@github.com/Groestlcoin/bs58grscheck.git is a git address with no pinned commit`,
       `  ${groestlKey} (groestl-hash-js@2.0.0): not a version the app's lock holds`

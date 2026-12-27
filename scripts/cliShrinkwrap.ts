@@ -225,8 +225,8 @@ function placedKey(
 
 /**
  * The range npm resolves a dependency by: an override's, where the stage has
- * one under its plain name. Other override forms are not followed, and
- * publish:cli keeps none; judging the package's own range can only refuse.
+ * one under its plain name, except '' and '*', which npm ignores. An object
+ * is not followed here: shrinkwrapRefusals refuses a stage that has one.
  */
 function effectiveSpec(
   manifest: StageManifest,
@@ -234,7 +234,8 @@ function effectiveSpec(
   spec: string
 ): string {
   const override = manifest.overrides?.[name]
-  if (typeof override !== 'string') return spec
+  if (typeof override !== 'string' || override === '' || override === '*')
+    return spec
   if (!override.startsWith('$')) return override
   const ref = override.slice(1)
   return (
@@ -247,8 +248,9 @@ function effectiveSpec(
 }
 
 /**
- * Every entry of the shrinkwrap the app's lock does not vouch for, and every
- * dependency on a git repository that is pinned to no commit.
+ * Every entry of the shrinkwrap the app's lock does not vouch for, every
+ * dependency on a git repository that is pinned to no commit, and every
+ * override whose ranges are not followed, which could hide such a dependency.
  */
 export function shrinkwrapRefusals(
   app: Lockfile,
@@ -291,9 +293,15 @@ export function shrinkwrapRefusals(
       )
     }
   }
-  return [...refusals].map(
-    ([key, reason]) => `${key} (${idOf(key, wrap.packages[key])}): ${reason}`
-  )
+  const unfollowed = Object.entries(manifest.overrides ?? {})
+    .filter(([, override]) => typeof override !== 'string')
+    .map(([name]) => `the override of ${name}: not a plain range`)
+  return [
+    ...unfollowed,
+    ...[...refusals].map(
+      ([key, reason]) => `${key} (${idOf(key, wrap.packages[key])}): ${reason}`
+    )
+  ]
 }
 
 /** A registry document, with two retries for a dropped connection. */
@@ -341,9 +349,9 @@ export async function finishShrinkwrap(
   const refusals = shrinkwrapRefusals(app, wrap, manifest)
   if (refusals.length > 0) {
     error(
-      `npm-shrinkwrap.json holds ${refusals.length} entries the app's ` +
-        'package-lock.json does not vouch for, so the CLI would install a ' +
-        'tree the app never tested:'
+      "The app's package-lock.json does not vouch for the staged package " +
+        `(${refusals.length} refused), so the CLI could install a tree the ` +
+        'app never tested:'
     )
     for (const refusal of refusals) error(`  ${refusal}`)
     return 1
