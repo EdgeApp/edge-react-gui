@@ -1191,8 +1191,11 @@ platform's tarball digest. To move it, verify the new release's
 [nodejs/release-keys](https://github.com/nodejs/release-keys)
 (`gpg --verify SHASUMS256.txt.asc`), then copy the four digests, and the
 version of the npm it carries, into `CLI_NODE` in a reviewed commit. Then
-install a release built with it, and check that npm logs one tarball fetch per
-shrinkwrap entry and starts no second npm, as the comment on `CLI_NODE` says.
+run the `install.sh` of a release built with it, with `npm_config_logs_dir`
+set to an empty directory, since npm's logs are otherwise deleted with the
+installer's work directory. It should then hold one log (a nested install
+writes a second), with one `http fetch GET` line for each entry of the
+package's `npm-shrinkwrap.json`.
 The build never takes a digest from nodejs.org. On master the version is
 `package.json`'s. On any other branch it is a development version of it,
 `<version>-dev-<branch>` (`4.53.1-dev-paul-cli` for `paul/cli`), which the
