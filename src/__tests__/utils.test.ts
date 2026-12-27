@@ -609,10 +609,9 @@ describe('transaction fees', function () {
     const denomination = { name: 'USDC', multiplier: '100000000', symbol: '' }
     const fee = convertTransactionFeeToDisplayFee(
       'hypercore',
-      'usdc',
+      { tokenId: 'usdc', nativeAmount: '100000000' },
       'iso:USD',
       { crypto: {}, fiat: {} },
-      makeTx(null, [{ tokenId: 'usdc', nativeAmount: '100000000' }]),
       denomination,
       denomination
     )

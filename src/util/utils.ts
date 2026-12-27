@@ -601,10 +601,9 @@ export const getTxExplorerUrl = (
 
 export const convertTransactionFeeToDisplayFee = (
   pluginId: string,
-  tokenId: EdgeTokenId,
+  fee: EdgeTxAmount,
   isoFiatCurrencyCode: string,
   exchangeRates: GuiExchangeRates,
-  transaction: EdgeTransaction,
   feeDisplayDenomination: EdgeDenomination,
   feeDefaultDenomination: EdgeDenomination
 ): {
@@ -618,7 +617,7 @@ export const convertTransactionFeeToDisplayFee = (
 } => {
   const secondaryDisplayDenomination = getDenomFromIsoCode(isoFiatCurrencyCode)
 
-  const feeNativeAmount = getTxNetworkFee(transaction).nativeAmount
+  const { nativeAmount: feeNativeAmount, tokenId } = fee
 
   if (gt(feeNativeAmount, '0')) {
     const cryptoFeeSymbol = getDenominationSymbol(feeDisplayDenomination)

@@ -15,7 +15,10 @@ import {
   selectDisplayDenom
 } from '../../selectors/DenominationSelectors'
 import { useSelector } from '../../types/reactRedux'
-import { convertTransactionFeeToDisplayFee } from '../../util/utils'
+import {
+  convertTransactionFeeToDisplayFee,
+  getTxFeesByAsset
+} from '../../util/utils'
 import { WarningCard } from '../cards/WarningCard'
 import { EdgeRow } from '../rows/EdgeRow'
 import {
@@ -112,10 +115,12 @@ export class AccelerateTxModalComponent extends PureComponent<Props, State> {
     const feeDefaultDenomination = getExchangeDenom(wallet.currencyConfig, null)
     const transactionFee = convertTransactionFeeToDisplayFee(
       wallet.currencyInfo.pluginId,
-      null,
+      {
+        tokenId: null,
+        nativeAmount: getTxFeesByAsset(edgeTransaction).get(null) ?? '0'
+      },
       isoFiatCurrencyCode,
       exchangeRates,
-      edgeTransaction,
       feeDisplayDenomination,
       feeDefaultDenomination
     )
@@ -245,8 +250,6 @@ export function AccelerateTxModal(props: OwnProps): React.ReactElement {
 function getTxSendAmount(edgeTransaction: EdgeTransaction): string {
   // Transaction amounts are negative for send transactions
   const nativeAmount = abs(edgeTransaction.nativeAmount)
-  // Parent network fee is used for token sends
-  const feeAmount =
-    edgeTransaction.parentNetworkFee ?? edgeTransaction.networkFee
+  const feeAmount = getTxFeesByAsset(edgeTransaction).get(null) ?? '0'
   return sub(nativeAmount, feeAmount)
 }

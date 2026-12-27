@@ -1,13 +1,25 @@
-import { describe, expect, it } from '@jest/globals'
-import type { EdgeTokenId } from 'edge-core-js'
+import { beforeEach, describe, expect, it, jest } from '@jest/globals'
+import { type EdgeTokenId, InsufficientFundsError } from 'edge-core-js'
 
+import { lstrings } from '../../locales/strings'
 import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
 import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import {
   checkMigrationFees,
+  emptyTransaction,
   formatMigrationFee,
+  getMigrationRowError,
+  getMigrationSendAmount,
+  saveSentTransaction,
   subtractPaidFees
 } from '../../util/migrationFees'
+
+const mockShowError = jest.fn<(error: unknown) => void>()
+jest.mock('../../components/services/AirshipInstance', () => ({
+  showError: (error: unknown) => {
+    mockShowError(error)
+  }
+}))
 
 const catchError = (f: () => void): unknown => {
   try {
@@ -79,6 +91,108 @@ describe('subtractPaidFees', () => {
   })
 })
 
+describe('getMigrationSendAmount', () => {
+  /** Quotes the whole balance, which changes to each new balance in turn. */
+  const getAmount = async (
+    startBalance: string,
+    balancesDuringLookups: string[]
+  ): Promise<string> => {
+    const balanceMap = new Map<EdgeTokenId, string>([['usdc', startBalance]])
+    return await getMigrationSendAmount({
+      feeTotals: new Map([['usdc', '100']]),
+      spendInfo: { tokenId: 'usdc', spendTargets: [] },
+      startBalances: new Map([['usdc', '1000']]),
+      wallet: {
+        balanceMap,
+        getMaxSpendable: async () => {
+          const maxAmount = balanceMap.get('usdc') ?? '0'
+          const newBalance = balancesDuringLookups.shift()
+          if (newBalance != null) balanceMap.set('usdc', newBalance)
+          return maxAmount
+        }
+      }
+    })
+  }
+
+  it('takes off a fee the balance does not show yet', async () => {
+    expect(await getAmount('1000', [])).toBe('900')
+  })
+
+  it('does not take off a fee the balance already shows', async () => {
+    expect(await getAmount('900', [])).toBe('900')
+  })
+
+  it('takes off only the part the balance does not show', async () => {
+    expect(await getAmount('960', [])).toBe('900')
+  })
+
+  it('looks again if the balance changes during the lookup', async () => {
+    expect(await getAmount('1000', ['900'])).toBe('900')
+  })
+
+  it('leaves nothing behind if the lookup sees a new balance', async () => {
+    const balanceMap = new Map<EdgeTokenId, string>([['usdc', '1000']])
+    const amount = await getMigrationSendAmount({
+      feeTotals: new Map([['usdc', '100']]),
+      spendInfo: { tokenId: 'usdc', spendTargets: [] },
+      startBalances: new Map(balanceMap),
+      wallet: {
+        balanceMap,
+        getMaxSpendable: async () => {
+          balanceMap.set('usdc', '900')
+          return '900'
+        }
+      }
+    })
+    expect(amount).toBe('900')
+  })
+
+  it('never overspends if the balance keeps changing', async () => {
+    const amount = await getAmount('1000', ['990', '980', '900'])
+    expect(Number(amount)).toBeLessThanOrEqual(900)
+  })
+
+  it('does not count a deposit as a fee', async () => {
+    expect(await getAmount('1500', [])).toBe('1400')
+  })
+})
+
+describe('saveSentTransaction', () => {
+  it('shows a failure without throwing it', async () => {
+    mockShowError.mockClear()
+    const error = new Error('Disk full')
+    await saveSentTransaction(
+      {
+        saveTx: async () => {
+          throw error
+        }
+      },
+      emptyTransaction
+    )
+    expect(mockShowError).toHaveBeenCalledWith(error)
+  })
+})
+
+describe('getMigrationRowError', () => {
+  beforeEach(() => {
+    mockShowError.mockClear()
+  })
+
+  it('keeps an insufficient funds error for the row', () => {
+    const error = new InsufficientFundsError({ tokenId: 'usdc' })
+    expect(getMigrationRowError(error)).toBe(error)
+    expect(mockShowError).not.toHaveBeenCalled()
+  })
+
+  it('shows the original of any other error', () => {
+    const error = new Error('Network request failed')
+    expect(getMigrationRowError(error).message).toBe(
+      lstrings.migrate_unknown_error_fragment
+    )
+    expect(mockShowError).toHaveBeenCalledWith(error)
+  })
+})
+
 describe('formatMigrationFee', () => {
   const currencyConfig = makeFakeCurrencyConfig(ethCurrencyInfo, {
     usdc: {
@@ -103,5 +217,17 @@ describe('formatMigrationFee', () => {
   it('uses the mainnet denomination', () => {
     const fee = { tokenId: null, nativeAmount: '2000000000000000000' }
     expect(formatMigrationFee({ ...params, fee })).toBe('Ξ 2 ($ 0.00)')
+  })
+
+  it('uses the denomination the user picked', () => {
+    const fee = { tokenId: 'usdc', nativeAmount: '100000000' }
+    const denominationSettings = {
+      ethereum: {
+        USDC: { name: 'cents', multiplier: '1000000', symbol: undefined }
+      }
+    }
+    expect(formatMigrationFee({ ...params, denominationSettings, fee })).toBe(
+      'cents 100 ($ 0.00)'
+    )
   })
 })

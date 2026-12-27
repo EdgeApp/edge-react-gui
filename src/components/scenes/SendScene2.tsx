@@ -861,10 +861,9 @@ const SendComponent: React.FC<Props> = props => {
       if (edgeTransaction != null) {
         const transactionFee = convertTransactionFeeToDisplayFee(
           coreWallet.currencyInfo.pluginId,
-          feeTokenId,
+          { tokenId: feeTokenId, nativeAmount: feeNativeAmount },
           defaultIsoFiat,
           exchangeRates,
-          edgeTransaction,
           feeDisplayDenomination,
           feeExchangeDenomination
         )

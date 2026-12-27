@@ -22,15 +22,17 @@ export type FakeActivationWallet = Pick<
 
 /**
  * A wallet on a chain like HyperCore, where sends are free except for one
- * dollar-token fee on the first send to a new account. As with the real engine,
- * the balances do not change after a broadcast.
+ * dollar-token fee on the first send to a new account. The real engine polls for
+ * balances, so by default they do not change after a broadcast.
  */
 export const makeFakeActivationWallet = (opts: {
   balances: Array<[EdgeTokenId, string]>
   /** The tokens that can pay the fee, in the order the chain picks them */
   dollarTokenIds: string[]
+  /** True to act as if a balance poll follows each broadcast */
+  refreshBalances?: boolean
 }): { broadcasts: EdgeTransaction[]; wallet: FakeActivationWallet } => {
-  const { dollarTokenIds } = opts
+  const { dollarTokenIds, refreshBalances = false } = opts
   const balanceMap = new Map(opts.balances)
   const broadcasts: EdgeTransaction[] = []
 
@@ -99,6 +101,16 @@ export const makeFakeActivationWallet = (opts: {
 
     async broadcastTx(transaction: EdgeTransaction) {
       broadcasts.push(transaction)
+      if (refreshBalances) {
+        const { nativeAmount, networkFees, tokenId } = transaction
+        balanceMap.set(tokenId, add(getBalance(tokenId), nativeAmount))
+        for (const fee of networkFees) {
+          balanceMap.set(
+            fee.tokenId,
+            sub(getBalance(fee.tokenId), fee.nativeAmount)
+          )
+        }
+      }
       return transaction
     },
 

@@ -1,5 +1,4 @@
 import {
-  asMaybeInsufficientFundsError,
   type EdgeCurrencyWallet,
   type EdgeMemoryWallet,
   type EdgeTokenId,
@@ -16,7 +15,10 @@ import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
-import { formatMigrationFee } from '../../util/migrationFees'
+import {
+  formatMigrationFee,
+  getMigrationRowError
+} from '../../util/migrationFees'
 import {
   makeSweepTransactions,
   type SweepTransaction
@@ -40,10 +42,12 @@ export interface SweepPrivateKeyCalculateFeeParams {
 
 type Props = EdgeAppSceneProps<'sweepPrivateKeyCalculateFee'>
 type AssetTxState = SweepTransaction | Error | 'included'
-type MakeMaxSpendMethod = (params: {
-  tokenIds?: EdgeTokenId[]
-  spendTargets: Array<{ publicAddress: string }>
-}) => Promise<EdgeTransaction>
+interface MaxSpendMethods {
+  makeMaxSpend: (params: {
+    tokenIds?: EdgeTokenId[]
+    spendTargets: Array<{ publicAddress: string }>
+  }) => Promise<EdgeTransaction>
+}
 
 const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
   const { navigation, route } = props
@@ -60,16 +64,24 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
     return denominationSettings
   })
 
+  const mounted = React.useRef<boolean>(true)
+  React.useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
   React.useEffect(() => {
     const unsubscribe = navigation.addListener('beforeRemove', ev => {
       if (sweepPrivateKeyList.length === 1) {
+        // Any estimate still running will fail now, which is not worth showing:
+        mounted.current = false
         memoryWallet.close().catch(() => {})
       }
     })
     return unsubscribe
   }, [memoryWallet, navigation, sweepPrivateKeyList.length])
-
-  const mounted = React.useRef<boolean>(true)
 
   const [transactionState, setTransactionState] = React.useState<
     Map<string, AssetTxState>
@@ -166,26 +178,19 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
       if (tx == null || tx instanceof Error || tx === 'included') continue
       unsignedEdgeTransactions.push(tx.transaction)
     }
-    const hasIncludedAssets = sweepPrivateKeyList.some(
-      item => transactionState.get(item.key) === 'included'
-    )
     const completionParams: SweepPrivateKeyCompletionParams = {
       memoryWallet,
       receivingWallet,
       sweepPrivateKeyList,
       unsignedEdgeTransactions,
-      hasIncludedAssets
+      hasIncludedAssets: memoryWallet.otherMethods.makeMaxSpend != null
     }
     navigation.push('sweepPrivateKeyCompletion', completionParams)
   })
 
-  // Create getMaxSpendable/makeSpend promises for each selected asset. We'll group them by wallet first and then execute all of them while keeping
-  // track of which makeSpends are successful so we can enable the slider. A single failure from any of a wallet's assets will cast them all as failures.
+  // Build the transactions, and enable the slider if there is anything to send:
   useAsyncEffect(
     async () => {
-      const publicAddress = (
-        await receivingWallet.getReceiveAddress({ tokenId: null })
-      ).publicAddress
       let enableSlider = false
       const setAssetState = (
         tokenId: EdgeTokenId,
@@ -197,67 +202,63 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
           prevState => new Map([...prevState, [item.key, assetState]])
         )
       }
-      if (
-        ((memoryWallet as any).otherMethods?.makeMaxSpend as
-          | MakeMaxSpendMethod
-          | undefined) != null
-      ) {
-        try {
-          const tokenIds = sweepPrivateKeyList.map(item => item.tokenId)
-          const edgeTransaction = await (
-            (memoryWallet as any).otherMethods
-              .makeMaxSpend as MakeMaxSpendMethod
-          )({
+
+      try {
+        const tokenIds = sweepPrivateKeyList.map(item => item.tokenId)
+        // This picks the primary address, while `getAddresses` can list a
+        // segwit address first:
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
+        const { publicAddress } = await receivingWallet.getReceiveAddress({
+          tokenId: null
+        })
+
+        if (memoryWallet.otherMethods.makeMaxSpend != null) {
+          const transaction = await (
+            memoryWallet.otherMethods as MaxSpendMethods
+          ).makeMaxSpend({
             tokenIds,
             spendTargets: [{ publicAddress }]
           })
-          const sweepTransaction: SweepTransaction = {
-            transaction: edgeTransaction,
-            rowFee: getTxNetworkFee(edgeTransaction)
-          }
-          setTransactionState(
-            new Map(
-              sweepPrivateKeyList.map(item => [
-                item.key,
-                item.tokenId == null ? sweepTransaction : 'included'
-              ])
-            )
-          )
-          enableSlider = true
-        } catch (e) {
-          const insufficientFundsError = asMaybeInsufficientFundsError(e)
-          const error =
-            insufficientFundsError ??
-            Error(lstrings.migrate_unknown_error_fragment)
-          setTransactionState(
-            new Map(sweepPrivateKeyList.map(item => [item.key, error]))
-          )
-        }
-      } else {
-        await makeSweepTransactions({
-          wallet: memoryWallet,
-          publicAddress,
-          tokenIds: sweepPrivateKeyList.map(item => item.tokenId),
-          onTransaction: (tokenId, result) => {
-            enableSlider = true
-            setAssetState(tokenId, result)
-          },
-          onError: (tokenId, error) => {
+          if (!mounted.current) return
+
+          // One row has to hold the transaction, even without a mainnet row:
+          const transactionTokenId = tokenIds.includes(null)
+            ? null
+            : tokenIds[0]
+          for (const tokenId of tokenIds) {
             setAssetState(
               tokenId,
-              asMaybeInsufficientFundsError(error) ??
-                Error(lstrings.migrate_unknown_error_fragment)
+              tokenId === transactionTokenId
+                ? { transaction, rowFee: getTxNetworkFee(transaction) }
+                : 'included'
             )
           }
-        })
+          enableSlider = true
+        } else {
+          await makeSweepTransactions({
+            wallet: memoryWallet,
+            publicAddress,
+            tokenIds,
+            onTransaction: (tokenId, result) => {
+              enableSlider = true
+              if (mounted.current) setAssetState(tokenId, result)
+            },
+            onError: (tokenId, error) => {
+              if (!mounted.current) return
+              setAssetState(tokenId, getMigrationRowError(error))
+            }
+          })
+        }
+      } catch (error: unknown) {
+        if (!mounted.current) return
+        const rowError = getMigrationRowError(error)
+        for (const { tokenId } of sweepPrivateKeyList) {
+          setAssetState(tokenId, rowError)
+        }
       }
 
       if (enableSlider && mounted.current) {
         setSliderDisabled(false)
-      }
-
-      return () => {
-        mounted.current = false
       }
     },
     [],

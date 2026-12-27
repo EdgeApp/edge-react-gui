@@ -12,8 +12,25 @@ export const emptyEdgeDenomination: EdgeDenomination = Object.freeze({
   symbol: ''
 })
 
+type DenominationSettings = RootState['ui']['settings']['denominationSettings']
+
 export const selectDisplayDenom = (
   state: RootState,
+  currencyConfig: EdgeCurrencyConfig,
+  tokenId: EdgeTokenId
+): EdgeDenomination =>
+  getDisplayDenom(
+    state.ui.settings.denominationSettings,
+    currencyConfig,
+    tokenId
+  )
+
+/**
+ * Looks up the denomination the user picked for an asset,
+ * for callers that already have the settings.
+ */
+export const getDisplayDenom = (
+  denominationSettings: DenominationSettings,
   currencyConfig: EdgeCurrencyConfig,
   tokenId: EdgeTokenId
 ): EdgeDenomination => {
@@ -27,7 +44,7 @@ export const selectDisplayDenom = (
   }
 
   const { pluginId } = currencyConfig.currencyInfo
-  const pluginSettings = state.ui.settings.denominationSettings[pluginId]
+  const pluginSettings = denominationSettings[pluginId]
   if (pluginSettings?.[currencyCode] != null) {
     return pluginSettings[currencyCode] ?? emptyEdgeDenomination
   }

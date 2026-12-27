@@ -7,29 +7,17 @@ import {
   InsufficientFundsError
 } from 'edge-core-js'
 
-import { checkMigrationFees, subtractPaidFees } from './migrationFees'
+import {
+  checkMigrationFees,
+  emptyTransaction,
+  subtractPaidFees
+} from './migrationFees'
 import { addMigrationFee, getTxFeesByAsset } from './utils'
 
 export interface SweepTransaction {
   transaction: EdgeTransaction
   /** The fee this send adds to the sweep */
   rowFee: EdgeTxAmount
-}
-
-const pendingTransaction: EdgeTransaction = {
-  blockHeight: 0,
-  currencyCode: '',
-  date: 0,
-  memos: [],
-  isSend: true,
-  nativeAmount: '0',
-  networkFee: '0',
-  networkFees: [],
-  ourReceiveAddresses: [],
-  signedTx: '',
-  tokenId: null,
-  txid: '',
-  walletId: ''
 }
 
 /**
@@ -50,22 +38,35 @@ export const makeSweepTransactions = async (params: {
   let feeTotals: ReadonlyMap<EdgeTokenId, string> = new Map()
   const pendingTxs: EdgeTransaction[] = []
 
+  const makeSpendInfo = (tokenId: EdgeTokenId): EdgeSpendInfo => ({
+    tokenId,
+    spendTargets: [{ publicAddress }],
+    networkFeeOption: 'standard',
+    pendingTxs: [...pendingTxs]
+  })
+
+  // Only `makeSpend` needs the running totals, so look up the tokens together:
+  const tokenMaxAmounts = new Map<EdgeTokenId, Promise<string>>()
+  for (const tokenId of tokenIds) {
+    if (tokenId == null) continue
+    const maxAmount = wallet.getMaxSpendable(makeSpendInfo(tokenId))
+    // The loop below reports any failure once it reaches this token:
+    maxAmount.catch(() => {})
+    tokenMaxAmounts.set(tokenId, maxAmount)
+  }
+
   const makeSweepTransaction = async (
     tokenId: EdgeTokenId
   ): Promise<EdgeTransaction> => {
-    const spendInfo: EdgeSpendInfo = {
-      tokenId,
-      spendTargets: [{ publicAddress }],
-      networkFeeOption: 'standard',
-      pendingTxs: [...pendingTxs]
-    }
+    const spendInfo = makeSpendInfo(tokenId)
     const makeSpend = async (nativeAmount: string): Promise<EdgeTransaction> =>
       await wallet.makeSpend({
         ...spendInfo,
         spendTargets: [{ publicAddress, nativeAmount }]
       })
 
-    const maxAmount = await wallet.getMaxSpendable(spendInfo)
+    const maxAmount = await (tokenMaxAmounts.get(tokenId) ??
+      wallet.getMaxSpendable(spendInfo))
     if (maxAmount === '0') throw new InsufficientFundsError({ tokenId })
     if (tokenId == null) {
       return await makeSpend(subtractPaidFees(feeTotals, tokenId, maxAmount))
@@ -90,7 +91,7 @@ export const makeSweepTransactions = async (params: {
       const { rowFee, totals } = addMigrationFee(feeTotals, transaction)
       checkMigrationFees(wallet.balanceMap, totals)
       feeTotals = totals
-      pendingTxs.push(pendingTransaction)
+      pendingTxs.push(emptyTransaction)
       onTransaction(tokenId, { transaction, rowFee })
     } catch (error: unknown) {
       onError(tokenId, error)

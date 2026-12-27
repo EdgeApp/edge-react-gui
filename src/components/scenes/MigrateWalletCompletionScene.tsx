@@ -116,13 +116,23 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
     })
   }
 
+  /** Stops the spinner on every row that has no result yet. */
+  const failPendingItems = (items: MigrateWalletItem[]): void => {
+    setItemStatus(currentState => {
+      const newState = { ...currentState }
+      for (const { key } of items) {
+        if (newState[key] === 'pending') newState[key] = 'error'
+      }
+      return newState
+    })
+  }
+
   // Create the wallets and enable the tokens
   useAsyncEffect(
     async () => {
       const settings = await readSyncedSettings(account)
       const securityCheckedWallets = { ...settings.securityCheckedWallets }
 
-      const migrationPromises = []
       for (const bundle of sortedMigrateWalletListBundles) {
         const mainnetItem = bundle[bundle.length - 1]
         const { createWalletId: oldWalletId } = mainnetItem
@@ -188,6 +198,22 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
           ]
           await newWallet.changeEnabledTokenIds(tokenIdsToEnable)
 
+          // The funds have already moved when this runs, so a failure here must
+          // not change the status of any row:
+          const disableTokens = async (
+            transferredTokenIds: string[]
+          ): Promise<void> => {
+            await oldWallet
+              .changeEnabledTokenIds(
+                tokenIdsToEnable.filter(
+                  tokenId => !transferredTokenIds.includes(tokenId)
+                )
+              )
+              .catch((error: unknown) => {
+                showError(error)
+              })
+          }
+
           if (
             (oldWallet.otherMethods.makeMaxSpend as
               | MakeMaxSpendMethod
@@ -216,13 +242,8 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
               for (const item of bundle) {
                 handleItemStatus(item, 'complete')
               }
-              const successfullyTransferredTokenIds = tokenIds.filter(
-                (id): id is string => id != null
-              )
-              await oldWallet.changeEnabledTokenIds(
-                tokenIdsToEnable.filter(
-                  tokenId => !successfullyTransferredTokenIds.includes(tokenId)
-                )
+              await disableTokens(
+                tokenIds.filter((id): id is string => id != null)
               )
 
               const { modalShown } = securityCheckedWallets[oldWalletId]
@@ -230,8 +251,8 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
                 checked: true,
                 modalShown
               }
-            } catch (e) {
-              showError(e)
+            } catch (error: unknown) {
+              showError(error)
               for (const item of bundle) {
                 handleItemStatus(item, 'error')
               }
@@ -271,17 +292,14 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
               successfullyTransferredTokenIds.push(item.tokenId)
               feeTotals = addMigrationFee(feeTotals, tx).totals
               handleItemStatus(item, 'complete')
-            } catch (e: any) {
+            } catch (error: unknown) {
+              showError(error)
               handleItemStatus(item, 'error')
             }
           }
 
           // Disable empty tokens
-          await oldWallet.changeEnabledTokenIds(
-            tokenIdsToEnable.filter(
-              tokenId => !successfullyTransferredTokenIds.includes(tokenId)
-            )
-          )
+          await disableTokens(successfullyTransferredTokenIds)
 
           if (!hasError) {
             // Send mainnet
@@ -347,23 +365,28 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
                 checked: true,
                 modalShown
               }
-            } catch (e) {
-              showError(e)
+            } catch (error: unknown) {
+              showError(error)
               handleItemStatus(mainnetItem, 'error')
             }
           } else {
             handleItemStatus(mainnetItem, 'error')
           }
         }
-        migrationPromises.push(createNewWalletPromise)
+
+        try {
+          await createNewWalletPromise()
+        } catch (error: unknown) {
+          showError(error)
+          failPendingItems(bundle)
+        }
       }
 
-      for (const migration of migrationPromises) {
-        await migration()
-      }
       await writeSyncedSettings(account, {
         ...settings,
         securityCheckedWallets
+      }).catch((error: unknown) => {
+        showError(error)
       })
 
       setDone(true)
@@ -421,6 +444,9 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
 
   const keyExtractor = useHandler((item: MigrateWalletItem) => item.key)
 
+  // Without this handler, scrolling to a row that is not measured yet throws:
+  const handleScrollToIndexFailed = useHandler(() => {})
+
   return (
     <SceneWrapper>
       {({ insetStyle, undoInsetStyle }) => (
@@ -438,6 +464,7 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
             extraData={itemStatus}
             fadingEdgeLength={10}
             keyExtractor={keyExtractor}
+            onScrollToIndexFailed={handleScrollToIndexFailed}
             ref={flatListRef}
             renderItem={renderRow}
             scrollEnabled={done}

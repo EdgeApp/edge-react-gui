@@ -1,5 +1,6 @@
 import {
   asMaybeInsufficientFundsError,
+  type EdgeCurrencyWallet,
   type EdgeSpendInfo,
   type EdgeTokenId,
   type EdgeTransaction,
@@ -9,9 +10,10 @@ import {
 import * as React from 'react'
 import { ActivityIndicator, type ListRenderItemInfo, View } from 'react-native'
 import { FlatList } from 'react-native-gesture-handler'
+import { sprintf } from 'sprintf-js'
 
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
-import { SPECIAL_CURRENCY_INFO } from '../../constants/WalletAndCurrencyConstants'
+import { getSpecialCurrencyInfo } from '../../constants/WalletAndCurrencyConstants'
 import { useAsyncEffect } from '../../hooks/useAsyncEffect'
 import { useHandler } from '../../hooks/useHandler'
 import { useWatch } from '../../hooks/useWatch'
@@ -21,7 +23,8 @@ import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
 import {
   checkMigrationFees,
-  formatMigrationFee
+  formatMigrationFee,
+  getMigrationRowError
 } from '../../util/migrationFees'
 import { addMigrationFee, getTxNetworkFee } from '../../util/utils'
 import { SceneWrapper } from '../common/SceneWrapper'
@@ -42,10 +45,12 @@ type Props = EdgeAppSceneProps<'migrateWalletCalculateFee'>
 
 /** A fee may be charged in a token rather than the parent currency. */
 type AssetRowState = EdgeTxAmount | Error | 'included'
-type MakeMaxSpendMethod = (params: {
-  tokenIds?: Array<string | null>
-  spendTargets: Array<{ publicAddress: string }>
-}) => Promise<EdgeTransaction>
+interface MaxSpendMethods {
+  makeMaxSpend: (params: {
+    tokenIds?: EdgeTokenId[]
+    spendTargets: Array<{ publicAddress: string }>
+  }) => Promise<EdgeTransaction>
+}
 
 const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
   const { navigation, route } = props
@@ -68,6 +73,12 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
   const currencyWallets = useWatch(account, 'currencyWallets')
 
   const mounted = React.useRef<boolean>(true)
+  React.useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   const [feeState, setFeeState] = React.useState<
     Map<string, AssetRowState | undefined>
@@ -176,7 +187,8 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
   })
 
   // Create getMaxSpendable/makeSpend promises for each selected asset. We'll group them by wallet first and then execute all of them while keeping
-  // track of which makeSpends are successful so we can enable the slider. A single failure from any of a wallet's assets will cast them all as failures.
+  // track of which makeSpends are successful so we can enable the slider. A token with nothing
+  // left to send only fails its own row, since the wallet's other assets can still move. Any other failure casts them all as failures.
   useAsyncEffect(
     async () => {
       if (!migrateWalletsSynced) return
@@ -207,112 +219,76 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
       const walletRoutines = []
       for (const bundle of bundledWalletAssets) {
         const wallet = currencyWallets[bundle[bundle.length - 1].createWalletId]
-        const {
-          currencyInfo: { pluginId }
-        } = wallet
         let feeTotals: ReadonlyMap<EdgeTokenId, string> = new Map()
         const bundlesFeeTotals = new Map<string, AssetRowState>(
           bundle.map(item => [item.key, { tokenId: null, nativeAmount: '0' }])
         )
 
-        let assetSpendRoutines: Array<() => Promise<void>>
-        if (
-          (wallet.otherMethods.makeMaxSpend as
-            | MakeMaxSpendMethod
-            | undefined) != null
-        ) {
-          assetSpendRoutines = [
-            async () => {
-              const publicAddress =
-                SPECIAL_CURRENCY_INFO[pluginId].dummyPublicAddress ??
-                (await wallet.getAddresses({ tokenId: null }))[0].publicAddress
+        const estimateBundle = async (): Promise<void> => {
+          const publicAddress = await getEstimateAddress(wallet)
 
-              try {
-                const tokenIds = bundle.map(item => item.tokenId)
-                const edgeTransaction = await (
-                  wallet.otherMethods.makeMaxSpend as MakeMaxSpendMethod
-                )({
-                  tokenIds,
-                  spendTargets: [{ publicAddress }]
-                })
-                const txFee = getTxNetworkFee(edgeTransaction)
-                for (const item of bundle) {
-                  bundlesFeeTotals.set(
-                    item.key,
-                    item.tokenId == null ? txFee : 'included'
-                  )
-                }
-              } catch (e: any) {
-                for (const key of bundlesFeeTotals.keys()) {
-                  const insufficientFundsError =
-                    asMaybeInsufficientFundsError(e)
-                  if (insufficientFundsError != null) {
-                    bundlesFeeTotals.set(key, e)
-                  } else {
-                    bundlesFeeTotals.set(
-                      key,
-                      Error(lstrings.migrate_unknown_error_fragment)
-                    )
-                  }
-                }
-              }
+          if (wallet.otherMethods.makeMaxSpend != null) {
+            const edgeTransaction = await (
+              wallet.otherMethods as MaxSpendMethods
+            ).makeMaxSpend({
+              tokenIds: bundle.map(item => item.tokenId),
+              spendTargets: [{ publicAddress }]
+            })
+            const txFee = getTxNetworkFee(edgeTransaction)
+            for (const item of bundle) {
+              bundlesFeeTotals.set(
+                item.key,
+                item.tokenId == null ? txFee : 'included'
+              )
             }
-          ]
-        } else {
-          // Create an array of async functions to call that will spend each
-          // asset in the bundle.
-          assetSpendRoutines = bundle.map((asset, i) => {
-            return async () => {
-              const publicAddress =
-                SPECIAL_CURRENCY_INFO[pluginId].dummyPublicAddress ??
-                (await wallet.getAddresses({ tokenId: null }))[0].publicAddress
+            return
+          }
+
+          for (const { key, tokenId } of bundle) {
+            try {
               const spendInfo: EdgeSpendInfo = {
-                tokenId: asset.tokenId,
+                tokenId,
                 spendTargets: [{ publicAddress }],
                 networkFeeOption: 'standard'
               }
-
-              try {
-                const maxAmount = await wallet.getMaxSpendable(spendInfo)
-                if (maxAmount === '0') {
-                  throw new InsufficientFundsError({ tokenId: asset.tokenId })
-                }
-                const maxSpendInfo = {
-                  ...spendInfo,
-                  spendTargets: [{ publicAddress, nativeAmount: maxAmount }]
-                }
-                const edgeTransaction = await wallet.makeSpend(maxSpendInfo)
-                const { rowFee, totals } = addMigrationFee(
-                  feeTotals,
-                  edgeTransaction
-                )
-                bundlesFeeTotals.set(asset.key, rowFee)
-                feeTotals = totals
-
-                if (i === bundle.length - 1) {
-                  checkMigrationFees(wallet.balanceMap, feeTotals)
-                }
-              } catch (e: any) {
-                for (const key of bundlesFeeTotals.keys()) {
-                  const insufficientFundsError =
-                    asMaybeInsufficientFundsError(e)
-                  if (insufficientFundsError != null) {
-                    bundlesFeeTotals.set(key, e)
-                  } else {
-                    bundlesFeeTotals.set(
-                      key,
-                      Error(lstrings.migrate_unknown_error_fragment)
-                    )
-                  }
-                }
+              const maxAmount = await wallet.getMaxSpendable(spendInfo)
+              if (maxAmount === '0') {
+                throw new InsufficientFundsError({ tokenId })
               }
+              const edgeTransaction = await wallet.makeSpend({
+                ...spendInfo,
+                spendTargets: [{ publicAddress, nativeAmount: maxAmount }]
+              })
+              const { rowFee, totals } = addMigrationFee(
+                feeTotals,
+                edgeTransaction
+              )
+              bundlesFeeTotals.set(key, rowFee)
+              feeTotals = totals
+            } catch (error: unknown) {
+              const fundsError = asMaybeInsufficientFundsError(error)
+              if (
+                tokenId == null ||
+                fundsError == null ||
+                fundsError.tokenId !== tokenId
+              ) {
+                throw error
+              }
+              bundlesFeeTotals.set(key, fundsError)
             }
-          })
+          }
+          checkMigrationFees(wallet.balanceMap, feeTotals)
         }
 
         walletRoutines.push(async () => {
-          for (const spendRoutine of assetSpendRoutines) {
-            await spendRoutine()
+          try {
+            await estimateBundle()
+          } catch (error: unknown) {
+            if (!mounted.current) return
+            const rowError = getMigrationRowError(error)
+            for (const key of bundlesFeeTotals.keys()) {
+              bundlesFeeTotals.set(key, rowError)
+            }
           }
 
           const success = [...bundlesFeeTotals.values()].some(
@@ -336,10 +312,6 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
 
       if (mounted.current && successCount > 0) {
         setSliderDisabled(false)
-      }
-
-      return () => {
-        mounted.current = false
       }
     },
     [migrateWalletsSynced],
@@ -434,6 +406,21 @@ const getStyles = cacheStyles((theme: Theme) => ({
     textAlign: 'left'
   }
 }))
+
+/** Finds an address to estimate fees with. */
+const getEstimateAddress = async (
+  wallet: EdgeCurrencyWallet
+): Promise<string> => {
+  const { displayName, pluginId } = wallet.currencyInfo
+  const { dummyPublicAddress } = getSpecialCurrencyInfo(pluginId)
+  if (dummyPublicAddress != null) return dummyPublicAddress
+
+  const addresses = await wallet.getAddresses({ tokenId: null })
+  if (addresses.length === 0) {
+    throw new Error(sprintf(lstrings.migrate_wallet_no_address_1s, displayName))
+  }
+  return addresses[0].publicAddress
+}
 
 export const MigrateWalletCalculateFeeScene = React.memo(
   MigrateWalletCalculateFeeComponent

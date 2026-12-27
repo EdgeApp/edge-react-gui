@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals'
 import type { EdgeTokenId, EdgeTransaction } from 'edge-core-js'
 
 import { makeFakeActivationWallet } from '../../util/fake/fakeActivationWallet'
+import { emptyTransaction } from '../../util/migrationFees'
 import {
   makeSweepTransactions,
   type SweepTransaction
@@ -122,5 +123,60 @@ describe('makeSweepTransactions', () => {
       [null, '-986']
     ])
     expect(pendingCounts).toEqual([0, 1])
+  })
+
+  it('charges nothing for a send that failed', async () => {
+    const wallet: SweepWallet = {
+      balanceMap: new Map([
+        [null, '500'],
+        ['costly', '50'],
+        ['token', '50']
+      ]),
+      getMaxSpendable: async ({ tokenId }) => (tokenId == null ? '500' : '50'),
+      makeSpend: async ({ pendingTxs = [], spendTargets, tokenId }) => {
+        pendingCounts.push(pendingTxs.length)
+        return {
+          ...emptyTransaction,
+          nativeAmount: `-${spendTargets[0].nativeAmount}`,
+          networkFees: [
+            { tokenId: null, nativeAmount: tokenId === 'costly' ? '900' : '7' }
+          ],
+          tokenId
+        }
+      }
+    }
+    const pendingCounts: number[] = []
+    const { errors, results } = await sweep(wallet, ['costly', 'token', null])
+    expect([...errors.keys()]).toEqual(['costly'])
+    expect(getAmounts(results)).toEqual([
+      ['token', '-50'],
+      [null, '-493']
+    ])
+    expect(pendingCounts).toEqual([0, 0, 1])
+  })
+
+  it('looks up every token at once', async () => {
+    const lookups: EdgeTokenId[] = []
+    const { wallet } = makeFakeActivationWallet({
+      balances: [
+        ['purr', '30'],
+        ['usdc', '1000']
+      ],
+      dollarTokenIds: ['usdc']
+    })
+    const { errors } = await sweep(
+      {
+        ...wallet,
+        getMaxSpendable: async spendInfo => {
+          lookups.push(spendInfo.tokenId)
+          return await wallet.getMaxSpendable(spendInfo)
+        },
+        makeSpend: async () => {
+          throw new Error(`Lookups: ${lookups.join()}`)
+        }
+      },
+      ['purr', 'usdc']
+    )
+    expect(String(errors.get('purr'))).toBe('Error: Lookups: purr,usdc')
   })
 })

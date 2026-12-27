@@ -1561,6 +1561,8 @@ const strings = {
   migrate_wallet_old_fragment: ' (old)',
   migrate_wallet_new_fragment: ' (new)',
   migrate_unknown_error_fragment: 'Unknown error',
+  migrate_wallet_no_address_1s:
+    'Could not find a receive address for your %1$s wallet.',
   migrate_wallets_modal_message: `The following wallets were found to be potentially impacted by a recent security incident:\n%1$s\nIt is highly recommended that you discontinue using these wallets and migrate the assets to a new wallet in your account. Would you like to use the automated Migrate Wallets feature to do so?`,
   migrate_wallet_tx_notes: 'Migrate funds to %1$s',
   migrate_wallet_below_minimum_balance_2s:
