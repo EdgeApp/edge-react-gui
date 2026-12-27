@@ -6,7 +6,7 @@ export class Stopped extends Error {
   readonly code = 'stopping'
 
   constructor() {
-    super('The service is stopping. Nothing was sent or entered')
+    super('The service is stopping, and this is not finished. Ask again')
   }
 }
 
