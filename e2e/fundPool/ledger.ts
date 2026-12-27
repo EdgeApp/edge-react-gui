@@ -835,8 +835,19 @@ const badLine = (
 ): LedgerUnavailable =>
   new LedgerUnavailable(`${fileOf(month)} line ${number} ${reason}`)
 
+/** Reads something of the ledger directory. */
+function readDir<T>(read: () => T): T {
+  try {
+    return read()
+  } catch (error) {
+    throw new LedgerUnavailable(
+      `The ledger directory cannot be read (${codeOf(error)})`
+    )
+  }
+}
+
 function checkDir(dir: string): void {
-  const stat = lstatSync(dir, { throwIfNoEntry: false })
+  const stat = readDir(() => lstatSync(dir, { throwIfNoEntry: false }))
   if (stat == null) {
     throw new LedgerUnavailable('The ledger directory is missing')
   }
@@ -853,7 +864,8 @@ function checkDir(dir: string): void {
 
 /** The months that have a file, oldest first. */
 function listMonths(dir: string): string[] {
-  const names = readdirSync(dir).filter(name => name.endsWith('.jsonl'))
+  const all = readDir(() => readdirSync(dir))
+  const names = all.filter(name => name.endsWith('.jsonl'))
   const months = names.map(name => name.slice(0, -'.jsonl'.length)).sort()
   for (const month of months) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {

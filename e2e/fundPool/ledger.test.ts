@@ -635,7 +635,18 @@ describe('ledger files', () => {
     chmodSync(bench.path(), 0o600)
     chmodSync(bench.dir, 0o750)
     assert.match(bench.refusal(), /with mode 0700/)
+    // One that its owner cannot list, or not even look at:
+    const unread = 'The ledger directory cannot be read (EACCES)'
+    chmodSync(bench.dir, 0o300)
+    assert.equal(bench.refusal(), unread)
     chmodSync(bench.dir, 0o700)
+    const above = join(root, 'above')
+    mkdirSync(join(above, 'ledger'), { recursive: true, mode: 0o700 })
+    chmodSync(above, 0o600)
+    assert.throws(() => new Ledger(join(above, 'ledger'), () => new Date()), {
+      message: unread
+    })
+    chmodSync(above, 0o700)
     renameSync(bench.path(), join(root, 'moved'))
     symlinkSync(join(root, 'moved'), bench.path())
     assert.equal(bench.refusal(), '2026-12.jsonl is a link')
