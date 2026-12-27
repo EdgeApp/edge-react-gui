@@ -24,7 +24,8 @@ import type { SendScene2Params } from '../../../components/scenes/SendScene2'
 import { lstrings } from '../../../locales/strings'
 import { getExchangeDenom } from '../../../selectors/DenominationSelectors'
 import { CryptoAmount } from '../../../util/CryptoAmount'
-import { redactUrl } from '../../../util/redactUrl'
+import { debugLog } from '../../../util/logger'
+import { redactUrl, stripUrlQuery } from '../../../util/redactUrl'
 import { removeIsoPrefix } from '../../../util/utils'
 import { MOONPAY_NETWORK_CODE_PLUGINID_MAP } from '../../ramps/moonpay/moonpayAssetUtils'
 import { makeMoonpayExternalTransactionId } from '../../ramps/moonpay/moonpaySellOrder'
@@ -621,7 +622,10 @@ export const moonpayProvider: FiatProviderFactory = {
                     : undefined
               }
               urlObj.set('query', queryObj)
-              console.log('Approving moonpay buy quote url=' + urlObj.href)
+              debugLog(
+                'moonpay',
+                'Approving buy quote url=' + stripUrlQuery(urlObj.href)
+              )
               const signedUrl = await signMoonpayUrl(urlObj.href)
               const handleBuyDeeplinkAsync = async (
                 link: unknown
@@ -629,7 +633,10 @@ export const moonpayProvider: FiatProviderFactory = {
                 if (link == null || typeof link !== 'object') return
                 const obj = link as { query?: any; uri?: string }
                 const { query, uri } = obj
-                console.log('Moonpay WebView launch buy success: ' + uri)
+                debugLog(
+                  'moonpay',
+                  'WebView launch buy success: ' + redactUrl(uri ?? '')
+                )
                 const { transactionId, transactionStatus } = query ?? {}
                 if (transactionId == null || transactionStatus == null) return
                 if (transactionStatus !== 'pending') return
@@ -705,8 +712,9 @@ export const moonpayProvider: FiatProviderFactory = {
                 queryObj.quoteCurrencyAmount = moonpayQuote.quoteCurrencyAmount
               }
               urlObj.set('query', queryObj)
-              console.log(
-                'Approving moonpay sell quote url=' + redactUrl(urlObj.href)
+              debugLog(
+                'moonpay',
+                'Approving sell quote url=' + stripUrlQuery(urlObj.href)
               )
               const signedUrl = await signMoonpayUrl(urlObj.href)
 
@@ -714,11 +722,12 @@ export const moonpayProvider: FiatProviderFactory = {
 
               const openWebView = async (): Promise<void> => {
                 const onUrlChangeAsync = async (uri: string): Promise<void> => {
-                  console.log('Moonpay WebView url change: ' + redactUrl(uri))
+                  debugLog('moonpay', 'WebView url change: ' + redactUrl(uri))
 
                   if (isReturnUrl(uri, 'payment')) {
-                    console.log(
-                      'Moonpay WebView launch payment: ' + redactUrl(uri)
+                    debugLog(
+                      'moonpay',
+                      'WebView launch payment: ' + redactUrl(uri)
                     )
                     const urlObj = new URL(uri, true)
                     const { query } = urlObj

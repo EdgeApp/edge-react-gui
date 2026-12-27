@@ -33,6 +33,13 @@ func initializeSentry() {
       }
     }
 
+    // Request queries carry API keys and wallet addresses:
+    options.beforeSendSpan = { span in
+      span.removeData(key: "http.query")
+      span.removeData(key: "http.fragment")
+      return span
+    }
+
     options.tracesSampleRate = 0.2
     options.enableCaptureFailedRequests = false
   }

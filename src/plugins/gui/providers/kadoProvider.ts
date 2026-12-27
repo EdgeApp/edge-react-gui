@@ -23,7 +23,9 @@ import { CONFIG } from '../../../config'
 import { lstrings } from '../../../locales/strings'
 import { getExchangeDenom } from '../../../selectors/DenominationSelectors'
 import { CryptoAmount } from '../../../util/CryptoAmount'
-import { datelog, isHex } from '../../../util/utils'
+import { debugLog } from '../../../util/logger'
+import { stripUrlQuery } from '../../../util/redactUrl'
+import { isHex } from '../../../util/utils'
 import { SendErrorBackPressed, SendErrorNoTransaction } from '../fiatPlugin'
 import type {
   FiatDirection,
@@ -754,14 +756,15 @@ export const kadoProvider: FiatProviderFactory = {
               }
               url.set('query', urlParams)
             }
-            console.log('Launching Kado webview url=' + url.href)
+            debugLog('kado', 'Launching webview url=' + stripUrlQuery(url.href))
 
             // If Kado needs to launch the Plaid bank linking widget, it needs it in an external
             // webview to prevent some glitchiness. When needed, Kado will send an onMessage
             // trigger with the url to open. The below code is derived from Kado's sample code
             const onMessage = (data: string): void => {
-              datelog(`**** Kado onMessage ${data}`)
               const message = asMaybe(asWebviewMessage)(JSON.parse(data))
+              // The payload holds the user's bank link, so only log the type:
+              debugLog('kado', `onMessage ${message?.type ?? 'unknown'}`)
               if (message?.type === 'PLAID_NEW_ACH_LINK') {
                 showUi
                   .openExternalWebView({
@@ -791,7 +794,7 @@ export const kadoProvider: FiatProviderFactory = {
               const onUrlChangeAsync = async (
                 newUrl: string
               ): Promise<void> => {
-                console.log(`*** onUrlChange: ${newUrl}`)
+                debugLog('kado', `onUrlChange: ${stripUrlQuery(newUrl)}`)
 
                 if (!newUrl.startsWith(`${urls.widget[MODE]}/ramp/order`)) {
                   return

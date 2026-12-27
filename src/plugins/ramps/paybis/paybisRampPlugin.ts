@@ -43,6 +43,8 @@ import {
   getHistoricalCryptoRate,
   getHistoricalFiatRate
 } from '../../../util/exchangeRates'
+import { debugLog } from '../../../util/logger'
+import { redactUrl } from '../../../util/redactUrl'
 import { makeUuid } from '../../../util/rnUtils'
 import { removeIsoPrefix } from '../../../util/utils'
 import {
@@ -1109,9 +1111,8 @@ export const paybisRampPlugin: RampPluginFactory = (
                   direction,
                   pluginId,
                   async (link: RampLink) => {
-                    const { query, uri } = link
-                    console.log('Paybis WebView launch buy success: ' + uri)
-                    const { transactionStatus } = query
+                    const { transactionStatus } = link.query
+                    debugLog('paybis', `Buy redirect: ${transactionStatus}`)
                     if (transactionStatus === 'success') {
                       onLogEvent('Buy_Success', {
                         conversionValues: {
@@ -1187,7 +1188,7 @@ export const paybisRampPlugin: RampPluginFactory = (
               const successReturnURL = encodeURIComponent(RETURN_URL_SUCCESS)
               const failureReturnURL = encodeURIComponent(RETURN_URL_FAIL)
               const baseWebviewUrl = `${widgetUrl}?requestId=${requestId}&successReturnURL=${successReturnURL}&failureReturnURL=${failureReturnURL}${promoCodeParam}`
-              console.log(`baseWebviewUrl: ${baseWebviewUrl}`)
+              debugLog('paybis', `baseWebviewUrl: ${baseWebviewUrl}`)
               let inPayment = false
               let isFirstOpen = true
               // Set once the user leaves the widget, so a payment-details
@@ -1226,13 +1227,14 @@ export const paybisRampPlugin: RampPluginFactory = (
                   }
                   const { pluginId: assetPluginId, tokenId } = edgeAsset
 
-                  console.log(`Creating Paybis payment`)
-                  console.log(`  amount: ${amount}`)
-                  console.log(`  assetId: ${assetId}`)
-                  console.log(`  pbCurrencyCode: ${pbCurrencyCode}`)
-                  console.log(`  network: ${network}`)
-                  console.log(`  pluginId: ${assetPluginId}`)
-                  console.log(`  tokenId: ${tokenId}`)
+                  debugLog('paybis', 'Creating payment', {
+                    amount,
+                    assetId,
+                    pbCurrencyCode,
+                    network,
+                    pluginId: assetPluginId,
+                    tokenId
+                  })
                   const { multiplier } = getExchangeDenom(
                     coreWallet.currencyConfig,
                     tokenId
@@ -1454,7 +1456,7 @@ export const paybisRampPlugin: RampPluginFactory = (
                   }
                 })
                 async function handleUrlChange(newUrl: string): Promise<void> {
-                  console.log(`*** onUrlChange: ${newUrl}`)
+                  debugLog('paybis', `onUrlChange: ${redactUrl(newUrl)}`)
                   if (isReturnUrl(newUrl, 'fail')) {
                     navigation.pop()
                     showToast(

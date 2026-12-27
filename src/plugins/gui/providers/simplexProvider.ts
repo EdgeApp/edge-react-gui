@@ -7,7 +7,9 @@ import { lstrings } from '../../../locales/strings'
 import type { FiatProviderLink } from '../../../types/DeepLinkTypes'
 import { attestedJsonHeaders } from '../../../util/attestation'
 import { CryptoAmount } from '../../../util/CryptoAmount'
+import { debugLog } from '../../../util/logger'
 import { fetchInfo } from '../../../util/network'
+import { stripUrlQuery } from '../../../util/redactUrl'
 import { asFiatPaymentType, type FiatPaymentType } from '../fiatPluginTypes'
 import {
   type FiatProvider,
@@ -457,7 +459,7 @@ export const simplexProvider: FiatProviderFactory = {
 
             const url = `https://partners.simplex.com/?partner=${partner}&t=${token}`
 
-            console.log('Approving simplex quote url=' + url)
+            debugLog('simplex', 'Approving quote url=' + stripUrlQuery(url))
             const deeplinkHandlerAsync = async (
               link: FiatProviderLink
             ): Promise<void> => {
@@ -489,7 +491,10 @@ export const simplexProvider: FiatProviderFactory = {
                   break
                 }
                 case 'failure': {
-                  console.log('Simplex WebView launch buy failure: ' + link.uri)
+                  debugLog(
+                    'simplex',
+                    'WebView launch buy failure: ' + stripUrlQuery(link.uri)
+                  )
                   await showUi.showToast(
                     lstrings.fiat_plugin_buy_failed_try_again,
                     NOT_SUCCESS_TOAST_HIDE_MS

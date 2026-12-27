@@ -9,8 +9,13 @@ import {
 import type { EdgeCurrencyWallet } from 'edge-core-js'
 
 import { showButtonsModal } from '../../../components/modals/ButtonsModal'
-import { showToast } from '../../../components/services/AirshipInstance'
+import {
+  showError,
+  showToast
+} from '../../../components/services/AirshipInstance'
 import { lstrings } from '../../../locales/strings'
+import { RETURN_URL_PAYMENT } from '../../../plugins/gui/providers/common'
+import type { FiatPluginOpenWebViewParams } from '../../../plugins/gui/scenes/FiatPluginWebView'
 import { moonpayRampPlugin } from '../../../plugins/ramps/moonpay/moonpayRampPlugin'
 import type { RampLink } from '../../../plugins/ramps/rampDeeplinkHandler'
 import type {
@@ -24,7 +29,13 @@ import {
   installFakeFetch,
   makeTextResponse
 } from '../../../util/fake/fakeFetch'
+import { debugLog } from '../../../util/logger'
 import type { OnLogEvent } from '../../../util/tracking'
+
+jest.mock('../../../util/logger', () => ({
+  ...jest.requireActual<object>('../../../util/logger'),
+  debugLog: jest.fn()
+}))
 
 jest.mock('../../../components/services/AirshipInstance', () => ({
   ...jest.requireActual<object>('../../../components/services/AirshipInstance'),
@@ -64,6 +75,8 @@ const currencies = [
     minAmount: null,
     maxBuyAmount: 2,
     minBuyAmount: 0.0001,
+    maxSellAmount: 2,
+    minSellAmount: 0.0001,
     metadata: { contractAddress: null, networkCode: 'bitcoin' },
     isSellSupported: true,
     isSuspended: false,
@@ -76,7 +89,9 @@ const currencies = [
     maxAmount: null,
     minAmount: null,
     maxBuyAmount: 10000,
-    minBuyAmount: 20
+    minBuyAmount: 20,
+    maxSellAmount: 10000,
+    minSellAmount: 20
   }
 ]
 
@@ -90,6 +105,12 @@ const buyQuote = {
   quoteCurrencyAmount: QUOTE_CRYPTO,
   quoteCurrencyCode: 'btc',
   totalAmount: QUOTE_FIAT_TOTAL
+}
+
+const sellQuote = {
+  baseCurrencyCode: 'btc',
+  baseCurrencyAmount: QUOTE_CRYPTO,
+  quoteCurrencyAmount: QUOTE_FIAT_TOTAL
 }
 
 // GET /v1/transactions/:id right after the widget redirect: MoonPay has not
@@ -130,6 +151,8 @@ const fakeMoonpayApi = (call: FakeFetchCall): Response => {
       return makeTextResponse(200, countries)
     case '/v3/currencies/btc/buy_quote/':
       return makeTextResponse(200, buyQuote)
+    case '/v3/currencies/btc/sell_quote/':
+      return makeTextResponse(200, sellQuote)
     case transactionPath:
       return transactionReply
   }
@@ -168,7 +191,10 @@ const request: RampQuoteRequest = {
 
 const onLogEvent = jest.fn<OnLogEvent>()
 
-const makeConfig = (): RampPluginConfig => ({
+const makeConfig = (
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  navigation = {} as RampPluginConfig['navigation']
+): RampPluginConfig => ({
   initOptions: { apiKey: 'test-api-key', apiUrl: API_URL },
   store: {
     deleteItem: async () => {},
@@ -179,8 +205,7 @@ const makeConfig = (): RampPluginConfig => ({
   account: {
     currencyConfig: { bitcoin: bitcoinCurrencyConfig }
   } as unknown as RampPluginConfig['account'],
-  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-  navigation: {} as RampPluginConfig['navigation'],
+  navigation,
   onLogEvent,
   // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
   disklet: {} as RampPluginConfig['disklet']
@@ -340,6 +365,96 @@ describe('moonpayRampPlugin buy deep link', () => {
     expect(showToast).toHaveBeenCalledWith(
       lstrings.fiat_plugin_buy_failed_try_again,
       expect.any(Number)
+    )
+  })
+
+  it('names the order and status in the log when the redirect is not pending', async () => {
+    const handler = await approveCreditBuy()
+    jest.mocked(console.log).mockClear()
+
+    await handler({
+      ...successLink,
+      query: { transactionId: TRANSACTION_ID, transactionStatus: 'failed' }
+    })
+
+    expect(console.log).toHaveBeenCalledWith(
+      `Moonpay buy redirect: order ${TRANSACTION_ID}, status failed`
+    )
+    expect(loggedEvents()).toEqual([])
+  })
+})
+
+describe('moonpayRampPlugin sell widget', () => {
+  const navigate = jest.fn<(scene: string, params: unknown) => void>()
+
+  beforeEach(() => {
+    navigate.mockClear()
+    jest.mocked(debugLog).mockClear()
+    jest.mocked(showError).mockClear()
+    fakeFetch = installFakeFetch(fakeMoonpayApi)
+  })
+
+  afterEach(() => {
+    fakeFetch.restore()
+  })
+
+  /** Approves a bank sell of the quote and returns the widget it opens. */
+  const openWidget = async (): Promise<FiatPluginOpenWebViewParams> => {
+    const navigation = {
+      navigate,
+      pop: () => {}
+    } as unknown as RampPluginConfig['navigation']
+    const quotes = await moonpayRampPlugin(makeConfig(navigation)).fetchQuotes({
+      ...request,
+      direction: 'sell'
+    })
+    const quote = quotes.find(candidate => candidate.paymentType === 'ach')
+    if (quote == null) throw new Error('No ach quote')
+    // The approval stays pending until the widget closes:
+    quote.approveQuote({ coreWallet }).catch((error: unknown) => {
+      showError(error)
+    })
+    await jest.advanceTimersByTimeAsync(0)
+    expect(navigate).toHaveBeenCalledTimes(1)
+    const [scene, params] = navigate.mock.calls[0]
+    expect(scene).toBe('guiPluginWebView')
+    return params as FiatPluginOpenWebViewParams
+  }
+
+  it('opens the send scene for the order, and logs no key or address', async () => {
+    const { onUrlChange, url } = await openWidget()
+    expect(url).toContain('test-api-key')
+    expect(url).toContain('bc1qtestaddress')
+
+    onUrlChange?.(
+      `${RETURN_URL_PAYMENT}moonpay/bitcoin/?baseCurrencyAmount=0.001&baseCurrencyCode=btc&depositWalletAddress=bc1deposit&transactionId=${TRANSACTION_ID}`
+    )?.catch(showError)
+    await jest.advanceTimersByTimeAsync(0)
+
+    expect(navigate).toHaveBeenLastCalledWith(
+      'send2',
+      expect.objectContaining({
+        spendInfo: expect.objectContaining({
+          spendTargets: [
+            { nativeAmount: '100000', publicAddress: 'bc1deposit' }
+          ]
+        })
+      })
+    )
+    const logged = JSON.stringify(jest.mocked(debugLog).mock.calls)
+    expect(logged).toContain(`transactionId=${TRANSACTION_ID}`)
+    expect(logged).not.toMatch(/test-api-key|bc1qtestaddress|bc1deposit/)
+    expect(showError).not.toHaveBeenCalled()
+  })
+
+  it('names the problem when the redirect lacks the order', async () => {
+    const { onUrlChange } = await openWidget()
+
+    await onUrlChange?.(RETURN_URL_PAYMENT)
+
+    expect(navigate).toHaveBeenCalledTimes(1)
+    expect(showError).toHaveBeenCalledWith(
+      new Error('Moonpay missing parameters')
     )
   })
 })

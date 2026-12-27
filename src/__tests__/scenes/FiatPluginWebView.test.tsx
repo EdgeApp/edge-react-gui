@@ -6,6 +6,12 @@ import { WebView } from 'react-native-webview'
 import { FiatPluginWebViewComponent } from '../../plugins/gui/scenes/FiatPluginWebView'
 import { FakeProviders } from '../../util/fake/FakeProviders'
 import { fakeSellTabSceneProps } from '../../util/fake/fakeSceneProps'
+import { debugLog } from '../../util/logger'
+
+jest.mock('../../util/logger', () => ({
+  ...jest.requireActual<object>('../../util/logger'),
+  debugLog: jest.fn()
+}))
 
 // A logged-in DFX sell opens with its login token in the query:
 const URL_WITH_SESSION =
@@ -41,13 +47,45 @@ describe('FiatPluginWebViewComponent', () => {
     expect(console.warn).toHaveBeenCalledTimes(1)
     expect(console.warn).toHaveBeenCalledWith(
       'FiatPluginWebView load error: ',
-      'https://app.dfx.swiss/sell?blockchain=Bitcoin&session=redacted',
+      'https://app.dfx.swiss/sell',
       -1009,
       'The Internet connection appears to be offline.'
     )
     expect(JSON.stringify(jest.mocked(console.warn).mock.calls)).not.toContain(
       'jwt-secret'
     )
+    rendered.unmount()
+  })
+
+  it('logs a navigation without the query', () => {
+    const onUrlChange = jest.fn<(url: string) => void>()
+    const rendered = render(
+      <FakeProviders>
+        <FiatPluginWebViewComponent
+          {...fakeSellTabSceneProps('guiPluginWebView', {
+            url: URL_WITH_SESSION,
+            onClose: () => {},
+            onUrlChange
+          })}
+        />
+      </FakeProviders>
+    )
+    const { onNavigationStateChange }: React.ComponentProps<typeof WebView> =
+      rendered.UNSAFE_getByType(WebView).props
+    const event = {
+      url: 'https://sell.moonpay.com/?apiKey=pk_live&refundWalletAddress=bc1own'
+    } as unknown as Parameters<NonNullable<typeof onNavigationStateChange>>[0]
+    jest.mocked(debugLog).mockClear()
+
+    onNavigationStateChange?.(event)
+
+    expect(debugLog).toHaveBeenCalledWith(
+      'fiatplugin',
+      'WebView navigation: ',
+      'https://sell.moonpay.com/'
+    )
+    // The provider still gets the whole URL:
+    expect(onUrlChange).toHaveBeenCalledWith(event.url)
     rendered.unmount()
   })
 })

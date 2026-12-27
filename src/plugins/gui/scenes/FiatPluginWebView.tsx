@@ -10,7 +10,8 @@ import { SceneWrapper } from '../../../components/common/SceneWrapper'
 import { showError } from '../../../components/services/AirshipInstance'
 import { useHandler } from '../../../hooks/useHandler'
 import type { BuySellTabSceneProps } from '../../../types/routerTypes'
-import { redactUrl } from '../../../util/redactUrl'
+import { debugLog } from '../../../util/logger'
+import { stripUrlQuery } from '../../../util/redactUrl'
 
 export interface FiatPluginOpenWebViewParams {
   url: string
@@ -45,9 +46,10 @@ export const FiatPluginWebViewComponent: React.FC<Props> = props => {
   const webViewRef = React.useRef<WebView>(null)
 
   const handleNavigationStateChange = useHandler((event: WebViewNavigation) => {
-    // Only the URL: Android reports it as the `title` too, before the page
-    // sets its own, so logging the rest of the event leaks what it redacts:
-    console.log('FiatPluginWebView navigation: ', redactUrl(event.url))
+    // Each provider has its own names for keys and addresses, so the whole
+    // query stays out of the log. Android can report the URL as the `title`
+    // too, so no other part of the event is logged:
+    debugLog('fiatplugin', 'WebView navigation: ', stripUrlQuery(event.url))
     if (onUrlChange != null) {
       const p = onUrlChange(event.url)
       p?.catch((error: unknown) => {
@@ -62,7 +64,7 @@ export const FiatPluginWebViewComponent: React.FC<Props> = props => {
     const { code, description, url } = event.nativeEvent
     console.warn(
       'FiatPluginWebView load error: ',
-      redactUrl(url),
+      stripUrlQuery(url),
       code,
       description
     )

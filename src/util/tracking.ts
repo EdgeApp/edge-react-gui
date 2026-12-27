@@ -16,12 +16,13 @@ import { KEYS } from '../keys'
 import type { ThunkAction } from '../types/reduxTypes'
 import { addMetadataToContext } from './addMetadataToContext'
 import type { CryptoAmount } from './CryptoAmount'
+import { debugLog } from './logger'
 import { fetchReferral } from './network'
 import { AggregateErrorFix, normalizeError } from './normalizeError'
 import { getSwapDollarValueProblem } from './swapConversionValues'
 import type { SwapErrorCategory } from './swapErrorCategory'
 import { makeErrorLog } from './translateError'
-import { consify, monthsBetween } from './utils'
+import { monthsBetween } from './utils'
 
 export type TrackingEventName =
   | 'AAA_Failed'
@@ -276,6 +277,9 @@ export function trackError(
   return { eventId }
 }
 
+/** The most of a server's error text a log or Sentry report keeps. */
+const MAX_ERROR_TEXT_CHARS = 200
+
 /**
  * The events that consume a link-scoped promo id. Reaching any of them means
  * the deep link or promo card that opened the flow has been credited, so the
@@ -484,7 +488,7 @@ export function logEvent(
         // Notifications
         const notificationPermission = await checkNotifications()
         params.notificationStatus = notificationPermission.status
-        consify({ logEvent: { event, params } })
+        debugLog('tracking', { event, params })
 
         Promise.all([
           logToPosthog(event, params),
@@ -549,7 +553,8 @@ async function logToUtilServer(
       body
     })
     if (!response.ok) {
-      const text = await response.text()
+      // An error page can be long, so only its start is logged:
+      const text = (await response.text()).slice(0, MAX_ERROR_TEXT_CHARS)
       console.warn(
         `logToUtilServer:fetch ${event} ${text} body length: ${body.length}`
       )

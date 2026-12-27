@@ -19,11 +19,13 @@ import {
   showError,
   showToast
 } from '../../../components/services/AirshipInstance'
+import { lstrings } from '../../../locales/strings'
 import type { FiatPaymentType } from '../../../plugins/gui/fiatPluginTypes'
 import { FiatProviderError } from '../../../plugins/gui/fiatProviderTypes'
 import { RETURN_URL_PAYMENT } from '../../../plugins/gui/providers/common'
 import type { FiatPluginOpenWebViewParams } from '../../../plugins/gui/scenes/FiatPluginWebView'
 import { paybisRampPlugin } from '../../../plugins/ramps/paybis/paybisRampPlugin'
+import { rampDeeplinkManager } from '../../../plugins/ramps/rampDeeplinkHandler'
 import type {
   RampCheckSupportRequest,
   RampPlugin,
@@ -1015,6 +1017,33 @@ describe('paybisRampPlugin display-name buy methods', () => {
       expect(showSafariView.mock.calls[0][0].url).toMatch(
         /^https:\/\/widget\.paybis\.com\?requestId=request-id&/
       )
+    })
+
+    it('tells the user that a returned buy failed, and logs no sale', async () => {
+      const register = jest.spyOn(rampDeeplinkManager, 'register')
+      const onLogEvent = jest.fn<RampPluginConfig['onLogEvent']>()
+      jest.mocked(showToast).mockClear()
+      const [quote] = await makePlugin(undefined, onLogEvent).fetchQuotes(
+        makeBuyRequest('US', 'USD')
+      )
+      await quote.approveQuote({ coreWallet })
+      const [direction, providerId, handler] = register.mock.calls[0]
+
+      await handler({
+        type: 'ramp',
+        direction,
+        providerId,
+        path: '',
+        query: { transactionStatus: 'failure' },
+        uri: 'https://return.edge.app/ramp/buy/paybis?transactionStatus=failure'
+      })
+      await quote.closeQuote()
+
+      expect(showToast).toHaveBeenCalledWith(
+        lstrings.fiat_plugin_buy_failed_try_again,
+        expect.any(Number)
+      )
+      expect(onLogEvent).not.toHaveBeenCalled()
     })
   })
 })

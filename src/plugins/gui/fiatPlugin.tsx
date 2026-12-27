@@ -44,6 +44,8 @@ import {
   getHistoricalCryptoRate,
   getHistoricalFiatRate
 } from '../../util/exchangeRates'
+import { debugLog } from '../../util/logger'
+import { stripUrlQuery } from '../../util/redactUrl'
 import { getNavigationAbsolutePath } from '../../util/routerUtils'
 import type {
   BuyConversionValues,
@@ -51,7 +53,6 @@ import type {
   SellConversionValues,
   TrackingEventName
 } from '../../util/tracking'
-import { datelog } from '../../util/utils'
 import type {
   FiatDirection,
   FiatPaymentType,
@@ -205,7 +206,7 @@ export const executePlugin = async (params: {
 
     openExternalWebView: async (params): Promise<void> => {
       const { deeplinkHandler, providerId, redirectExternal, url } = params
-      datelog(`**** openExternalWebView ${url}`)
+      debugLog('fiatplugin', `openExternalWebView ${stripUrlQuery(url)}`)
       if (deeplinkHandler != null) {
         if (providerId == null)
           throw new Error('providerId is required for deeplinkHandler')

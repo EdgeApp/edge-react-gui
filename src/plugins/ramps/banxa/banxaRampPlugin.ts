@@ -25,7 +25,9 @@ import type { StringMap } from '../../../types/types'
 import { attestedJsonHeaders } from '../../../util/attestation'
 import { CryptoAmount } from '../../../util/CryptoAmount'
 import { getTokenId } from '../../../util/CurrencyInfoHelpers'
+import { debugLog } from '../../../util/logger'
 import { fetchInfo } from '../../../util/network'
+import { stripUrlQuery } from '../../../util/redactUrl'
 import { makeUuid } from '../../../util/rnUtils'
 import { removeIsoPrefix } from '../../../util/utils'
 import {
@@ -1402,7 +1404,10 @@ export const banxaRampPlugin: RampPluginFactory = (
                     clearInterval(interval)
                   },
                   onUrlChange: async (changeUrl: string): Promise<void> => {
-                    console.log(`onUrlChange url=${changeUrl}`)
+                    debugLog(
+                      'banxa',
+                      `onUrlChange url=${stripUrlQuery(changeUrl)}`
+                    )
                     if (isReturnUrl(changeUrl, 'success')) {
                       clearInterval(interval)
                       navigation.pop()

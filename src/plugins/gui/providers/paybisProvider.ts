@@ -26,6 +26,8 @@ import { getExchangeDenom } from '../../../selectors/DenominationSelectors'
 import type { EdgeAsset, StringMap } from '../../../types/types'
 import { sha512HashAndSign } from '../../../util/crypto'
 import { CryptoAmount } from '../../../util/CryptoAmount'
+import { debugLog } from '../../../util/logger'
+import { stripUrlQuery } from '../../../util/redactUrl'
 import { removeIsoPrefix } from '../../../util/utils'
 import { SendErrorBackPressed, SendErrorNoTransaction } from '../fiatPlugin'
 import type {
@@ -836,7 +838,10 @@ export const paybisProvider: FiatProviderFactory = {
                 uri?: string
               }): Promise<void> => {
                 const { query, uri } = link
-                console.log('Paybis WebView launch buy success: ' + uri)
+                debugLog(
+                  'paybis',
+                  'WebView launch buy success: ' + stripUrlQuery(uri ?? '')
+                )
                 const { transactionStatus } = query ?? {}
                 if (transactionStatus === 'success') {
                   await showUi.trackConversion('Buy_Success', {
@@ -908,14 +913,14 @@ export const paybisProvider: FiatProviderFactory = {
             const successReturnURL = encodeURIComponent(RETURN_URL_SUCCESS)
             const failureReturnURL = encodeURIComponent(RETURN_URL_FAIL)
             const webviewUrl = `${widgetUrl}?requestId=${requestId}&successReturnURL=${successReturnURL}&failureReturnURL=${failureReturnURL}${ott}${promoCodeParam}`
-            console.log(`webviewUrl: ${webviewUrl}`)
+            debugLog('paybis', `webviewUrl: ${stripUrlQuery(webviewUrl)}`)
             let inPayment = false
 
             const openWebView = async (): Promise<void> => {
               const onUrlChangeAsync = async (
                 newUrl: string
               ): Promise<void> => {
-                console.log(`*** onUrlChange: ${newUrl}`)
+                debugLog('paybis', `onUrlChange: ${stripUrlQuery(newUrl)}`)
                 if (isReturnUrl(newUrl, 'fail')) {
                   await showUi.exitScene()
                   await showUi.showToast(

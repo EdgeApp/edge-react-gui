@@ -21,7 +21,8 @@ import { EDGE_CONTENT_SERVER_URI } from '../../../constants/CdnConstants'
 import { lstrings } from '../../../locales/strings'
 import { getExchangeDenom } from '../../../selectors/DenominationSelectors'
 import { CryptoAmount } from '../../../util/CryptoAmount'
-import { redactUrl } from '../../../util/redactUrl'
+import { debugLog } from '../../../util/logger'
+import { redactUrl, stripUrlQuery } from '../../../util/redactUrl'
 import { removeIsoPrefix } from '../../../util/utils'
 import {
   SendErrorBackPressed,
@@ -795,7 +796,10 @@ export const moonpayRampPlugin: RampPluginFactory = (
                       : undefined
                 }
                 urlObj.set('query', queryObj)
-                console.log('Approving moonpay buy quote url=' + urlObj.href)
+                debugLog(
+                  'moonpay',
+                  'Approving buy quote url=' + stripUrlQuery(urlObj.href)
+                )
                 const signedUrl = await signMoonpayUrl(urlObj.href)
 
                 deeplinkToken = await openExternalWebView({
@@ -804,9 +808,10 @@ export const moonpayRampPlugin: RampPluginFactory = (
                     direction: 'buy',
                     providerId: pluginId,
                     handler: async link => {
-                      const { query, uri } = link
-                      console.log('Moonpay WebView launch buy success: ' + uri)
-                      const { transactionId, transactionStatus } = query
+                      const { transactionId, transactionStatus } = link.query
+                      console.log(
+                        `Moonpay buy redirect: order ${transactionId}, status ${transactionStatus}`
+                      )
                       if (transactionId == null || transactionStatus == null) {
                         return
                       }
@@ -982,8 +987,9 @@ export const moonpayRampPlugin: RampPluginFactory = (
                     moonpayQuote.quoteCurrencyAmount
                 }
                 urlObj.set('query', queryObj)
-                console.log(
-                  'Approving moonpay sell quote url=' + redactUrl(urlObj.href)
+                debugLog(
+                  'moonpay',
+                  'Approving sell quote url=' + stripUrlQuery(urlObj.href)
                 )
 
                 let inPayment = false
@@ -993,8 +999,9 @@ export const moonpayRampPlugin: RampPluginFactory = (
                 const handlePaymentRedirect = async (
                   uri: string
                 ): Promise<void> => {
-                  console.log(
-                    'Moonpay WebView launch payment: ' + redactUrl(uri)
+                  debugLog(
+                    'moonpay',
+                    'WebView launch payment: ' + redactUrl(uri)
                   )
                   const urlObj = new URL(uri, true)
                   const { query } = urlObj
@@ -1280,8 +1287,9 @@ export const moonpayRampPlugin: RampPluginFactory = (
                     },
                     onShouldStartLoad: redirect.onShouldStartLoad,
                     onUrlChange: async (uri: string): Promise<void> => {
-                      console.log(
-                        'Moonpay WebView url change: ' + redactUrl(uri)
+                      debugLog(
+                        'moonpay',
+                        'WebView url change: ' + redactUrl(uri)
                       )
                       await redirect.onUrlChange(uri)
                     }

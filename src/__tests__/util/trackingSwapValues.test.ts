@@ -9,6 +9,7 @@ import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
 import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import {
   type FakeTrackingState,
+  flushMicrotasks,
   makeFakeTrackingState,
   readSentEvent
 } from '../../util/fake/fakeTrackingState'
@@ -213,4 +214,24 @@ describe('logEvent swap dollar values', () => {
       expect(stored.length).toBeLessThanOrEqual(MAX_EVENT_CHARS)
     }
   )
+})
+
+describe('logEvent when the util server refuses an event', () => {
+  it('logs only the start of a long error reply', async () => {
+    mockFetchReferral.mockClear()
+    mockFetchReferral.mockResolvedValueOnce(
+      new Response('x'.repeat(5000), { status: 500 })
+    )
+    jest.mocked(console.warn).mockClear()
+
+    logSwap(makeSwap('99', true))
+    await sentBody()
+    const { calls } = jest.mocked(console.warn).mock
+    // The reply is read after the event is sent:
+    await flushMicrotasks()
+
+    const [message] = calls[0]
+    expect(String(message)).toContain('logToUtilServer:fetch')
+    expect(String(message).length).toBeLessThan(300)
+  })
 })

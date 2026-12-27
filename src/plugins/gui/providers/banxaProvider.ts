@@ -19,7 +19,9 @@ import type { FiatProviderLink } from '../../../types/DeepLinkTypes'
 import type { StringMap } from '../../../types/types'
 import { attestedJsonHeaders } from '../../../util/attestation'
 import { CryptoAmount } from '../../../util/CryptoAmount'
+import { debugLog } from '../../../util/logger'
 import { fetchInfo } from '../../../util/network'
+import { stripUrlQuery } from '../../../util/redactUrl'
 import { consify, removeIsoPrefix } from '../../../util/utils'
 import { SendErrorBackPressed, SendErrorNoTransaction } from '../fiatPlugin'
 import type { FiatDirection, FiatPaymentType } from '../fiatPluginTypes'
@@ -820,7 +822,10 @@ export const banxaProvider: FiatProviderFactory = {
                     break
                   }
                   case 'failure': {
-                    console.log('Banxa WebView launch buy failure: ' + link.uri)
+                    debugLog(
+                      'banxa',
+                      'WebView launch buy failure: ' + stripUrlQuery(link.uri)
+                    )
                     await showUi.showToast(
                       lstrings.fiat_plugin_buy_failed_try_again,
                       NOT_SUCCESS_TOAST_HIDE_MS
@@ -852,7 +857,7 @@ export const banxaProvider: FiatProviderFactory = {
               const handleUrlChangeAsync = async (
                 changeUrl: string
               ): Promise<void> => {
-                console.log(`onUrlChange url=${changeUrl}`)
+                debugLog('banxa', `onUrlChange url=${stripUrlQuery(changeUrl)}`)
                 if (isReturnUrl(changeUrl, 'success')) {
                   clearInterval(interval)
 

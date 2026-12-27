@@ -1,13 +1,22 @@
 import URL from 'url-parse'
 
 /**
- * Query parameters whose value proves an order belongs to the account, such
- * as the `externalTransactionId` a MoonPay sell widget opens with, or logs
- * the user in, such as the `session` token a DFX sell opens with. Release
- * builds write `console.log` to the log file users export or send to Edge,
- * so these never go there in the clear.
+ * Query parameters that never go to a log in the clear. Release builds write
+ * `console.log` to the log file users export or send to Edge. Each value
+ * either proves an order belongs to the account (`externalTransactionId`),
+ * logs the user in (`session`, `oneTimeToken`), is an API key or a URL
+ * signature made with one, or is a wallet address.
  */
-const SECRET_QUERY_PARAMS = ['externalTransactionId', 'session']
+const SECRET_QUERY_PARAMS = [
+  'apiKey',
+  'depositWalletAddress',
+  'externalTransactionId',
+  'oneTimeToken',
+  'refundWalletAddress',
+  'session',
+  'signature',
+  'walletAddress'
+]
 
 /**
  * A raw `name=value` pair after its `?`, `&` or `;` separator. The value
@@ -58,4 +67,34 @@ export const redactUrl = (url: string): string => {
   for (const name of secrets) query[name] = 'redacted'
   urlObj.set('query', query)
   return redactRawQuery(urlObj.href)
+}
+
+/**
+ * Return `url` without its query and fragment, for logs that only need to
+ * say where a request went. API keys and wallet addresses travel there.
+ */
+export const stripUrlQuery = (url: string): string =>
+  url.replace(/[?#].*$/s, '')
+
+/** Span fields that hold a request's query or fragment. */
+const SPAN_QUERY_FIELDS = ['http.fragment', 'http.query']
+
+/** Span fields that hold a whole request URL. */
+const SPAN_URL_FIELDS = ['http.url', 'url']
+
+/**
+ * Return a trace span's data without the query and fragment of the request
+ * it timed.
+ */
+export const stripSpanQuery = <T extends Record<string, unknown>>(
+  data: T
+): T => {
+  const entries = Object.entries(data)
+    .filter(([name]) => !SPAN_QUERY_FIELDS.includes(name))
+    .map(([name, value]) =>
+      SPAN_URL_FIELDS.includes(name) && typeof value === 'string'
+        ? [name, stripUrlQuery(value)]
+        : [name, value]
+    )
+  return Object.fromEntries(entries)
 }

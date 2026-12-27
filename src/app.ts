@@ -46,6 +46,7 @@ import {
   initInfoServer,
   refreshCoinrankList
 } from './util/network'
+import { stripSpanQuery, stripUrlQuery } from './util/redactUrl'
 import { getOsVersion } from './util/rnUtils'
 import { runOnce } from './util/runOnce'
 import { checkAppVersion } from './util/versionCheck'
@@ -115,7 +116,15 @@ if (KEYS.SENTRY_ORGANIZATION_SLUG.includes('SENTRY_ORGANIZATION')) {
       Sentry.breadcrumbsIntegration({
         console: false
       })
-    ]
+    ],
+
+    // Request URLs carry API keys and wallet addresses in their query:
+    beforeBreadcrumb: breadcrumb => {
+      const { data } = breadcrumb
+      if (typeof data?.url === 'string') data.url = stripUrlQuery(data.url)
+      return breadcrumb
+    },
+    beforeSendSpan: span => ({ ...span, data: stripSpanQuery(span.data) })
   })
 }
 
@@ -302,7 +311,7 @@ fetch = async (...args: any) => {
     Sentry.addBreadcrumb({
       event_id: err.name,
       message: err.message,
-      data: args[0]
+      data: { url: args[0] instanceof Request ? args[0].url : String(args[0]) }
     })
     throw e
   })
