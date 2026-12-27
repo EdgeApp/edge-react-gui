@@ -369,6 +369,11 @@ export class Spender {
     })
   }
 
+  /** Whether a payment's turn is not over, so its end is not known yet. */
+  isSending(intentId: string): boolean {
+    return this.sending.has(intentId)
+  }
+
   /**
    * Resolves when no payment that has an intent is under way. It comes after
    * the stop, which lets no other one have an intent.

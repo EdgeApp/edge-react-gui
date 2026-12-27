@@ -6,12 +6,15 @@
 import { OwnError } from './errors'
 import type { IntentLine, IntentState, LedgerState } from './ledger'
 
-/** A repeat that cannot be answered. Nothing was sent for it. */
+/** A repeat or a `record` that cannot be answered. Nothing was sent for it. */
 export class RequestRefused extends OwnError {
   constructor(
     readonly code: 'request id reused' | 'unresolved',
     message: string,
-    /** The request's own payment, when its end is not known. */
+    /**
+     * The payment whose end is not known: the request's own, or for a `record`
+     * the one that it may be.
+     */
     readonly intentId?: string
   ) {
     super(message)
