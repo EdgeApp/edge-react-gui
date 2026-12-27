@@ -771,6 +771,12 @@ export const banxaProvider: FiatProviderFactory = {
             let interval: ReturnType<typeof setInterval> | undefined
             let insideInterval = false
             const isNewError = makeErrorFilter()
+            let isWidgetDone = false
+            // A poll can still be waiting for its reply when the widget ends:
+            const stopPolling = (): void => {
+              isWidgetDone = true
+              clearInterval(interval)
+            }
 
             if (direction === 'buy') {
               const handleBuyDeeplinkAsync = async (
@@ -853,18 +859,18 @@ export const banxaProvider: FiatProviderFactory = {
               ): Promise<void> => {
                 logUrl('onUrlChange', changeUrl)
                 if (isReturnUrl(changeUrl, 'success')) {
-                  clearInterval(interval)
+                  stopPolling()
 
                   await showUi.exitScene()
                 } else if (isReturnUrl(changeUrl, 'cancel')) {
-                  clearInterval(interval)
+                  stopPolling()
                   await showUi.showToast(
                     lstrings.fiat_plugin_sell_cancelled,
                     NOT_SUCCESS_TOAST_HIDE_MS
                   )
                   await showUi.exitScene()
                 } else if (isReturnUrl(changeUrl, 'fail')) {
-                  clearInterval(interval)
+                  stopPolling()
                   await showUi.showToast(
                     lstrings.fiat_plugin_sell_failed_try_again,
                     NOT_SUCCESS_TOAST_HIDE_MS
@@ -873,9 +879,9 @@ export const banxaProvider: FiatProviderFactory = {
                 } else if (changeUrl.startsWith(`${banxaOrigin}/status/`)) {
                   interval ??= setInterval(() => {
                     ;(async () => {
+                      if (insideInterval) return
+                      insideInterval = true
                       try {
-                        if (insideInterval) return
-                        insideInterval = true
                         const orderResponse = await banxaFetch({
                           method: 'GET',
                           url,
@@ -883,6 +889,7 @@ export const banxaProvider: FiatProviderFactory = {
                           path: `api/orders/${id}`,
                           apiKey
                         })
+                        if (isWidgetDone) return
                         const order = asBanxaOrderResponse(orderResponse)
                         const {
                           coin_amount: coinAmount,
@@ -976,7 +983,7 @@ export const banxaProvider: FiatProviderFactory = {
                           await showUi.showToast(
                             lstrings.fiat_plugin_sell_failed_to_send_try_again
                           )
-                        } else if (isNewError(e)) {
+                        } else if (!isWidgetDone && isNewError(e)) {
                           await showUi.showError(e)
                         }
                       } finally {
@@ -998,7 +1005,7 @@ export const banxaProvider: FiatProviderFactory = {
               await showUi.openWebView({
                 url: checkoutUrl,
                 onClose: () => {
-                  clearInterval(interval)
+                  stopPolling()
                 },
                 onUrlChange: handleUrlChange
               })

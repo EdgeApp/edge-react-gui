@@ -1318,6 +1318,12 @@ export const banxaRampPlugin: RampPluginFactory = (
               let interval: ReturnType<typeof setInterval> | undefined
               let insideInterval = false
               const isNewError = makeErrorFilter()
+              let isWidgetDone = false
+              // A poll can still be waiting for its reply when the widget ends:
+              const stopPolling = (): void => {
+                isWidgetDone = true
+                clearInterval(interval)
+              }
 
               if (direction === 'buy') {
                 deeplinkToken = await openExternalWebView({
@@ -1395,22 +1401,22 @@ export const banxaRampPlugin: RampPluginFactory = (
                 navigation.navigate('guiPluginWebView', {
                   url: checkoutUrl,
                   onClose: () => {
-                    clearInterval(interval)
+                    stopPolling()
                   },
                   onUrlChange: async (changeUrl: string): Promise<void> => {
                     logUrl('onUrlChange', changeUrl)
                     if (isReturnUrl(changeUrl, 'success')) {
-                      clearInterval(interval)
+                      stopPolling()
                       navigation.pop()
                     } else if (isReturnUrl(changeUrl, 'cancel')) {
-                      clearInterval(interval)
+                      stopPolling()
                       showToast(
                         lstrings.fiat_plugin_sell_cancelled,
                         NOT_SUCCESS_TOAST_HIDE_MS
                       )
                       navigation.pop()
                     } else if (isReturnUrl(changeUrl, 'fail')) {
-                      clearInterval(interval)
+                      stopPolling()
                       showToast(
                         lstrings.fiat_plugin_sell_failed_try_again,
                         NOT_SUCCESS_TOAST_HIDE_MS
@@ -1425,9 +1431,9 @@ export const banxaRampPlugin: RampPluginFactory = (
                         })
                       }, 3000)
                       async function checkOrderStatus(): Promise<void> {
+                        if (insideInterval) return
+                        insideInterval = true
                         try {
-                          if (insideInterval) return
-                          insideInterval = true
                           const orderResponse = await banxaFetch({
                             method: 'GET',
                             url: apiUrl,
@@ -1435,6 +1441,7 @@ export const banxaRampPlugin: RampPluginFactory = (
                             path: `api/orders/${id}`,
                             apiKey
                           })
+                          if (isWidgetDone) return
                           const order = asBanxaOrderResponse(orderResponse)
                           const {
                             coin_amount: coinAmount,
@@ -1536,7 +1543,6 @@ export const banxaRampPlugin: RampPluginFactory = (
                               )
                             })
                           }
-                          insideInterval = false
                         } catch (e: unknown) {
                           if (
                             e instanceof Error &&
@@ -1551,9 +1557,10 @@ export const banxaRampPlugin: RampPluginFactory = (
                             showToast(
                               lstrings.fiat_plugin_sell_failed_to_send_try_again
                             )
-                          } else if (isNewError(e)) {
+                          } else if (!isWidgetDone && isNewError(e)) {
                             showError(e)
                           }
+                        } finally {
                           insideInterval = false
                         }
                       }

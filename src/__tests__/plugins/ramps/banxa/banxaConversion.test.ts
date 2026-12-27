@@ -97,6 +97,8 @@ const makePrice = (paymentMethodId: number): unknown => ({
 /** Replies to the two calls each test changes: the order poll and confirm. */
 let getOrder: () => unknown
 let confirmOrder: () => unknown
+/** Sends the payment, which stays open until this resolves. */
+let sendPayment: () => Promise<{ txid: string }>
 let requests: string[]
 
 const fakeBanxaApi = (url: string, method: string): unknown => {
@@ -145,6 +147,8 @@ const makeOrder = (status: string): unknown => ({
 interface Approved {
   /** Follows the return link of a buy. */
   followLink: (query: Record<string, string>) => Promise<void>
+  /** Closes the sell widget. */
+  onClose: () => void
   /** Reports a page the sell widget opened. */
   onUrlChange: (url: string) => Promise<void>
   logged: jest.Mock
@@ -180,7 +184,11 @@ const approveWithRampPlugin = async (
         return
       }
       send()
-      params.onDone(null, { txid: 'txid' })
+      sendPayment()
+        .then(tx => {
+          params.onDone(null, tx)
+        })
+        .catch(() => {})
     }
   }
   const plugin = banxaRampPlugin({
@@ -208,6 +216,9 @@ const approveWithRampPlugin = async (
         query,
         uri: 'edge://ramp/buy/banxa'
       })
+    },
+    onClose: () => {
+      webViewParams?.onClose?.()
     },
     onUrlChange: async url => {
       await webViewParams?.onUrlChange?.(url)
@@ -246,7 +257,7 @@ const approveWithLegacyProvider = async (
   })
 
   const logged = jest.fn()
-  const send = jest.fn(async () => ({ txid: 'txid' }))
+  const send = jest.fn(async () => await sendPayment())
   const showError = jest.fn(async () => {})
   let deeplinkHandler: ((link: unknown) => void) | undefined
   let webViewParams: FiatPluginOpenWebViewParams | undefined
@@ -272,6 +283,9 @@ const approveWithLegacyProvider = async (
     followLink: async query => {
       deeplinkHandler?.({ direction: 'buy', query, uri: 'edge://banxa' })
       await flushPromises()
+    },
+    onClose: () => {
+      webViewParams?.onClose?.()
     },
     onUrlChange: async url => {
       await webViewParams?.onUrlChange?.(url)
@@ -300,10 +314,11 @@ describe.each([
     requests = []
     getOrder = () => makeOrder('waitingPayment')
     confirmOrder = () => ({})
+    sendPayment = async () => ({ txid: 'txid' })
     global.fetch = (async (url: string, init?: RequestInit) => {
       const { method = 'GET' } = init ?? {}
       requests.push(`${method} ${new URL(url).pathname}`)
-      const reply = fakeBanxaApi(url, method)
+      const reply = await fakeBanxaApi(url, method)
       return { ok: true, json: async () => reply }
     }) as unknown as typeof fetch
   })
@@ -324,11 +339,15 @@ describe.each([
     })
   })
 
-  it('counts nothing for a cancelled buy', async () => {
-    const { followLink, logged } = await approve('buy')
-    await followLink({ status: 'cancelled' })
-    expect(logged).not.toHaveBeenCalled()
-  })
+  it.each(['cancelled', 'failure'])(
+    'counts nothing for a buy that ends as %s',
+    async status => {
+      const { followLink, logged, showError } = await approve('buy')
+      await followLink({ status })
+      expect(logged).not.toHaveBeenCalled()
+      expect(showError).not.toHaveBeenCalled()
+    }
+  )
 
   it('reports a repeated poll failure once, then pays', async () => {
     const { logged, onUrlChange, send, showError } = await approve('sell')
@@ -351,6 +370,39 @@ describe.each([
         orderId: 'order-id'
       })
     })
+  })
+
+  it('opens one payment however long it takes', async () => {
+    const { onUrlChange, send } = await approve('sell')
+    sendPayment = async () => await new Promise(() => {})
+    await onUrlChange(STATUS_URL)
+    await runPoll()
+    await runPoll()
+    await runPoll()
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['the seller closes the widget', undefined],
+    ['the sell is cancelled', 'https://edge.app/redirect/cancel/'],
+    ['the sell fails', 'https://edge.app/redirect/fail/'],
+    ['the sell succeeds', 'https://edge.app/redirect/success/']
+  ])('opens no payment after %s during a poll', async (_name, returnUrl) => {
+    const { onClose, onUrlChange, send, showError } = await approve('sell')
+    let reply: (order: unknown) => void = () => {}
+    getOrder = async () =>
+      await new Promise(resolve => {
+        reply = resolve
+      })
+    await onUrlChange(STATUS_URL)
+    await runPoll()
+
+    if (returnUrl == null) onClose()
+    else await onUrlChange(returnUrl)
+    reply(makeOrder('waitingPayment'))
+    await runPoll()
+    expect(send).not.toHaveBeenCalled()
+    expect(showError).not.toHaveBeenCalled()
   })
 
   it('pays once and shows no error when only the confirm fails', async () => {
