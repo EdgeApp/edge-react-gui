@@ -68,7 +68,7 @@ const palette = {
   darkBlueLightened: '#2B333A',
 
   blackOp10: 'rgba(0, 0, 0, .1)',
-  blackOp35: 'rgba(0, 0, 0, .25)',
+  blackOp25: 'rgba(0, 0, 0, .25)',
   blackOp50: 'rgba(0, 0, 0, .5)',
   blackOp70: 'rgba(0, 0, 0, .7)',
   blackOp80: 'rgba(0, 0, 0, .8)',
