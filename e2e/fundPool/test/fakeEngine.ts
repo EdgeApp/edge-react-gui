@@ -394,11 +394,16 @@ export interface FakeWallet {
   numberAtBroadcast?: bigint
   /** The addresses whose fee is known, so that no node is asked. */
   feeCache: Set<string>
+  /** Base's last maximum. A payment of just that has the maximum's fee. */
+  lastMaximum?: bigint
   /** A poll that sees the next broadcast before that has answered. */
   pollsInBroadcast: boolean
   /** Its signed payments are in a form nobody can read. */
   garbled: boolean
 }
+
+/** What Base's maximum leaves for the fee: a `high` one, and not a payment's. */
+export const highFee = (fee: bigint): bigint => (fee * BigInt(7)) / BigInt(5)
 
 /** What XRP's plugin leaves behind. The fee comes out of the reserve. */
 const keptXrp = (fee: bigint, reserve: bigint): bigint =>
@@ -1153,18 +1158,19 @@ export class FakeEngine {
       check(has.toString())
       return has
     }
-    if (pluginId === 'base' && has < fee) {
+    const most = has - (pluginId === 'base' ? highFee(fee) : fee)
+    if (pluginId !== 'base') return most > 0 ? most : BigInt(0)
+    if (most < 0) {
       // It works out a fee of the layer below for an amount below zero:
       throw internal(
-        `Cannot convert string to Uint8Array. toBytes only supports 0x-prefixed hex strings and this string was given: -0x${(
-          fee - has
-        ).toString(
+        `Cannot convert string to Uint8Array. toBytes only supports 0x-prefixed hex strings and this string was given: -0x${(-most).toString(
           16
         )}. If you wanted to convert string to utf8 bytes, use \`stringToBytes\``
       )
     }
-    if (pluginId === 'base' && has === fee) throw insufficient()
-    return has > fee ? has - fee : BigInt(0)
+    if (most === BigInt(0)) throw insufficient()
+    wallet.lastMaximum = most
+    return most
   }
 
   /** As core's `max-spend.js` does: no error is too much of an amount. */
@@ -1202,8 +1208,8 @@ export class FakeEngine {
     this.checkPending(wallet)
     this.checkUnread(wallet)
     // These ask a node, Stellar for every payment:
-    const simulates = SIMULATES.has(pluginId) && !wallet.feeCache.has(to)
-    if ((pluginId === 'stellar' || simulates) && chain.down) {
+    const asksFee = COSMOS.has(pluginId) && !wallet.feeCache.has(to)
+    if ((pluginId === 'stellar' || asksFee) && chain.down) {
       throw new FakeError(503, 'NETWORK_ERROR', 'fetch failed')
     }
     if (pluginId === 'cardano' && amount < MIN_CARDANO) {
@@ -1211,7 +1217,7 @@ export class FakeEngine {
         `Value ${amount} less than the minimum UTXO value ${MIN_CARDANO}`
       )
     }
-    if (simulates) {
+    if (asksFee && SIMULATES.has(pluginId)) {
       const number = signingNumber(wallet)
       const wanted = chain.next(wallet.address)
       if (number !== wanted) {
@@ -1219,9 +1225,14 @@ export class FakeEngine {
           `Query failed with (6): rpc error: code = Unknown desc = account sequence mismatch, expected ${wanted}, got ${number}: incorrect account sequence`
         )
       }
-      wallet.feeCache.add(to)
     }
-    const { fee, reserve } = chain
+    if (asksFee) wallet.feeCache.add(to)
+    const { reserve } = chain
+    let { fee } = chain
+    if (pluginId === 'base' && tokenId == null) {
+      if (amount === wallet.lastMaximum) fee = highFee(fee)
+      wallet.lastMaximum = undefined
+    }
     const kept = pluginId === 'ripple' ? keptXrp(fee, reserve) : fee + reserve
     const coin =
       tokenId == null

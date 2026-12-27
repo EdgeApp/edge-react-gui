@@ -69,9 +69,8 @@ export interface PluginRules {
    */
   hasMaximum?: true
   /**
-   * Core's search can answer zero for a wallet that can pay. It begins at half
-   * the balance, which is refused when it is below `least`. The service then
-   * searches from `least` up.
+   * The maximum of its coin can be zero for a wallet that can pay. The service
+   * then searches from `least` up.
    */
   needsSearch?: true
   /**
@@ -116,6 +115,9 @@ const RULES: Record<string, PluginRules> = {
   base: {
     readNumber: baseNonce,
     hasMaximum: true,
+    // Its maximum leaves room for a `high` fee, and a payment has a `standard`
+    // one. Between the two there is no maximum, and a payment all the same:
+    needsSearch: true,
     // EthereumEngine.js, `getMaxSpendable`, works out a fee for an amount that
     // is below zero by then:
     isBelowFee: message =>
@@ -129,6 +131,7 @@ const RULES: Record<string, PluginRules> = {
     lateTxid: true,
     // Its library builds no output below about 0.97 ADA:
     least: '1000000',
+    // Core's search begins at half the balance, which can be below that:
     needsSearch: true,
     // CardanoEngine.js, `composeTransaction`:
     isUnread: message => message === 'No network params',

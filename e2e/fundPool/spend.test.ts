@@ -1272,7 +1272,9 @@ describe('a wallet’s whole balance', () => {
       )
       assert.equal(token.nativeAmount, '1000000000')
       // All but its own fee and the token's:
-      assert.equal(coin.nativeAmount, '998000', pluginId)
+      const fee = pluginId === 'base' ? 1400 : 1000
+      assert.equal(coin.nativeAmount, String(999000 - fee), pluginId)
+      assert.equal(coin.feeNative, String(fee))
       assert.equal(chain.balance('spendAddress'), BigInt(0))
       assert.equal(pool.fake.count('broadcastTx'), 2)
       assert.equal(pool.ledger.state.open.size, 0)
@@ -1298,6 +1300,47 @@ describe('a wallet’s whole balance', () => {
     // Nor is one that is only too low the whole balance:
     pool.fake.next('getMaxSpendable', most('0'), most('400000'))
     assert.equal((await send()).nativeAmount, '999000')
+  })
+
+  it('is no zero for a THORChain fee that nobody can read', async () => {
+    const pool = await withSpendWallet('thorchainrune')
+    const chain = pool.fake.chain('thorchainrune')
+    pool.fake.onCall = route => {
+      if (route === 'getMaxSpendable') chain.down = true
+    }
+    const work = codeOf(pool.spender.sendHome(home('thorchainrune', null)))
+    assert.equal(await pool.clock.run(work), 'refused by the engine')
+    pool.fake.onCall = () => {}
+    chain.down = false
+    const paid = await pool.clock.run(
+      pool.spender.sendHome(home('thorchainrune', null))
+    )
+    assert.equal(paid.nativeAmount, '999000')
+  })
+
+  it('goes home from Base also when it is less than its dearer maximum', async () => {
+    // A payment costs 1,000, and the maximum leaves 1,400 for it:
+    for (const coin of [1001, 1200, 1400, 1401]) {
+      const pool = await withSpendWallet('base', BigInt(coin))
+      const send = async (): Promise<any> =>
+        await pool.clock.run(pool.spender.sendHome(home('base', null)))
+      const paid = await send()
+      assert.ok(Number(paid.nativeAmount) >= 1, String(coin))
+      assert.equal(await codeOf(send()), 'nothing to send', String(coin))
+    }
+    const pool = await withSpendWallet('base', BigInt(1000))
+    const work = codeOf(pool.spender.sendHome(home('base', null)))
+    assert.equal(await pool.clock.run(work), 'nothing to send')
+  })
+
+  it('is all of a token also when its maximum was too low once', async () => {
+    const pool = await withSpendWallet('base')
+    pool.fake.next('getMaxSpendable', {
+      how: 'answer',
+      body: { nativeAmount: '0' }
+    })
+    const work = pool.spender.sendHome(home('base', TOKENS.base))
+    assert.equal((await pool.clock.run(work)).nativeAmount, '1000000000')
   })
 
   it('goes home from Cardano down to its smallest payment', async () => {
