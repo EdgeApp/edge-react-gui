@@ -100,9 +100,11 @@ export type SpendRefusedCode =
   /** The funding wallet holds too little. */
   | 'blocked: pool funds'
   /**
-   * Waited too long in the queue, or came out as another payment's bytes or
-   * with change that no node takes.
+   * It came out as another payment's bytes, or with change that no node takes.
+   * Another amount may not.
    */
+  | 'blocked: payment amount'
+  /** Waited too long in the queue. */
   | 'busy'
   /** A wallet's whole balance was asked for, and it has none to send. */
   | 'nothing to send'
@@ -567,7 +569,7 @@ export class Spender {
     const second = await this.enterBuilt(turn, wallet, address, first)
     if ('line' in second) return second
     throw new SpendRefused(
-      'busy',
+      'blocked: payment amount',
       'The payment leaves change that the chain does not take. Another amount may not'
     )
   }
@@ -1709,7 +1711,7 @@ const tooSlow = (): SpendRefused =>
 
 const sameBytes = (): SpendRefused =>
   new SpendRefused(
-    'busy',
+    'blocked: payment amount',
     'The payment came out as the same transaction as another one'
   )
 

@@ -35,6 +35,7 @@ export const STATUSES = {
   'unknown lease': 404,
   'already recorded': 409,
   'blocked: no free spend wallet': 409,
+  'blocked: payment amount': 409,
   'blocked: pool budget': 409,
   'blocked: pool funds': 409,
   'lease over': 409,
