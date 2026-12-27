@@ -2,6 +2,7 @@ import { gt, lt, mul, toFixed } from 'biggystring'
 import {
   asArray,
   asEither,
+  asJSON,
   asMaybe,
   asNumber,
   asObject,
@@ -22,7 +23,11 @@ import type { HomeAddress, SepaInfo } from '../../../types/FormTypes'
 import type { StringMap } from '../../../types/types'
 import { CryptoAmount } from '../../../util/CryptoAmount'
 import { utf8 } from '../../../util/encoding'
-import { removeIsoPrefix } from '../../../util/utils'
+import {
+  MAX_ERROR_BODY_LENGTH,
+  removeIsoPrefix,
+  truncateString
+} from '../../../util/utils'
 import { SendErrorBackPressed } from '../fiatPlugin'
 import type {
   FiatDirection,
@@ -278,7 +283,15 @@ class BityError extends Error {
   }
 }
 
-const fetchBityQuote = async (bodyData: BityQuoteRequest): Promise<any> => {
+type BityQuote = ReturnType<typeof asBityQuote>
+
+/** Reads the errors in a failed reply, or none if the body is not Bity's. */
+const parseBityErrors = (text: string): Array<ReturnType<typeof asBityError>> =>
+  asMaybe(asJSON(asBityErrorResponse))(text)?.errors ?? []
+
+const fetchBityQuote = async (
+  bodyData: BityQuoteRequest
+): Promise<BityQuote> => {
   const request = {
     method: 'POST',
     headers: {
@@ -292,26 +305,19 @@ const fetchBityQuote = async (bodyData: BityQuoteRequest): Promise<any> => {
     'https://exchange.api.bity.com/v2/orders/estimate',
     request
   )
-  if (result.ok) {
-    const newData = await result.json()
-    return newData
-  } else {
-    let bityErrorRes
-    try {
-      bityErrorRes = asBityErrorResponse(await result.json())
-    } catch (e) {
-      // TODO: Implement typed generic provider error handling now that providerId
-      // is a required FiatProviderQuoteError param.
-      throw new Error('Bity: Unable to fetch quote: ' + (await result.text()))
-    }
-    if (
-      bityErrorRes.errors.some(
-        bityError => bityError.code === 'amount_too_large'
-      )
-    ) {
+  if (!result.ok) {
+    const text = await result.text()
+    const errors = parseBityErrors(text)
+    if (errors.some(error => error.code === 'amount_too_large')) {
       throw new FiatProviderError({ providerId, errorType: 'overLimit' })
     }
+    const reason =
+      errors.length > 0
+        ? errors.map(error => error.message).join(', ')
+        : truncateString(text, MAX_ERROR_BODY_LENGTH)
+    throw new Error(`Bity: Unable to fetch quote: ${result.status} ${reason}`)
   }
+  return asBityQuote(await result.json())
 }
 
 const approveBityQuote = async (
@@ -336,8 +342,17 @@ const approveBityQuote = async (
   const orderRes = await fetch(orderUrl, orderReq)
 
   if (orderRes.status !== 201) {
-    const errorData = await orderRes.json()
-    throw new BityError(errorData.errors[0].message, errorData.errors[0].code)
+    const text = await orderRes.text()
+    const [error] = parseBityErrors(text)
+    if (error == null) {
+      throw new Error(
+        `Bity: Unable to open order: ${orderRes.status} ${truncateString(
+          text,
+          MAX_ERROR_BODY_LENGTH
+        )}`
+      )
+    }
+    throw new BityError(error.message, error.code)
   }
   // "location": "https://...bity.com/v2/orders/[orderid]"
   const locationHeader = orderRes.headers.get('Location')
@@ -350,8 +365,12 @@ const approveBityQuote = async (
   const locationRes = await fetch(locationUrl, locationReq)
 
   if (locationRes.status !== 200) {
-    console.error(JSON.stringify({ locationRes }, null, 2))
-    throw new Error('Problem confirming order: Code n200')
+    const text = await locationRes.text()
+    throw new Error(
+      `Bity: Unable to confirm order ${locationHeader}: ${
+        locationRes.status
+      } ${truncateString(text, MAX_ERROR_BODY_LENGTH)}`
+    )
   }
   const orderData = await locationRes.json()
 
@@ -373,21 +392,28 @@ const approveBityQuote = async (
       body: signedMessage
     }
     const signedTransactionResponse = await fetch(signUrl, request)
-    if (signedTransactionResponse.status === 400) {
-      throw new Error('Could not complete transaction. Code: 400')
+    // Bity must accept the signature before anyone pays for the order:
+    if (signedTransactionResponse.status !== 204) {
+      const text = await signedTransactionResponse.text()
+      throw new Error(
+        `Bity: Unable to sign order ${orderData.id}: ${
+          signedTransactionResponse.status
+        } ${truncateString(text, MAX_ERROR_BODY_LENGTH)}`
+      )
     }
-    if (signedTransactionResponse.status === 204) {
-      const bankDetailsReq: RequestInit = {
-        method: 'GET',
-        credentials: 'include'
-      }
-      const detailUrl = orderUrl + '/' + orderData.id
-      const bankDetailRes = await fetch(detailUrl, bankDetailsReq)
-      if (bankDetailRes.status === 200) {
-        const bankDetailResJson = await bankDetailRes.json()
-        return asBityApproveQuoteResponse(bankDetailResJson)
-      }
+    const detailRes = await fetch(`${orderUrl}/${orderData.id}`, {
+      method: 'GET',
+      credentials: 'include'
+    })
+    if (detailRes.status !== 200) {
+      const text = await detailRes.text()
+      throw new Error(
+        `Bity: Unable to fetch signed order ${orderData.id}: ${
+          detailRes.status
+        } ${truncateString(text, MAX_ERROR_BODY_LENGTH)}`
+      )
     }
+    return asBityApproveQuoteResponse(await detailRes.json())
   }
   return asBityApproveQuoteResponse(orderData)
 }
@@ -464,7 +490,7 @@ export const bityProvider: FiatProviderFactory = {
           ).catch(() => undefined)
           if (response?.ok !== true) {
             console.error(
-              `Bity getSupportedAssets response error: ${await response?.text()}`
+              `Bity getSupportedAssets response error: ${response?.status}`
             )
             isCheckDue(true)
             return supportedAssets.getFiatProviderAssetMap({
@@ -523,9 +549,6 @@ export const bityProvider: FiatProviderFactory = {
                 .payment('*')
                 .crypto(crypto)
               supportedAssets.addCryptoInfo(crypto, currency)
-            } else {
-              // Unhandled combination not caught by cleaner. Skip to be safe.
-              console.log('Unhandled Bity supported currency: ', currency)
             }
           }
         }
@@ -612,9 +635,7 @@ export const bityProvider: FiatProviderFactory = {
             currency: outputCurrencyCode
           }
         }
-        const raw = await fetchBityQuote(quoteRequest)
-        const bityQuote = asBityQuote(raw)
-        console.log('Got Bity quote:\n', JSON.stringify(bityQuote, null, 2))
+        const bityQuote = await fetchBityQuote(quoteRequest)
 
         const minimumAmount = isReverseQuote
           ? bityQuote.output.minimum_amount
@@ -653,8 +674,7 @@ export const bityProvider: FiatProviderFactory = {
             }
           }
 
-          const kRaw = await fetchBityQuote(kRequest)
-          const kBityQuote = asBityQuote(kRaw)
+          const kBityQuote = await fetchBityQuote(kRequest)
           if (isBuy) {
             if (lt(kBityQuote.output.amount, exchangeAmount)) {
               throw new FiatProviderError({
@@ -769,7 +789,7 @@ export const bityProvider: FiatProviderFactory = {
                       onClose: () => {}
                     })
                   }
-                } catch (e) {
+                } catch (e: unknown) {
                   // TODO: Post-fiat-plugin-router implementation:
                   // Route to the appropriate scene where the user needs to fix
                   // their personal info depending on what was wrong with the
@@ -783,7 +803,11 @@ export const bityProvider: FiatProviderFactory = {
                     )
                     return
                   }
-                  await showUi.showError(lstrings.error_unexpected_title)
+                  await showUi.showError(
+                    isBuy
+                      ? lstrings.fiat_plugin_buy_failed_try_again
+                      : lstrings.fiat_plugin_sell_failed_try_again
+                  )
                 }
 
                 if (approveQuoteRes == null) {
@@ -958,7 +982,7 @@ const completeBuyOrder = async (
  */
 const executeSellOrderFetch = async (
   coreWallet: EdgeCurrencyWallet,
-  bityQuote: any,
+  bityQuote: BityQuote,
   inputCurrencyCode: string,
   cryptoAddress: string,
   outputCurrencyCode: string,
@@ -1010,7 +1034,7 @@ const executeSellOrderFetch = async (
  */
 const executeBuyOrderFetch = async (
   coreWallet: EdgeCurrencyWallet,
-  bityQuote: any,
+  bityQuote: BityQuote,
   fiatCode: string,
   sepaInfo: { name: string; iban: string; swift: string },
   outputCurrencyCode: string,
