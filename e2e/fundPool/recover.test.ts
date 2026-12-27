@@ -494,7 +494,7 @@ describe('a wallet’s key', () => {
     assert.deepEqual(sentHome(pool), [
       ['litecoin', '49000'],
       ['base-usdc', '700'],
-      ['base', '7000']
+      ['base', '6600']
     ])
     assert.deepEqual(
       results[1].sent.map(({ currency }) => currency),
@@ -694,10 +694,17 @@ describe('a wallet’s key', () => {
         made.ratio = 0
         isNew = false
       }
-      // A payment that was sent is waited for no more than ten minutes:
-      for (let i = 0; i < (isSent ? 1 : 3); ++i) {
+      // However long that takes:
+      for (let i = 0; i < 3; ++i) {
+        // After ten minutes the rest goes home, and the wallet stays for this:
+        const isRest = isSent && i === 1
         const [end] = await ends(pool, key)
-        assert.equal(end, 'failed: wallets loading', `${awaited} ${isSent}`)
+        assert.equal(
+          end,
+          isRest ? 'recovered' : 'failed: wallets loading',
+          `${awaited} ${isSent} ${i}`
+        )
+        assert.equal(imported(pool)[0].archived, false)
         // Now nothing but the wallet's own history has the first address:
         pool.restartService()
       }
@@ -708,8 +715,11 @@ describe('a wallet’s key', () => {
       if (isSent) chain.stalled = false
       else pool.ledger.append({ kind: 'void', intent: id, reason: 'settled' })
       await pool.clock.pass(MINUTES)
-      assert.deepEqual(await ends(pool, key), ['recovered'])
+      assert.deepEqual(await ends(pool, key), [isSent ? 'empty' : 'recovered'])
       assert.ok(wallet.archived)
+      assert.ok(
+        addresses.every(address => chain.balance(address) === BigInt(0))
+      )
     }
   })
 
@@ -832,6 +842,34 @@ describe('a wallet’s key', () => {
     assert.ok(imported(pool)[0].archived)
   })
 
+  it('is not archived for a file of another format while it has money', async () => {
+    const pool = await poolOf('litecoin')
+    const chain = pool.fake.chain('litecoin')
+    const key = keyOf(pool, 'litecoin', 50000)
+    const other = {
+      ...key,
+      name: 'other',
+      privateKeys: { ...key.privateKeys, format: 'bip44' }
+    }
+    pool.fake.onCall = route => {
+      if (route === 'saveTx') chain.stalled = true
+    }
+    assert.deepEqual(await ends(pool, key, other), [
+      'recovered',
+      'failed: the import has another format or coin type'
+    ])
+    pool.fake.onCall = () => {}
+    // The caller deletes the first file, and the chain drops its payment:
+    chain.drop(chain.txs[0].txid)
+    chain.stalled = false
+    const [wallet] = imported(pool)
+    assert.equal(wallet.archived, false)
+    pool.startJobs()
+    await pool.clock.pass(4 * DAYS + 70 * MINUTES)
+    assert.equal(chain.balance(key.address), BigInt(0))
+    assert.equal(wallet.archived, true)
+  })
+
   it('is no replacement for a spend wallet whose creation fails', async () => {
     const pool = await poolOf('ripple')
     const key = keyOf(pool, 'ripple', 50000)
@@ -870,13 +908,18 @@ describe('a wallet’s key', () => {
       Object.assign(key.privateKeys ?? {}, over)
       const [result] = await recover(pool, folderOf(key))
       assert.equal(result.outcome, end)
-      // No retry can mend it, so its wallet is archived at once:
-      assert.equal(pool.fake.running, running)
       if (end === 'recovered') continue
       assert.equal(result.reason, 'the import has another format or coin type')
       assert.deepEqual(sentHome(pool), [])
     }
+    // The upkeep empties the others first, days later:
+    assert.equal(entries(pool, 'archived').length, 1)
+    assert.equal(pool.fake.running, running + 3)
+    pool.startJobs()
+    await pool.clock.pass(4 * DAYS + 70 * MINUTES)
     assert.equal(entries(pool, 'archived').length, 4)
+    assert.equal(sentHome(pool).length, 4)
+    assert.equal(pool.fake.running, running)
   })
 
   it('needs a seed or a key, and a chain of the pool', async () => {
@@ -994,11 +1037,50 @@ describe('a wallet that is not read', () => {
       assert.deepEqual([archived, ratio], [false, 0])
     }
     // Also for a wallet that says it is synced when a new look begins:
-    pool.fake.restart()
     imported(pool)[1].ratio = 1
     assert.deepEqual(await ends(pool, key), ['failed: wallets loading'])
     chain.down = false
     assert.deepEqual(await ends(pool, key), ['recovered'])
+  })
+
+  it('is not empty by what an earlier call read', async () => {
+    for (const pluginId of ['ripple', 'stellar', 'litecoin']) {
+      const pool = await poolOf(pluginId)
+      const chain = pool.fake.chain(pluginId)
+      const key = keyOf(pool, pluginId, 0)
+      // The first call ends before the wallet is read, which it is later:
+      chain.down = true
+      const loading = ['failed: wallets loading']
+      assert.deepEqual(await ends(pool, key), loading)
+      chain.down = false
+      await pool.clock.pass(MINUTES)
+      assert.equal(imported(pool)[0].ratio, 1)
+      await pool.clock.pass(DAYS)
+      // A day later the nodes are gone again, and money came in:
+      chain.down = true
+      chain.add(key.address, null, BigInt(50000))
+      assert.deepEqual(await ends(pool, key), loading, pluginId)
+      assert.equal(imported(pool)[0].archived, false)
+      chain.down = false
+      assert.deepEqual(await ends(pool, key), ['recovered'], pluginId)
+      assert.equal(chain.balance(key.address), BigInt(0))
+    }
+  })
+
+  it('is read again after its tokens change, whatever that call answers', async () => {
+    for (const fault of [
+      { ...broadcastFailed('work, then fail'), code: 'NETWORK_ERROR' },
+      { how: 'slow', ms: 29 * SECONDS },
+      { how: 'slow', ms: 31 * SECONDS },
+      { how: 'slow', ms: 33 * SECONDS }
+    ] as Fault[]) {
+      const pool = await poolOf('base')
+      const key = keyOf(pool, 'base', 0, { odd: 700000 })
+      pool.fake.next('changeEnabledTokenIds', fault, fault)
+      assert.deepEqual(await ends(pool, key), ['recovered'])
+      assert.deepEqual(sentHome(pool)[0], ['base/odd', '700000'])
+      assert.deepEqual(pool.fake.chain('base').tokensOf(key.address), [])
+    }
   })
 
   it('is read again when the engine starts again meanwhile', async () => {
@@ -1178,7 +1260,7 @@ describe('a token', () => {
     // What is left of the coin comes back too:
     assert.deepEqual(sentHome(pool), [
       ['base-usdc', '700'],
-      ['base', String(Number(TOP_UP) - 2000)]
+      ['base', String(Number(TOP_UP) - 2400)]
     ])
 
     // The same key and token once more: it had its one top-up.

@@ -1682,6 +1682,26 @@ describe('a wallet’s whole balance', () => {
     }
   })
 
+  it('is made by one reading when all wallets are read behind a slow one', async () => {
+    const pool = await withSpendWallet('solana')
+    const wallet = pool.fake.wallet('spend')
+    wallet.held.add('balance')
+    const first = codeOf(pool.spender.makeCurrent('spend'))
+    assert.equal(await pool.clock.run(first), 'wallets loading')
+    const all = pool.spender.makeAllCurrent({
+      walletIds: ['spend'],
+      made: new Set(),
+      limitMs: 10 * MINUTES,
+      prepare: async () => false
+    })
+    await pool.clock.pass(2 * MINUTES)
+    assert.equal(pool.fake.count('resync'), 2)
+    wallet.held.clear()
+    await pool.clock.run(all)
+    assert.equal(pool.spender.isCurrent('spend'), true)
+    assert.equal(pool.fake.count('resync'), 2)
+  })
+
   it('is refused when the engine restarted since it was read', async () => {
     const pool = await withSpendWallet('solana')
     pool.fake.next('broadcastTx', { how: 'slow', ms: 50 * SECONDS })
