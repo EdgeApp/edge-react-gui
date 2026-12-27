@@ -193,7 +193,7 @@ describe('httpProbe', () => {
     const base = await listen()
     const port = Number(new URL(base).port)
     expect(await httpProbe(port)).toBe(true)
-    // Node 18 (Travis) waits out the probe's keep-alive connection on close:
+    // Node 18 waits out the probe's keep-alive connection on close:
     server?.closeAllConnections()
     await new Promise(resolve => server?.close(resolve))
     server = undefined

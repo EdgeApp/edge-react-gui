@@ -12,7 +12,7 @@ import {
  * Tabled here because nothing else drives them offline: both offline suites
  * are `--fake`, so `makeCoreContext` returns before it reaches them, and
  * `scripts/testNodeApiSigner.ts` (`test:cli:node-hmac`) appears in neither
- * `.travis.yml`, nor `precommit`, nor `precommit:cli`, and needs the built
+ * `verify`, nor `precommit`, nor `precommit:cli`, and needs the built
  * addon plus tester network besides. `apiSignerLoad.test.ts` covers only
  * `isApiSignerNative`, the addon's shape validator.
  *
