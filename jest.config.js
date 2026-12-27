@@ -17,7 +17,15 @@ module.exports = {
   setupFilesAfterEnv: ['./jestSetup.js'],
   // e2e/runner holds node:test suites (npm run test:runner), not Jest's:
   testPathIgnorePatterns: ['/node_modules/', '<rootDir>/e2e/runner/'],
+  transform: {
+    // Jest cannot run a native `import()`, which the React Native preset keeps
+    // for Metro. The plugin comes with @babel/preset-env:
+    '^.+\\.(js|ts|tsx)$': [
+      'babel-jest',
+      { plugins: ['@babel/plugin-transform-dynamic-import'] }
+    ]
+  },
   transformIgnorePatterns: [
-    '<rootDir>/node_modules/(?!(@react-native|react-native|@react-navigation|zcashname-sdk|@noble/ed25519))'
+    '<rootDir>/node_modules/(?!(@react-native|react-native|@react-navigation|edge-login-ui-rn|zcashname-sdk|@noble/ed25519))'
   ]
 }
