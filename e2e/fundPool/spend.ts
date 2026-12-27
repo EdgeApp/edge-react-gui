@@ -270,7 +270,7 @@ interface View {
   /** The tokens that it had by then. It shows no other one's balance. */
   tokens: string
   current: boolean
-  /** It became current with nobody waiting, and nobody has asked since. */
+  /** It became current with nobody waiting, and nobody was given it since. */
   kept: boolean
   /** No resync before this, when the last one failed. */
   resyncAt: number
@@ -1255,6 +1255,8 @@ export class Spender {
         this.isSince(walletId, quietAt) &&
         this.showsAll(await engine.wallet(walletId))
       ) {
+        const view = this.views.get(walletId)
+        if (view != null) view.kept = false
         return
       }
       const late = await this.awaitViews([walletId], quietAt, {
@@ -1290,6 +1292,7 @@ export class Spender {
    *     nobody waiting is kept for the next caller, if it was begun recently
    *     enough for that one. In all other cases a new reading begins, with a
    *     resync: an engine whose nodes are gone goes on showing an old view.
+   *     None begins once the service stops.
    *   - A look that fails does not end it, and is made again. A new engine has
    *     read nothing, so its start does: the reading begins again for those
    *     who wait for it, and is over when nobody does.
@@ -1317,11 +1320,9 @@ export class Spender {
       all.map(async walletId => {
         let error: unknown
         for (;;) {
+          this.beginReadings([walletId], since, order)
           const reading = this.readings.get(walletId)
-          if (reading == null) {
-            this.beginReadings([walletId], since, order)
-            continue
-          }
+          if (reading == null) break
           reading.waiting += 1
           await Promise.race([reading.over, limit])
           reading.waiting -= 1
@@ -1337,12 +1338,13 @@ export class Spender {
     return late
   }
 
-  /** Begins a reading of each wallet that has none under way. */
+  /** Begins a reading of each wallet that has none under way, but in a stop. */
   private beginReadings(
     walletIds: string[],
     since: number,
     { made, prepare }: Partial<ViewsOrder>
   ): void {
+    if (this.parts.stopping.begun) return
     const begun: Reading[] = []
     for (const walletId of walletIds) {
       const underWay = this.readings.get(walletId)
@@ -1353,6 +1355,8 @@ export class Spender {
       const view = this.views.get(walletId)
       const isKept =
         view?.kept === true && this.isCurrent(walletId) && view.at >= since
+      // Until a look has confirmed that the wallet is still synced:
+      if (isKept) view.current = false
       let end = (): void => {}
       const over = new Promise<void>(resolve => {
         end = resolve
