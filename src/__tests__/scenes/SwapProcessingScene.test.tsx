@@ -7,6 +7,7 @@ import {
   type EdgeSwapRequest,
   PendingFundsError,
   SwapAboveLimitError,
+  SwapAddressError,
   SwapCurrencyError
 } from 'edge-core-js'
 import * as React from 'react'
@@ -16,7 +17,10 @@ import {
   SwapProcessingScene,
   type ToQuoteFallback
 } from '../../components/scenes/SwapProcessingScene'
-import { showToast } from '../../components/services/AirshipInstance'
+import {
+  showDevError,
+  showToast
+} from '../../components/services/AirshipInstance'
 import { lstrings } from '../../locales/strings'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
 import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
@@ -29,6 +33,7 @@ import {
 
 jest.mock('../../components/services/AirshipInstance', () => ({
   ...jest.requireActual<object>('../../components/services/AirshipInstance'),
+  showDevError: jest.fn(),
   showToast: jest.fn()
 }))
 
@@ -359,5 +364,37 @@ describe('SwapProcessingScene pending funds', () => {
     expect(jest.mocked(showPendingTxModal).mock.calls).toEqual([
       [evmWallet, null, expect.anything()]
     ])
+  })
+})
+
+describe('SwapProcessingScene same-address swap', () => {
+  afterEach(() => {
+    jest.restoreAllMocks()
+    jest.mocked(showDevError).mockClear()
+  })
+
+  it('reports why the matching wallet could not be prepared', async () => {
+    const splitError = new Error('Split failed')
+    const addressError = new SwapAddressError(
+      { pluginId: 'fakeSwap', displayName: 'Fake', supportEmail: '' },
+      { reason: 'mustMatch' }
+    )
+    const { navigate } = await renderScene({
+      fetchSwapQuotes: async () => {
+        throw addressError
+      },
+      swapRequest: {
+        ...fromRequest,
+        fromWallet: Object.assign({}, fromWallet, {
+          getAddresses: async () => {
+            throw splitError
+          }
+        })
+      }
+    })
+
+    expect(jest.mocked(showDevError).mock.calls).toEqual([[splitError]])
+    // The create scene still gets the error card for the refused address:
+    expect(shownErrorMessage(navigate)).toBeDefined()
   })
 })
