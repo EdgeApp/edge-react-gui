@@ -249,7 +249,8 @@ function supportsFiat(
   return fiatCodes.some(code => normalizeFiatCode(code) === normalized)
 }
 
-function normalizeFiatCode(currencyCode: string): string {
+/** Upper-cases a fiat code and drops its `iso:` prefix, such as `EUR`. */
+export function normalizeFiatCode(currencyCode: string): string {
   return currencyCode.toUpperCase().replace(/^ISO:/, '')
 }
 

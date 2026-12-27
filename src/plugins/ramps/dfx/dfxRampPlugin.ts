@@ -11,7 +11,8 @@ import type {
 } from '../rampPluginTypes'
 import {
   createExternalRampPlugin,
-  type DirectionSupportData
+  type DirectionSupportData,
+  normalizeFiatCode
 } from '../utils/createExternalRampPlugin'
 import { fetchDfxSellCryptoAmount } from './dfxQuote'
 import { asInitOptions } from './dfxRampTypes'
@@ -93,9 +94,9 @@ export function makeDfxRequestQuery(
   const query: Record<string, string> = {
     wallet: walletName,
     lang: DFX_LANGUAGES.includes(language) ? language : 'en',
-    [isBuy ? 'asset-in' : 'asset-out']: request.fiatCurrencyCode
-      .replace(/^iso:/i, '')
-      .toUpperCase()
+    [isBuy ? 'asset-in' : 'asset-out']: normalizeFiatCode(
+      request.fiatCurrencyCode
+    )
   }
 
   const chain = DFX_SESSION_CHAINS[request.wallet.currencyInfo.pluginId]
