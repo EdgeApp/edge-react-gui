@@ -199,15 +199,17 @@ else
   tar -xzf "$work/$tarball" -C "$stage" --strip-components 1
   # The dependencies, with the runtime's own npm, as the release's lockfile
   # names them. No install scripts run: the CLI loads no compiled addon a
-  # dependency would build. Peers are left out, as the app provides them,
-  # and resolved as the app resolves them, which the lockfile, the app's
-  # own tree, needs.
+  # dependency would build. The exception is a git dependency's `prepare`
+  # script, which npm 10.9.9 runs whatever --ignore-scripts says. No git
+  # dependency has one today, so check any new git pin for it. Peers are
+  # left out, as the app provides them, and resolved as the app resolves
+  # them, which the lockfile, the app's own tree, needs.
   echo "Installing the Edge CLI $release's dependencies"
   # npm would run a nested install of the dev tree of each git dependency
-  # with a build script, which no lockfile pins, and --ignore-scripts makes
-  # pointless. _PACOTE_NO_PREPARE_ is npm's own list, one per line, of the git
-  # sources not to do that for. scripts/buildCliRelease.ts checks that the
-  # runtime's npm reads it.
+  # with a build script, which no lockfile pins and which the CLI does not
+  # need, since that script does not run. _PACOTE_NO_PREPARE_ is npm's own
+  # list, one per line, of the git sources not to do that for.
+  # scripts/buildCliRelease.ts checks that the runtime's npm reads it.
   git_sources=$("$stage/node/bin/node" -e '
     const fs = require("fs")
     const files = ["npm-shrinkwrap.json", "package-lock.json"].map(name => process.argv[1] + "/" + name)

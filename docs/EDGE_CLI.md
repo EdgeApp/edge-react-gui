@@ -108,12 +108,12 @@ bash install.sh uninstall                 # remove it; ~/.edge-cli's data stays
 Never pipe `scripts/installCli.sh` from a branch into bash: a branch is not
 a release, and what runs would be whatever the branch holds that day.
 
-Other machines install from npm. [Releases on GitHub](#releases-on-github)
+Other machines will install from npm. [Releases on GitHub](#releases-on-github)
 says how a release is made.
 
 **From npm:** the route meant for anyone who is not working on this
-repository, not open yet, for the reason below. `@edgeapp/cli` is the package; `edge-cli` is the command it puts
-on a `PATH`.
+repository, not open yet, for the reason below. `@edgeapp/cli` is the package;
+`edge-cli` is the command it puts on a `PATH`.
 
 ```sh
 npm install -g @edgeapp/cli --omit=peer --ignore-scripts --legacy-peer-deps   # or: npx --omit=peer --ignore-scripts --legacy-peer-deps @edgeapp/cli --help
@@ -1146,11 +1146,13 @@ runtime's own npm, `npm ci --omit=dev --omit=peer --ignore-scripts
 --legacy-peer-deps` against the shrinkwrap, so every install of a release
 gets the app's tree, with the prebuilt binaries for that machine. It fetches
 one tarball per entry, which holds for `install.sh` only, not for an install
-from npm. A git dependency comes as its pinned commit's tarball,
-so the machine needs no `git`, and `install.sh` tells npm, through npm's
+from npm. A git dependency comes as its pinned commit's tarball, so the
+machine needs no `git`, and `install.sh` tells npm, through npm's
 `_PACOTE_NO_PREPARE_`, not to install that package's own development
 dependencies, which no lockfile pins. `scripts/buildCliRelease.ts` refuses a
-runtime whose npm does not read that variable.
+runtime whose npm does not read that variable. npm 10.9.9 still runs a git
+dependency's `prepare` script, whatever `--ignore-scripts` says. No git
+dependency has one today, so check any new git pin for it.
 
 The shrinkwrap is the app's tree. `publish:cli` locks the staged package
 seeded with the app's `package-lock.json` and its overrides, resolving peers
@@ -1172,7 +1174,9 @@ platform's tarball digest. To move it, verify the new release's
 `SHASUMS256.txt.asc` with a key from
 [nodejs/release-keys](https://github.com/nodejs/release-keys)
 (`gpg --verify SHASUMS256.txt.asc`), then copy the four digests into
-`CLI_NODE` in a reviewed commit. The build never takes a digest from
+`CLI_NODE` in a reviewed commit. Then install a release built with it, and
+check that npm logs one tarball fetch per shrinkwrap entry and starts no
+second npm, as the comment on `CLI_NODE` says. The build never takes a digest from
 nodejs.org. On master the version is
 `package.json`'s. On any other branch it is a development version of it,
 `<version>-dev-<branch>` (`4.53.1-dev-paul-cli` for `paul/cli`), which the
