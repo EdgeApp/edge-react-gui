@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from '@jest/globals'
+import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { execFile, execFileSync } from 'child_process'
 import fs from 'fs'
 import http from 'http'
@@ -17,6 +17,10 @@ import {
   PLATFORMS,
   sha256
 } from '../../../scripts/buildCliRelease'
+
+// These tests run the real tar and install.sh, which take longer than Jest's
+// five seconds on a busy machine.
+jest.setTimeout(60000)
 
 const run = promisify(execFile)
 
