@@ -779,6 +779,35 @@ describe('POST /record', () => {
     assert.deepEqual(codeOf(reply), [409, 'blocked: pool budget'])
   })
 
+  it('refuses a cost of more than a whole day’s cap, and enters nothing', async () => {
+    const service = await serve(['litecoin', 'base'])
+    const { pool } = service
+    // At USD 1 a coin, a hundred of its units are a micro-dollar:
+    const most = dayCap(DAY)
+    const lost = (micros: number): object => ({
+      kind: 'swap',
+      nativeAmount: BigInt(100 * (micros + 1)).toString(),
+      received: { currency: 'base-usdc', nativeAmount: '1' }
+    })
+    for (const [over, place] of [
+      [{ feeNative: String(100 * most + 1) }, '.feeNative'],
+      [{ feeNative: '9'.repeat(60) }, '.feeNative'],
+      [lost(most + 1), '.nativeAmount or .received'],
+      [lost(1e60), '.nativeAmount']
+    ] as const) {
+      const reply = await service.run('POST /record', recordBody(over))
+      assert.deepEqual(codeOf(reply), [400, 'bad request'])
+      assert.ok(String(reply.body.error).includes(` at ${place}`))
+    }
+    assert.deepEqual(pool.kinds(), [])
+
+    const fee = recordBody({ feeNative: String(100 * most) })
+    const { status, body } = await service.run('POST /record', fee)
+    assert.deepEqual([status, body.feeUsd], [200, most / 1e6])
+    const swap = await service.run('POST /record', recordBody(lost(most)))
+    assert.deepEqual([swap.status, swap.body.spreadUsd], [200, most / 1e6])
+  })
+
   it('refuses each field that does not fit, by its name', async () => {
     const service = await serve(['litecoin'])
     const received = { currency: 'litecoin', nativeAmount: '1' }
@@ -881,10 +910,6 @@ describe('POST /record', () => {
     // Nor for a token that the engine does not know:
     fake.tokens.clear()
     assert.deepEqual(await refusal(swap), none)
-    // Nor for more than anybody has:
-    const huge = recordBody({ feeNative: '9'.repeat(60) })
-    assert.deepEqual(await refusal(huge), none)
-
     pool.funding('litecoin').loaded = false
     assert.deepEqual(await refusal(swap), [503, 'wallets loading'])
     pool.funding('litecoin').loaded = true
