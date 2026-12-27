@@ -79,6 +79,11 @@ const deeplinkListeners: {
   } | null
 } = { listener: null }
 
+/** Forgets the open checkout, because it belongs to a login. */
+export const clearFiatProviderDeeplink = (): void => {
+  deeplinkListeners.listener = null
+}
+
 export const fiatProviderDeeplinkHandler = (link: FiatProviderLink): void => {
   if (deeplinkListeners.listener == null) {
     showError(

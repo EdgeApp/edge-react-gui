@@ -381,10 +381,6 @@ interface ProviderConfigCache {
 }
 
 const CACHE_TTL_MS = 2 * 60 * 1000 // 2 minutes
-let configCache: ProviderConfigCache = {
-  data: null,
-  timestamp: 0
-}
 
 // Helper functions
 
@@ -617,6 +613,7 @@ export const banxaRampPlugin: RampPluginFactory = (
   }
 
   let banxaUsername: string | undefined
+  let configCache: ProviderConfigCache = { data: null, timestamp: 0 }
 
   const rampInfo: RampInfo = {
     partnerIcon,
