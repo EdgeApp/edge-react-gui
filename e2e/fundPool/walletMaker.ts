@@ -127,7 +127,8 @@ export class WalletMaker {
 
   /**
    * The account's wallets of a type, once every one of them is loaded: one
-   * that is not has no name yet.
+   * that is not has no name yet. One that can never be loaded is for a person,
+   * who needs its id.
    */
   private async list(walletType: string): Promise<WalletSummary[]> {
     const { engine, clock, stopping } = this.parts
@@ -136,13 +137,18 @@ export class WalletMaker {
       const { currencyWallets, unloadedWallets } = await stopping.whileRunning(
         async () => await engine.currencyWallets()
       )
-      if (unloadedWallets.every(wallet => wallet.walletType !== walletType)) {
+      const missing = unloadedWallets.filter(
+        wallet => wallet.walletType === walletType
+      )
+      if (missing.length === 0) {
         return currencyWallets.filter(({ type }) => type === walletType)
       }
       if (clock.now().getTime() + POLL_MS > until) {
         throw new SpendRefused(
           'wallets loading',
-          'The engine has not loaded every wallet'
+          `The engine has not loaded every wallet: ${missing
+            .map(({ walletId }) => walletId)
+            .join(', ')}`
         )
       }
       await stopping.whileRunning(async () => {
