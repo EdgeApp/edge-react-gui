@@ -26,7 +26,7 @@ const tgz = (name: string, version: string): string =>
     name.split('/').pop() ?? name
   }-${version}.tgz`
 
-/** The app's lock: one entry with its source, one without, one aliased. */
+/** The app's lock: entries with their source, without, and one aliased. */
 const app: Lockfile = {
   packages: {
     '': { name: 'edge-react-gui' },
@@ -41,7 +41,8 @@ const app: Lockfile = {
       resolved: 'https://balls.edge.app/20261201000000-accountbased.tgz',
       integrity: 'sha512-packed'
     },
-    'node_modules/x/node_modules/@scope/y': { version: '1.0.0' }
+    'node_modules/x/node_modules/@scope/y': { version: '1.0.0' },
+    'node_modules/string-width-cjs': { name: 'string-width', version: '4.2.3' }
   }
 }
 
@@ -139,6 +140,26 @@ describe('cliShrinkwrap', () => {
         async () => ({})
       )
     ).rejects.toThrow('gives no tarball and integrity')
+  })
+
+  it('asks for an aliased entry by its target’s name, and judges it by that', async () => {
+    const key = 'node_modules/string-width-cjs'
+    const wrap: Lockfile = { packages: { [key]: { ...app.packages[key] } } }
+    const { asked, fetchJson } = registry()
+    await fillFromRegistry(wrap, fetchJson)
+    expect(asked).toEqual(['https://registry.npmjs.org/string-width/4.2.3'])
+    expect(wrap.packages[key].resolved).toBe(tgz('string-width', '4.2.3'))
+    // The app may hold the target under its own name, or another alias.
+    const target: Lockfile = {
+      packages: { 'node_modules/string-width': { version: '4.2.3' } }
+    }
+    for (const lock of [app, target])
+      expect(shrinkwrapRefusals(lock, wrap)).toEqual([])
+    // The alias is not the package of that name.
+    const namesake = { packages: { [key]: { version: '4.2.3' } } }
+    expect(shrinkwrapRefusals(namesake, wrap)).toEqual([
+      `${key} (string-width@4.2.3): not a version the app's lock holds`
+    ])
   })
 
   it('drops the app’s local packages and extraneous entries the seed carried', () => {
@@ -292,6 +313,37 @@ describe('cliShrinkwrap, git dependencies', () => {
     ).toEqual(refused)
     expect(judge({ resolved }, { resolved, integrity })).toEqual(refused)
     expect(judge({ resolved, integrity }, { resolved })).toEqual(refused)
+  })
+
+  it('lets any copy the app’s lock holds of a version vouch for it', () => {
+    const git: LockEntry = {
+      version: '1.0.0',
+      resolved: `git+ssh://git@github.com/o/g.git#${BS58}`
+    }
+    const packed: LockEntry = {
+      version: '1.0.0',
+      resolved: 'https://balls.edge.app/g.tgz',
+      integrity: 'sha512-packed'
+    }
+    const third = { ...packed, resolved: 'https://example.invalid/g.tgz' }
+    for (const [first, second] of [
+      [git, packed],
+      [packed, git]
+    ]) {
+      const lock: Lockfile = {
+        packages: {
+          'node_modules/g': first,
+          'node_modules/a/node_modules/g': second
+        }
+      }
+      const refusals = (entry: LockEntry): string[] =>
+        shrinkwrapRefusals(lock, { packages: { 'node_modules/g': entry } })
+      expect(refusals(git)).toEqual([])
+      expect(refusals(packed)).toEqual([])
+      expect(refusals(third)).toEqual([
+        `node_modules/g (g@1.0.0): ${third.resolved} is not the source the app's lock records`
+      ])
+    }
   })
 
   it('refuses a pin install.sh’s npm would not fetch as one tarball, even the app’s own', () => {
