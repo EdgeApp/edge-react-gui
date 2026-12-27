@@ -77,6 +77,20 @@ export function replayPayment(
   const paid: PaymentBody = { chain, currency, address, nativeAmount }
   if (body.run !== undefined) paid.run = run
   checkSameBody(paid, body)
+  return paymentMade(state, key)
+}
+
+/**
+ * The payment that was made for a key, whatever its amount. The service's own
+ * payments are looked for so, since the settings can change after one.
+ */
+export function paymentMade(
+  state: LedgerState,
+  key: string
+): Payment | undefined {
+  const intent: IntentState | undefined = state.paymentFor(key)
+  if (intent == null) return
+  const { line, sentTxid } = intent
   if (sentTxid == null) {
     throw new RequestRefused(
       'unresolved',

@@ -15,6 +15,7 @@ import {
   loopback,
   type Transport
 } from '../engineClient'
+import { Holdings } from '../holdings'
 import { Leases } from '../leases'
 import { initLedger, Ledger } from '../ledger'
 import { PLUGIN_IDS } from '../plugins'
@@ -23,6 +24,7 @@ import { Requests } from '../requests'
 import { type PaymentOrder, Spender } from '../spend'
 import { Stopping } from '../stopping'
 import { SessionKeeper, Upkeep } from '../upkeep'
+import { WalletMaker } from '../walletMaker'
 import { FakeEngine, type FakeWallet } from './fakeEngine'
 
 const SECONDS = 1000
@@ -244,10 +246,7 @@ export class Pool {
   }
 
   startService(): void {
-    const { chains, engine, prices, clock } = this
-    const log = (line: string): void => {
-      this.logs.push(line)
-    }
+    const { chains, engine, prices, clock, log } = this
     this.ledger = new Ledger(this.ledgerDir, clock.now)
     this.budget = new Budget(this.ledger, clock.now)
     this.requests = new Requests()
@@ -264,21 +263,29 @@ export class Pool {
       stopping: this.stopping,
       log
     })
-    this.leases = new Leases({
+    const { stopping } = this
+    const shared = {
       chains,
       engine,
       ledger: this.ledger,
-      budget: this.budget,
       requests: this.requests,
       spender: this.spender,
+      holdings: new Holdings({
+        engine,
+        spender: this.spender,
+        clock,
+        stopping
+      }),
+      maker: new WalletMaker({ engine, clock, stopping }),
       clock,
-      stopping: this.stopping,
+      stopping,
       log
-    })
+    }
+    this.leases = new Leases({ ...shared, budget: this.budget })
     this.upkeep = new Upkeep(clock, log)
   }
 
-  /** The upkeep's jobs for payments and for spend wallets. */
+  /** The upkeep's jobs for payments and spend wallets. */
   startJobs(): void {
     const { leases, spender, upkeep } = this
     upkeep.start('Open payments', async () => {
@@ -290,6 +297,7 @@ export class Pool {
   /** The service again, as another process that reads the same ledger. */
   restartService(): void {
     this.upkeep.stop()
+    this.leases.stop()
     this.ledger.close()
     this.startService()
   }
