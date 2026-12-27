@@ -42,7 +42,7 @@ const openPool = closingPools()
 async function poolOf(plugins: string[], wallets = 1): Promise<Pool> {
   const pool = await openPool(NOON, plugins)
   for (const [pluginId, chain] of pool.chains) {
-    chain.activation = ACTIVATION
+    chain.activation = String(Number(ACTIVATION) * scaleOf(pluginId))
     chain.spendWallets = []
     for (let i = 1; i <= wallets; ++i) {
       const walletId = `${pluginId}-spend-${i}`
@@ -125,6 +125,22 @@ function addHistory(
   }
   chain.mine()
   pool.fake.pollAll()
+}
+
+/** Runs the jobs up to a crash with the activation sent and not `replaced`. */
+async function stopAfterActivation(pool: Pool): Promise<void> {
+  const { onCall } = pool.fake
+  pool.fake.onCall = route => {
+    onCall(route)
+    if (route === 'saveTx' && intentsOf(pool, 'activation').length > 0) {
+      pool.ledger.close()
+    }
+  }
+  pool.startJobs()
+  await until(pool, () => !pool.ledger.available)
+  pool.fake.onCall = () => {}
+  pool.restartService()
+  assert.equal(entries(pool, 'replaced'), 0)
 }
 
 describe('a lease', () => {
@@ -1057,6 +1073,10 @@ describe('a retirement', () => {
     pool.startJobs()
     await pool.clock.pass(SECONDS)
     assert.deepEqual(pool.kinds(), ['retiring'])
+    assert.match(
+      pool.logs.join(),
+      /The count of wallet stellar-spend-1 stopped/
+    )
   })
 
   /** Has the upkeep find the one wallet of a chain due. */
@@ -1076,7 +1096,7 @@ describe('a retirement', () => {
     await pool.clock.pass(20 * MINUTES)
     assert.deepEqual(pool.kinds(), ['retiring'])
     wallet.held.clear()
-    while (entries(pool, 'replaced') === 0) await pool.clock.pass(20 * SECONDS)
+    await until(pool, () => entries(pool, 'replaced') > 0)
 
     // A lane's money comes in late, and the nodes go down before it shows:
     chain.add(wallet.address, null, BigInt(80000))
@@ -1085,12 +1105,9 @@ describe('a retirement', () => {
     assert.equal(wallet.ratio, 0)
     assert.equal(pool.fake.count('changeWalletStates'), 0)
     chain.down = false
-    // First it is sent home, and a later pass finds nothing:
+    // First it is sent home, and another look finds nothing:
     const before = intentsOf(pool, 'return').length
-    while (intentsOf(pool, 'return').length === before) {
-      await pool.clock.pass(20 * SECONDS)
-    }
-    await pool.clock.pass(MINUTES)
+    await until(pool, () => intentsOf(pool, 'return').length > before)
     assert.equal(pool.fake.count('changeWalletStates'), 0)
     assert.equal(intentsOf(pool, 'return').pop().nativeAmount, '79000')
     await pool.clock.pass(15 * MINUTES)
@@ -1104,7 +1121,7 @@ describe('a retirement', () => {
     const { leaseId } = await lend(pool, 'stellar')
     addHistory(pool, 'stellar', 'stellar-spend-1', 201)
     await pool.clock.run(pool.leases.release(leaseId))
-    while (entries(pool, 'replaced') === 0) await pool.clock.pass(20 * SECONDS)
+    await until(pool, () => entries(pool, 'replaced') > 0)
     const wallet = pool.fake.wallet('stellar-spend-1')
     const chain = pool.fake.chain('stellar')
     assert.equal(pool.spender.isCurrent('stellar-spend-1'), true)
@@ -1115,6 +1132,42 @@ describe('a retirement', () => {
     chain.down = false
     await pool.clock.pass(30 * MINUTES)
     assertRetired(pool, 'stellar')
+  })
+
+  it('takes along a token that the settings do not name', async () => {
+    const pool = await poolOf(['base'])
+    makeOld(pool, 'base')
+    const { address } = pool.fake.wallet('base-spend-1')
+    pool.fake.chain('base').add(address, 'odd', BigInt(4242))
+    pool.startJobs()
+    await pool.clock.pass(40 * MINUTES)
+    assertRetired(pool, 'base')
+    assert.deepEqual(pool.fake.chain('base').tokensOf(address), [])
+    assert.ok(
+      intentsOf(pool, 'return').some(({ currency }) => currency === 'base/odd')
+    )
+  })
+
+  it('archives nothing while its last payment is in no block', async () => {
+    const pool = await poolOf(['cardano'])
+    makeOld(pool, 'cardano')
+    pool.startJobs()
+    await until(pool, () => entries(pool, 'replaced') > 0)
+    const chain = pool.fake.chain('cardano')
+    const wallet = pool.fake.wallet('cardano-spend-1')
+    const [{ id }] = intentsOf(pool, 'return')
+    const { txid } =
+      pool.lines().find(line => line.kind === 'sent' && line.intent === id) ??
+      {}
+    // Its plugin goes on taking the coins for spent, so it shows nothing:
+    chain.drop(txid)
+    await pool.clock.pass(40 * MINUTES)
+    assert.equal(wallet.archived, false)
+    assert.ok(pool.logs.some(line => line.includes(`dropped ${id}`)))
+    // A person restarts the engine, and then it sees them:
+    pool.fake.restart()
+    await pool.clock.pass(40 * MINUTES)
+    assertRetired(pool, 'cardano')
   })
 
   it('looks again for a token it had to enable first', async () => {
@@ -1136,7 +1189,7 @@ describe('a retirement', () => {
     const pool = await poolOf(['stellar'])
     makeOld(pool, 'stellar')
     pool.startJobs()
-    while (entries(pool, 'replaced') === 0) await pool.clock.pass(20 * SECONDS)
+    await until(pool, () => entries(pool, 'replaced') > 0)
     pool.fake.wallet('stellar-spend-1').loaded = false
     await pool.clock.pass(20 * MINUTES)
     assert.equal(entries(pool, 'archived'), 0)
@@ -1149,7 +1202,7 @@ describe('a retirement', () => {
     const pool = await poolOf(['stellar'])
     makeOld(pool, 'stellar')
     pool.startJobs()
-    while (entries(pool, 'replaced') === 0) await pool.clock.pass(20 * SECONDS)
+    await until(pool, () => entries(pool, 'replaced') > 0)
     await pool.clock.pass(9 * MINUTES)
     assert.equal(pool.fake.count('changeWalletStates'), 0)
     await pool.clock.pass(10 * MINUTES)
@@ -1187,6 +1240,60 @@ describe('a retirement', () => {
       assertRetired(pool, 'ripple')
       assert.equal(intentsOf(pool, 'activation').length, 1, `${route} ${at}`)
     }
+  })
+
+  it('archives none that a false zero shows as empty', async () => {
+    const pool = await poolOf(['stellar'])
+    makeOld(pool, 'stellar')
+    pool.startJobs()
+    await until(pool, () => entries(pool, 'replaced') > 0)
+    const wallet = pool.fake.wallet('stellar-spend-1')
+    pool.fake.chain('stellar').add(wallet.address, null, BigInt(80000))
+    const zero = { how: 'answer', body: { nativeAmount: '0' } } as const
+    pool.fake.next('getMaxSpendable', zero)
+    pool.fake.next('makeSpend', { ...refused, code: 'NETWORK_ERROR' })
+    await until(pool, () => pool.logs.join().includes('The retirement of'))
+    assert.equal(wallet.archived, false)
+    await pool.clock.pass(70 * MINUTES)
+    assertRetired(pool, 'stellar')
+  })
+
+  it('keeps its activation when the settings change after it', async () => {
+    const pool = await poolOf(['stellar'])
+    makeOld(pool, 'stellar')
+    await stopAfterActivation(pool)
+    const chain = pool.chains.get('stellar')
+    const coin = chain?.assets.get('stellar')
+    assert.ok(chain != null && coin != null)
+    chain.activation = '600000'
+    chain.assets.delete('stellar')
+    chain.assets.set('xlm', coin)
+    pool.startJobs()
+    await pool.clock.pass(40 * MINUTES)
+    assertRetired(pool, 'stellar')
+    const replaced = pool.lines().find(line => line.kind === 'replaced')
+    assert.equal(replaced.reserve, ACTIVATION)
+    assert.equal(intentsOf(pool, 'activation').length, 1)
+  })
+
+  it('reads a wallet that is stuck once an hour, until something moves', async () => {
+    const pool = await poolOf(['base'])
+    makeOld(pool, 'base')
+    pool.startJobs()
+    await until(pool, () => entries(pool, 'replaced') > 0)
+    const { address, id } = pool.fake.wallet('base-spend-1')
+    const reads = (): number =>
+      pool.fake.calls.filter(
+        ({ route, body }) => route === 'resync' && body.walletId === id
+      ).length
+    const before = reads()
+    pool.fake.chain('base').add(address, 'odd', BigInt(5))
+    await pool.clock.pass(6 * HOURS)
+    const looks = reads() - before
+    assert.ok(looks >= 4 && looks <= 7, String(looks))
+    await pool.clock.run(pool.pay('base', { address, nativeAmount: '50000' }))
+    await pool.clock.pass(15 * MINUTES)
+    assertRetired(pool, 'base')
   })
 
   it('resumes when only its first entry was written', async () => {
@@ -1284,6 +1391,27 @@ describe('a new wallet', () => {
       assert.equal(pool.fake.count('createCurrencyWallet'), 1)
       assert.equal(entries(pool, 'replaced'), 1, name)
     }
+  })
+
+  it('keeps its name after a stop, though its creation failed before it', async () => {
+    const pool = await poolOf(['stellar'])
+    const [wallet] = pool.chains.get('stellar')?.spendWallets ?? []
+    wallet.inServiceSince = '2026-01-01'
+    pool.fake.next('createCurrencyWallet', lost)
+    let isMade = false
+    pool.fake.onCall = route => {
+      if (route !== 'currencyWallets' || isMade) return
+      for (const made of pool.fake.wallets.values()) {
+        if (made.name?.startsWith('spend-after') !== true) continue
+        made.name = null
+        isMade = true
+      }
+    }
+    await stopAfterActivation(pool)
+    pool.startJobs()
+    await pool.clock.pass(40 * MINUTES)
+    assertRetired(pool, 'stellar')
+    assert.equal(pool.fake.count('createCurrencyWallet'), 1)
   })
 
   it('is asked for again when the creation left none', async () => {
