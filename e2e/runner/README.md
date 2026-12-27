@@ -53,8 +53,13 @@ npm run -s e2e -- stack handle <stack id>    # copy the stack's handle here, pri
 npm run -s e2e -- stack ssh <stack id> [--forward <local>:<remote>]… [-- <command>…]
 npm run -s e2e -- stack check egress --stack <stack id|handle file>   # whether the stack reaches each CAPTCHA provider
 npm run -s e2e -- secrets check              # your two Mason keys and the testing secrets (names only)
-npm run test:runner                          # the runner's unit tests, 90% line coverage or more
+npm run test:runner                          # the runner's and the fund pool's unit tests, 90% line coverage or more; macOS only
 ```
+
+`npm run test:runner` needs macOS. It also runs the tests of `e2e/fundPool`,
+whose ledger is locked with one of macOS's own file locks, so on Linux those
+tests fail. `node -r sucrase/register --test 'e2e/runner/**/*.test.ts'` runs
+the runner's own tests alone.
 
 Exit codes: 0 done (passed), 1 failed, 2 blocked (a missing key, setting,
 free name or free phone), 3 harness error, 4 unbaselined or needs-review,
