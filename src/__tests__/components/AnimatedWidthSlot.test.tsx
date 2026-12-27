@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals'
 import { act, fireEvent, render, screen } from '@testing-library/react-native'
 import * as React from 'react'
-import { Text, View } from 'react-native'
+import { Text } from 'react-native'
 import Animated, {
   getAnimatedStyle,
   type SharedValue,
@@ -10,10 +10,7 @@ import Animated, {
 
 import { getDeviceSettings } from '../../actions/DeviceSettingsActions'
 import { AnimatedWidthSlot } from '../../components/common/AnimatedWidthSlot'
-import {
-  EdgeAnim,
-  EXIT_ANIMATION_DURATION_MS
-} from '../../components/common/EdgeAnim'
+import { EXIT_ANIMATION_DURATION_MS } from '../../components/common/EdgeAnim'
 
 let mockReducedMotion = false
 jest.mock('react-native-reanimated', () => ({
@@ -61,7 +58,7 @@ const Row: React.FC<{ visible: boolean; alone?: boolean }> = props => {
 /** Lays the child out, which Jest does not do. */
 const measure = (): void => {
   const child = screen
-    .UNSAFE_getAllByType(View)
+    .UNSAFE_getAllByType(Animated.View)
     .find(view => view.props.onLayout != null)
   fireEvent(child!, 'layout', { nativeEvent: { layout: { width: WIDTH } } })
 }
@@ -71,20 +68,33 @@ const show = (visible: boolean, alone?: boolean): void => {
 }
 const width = (): unknown =>
   getAnimatedStyle(screen.toJSON() as any).width ?? 'auto'
-const enterDelay = (): unknown =>
-  screen.UNSAFE_getByType(EdgeAnim).props.enter?.delay
+/** The opacity of the child, which fades in by itself. */
+const childOpacity = (): number | undefined =>
+  screen.queryByText('child') == null
+    ? undefined
+    : (getAnimatedStyle(
+        screen.root.findAll(
+          node => node.props.jestAnimatedStyle?.value.opacity != null
+        )[0] as any
+      ).opacity as number)
 
 interface Frame {
   width: unknown
   opacity: number
+  child?: number
 }
 const frames = (ms: number): Frame[] => {
-  const out: Frame[] = [{ width: width(), opacity: neighbor.value }]
+  const frame = (): Frame => ({
+    width: width(),
+    opacity: neighbor.value,
+    child: childOpacity()
+  })
+  const out = [frame()]
   for (let i = 0; i < ms; i += 16) {
     act(() => {
       jest.advanceTimersByTime(16)
     })
-    out.push({ width: width(), opacity: neighbor.value })
+    out.push(frame())
   }
   return out
 }
@@ -111,6 +121,12 @@ describe('AnimatedWidthSlot', () => {
       widths(opening).sort((a, b) => Number(a) - Number(b))
     )
     expect(width()).toBe(WIDTH)
+    // The child never shows before its fade:
+    const fade = opening.map(frame => frame.child ?? NaN)
+    expect(fade[0]).toBe(0)
+    expect(fade).toEqual([...fade].sort((a, b) => a - b))
+    expect(new Set(fade).size).toBeGreaterThan(10)
+    expect(childOpacity()).toBe(1)
 
     show(false)
     expect(screen.queryByText('child')).toBeNull()
@@ -128,7 +144,7 @@ describe('AnimatedWidthSlot', () => {
   it('is open from the first frame when it mounts that way', () => {
     render(<Row visible />)
     expect(width()).toBe('auto')
-    expect(screen.UNSAFE_getByType(EdgeAnim).props.enter).toBeUndefined()
+    expect(childOpacity()).toBe(1)
     measure()
     expect(widths(frames(100)).slice(-1)).toEqual([WIDTH])
 
@@ -159,6 +175,7 @@ describe('AnimatedWidthSlot', () => {
       show(true)
       const opening = frames(300)
       expect(opening[1].width).toBe(WIDTH)
+      for (const { child } of opening) expect(child).toBe(1)
       show(false)
       const closing = frames(300)
       expect(closing[1].width).toBe(0)
@@ -175,8 +192,9 @@ describe('AnimatedWidthSlot', () => {
     it('opens in one step, and closes in one after the child has faded', () => {
       render(<Row visible={false} alone />)
       show(true, true)
-      expect(enterDelay()).toBeUndefined()
-      expect(widths(frames(300))).toEqual([0, WIDTH])
+      const opening = frames(300)
+      expect(widths(opening)).toEqual([0, WIDTH])
+      expect(opening[5].child).toBeGreaterThan(0)
       show(false, true)
       const closing = frames(500)
       expect(widths(closing)).toEqual([WIDTH, 0])
@@ -210,7 +228,11 @@ describe('AnimatedWidthSlot', () => {
     it('waits with the child until the neighbour is faded out', () => {
       render(<Row visible={false} />)
       show(true)
-      expect(enterDelay()).toBe(EXIT_ANIMATION_DURATION_MS)
+      const opening = frames(700)
+      const step = opening.findIndex(frame => frame.width === WIDTH)
+      const seen = opening.findIndex(frame => (frame.child ?? 0) > 0.01)
+      expect(seen).toBeGreaterThanOrEqual(step)
+      expect(childOpacity()).toBe(1)
     })
 
     it.each([48, 160, 240, 400])('is turned back after %d ms', ms => {
@@ -228,10 +250,5 @@ describe('AnimatedWidthSlot', () => {
       }
       expect(all[all.length - 1]).toEqual({ width: 0, opacity: 1 })
     })
-  })
-
-  it('has one animated view around the child', () => {
-    render(<Row visible />)
-    expect(screen.UNSAFE_getAllByType(Animated.View)).toHaveLength(2)
   })
 })

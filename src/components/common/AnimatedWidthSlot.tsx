@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { type LayoutChangeEvent, StyleSheet, View } from 'react-native'
+import { type LayoutChangeEvent, StyleSheet } from 'react-native'
 import Animated, {
   Easing,
   ReduceMotion,
@@ -13,6 +13,7 @@ import Animated, {
 
 import { getDeviceSettings } from '../../actions/DeviceSettingsActions'
 import { useHandler } from '../../hooks/useHandler'
+import { useMount } from '../../hooks/useMount'
 import {
   type Anim,
   DEFAULT_ANIMATION_DURATION_MS,
@@ -34,11 +35,6 @@ interface Props {
   neighborOpacity?: SharedValue<number>
 }
 
-const childEnter: Anim = { type: 'fadeIn', reduceMotion: ReduceMotion.Never }
-const childEnterLate: Anim = {
-  ...childEnter,
-  delay: EXIT_ANIMATION_DURATION_MS
-}
 const childExit: Anim = {
   type: 'fadeOut',
   duration: EXIT_ANIMATION_DURATION_MS,
@@ -123,23 +119,61 @@ export const AnimatedWidthSlot: React.FC<Props> = props => {
     return { width: openness.value * childWidth.value }
   })
 
-  const enter = isSettled
-    ? undefined
-    : isReducedMotion && neighborOpacity != null
-    ? childEnterLate
-    : childEnter
+  // Under Reduce Motion the child waits for the neighbour to fade out:
+  const enterDelay =
+    isReducedMotion && neighborOpacity != null ? EXIT_ANIMATION_DURATION_MS : 0
 
   return (
     <Animated.View style={[styles.slot, slotStyle]}>
       <EdgeAnim
-        enter={enter}
         exit={childExit}
         noLayoutAnimation
         style={isSettled ? styles.settledChild : styles.child}
         visible={visible}
       >
-        <View onLayout={handleLayout}>{children}</View>
+        <FadeInView
+          delay={enterDelay}
+          disabled={isSettled || disableAnimations}
+          onLayout={handleLayout}
+        >
+          {children}
+        </FadeInView>
       </EdgeAnim>
+    </Animated.View>
+  )
+}
+
+interface FadeInViewProps {
+  children: React.ReactNode
+  delay: number
+  disabled: boolean
+  onLayout: (event: LayoutChangeEvent) => void
+}
+
+/**
+ * Fades in as it mounts. An entering animation would mount the view opaque and
+ * then hide it. When that happens while the iPhone's keyboard opens, iOS
+ * animates the hiding too, and the child flashes.
+ */
+const FadeInView: React.FC<FadeInViewProps> = props => {
+  const { children, delay, disabled, onLayout } = props
+  const opacity = useSharedValue(disabled ? 1 : 0)
+
+  useMount(() => {
+    opacity.value = withDelay(
+      delay,
+      withTiming(1, {
+        duration: DEFAULT_ANIMATION_DURATION_MS,
+        reduceMotion: ReduceMotion.Never
+      }),
+      ReduceMotion.Never
+    )
+  })
+
+  const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  return (
+    <Animated.View style={style} onLayout={onLayout}>
+      {children}
     </Animated.View>
   )
 }
