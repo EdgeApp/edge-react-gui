@@ -35,7 +35,7 @@ import {
   sameTxid
 } from './ledger'
 import { asNativeAmount, feeMicros } from './money'
-import { NoPrice, type Prices } from './prices'
+import { multiplierOf, NoPrice, type Prices } from './prices'
 import {
   type Payment,
   type PaymentBody,
@@ -44,6 +44,7 @@ import {
   type Requests
 } from './requests'
 import { signedNumber } from './signedWith'
+import type { Stopping } from './stopping'
 
 const SECONDS = 1000
 const MINUTES = 60 * SECONDS
@@ -212,6 +213,8 @@ interface Place {
 /** What one turn remembers from try to try. */
 interface Turn {
   order: Order
+  /** Its intent is in the ledger, so it is finished even when all else stops. */
+  entered?: true
   firstHeight?: number
   /** A number past the next one, and when it was first read. */
   jump?: { number: string; at: number }
@@ -235,6 +238,7 @@ export class Spender {
   private readonly making = new Map<string, Promise<void>>()
   /** The intents whose turn is not over: the reconciler leaves them alone. */
   private readonly sending = new Set<string>()
+  private readonly waitingForEnd: Array<() => void> = []
 
   constructor(
     private readonly parts: {
@@ -245,6 +249,7 @@ export class Spender {
       prices: Prices
       requests: Requests
       clock: Clock
+      stopping: Stopping
       log: (line: string) => void
     }
   ) {}
@@ -314,6 +319,17 @@ export class Spender {
     })
   }
 
+  /**
+   * Resolves when no payment that has an intent is under way. It comes after
+   * the stop, which lets no other one have an intent.
+   */
+  async finish(): Promise<void> {
+    if (this.sending.size === 0) return
+    await new Promise<void>(resolve => {
+      this.waitingForEnd.push(resolve)
+    })
+  }
+
   private chainOf(name: string): ChainConfig {
     const chain = this.parts.chains.get(name)
     if (chain == null) throw new Error('The pool has no such chain')
@@ -341,22 +357,35 @@ export class Spender {
    * that waited too long leaves with nothing sent.
    */
   private async takeTurn(order: Order): Promise<Payment> {
+    const { clock, stopping } = this.parts
     const { fundingWalletId } = order.chain
     const queue = this.queues.get(fundingWalletId) ?? []
     this.queues.set(fundingWalletId, queue)
     const place: Place = { order, start: () => {} }
     queue.push(place)
+    const leave = (): void => {
+      const at = queue.indexOf(place)
+      if (at >= 0) queue.splice(at, 1)
+    }
     if (queue.length > 1) {
-      await new Promise<void>((resolve, reject) => {
-        const cancel = this.parts.clock.after(QUEUE_MS, () => {
-          queue.splice(queue.indexOf(place), 1)
-          reject(new SpendRefused('busy', 'The wallet has too much to send'))
+      const turnCame = async (): Promise<void> => {
+        await new Promise<void>((resolve, reject) => {
+          const cancel = clock.after(QUEUE_MS, () => {
+            leave()
+            reject(new SpendRefused('busy', 'The wallet has too much to send'))
+          })
+          place.start = () => {
+            cancel()
+            resolve()
+          }
         })
-        place.start = () => {
-          cancel()
-          resolve()
-        }
-      })
+      }
+      try {
+        await stopping.whileRunning(turnCame)
+      } catch (error) {
+        leave()
+        throw error
+      }
     }
     try {
       return await this.turn(order)
@@ -367,13 +396,17 @@ export class Spender {
   }
 
   private async turn(order: Order): Promise<Payment> {
+    const { clock, stopping } = this.parts
     this.refuseHold(order.source)
     const turn: Turn = { order }
     // A sweep reads its key's coins afresh, so waiting would change nothing:
     const lastStart = this.now() + (order.privateKeys == null ? TRIES_MS : 0)
     for (;;) {
       try {
-        const { line, objectId } = await this.enter(turn)
+        const { line, objectId } = await stopping.whileRunning(
+          async () => await this.enter(turn),
+          () => turn.entered === true
+        )
         return await this.send(line, objectId)
       } catch (error) {
         if (!(error instanceof NotYet)) throw error
@@ -382,7 +415,9 @@ export class Spender {
           throw new SpendRefused('wallets loading', error.message)
         }
       }
-      await sleep(this.parts.clock, POLL_MS)
+      await stopping.whileRunning(async () => {
+        await sleep(clock, POLL_MS)
+      })
     }
   }
 
@@ -412,7 +447,7 @@ export class Spender {
     const { order } = turn
     const { chain, chainName } = order
     const { pluginId, fundingWalletId } = chain
-    const { engine, ledger } = this.parts
+    const { engine, ledger, stopping } = this.parts
 
     const wallet = await engine.wallet(order.walletId)
     if (order.privateKeys == null) this.checkWallet(turn, wallet)
@@ -439,6 +474,7 @@ export class Spender {
       if (txid != null && ledger.state.ownerOfTxid(pluginId, txid) != null) {
         throw sameBytes()
       }
+      stopping.check()
       const line = reservation.enter({
         id,
         purpose: order.purpose,
@@ -457,6 +493,7 @@ export class Spender {
         txid,
         signedWith
       })
+      turn.entered = true
       this.sending.add(id)
       this.dropViews(order.source, address)
       return { line, objectId: staged.objectId }
@@ -536,9 +573,7 @@ export class Spender {
     nativeAmount: string
   ): Promise<number> {
     const rate = await this.parts.prices.rate({ pluginId, tokenId: null })
-    const { multiplier } =
-      wallet.denominations.find(({ name }) => name === wallet.currencyCode) ??
-      {}
+    const multiplier = multiplierOf(wallet)
     try {
       if (multiplier != null) {
         return feeMicros({ nativeAmount, multiplier, rate })
@@ -657,6 +692,9 @@ export class Spender {
       )
     } finally {
       this.sending.delete(id)
+      if (this.sending.size === 0) {
+        for (const end of this.waitingForEnd.splice(0)) end()
+      }
     }
   }
 
@@ -785,6 +823,7 @@ export class Spender {
    * next payment, or until the engine or the service restarts.
    */
   async makeCurrent(walletId: string): Promise<void> {
+    this.parts.stopping.check()
     let making = this.making.get(walletId)
     if (making == null) {
       making = this.readAgain(walletId).finally(() => {
@@ -792,7 +831,10 @@ export class Spender {
       })
       this.making.set(walletId, making)
     }
-    await making
+    const reading = making
+    await this.parts.stopping.whileRunning(async () => {
+      await reading
+    })
   }
 
   private isCurrent(walletId: string): boolean {

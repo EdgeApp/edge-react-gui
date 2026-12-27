@@ -18,6 +18,8 @@ import { initLedger, Ledger } from '../ledger'
 import { Prices } from '../prices'
 import { Requests } from '../requests'
 import { type PaymentOrder, Spender } from '../spend'
+import { Stopping } from '../stopping'
+import { SessionKeeper } from '../upkeep'
 import { FakeEngine, type FakeWallet } from './fakeEngine'
 
 const SECONDS = 1000
@@ -158,6 +160,8 @@ export class Pool {
   budget!: Budget
   requests!: Requests
   spender!: Spender
+  stopping!: Stopping
+  keeper!: SessionKeeper
   private callCount = 0
 
   constructor(start = '2026-12-10T12:00:00.000Z', plugins = PLUGINS) {
@@ -235,6 +239,8 @@ export class Pool {
     this.ledger = new Ledger(this.ledgerDir, clock.now)
     this.budget = new Budget(this.ledger, clock.now)
     this.requests = new Requests()
+    this.stopping = new Stopping()
+    this.keeper = new SessionKeeper(engine, clock)
     this.spender = new Spender({
       chains,
       engine,
@@ -243,6 +249,7 @@ export class Pool {
       prices,
       requests: this.requests,
       clock,
+      stopping: this.stopping,
       log: line => this.logs.push(line)
     })
   }

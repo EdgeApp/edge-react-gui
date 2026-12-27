@@ -172,7 +172,7 @@ function asNamed<T>(clean: Cleaner<T>): Cleaner<Map<string, T>> {
   }
 }
 
-function asList<T>(clean: Cleaner<T>): Cleaner<T[]> {
+export function asList<T>(clean: Cleaner<T>): Cleaner<T[]> {
   return raw => {
     if (!Array.isArray(raw)) throw new TypeError('Expected a list')
     return raw.map((item, i) => inField(`[${i}]`, () => clean(item)))
@@ -301,16 +301,8 @@ const asPoolConfig = asExact<PoolConfig>({
 /** Reads and checks `pool.json`. */
 export function readPoolConfig(path: string): PoolConfig {
   const text = readPrivateFile(path)
-  let json: unknown
   try {
-    json = JSON.parse(text)
-  } catch {
-    // Not the parser's message, which quotes the text:
-    throw new ConfigError(`${path} is not valid JSON`)
-  }
-  try {
-    refuseRepeatedNames(text)
-    const config = asPoolConfig(json)
+    const config = asPoolConfig(parseStrictJson(text))
     checkChains(config.chains)
     return config
   } catch (error) {
@@ -364,6 +356,19 @@ function checkChains(chains: Map<string, ChainConfig>): void {
       )
     }
   }
+}
+
+/** Reads JSON that names each field once. No message quotes a value. */
+export function parseStrictJson(text: string): unknown {
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch {
+    // Not the parser's message, which quotes the text:
+    throw new TypeError('Expected valid JSON')
+  }
+  refuseRepeatedNames(text)
+  return json
 }
 
 /**

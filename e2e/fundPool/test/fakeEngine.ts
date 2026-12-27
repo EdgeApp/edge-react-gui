@@ -832,7 +832,7 @@ export class FakeEngine {
             tokenId,
             currencyCode: codeOf(wallet.pluginId),
             nativeAmount: this.seen(wallet, tokenId).toString(),
-            displayAmount: null,
+            displayAmount: this.display(wallet, tokenId),
             unknownToken: false
           }))
         }
@@ -937,6 +937,22 @@ export class FakeEngine {
                 : `${pluginId}Key`]: importText
             }
     })
+  }
+
+  /** The same balance in display units; null for a token with no settings. */
+  private display(wallet: FakeWallet, tokenId: TokenId): string | null {
+    const { pluginId } = wallet
+    const decimals =
+      tokenId == null
+        ? DECIMALS[pluginId] ?? 8
+        : this.tokens.get(`${pluginId} ${tokenId}`)?.decimals
+    if (decimals == null) return null
+    const digits = this.seen(wallet, tokenId)
+      .toString()
+      .padStart(decimals + 1, '0')
+    const whole = digits.slice(0, digits.length - decimals)
+    const rest = digits.slice(digits.length - decimals).replace(/0+$/, '')
+    return rest === '' ? whole : `${whole}.${rest}`
   }
 
   /** A balance as the wallet sees it. */

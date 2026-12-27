@@ -62,11 +62,15 @@ describe('engineClient', () => {
       denominations: [{ name: 'USDC', multiplier: '1000000' }]
     })
     assert.deepEqual(await clock.run(engine.balances('spend')), [
-      { tokenId: null, nativeAmount: '5000', displayAmount: null },
+      {
+        tokenId: null,
+        nativeAmount: '5000',
+        displayAmount: '0.000000000000005'
+      },
       {
         tokenId: 'base-usdcId',
         nativeAmount: '1000000000',
-        displayAmount: null
+        displayAmount: '1000'
       }
     ])
     assert.equal(await clock.run(engine.countTransactions('spend', null)), 0)

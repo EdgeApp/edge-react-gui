@@ -224,7 +224,7 @@ describe('config', () => {
       () => readPoolConfig(fileWith('{ planted-value')),
       (error: Error) =>
         error instanceof ConfigError &&
-        error.message.endsWith('is not valid JSON') &&
+        error.message.endsWith('Expected valid JSON') &&
         !error.message.includes('planted-value')
     )
     assert.throws(
