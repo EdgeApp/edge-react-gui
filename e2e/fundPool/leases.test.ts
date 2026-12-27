@@ -419,6 +419,35 @@ describe('a lease', () => {
     assert.equal(lease.topUp?.nativeAmount, '70000')
   })
 
+  it('goes on for a repeat once a ledger that failed is back', async () => {
+    // Before its top-up is entered, and after that was sent:
+    for (const [route, end, next] of [
+      ['signTx', 'ledger unavailable', 'done'],
+      ['broadcastTx', 'unresolved', 'unresolved']
+    ] as const) {
+      const pool = await poolOf(['solana'])
+      pool.fake.onCall = called => {
+        if (called === route) pool.ledger.close()
+      }
+      if (route === 'broadcastTx') {
+        pool.fake.next(route, refused, refused, refused)
+      }
+      const body = leaseBody('solana', {
+        currency: 'solana',
+        nativeAmount: '1500000'
+      })
+      const ask = async (): Promise<string> =>
+        await pool.clock.run(codeOf(pool.leases.lease(body)))
+      assert.equal(await ask(), end)
+      pool.fake.onCall = () => {}
+      pool.restartService()
+      assert.equal(await ask(), next)
+      assert.equal(entries(pool, 'lease'), 1)
+      // An unresolved top-up ends the lease, and a held one is the same again:
+      assert.equal(await ask(), next === 'done' ? 'done' : 'lease over')
+    }
+  })
+
   it('keeps its key out of the ledger, the log and every error', async () => {
     const pool = await poolOf(['ripple'])
     const { importText, leaseId } = await lend(pool, 'ripple')
