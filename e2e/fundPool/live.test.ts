@@ -16,7 +16,8 @@ import {
   chainSettings,
   freePort,
   type Install,
-  installPool
+  installPool,
+  TS_CHILD
 } from './test/install'
 import { callService, KEY, type Reply } from './test/service'
 
@@ -44,7 +45,7 @@ class Running {
   constructor(pool: Install, ...argv: string[]) {
     this.child = spawn(
       process.execPath,
-      ['-r', 'sucrase/register', CLI, ...argv, '--config', pool.configPath],
+      [...TS_CHILD, CLI, ...argv, '--config', pool.configPath],
       { cwd: CHECKOUT, stdio: ['ignore', 'pipe', 'pipe'] }
     )
     for (const stream of [this.child.stdout, this.child.stderr]) {
@@ -225,6 +226,25 @@ describe('the service as a process', () => {
     assert.deepEqual(kinds(), ['month', 'intent', 'sent', 'saved'])
     assert.equal(fake.chain('litecoin').txs.length, 1)
     assert.match(service.text, /The service has stopped\n$/)
+  })
+
+  it('answers and stops as ever once nobody reads its log', async () => {
+    const service = await start()
+    service.child.stdout?.destroy()
+    service.child.stderr?.destroy()
+    // Each of these writes a line:
+    for (const id of ['one', 'two', 'three']) {
+      assert.equal((await fund(id)).status, 200)
+    }
+    assert.equal((await callService(port, 'GET /budget')).status, 200)
+    const exited = new Promise(resolve => {
+      service.child.on('exit', (code, signal) => {
+        resolve({ code, signal })
+      })
+    })
+    service.child.kill('SIGTERM')
+    assert.deepEqual(await exited, { code: 0, signal: null })
+    assert.equal(fake.chain('litecoin').txs.length, 3)
   })
 
   it('touches the session, looks at its chains, and prints no secret', async () => {
