@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals'
-import { act, render, type RenderAPI } from '@testing-library/react-native'
+import {
+  act,
+  fireEvent,
+  render,
+  type RenderAPI
+} from '@testing-library/react-native'
 import {
   type EdgeAccount,
   type EdgeCurrencyWallet,
@@ -15,6 +20,7 @@ import { SafeSlider } from '../../components/themed/SafeSlider'
 import { lstrings } from '../../locales/strings'
 import { makeFakeActivationWallet } from '../../util/fake/fakeActivationWallet'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
+import { makeBridgedFundsError } from '../../util/fake/fakeCoreErrors'
 import {
   makeFakeCurrencyConfig,
   makeFakeToken
@@ -29,6 +35,17 @@ jest.mock('../../components/services/AirshipInstance', () => ({
   ...jest.requireActual<object>('../../components/services/AirshipInstance'),
   showError: (error: unknown) => {
     mockShowError(error)
+  }
+}))
+
+const mockShowInsufficientFeesModal =
+  jest.fn<(props: { coreError: unknown; wallet: unknown }) => void>()
+jest.mock('../../components/modals/InsufficientFeesModal', () => ({
+  showInsufficientFeesModal: async (props: {
+    coreError: unknown
+    wallet: unknown
+  }) => {
+    mockShowInsufficientFeesModal(props)
   }
 }))
 
@@ -110,6 +127,7 @@ const waitForEstimates = async (): Promise<void> => {
 describe('MigrateWalletCalculateFeeScene', () => {
   beforeEach(() => {
     mockShowError.mockClear()
+    mockShowInsufficientFeesModal.mockClear()
   })
 
   it('fails only the wallets that have no usable address', async () => {
@@ -247,6 +265,31 @@ describe('MigrateWalletCalculateFeeScene', () => {
     )
     await waitForEstimates()
     expect(rendered.UNSAFE_getByType(SafeSlider).props.disabled).toBe(true)
+    rendered.unmount()
+  })
+
+  it('explains what a wallet is short of when tapped', async () => {
+    const fundsError = makeBridgedFundsError(null)
+    const { rendered } = renderScene(
+      {
+        good: makeWallet('good', {
+          balanceMap: new Map([['purr', '30']]),
+          getMaxSpendable: async () => '30',
+          makeSpend: async () => {
+            throw fundsError
+          }
+        })
+      },
+      [makeItem('good', 'purr')]
+    )
+    await waitForEstimates()
+    fireEvent.press(rendered.getByText('Insufficient BTC'))
+    expect(mockShowInsufficientFeesModal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        coreError: fundsError,
+        wallet: expect.objectContaining({ id: 'good' })
+      })
+    )
     rendered.unmount()
   })
 

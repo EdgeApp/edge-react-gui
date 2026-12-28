@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals'
-import { act, render, type RenderAPI } from '@testing-library/react-native'
+import {
+  act,
+  fireEvent,
+  render,
+  type RenderAPI
+} from '@testing-library/react-native'
 import type {
   EdgeAccount,
   EdgeCurrencyWallet,
@@ -13,6 +18,7 @@ import { SafeSlider } from '../../components/themed/SafeSlider'
 import { lstrings } from '../../locales/strings'
 import { makeFakeActivationWallet } from '../../util/fake/fakeActivationWallet'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
+import { makeBridgedFundsError } from '../../util/fake/fakeCoreErrors'
 import {
   makeFakeCurrencyConfig,
   makeFakeToken
@@ -27,6 +33,17 @@ jest.mock('../../components/services/AirshipInstance', () => ({
   ...jest.requireActual<object>('../../components/services/AirshipInstance'),
   showError: (error: unknown) => {
     mockShowError(error)
+  }
+}))
+
+const mockShowInsufficientFeesModal =
+  jest.fn<(props: { coreError: unknown; wallet: unknown }) => void>()
+jest.mock('../../components/modals/InsufficientFeesModal', () => ({
+  showInsufficientFeesModal: async (props: {
+    coreError: unknown
+    wallet: unknown
+  }) => {
+    mockShowInsufficientFeesModal(props)
   }
 }))
 
@@ -109,6 +126,7 @@ const renderScene = async (
 describe('SweepPrivateKeyCalculateFeeScene', () => {
   beforeEach(() => {
     mockShowError.mockClear()
+    mockShowInsufficientFeesModal.mockClear()
   })
 
   it('shows each fee and hands over the transactions', async () => {
@@ -147,6 +165,46 @@ describe('SweepPrivateKeyCalculateFeeScene', () => {
     const { rendered } = await renderScene(['usdc'], wallet)
     expect(rendered.getByText('Insufficient USDC')).toBeTruthy()
     expect(rendered.UNSAFE_getByType(SafeSlider).props.disabled).toBe(true)
+    rendered.unmount()
+  })
+
+  it('explains what the sweep is short of when tapped', async () => {
+    const fundsError = makeBridgedFundsError(null)
+    const { rendered } = await renderScene(['usdc'], {
+      getMaxSpendable: async () => '1000',
+      makeSpend: async () => {
+        throw fundsError
+      }
+    })
+    fireEvent.press(rendered.getByText('Insufficient BTC'))
+    expect(mockShowInsufficientFeesModal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        coreError: fundsError,
+        wallet: expect.objectContaining({ id: 'receiver' })
+      })
+    )
+    rendered.unmount()
+  })
+
+  it('stays quiet if the wallet is already closed on the way back', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {})
+    const { wallet } = makeFakeActivationWallet({
+      balances: [['usdc', '1000']],
+      dollarTokenIds: ['usdc']
+    })
+    const error = new TypeError('Cannot call method of closed proxy')
+    const { goBack, rendered } = await renderScene(['usdc'], {
+      ...wallet,
+      close: async () => {
+        throw error
+      }
+    })
+    goBack()
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(100)
+    })
+    expect(mockShowError).not.toHaveBeenCalled()
+    log.mockRestore()
     rendered.unmount()
   })
 

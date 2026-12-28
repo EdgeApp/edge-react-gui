@@ -1,9 +1,9 @@
 import {
+  asMaybeInsufficientFundsError,
   type EdgeCurrencyWallet,
   type EdgeMemoryWallet,
   type EdgeTokenId,
-  type EdgeTransaction,
-  InsufficientFundsError
+  type EdgeTransaction
 } from 'edge-core-js'
 import * as React from 'react'
 import { ActivityIndicator, type ListRenderItemInfo, View } from 'react-native'
@@ -116,7 +116,9 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
           </EdgeText>
         )
 
-        if (tx instanceof InsufficientFundsError) {
+        // Core errors lose their class on the way over the bridge:
+        const fundsError = asMaybeInsufficientFundsError(tx)
+        if (fundsError != null) {
           return (
             <CreateWalletSelectCryptoRow
               pluginId={pluginId}
@@ -124,7 +126,7 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
               walletName=""
               rightSide={rightSide}
               onPress={async () => {
-                await handleInsufficientFunds(receivingWallet, tx)
+                await handleInsufficientFunds(receivingWallet, fundsError)
               }}
             />
           )
