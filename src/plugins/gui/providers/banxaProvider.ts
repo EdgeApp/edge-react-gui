@@ -667,6 +667,12 @@ export const banxaProvider: FiatProviderFactory = {
           queryParams
         })
         const banxaPrices = asBanxaPricesResponse(response)
+        if (banxaPrices.data.prices.length === 0) {
+          throw new FiatProviderError({
+            providerId,
+            errorType: 'assetUnsupported'
+          })
+        }
         const priceQuote = banxaPrices.data.prices[0]
 
         checkMinMax(priceQuote.fiat_amount, paymentObj, fiatCode)

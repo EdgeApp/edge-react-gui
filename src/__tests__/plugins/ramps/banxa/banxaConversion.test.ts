@@ -102,6 +102,7 @@ const makePrice = (paymentMethodId: number): unknown => ({
 /** Replies to the two calls each test changes: the order poll and confirm. */
 let getOrder: () => unknown
 let confirmOrder: () => unknown
+let hasPrices: boolean
 /** Sends the payment, which stays open until this resolves. */
 let sendPayment: () => Promise<{ txid: string }>
 let requests: string[]
@@ -128,7 +129,8 @@ const fakeBanxaApi = (url: string, method: string): unknown => {
   }
   if (pathname.endsWith('/prices')) {
     const id = Number(searchParams.get('payment_method_id'))
-    return { data: { spot_price: '100000', prices: [makePrice(id)] } }
+    const prices = hasPrices ? [makePrice(id)] : []
+    return { data: { spot_price: '100000', prices } }
   }
   if (pathname.endsWith('/confirm')) return confirmOrder()
   if (method === 'POST') {
@@ -315,6 +317,7 @@ beforeEach(() => {
   requests = []
   getOrder = () => makeOrder('waitingPayment')
   confirmOrder = () => ({})
+  hasPrices = true
   sendPayment = async () => ({ txid: 'txid' })
   global.fetch = (async (url: string, init?: RequestInit) => {
     const { method = 'GET' } = init ?? {}
@@ -458,5 +461,12 @@ describe.each([
     expect(send).toHaveBeenCalledTimes(1)
     expect(logged).toHaveBeenCalledTimes(1)
     expect(showError).not.toHaveBeenCalled()
+  })
+})
+
+it('gives no legacy quote when Banxa has no price', async () => {
+  hasPrices = false
+  await expect(approveWithLegacyProvider('buy')).rejects.toMatchObject({
+    quoteError: { errorType: 'assetUnsupported' }
   })
 })
