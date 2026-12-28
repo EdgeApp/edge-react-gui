@@ -81,6 +81,8 @@ const request = {
 interface SellOptions {
   /** A failed reply to the order lookup. */
   failedOrder?: { status: number; text: string }
+  /** How many times the order page reports its address. */
+  pageLoads?: number
   saveTxAction?: () => Promise<void>
 }
 
@@ -92,7 +94,7 @@ const sell = async (
   send: jest.Mock
   showError: jest.Mock
 }> => {
-  const { failedOrder, saveTxAction } = options
+  const { failedOrder, pageLoads = 1, saveTxAction } = options
   global.fetch = (async (url: string) => {
     if (url.includes('/ramp/blockchains')) {
       return { ok: true, json: async () => blockchains }
@@ -140,9 +142,12 @@ const sell = async (
   const showError = jest.fn(async () => {})
   const showUi = {
     openWebView: async (params: FiatPluginOpenWebViewParams) => {
-      await params.onUrlChange?.(
-        `https://app.kado.money/ramp/order/${ORDER_ID}`
-      )
+      for (let i = 0; i < pageLoads; ++i) {
+        await params.onUrlChange?.(
+          `https://app.kado.money/ramp/order/${ORDER_ID}`
+        )
+        await flushPromises()
+      }
     },
     saveTxAction,
     send,
@@ -170,6 +175,13 @@ describe('Kado sell', () => {
     )
     expect(send).not.toHaveBeenCalled()
     expect(logged).not.toHaveBeenCalled()
+  })
+
+  it('opens one payment when the order page loads again', async () => {
+    const { logged, send, showError } = await sell({ pageLoads: 2 })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(logged).toHaveBeenCalledTimes(1)
+    expect(showError).not.toHaveBeenCalled()
   })
 
   it('counts a sent sell when only saving the details fails', async () => {

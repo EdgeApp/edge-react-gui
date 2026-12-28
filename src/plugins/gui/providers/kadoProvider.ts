@@ -786,6 +786,7 @@ export const kadoProvider: FiatProviderFactory = {
             }
 
             let inPayment = false
+            let sentOrderId: string | undefined
 
             const openWebView = async (): Promise<void> => {
               const onUrlChangeAsync = async (
@@ -801,7 +802,8 @@ export const kadoProvider: FiatProviderFactory = {
                 const orderId = path.split('/')[3]
 
                 if (isHex(orderId)) {
-                  if (inPayment) return
+                  // The order page stays open after the send:
+                  if (inPayment || orderId === sentOrderId) return
                   inPayment = true
                   try {
                     const response = await fetch(
@@ -965,6 +967,7 @@ export const kadoProvider: FiatProviderFactory = {
                       }
                     }
                     const tx = await showUi.send(sendParams)
+                    sentOrderId = orderId
                     await showUi.trackConversion('Sell_Success', {
                       conversionValues: {
                         conversionType: 'sell',
