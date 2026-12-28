@@ -153,6 +153,19 @@ export const getPublicAddress = async (
 }
 
 /**
+ * Reports a failure in the steps after a sell's payment is sent. The seller has
+ * nothing left to do, so this logs and tracks the error without an alert.
+ */
+export const reportSentSellError = (
+  providerId: string,
+  step: string,
+  error: unknown
+): void => {
+  console.warn(`Failed to ${step} the ${providerId} sell:`, error)
+  trackError(error, 'reportSentSellError', { providerId, step })
+}
+
+/**
  * Saves the details of a sell whose payment is already sent. A failure is
  * reported instead of thrown, so the caller never treats a paid order as
  * unpaid.
@@ -164,23 +177,51 @@ export const saveSentTxAction = async (
   try {
     await save()
   } catch (error: unknown) {
-    console.warn(`Failed to save the ${providerId} sell details:`, error)
-    trackError(error, 'saveSentTxAction', { providerId })
+    reportSentSellError(providerId, 'save the details of', error)
   }
 }
 
+export interface ErrorFilter {
+  /** Tells whether an error is the first with its message since a success. */
+  isNewError: (error: unknown) => boolean
+
+  /** Logs how many errors stayed hidden, and lets each one show again. */
+  handleSuccess: () => void
+}
+
 /**
- * Tells whether an error is the first with its message, so a poll that keeps
- * failing reports each cause once.
+ * Lets a poll that keeps failing report each cause once per outage.
  */
-export const makeErrorFilter = (): ((error: unknown) => boolean) => {
+export const makeErrorFilter = (label: string): ErrorFilter => {
   const messages = new Set<string>()
-  return error => {
-    const message = String(error)
-    if (messages.has(message)) return false
-    messages.add(message)
-    return true
+  let hiddenCount = 0
+  return {
+    isNewError(error) {
+      const message = String(error)
+      if (messages.has(message)) {
+        ++hiddenCount
+        return false
+      }
+      messages.add(message)
+      return true
+    },
+    handleSuccess() {
+      if (hiddenCount > 0) {
+        console.warn(`${label} recovered after ${hiddenCount} repeated errors`)
+      }
+      messages.clear()
+      hiddenCount = 0
+    }
   }
+}
+
+const shownWarnings = new Set<string>()
+
+/** Logs a warning the first time it comes up. */
+export const warnOnce = (message: string): void => {
+  if (shownWarnings.has(message)) return
+  shownWarnings.add(message)
+  console.warn(message)
 }
 
 export const asStandardApiKeys = asObject({

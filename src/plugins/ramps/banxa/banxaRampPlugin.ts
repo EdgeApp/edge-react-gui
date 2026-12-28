@@ -48,11 +48,13 @@ import {
   isReturnUrl,
   makeErrorFilter,
   NOT_SUCCESS_TOAST_HIDE_MS,
+  reportSentSellError,
   RETURN_URL_CANCEL,
   RETURN_URL_FAIL,
   RETURN_URL_SUCCESS,
   validateExactRegion
 } from '../../gui/providers/common'
+import { asBanxaError, makeBanxaResponseError } from '../../gui/util/banxaError'
 import { addTokenToArray } from '../../gui/util/providerUtils'
 import { parseReturnLinkQuery } from '../../gui/util/returnLink'
 import { rampDeeplinkManager } from '../rampDeeplinkHandler'
@@ -210,12 +212,6 @@ const asBanxaPricesResponse = asObject({
 const asBanxaQuote = asObject({
   id: asString,
   checkout_url: asString
-})
-
-const asBanxaError = asObject({
-  errors: asObject({
-    title: asString
-  })
 })
 
 const asBanxaQuoteResponse = asEither(
@@ -492,6 +488,10 @@ const banxaFetch = async (params: {
     body
   }
   const response = await fetch(urlObj.href, options)
+  if (!response.ok) {
+    const text = await response.text()
+    throw makeBanxaResponseError(path, response.status, text)
+  }
   const reply = await response.json()
   return reply
 }
@@ -1317,7 +1317,7 @@ export const banxaRampPlugin: RampPluginFactory = (
 
               let interval: ReturnType<typeof setInterval> | undefined
               let insideInterval = false
-              const isNewError = makeErrorFilter()
+              const errorFilter = makeErrorFilter('Banxa order poll')
               let isWidgetDone = false
               // A poll can still be waiting for its reply when the widget ends:
               const stopPolling = (): void => {
@@ -1537,12 +1537,10 @@ export const banxaRampPlugin: RampPluginFactory = (
                               apiKey,
                               bodyParams
                             }).catch((error: unknown) => {
-                              console.warn(
-                                'Failed to confirm the Banxa payment',
-                                error
-                              )
+                              reportSentSellError(pluginId, 'confirm', error)
                             })
                           }
+                          errorFilter.handleSuccess()
                         } catch (e: unknown) {
                           if (
                             e instanceof Error &&
@@ -1557,7 +1555,10 @@ export const banxaRampPlugin: RampPluginFactory = (
                             showToast(
                               lstrings.fiat_plugin_sell_failed_to_send_try_again
                             )
-                          } else if (!isWidgetDone && isNewError(e)) {
+                          } else if (
+                            !isWidgetDone &&
+                            errorFilter.isNewError(e)
+                          ) {
                             showError(e)
                           }
                         } finally {

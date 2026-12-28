@@ -4,7 +4,8 @@ import type { EdgeAddress, EdgeCurrencyWallet } from 'edge-core-js'
 import {
   getPublicAddress,
   isReturnUrl,
-  makeErrorFilter
+  makeErrorFilter,
+  warnOnce
 } from '../../../../plugins/gui/providers/common'
 
 describe('getPublicAddress', () => {
@@ -96,11 +97,33 @@ describe('isReturnUrl', () => {
 })
 
 describe('makeErrorFilter', () => {
-  it('passes each different error through once', () => {
-    const isNewError = makeErrorFilter()
+  it('passes each different error through once until a success', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const { handleSuccess, isNewError } = makeErrorFilter('Test poll')
+    expect(isNewError(new Error('offline'))).toBe(true)
+    handleSuccess()
+    expect(warn).not.toHaveBeenCalled()
+
     expect(isNewError(new Error('offline'))).toBe(true)
     expect(isNewError(new Error('offline'))).toBe(false)
     expect(isNewError(new Error('bad reply'))).toBe(true)
     expect(isNewError(new Error('offline'))).toBe(false)
+    handleSuccess()
+    expect(warn.mock.calls).toEqual([
+      ['Test poll recovered after 2 repeated errors']
+    ])
+    expect(isNewError(new Error('offline'))).toBe(true)
+    warn.mockRestore()
+  })
+})
+
+describe('warnOnce', () => {
+  it('logs each different warning once', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    warnOnce('first')
+    warnOnce('first')
+    warnOnce('second')
+    expect(warn.mock.calls).toEqual([['first'], ['second']])
+    warn.mockRestore()
   })
 })

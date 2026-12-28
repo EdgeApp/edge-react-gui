@@ -49,6 +49,11 @@ jest.mock('../../../../util/network', () => ({
 
 type Direction = 'buy' | 'sell'
 
+/** Makes the fake API answer with a failed status. */
+class FailedReply {
+  constructor(readonly status: number, readonly body: string) {}
+}
+
 const API_URL = 'https://banxa.test'
 const STATUS_URL = `${API_URL}/status/order-id`
 const POLL_MS = 3000
@@ -302,31 +307,33 @@ const runPoll = async (): Promise<void> => {
   await flushPromises(300)
 }
 
+const originalFetch = global.fetch
+beforeEach(() => {
+  jest.useFakeTimers()
+  mockShowError.mockClear()
+  jest.mocked(openExternalWebView).mockClear()
+  requests = []
+  getOrder = () => makeOrder('waitingPayment')
+  confirmOrder = () => ({})
+  sendPayment = async () => ({ txid: 'txid' })
+  global.fetch = (async (url: string, init?: RequestInit) => {
+    const { method = 'GET' } = init ?? {}
+    requests.push(`${method} ${new URL(url).pathname}`)
+    const reply = await fakeBanxaApi(url, method)
+    return reply instanceof FailedReply
+      ? { ok: false, status: reply.status, text: async () => reply.body }
+      : { ok: true, json: async () => reply }
+  }) as unknown as typeof fetch
+})
+afterEach(() => {
+  jest.clearAllTimers()
+  global.fetch = originalFetch
+})
+
 describe.each([
   ['ramp plugin', approveWithRampPlugin],
   ['legacy provider', approveWithLegacyProvider]
 ])('Banxa with the %s', (_name, approve) => {
-  const originalFetch = global.fetch
-  beforeEach(() => {
-    jest.useFakeTimers()
-    mockShowError.mockClear()
-    jest.mocked(openExternalWebView).mockClear()
-    requests = []
-    getOrder = () => makeOrder('waitingPayment')
-    confirmOrder = () => ({})
-    sendPayment = async () => ({ txid: 'txid' })
-    global.fetch = (async (url: string, init?: RequestInit) => {
-      const { method = 'GET' } = init ?? {}
-      requests.push(`${method} ${new URL(url).pathname}`)
-      const reply = await fakeBanxaApi(url, method)
-      return { ok: true, json: async () => reply }
-    }) as unknown as typeof fetch
-  })
-  afterEach(() => {
-    jest.clearAllTimers()
-    global.fetch = originalFetch
-  })
-
   it('counts a buy whose return link has two question marks', async () => {
     const { followLink, logged } = await approve('buy')
     await followLink({ status: 'success?orderId=abc' })
@@ -372,6 +379,33 @@ describe.each([
     })
   })
 
+  it.each([
+    ["Banxa's reason", '{"errors":{"title":"Order expired"}}', 'Order expired'],
+    ['the reply text', '<html>', '<html>']
+  ])('reports a failed reply with %s', async (_name, body, reason) => {
+    const { onUrlChange, showError } = await approve('sell')
+    getOrder = () => new FailedReply(502, body)
+    await onUrlChange(STATUS_URL)
+    await runPoll()
+    expect(showError).toHaveBeenCalledTimes(1)
+    expect(showError).toHaveBeenCalledWith(
+      new Error(`Banxa: Unable to fetch api/orders/order-id: 502 ${reason}`)
+    )
+  })
+
+  it('reports a second outage after a poll that worked', async () => {
+    const { onUrlChange, showError } = await approve('sell')
+    const offline = (): unknown => {
+      throw new Error('offline')
+    }
+    await onUrlChange(STATUS_URL)
+    for (const reply of [offline, () => makeOrder('pendingPayment'), offline]) {
+      getOrder = reply
+      await runPoll()
+    }
+    expect(showError).toHaveBeenCalledTimes(2)
+  })
+
   it('opens one payment however long it takes', async () => {
     const { onUrlChange, send } = await approve('sell')
     sendPayment = async () => await new Promise(() => {})
@@ -407,12 +441,16 @@ describe.each([
 
   it('pays once and shows no error when only the confirm fails', async () => {
     const { logged, onUrlChange, send, showError } = await approve('sell')
-    confirmOrder = () => {
-      throw new Error('confirm failed')
-    }
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    confirmOrder = () => new FailedReply(500, 'busy')
     await onUrlChange(STATUS_URL)
     await runPoll()
     expect(requests).toContain('POST /api/orders/order-id/confirm')
+    expect(warn).toHaveBeenCalledWith(
+      'Failed to confirm the banxa sell:',
+      new Error('Banxa: Unable to fetch api/orders/order-id/confirm: 500 busy')
+    )
+    warn.mockRestore()
 
     // The status page can load again after the send:
     await onUrlChange(STATUS_URL)

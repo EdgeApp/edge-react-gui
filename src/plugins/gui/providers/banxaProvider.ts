@@ -36,6 +36,7 @@ import {
   type FiatProviderGetTokenId,
   type FiatProviderQuote
 } from '../fiatProviderTypes'
+import { asBanxaError, makeBanxaResponseError } from '../util/banxaError'
 import { addTokenToArray } from '../util/providerUtils'
 import { parseReturnLinkQuery } from '../util/returnLink'
 import {
@@ -44,6 +45,7 @@ import {
   isReturnUrl,
   makeErrorFilter,
   NOT_SUCCESS_TOAST_HIDE_MS,
+  reportSentSellError,
   RETURN_URL_CANCEL,
   RETURN_URL_FAIL,
   RETURN_URL_SUCCESS,
@@ -191,14 +193,6 @@ const asBanxaQuote = asObject({
   // blockchain: asObject({ code: asString }),
   // created_at: asString,
   checkout_url: asString
-})
-
-const asBanxaError = asObject({
-  errors: asObject({
-    // code: asNumber,
-    // status: asNumber,
-    title: asString
-  })
 })
 
 const asBanxaQuoteResponse = asEither(
@@ -770,7 +764,7 @@ export const banxaProvider: FiatProviderFactory = {
 
             let interval: ReturnType<typeof setInterval> | undefined
             let insideInterval = false
-            const isNewError = makeErrorFilter()
+            const errorFilter = makeErrorFilter('Banxa order poll')
             let isWidgetDone = false
             // A poll can still be waiting for its reply when the widget ends:
             const stopPolling = (): void => {
@@ -779,7 +773,7 @@ export const banxaProvider: FiatProviderFactory = {
             }
 
             if (direction === 'buy') {
-              const handleBuyDeeplinkAsync = async (
+              const handleBuyDeeplink = async (
                 link: FiatProviderLink
               ): Promise<void> => {
                 if (link.direction !== 'buy') return
@@ -840,11 +834,6 @@ export const banxaProvider: FiatProviderFactory = {
                   }
                 }
               }
-              const handleBuyDeeplink = (link: FiatProviderLink): void => {
-                handleBuyDeeplinkAsync(link).catch(async (error: unknown) => {
-                  await showUi.showError(error)
-                })
-              }
               await showUi.openExternalWebView({
                 providerId,
                 url: banxaQuote.data.order.checkout_url,
@@ -854,7 +843,7 @@ export const banxaProvider: FiatProviderFactory = {
               const { checkout_url: checkoutUrl, id } = banxaQuote.data.order
               const banxaUrl = new URL(checkoutUrl)
               const { origin: banxaOrigin } = banxaUrl
-              const handleUrlChangeAsync = async (
+              const handleUrlChange = async (
                 changeUrl: string
               ): Promise<void> => {
                 logUrl('onUrlChange', changeUrl)
@@ -966,9 +955,10 @@ export const banxaProvider: FiatProviderFactory = {
                             apiKey,
                             bodyParams
                           }).catch((e: unknown) => {
-                            console.error(String(e))
+                            reportSentSellError(providerId, 'confirm', e)
                           })
                         }
+                        errorFilter.handleSuccess()
                       } catch (e: unknown) {
                         if (
                           e instanceof Error &&
@@ -983,7 +973,7 @@ export const banxaProvider: FiatProviderFactory = {
                           await showUi.showToast(
                             lstrings.fiat_plugin_sell_failed_to_send_try_again
                           )
-                        } else if (!isWidgetDone && isNewError(e)) {
+                        } else if (!isWidgetDone && errorFilter.isNewError(e)) {
                           await showUi.showError(e)
                         }
                       } finally {
@@ -994,13 +984,6 @@ export const banxaProvider: FiatProviderFactory = {
                     })
                   }, 3000)
                 }
-              }
-              const handleUrlChange = (changeUrl: string): void => {
-                handleUrlChangeAsync(changeUrl).catch(
-                  async (error: unknown) => {
-                    await showUi.showError(error)
-                  }
-                )
               }
               await showUi.openWebView({
                 url: checkoutUrl,
@@ -1080,6 +1063,10 @@ const banxaFetch = async (params: {
     body
   }
   const response = await fetch(urlObj.href, options)
+  if (!response.ok) {
+    const text = await response.text()
+    throw makeBanxaResponseError(path, response.status, text)
+  }
   const reply = await response.json()
   return reply
 }
