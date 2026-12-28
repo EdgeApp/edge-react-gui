@@ -62,7 +62,7 @@ export class AccelerateTxModalComponent extends PureComponent<Props, State> {
     }
   }
 
-  signBroadcastAndSave = async () => {
+  signBroadcastAndSave = async (): Promise<void> => {
     const { acceleratedTx, wallet } = this.props
 
     this.setState({ status: 'sending' })
@@ -84,7 +84,7 @@ export class AccelerateTxModalComponent extends PureComponent<Props, State> {
     }
   }
 
-  closeModal = (signedTx: EdgeTransaction | null, err?: Error) => {
+  closeModal = (signedTx: EdgeTransaction | null, err?: Error): void => {
     this.setState({
       mounted: false
     })
@@ -92,11 +92,11 @@ export class AccelerateTxModalComponent extends PureComponent<Props, State> {
     else this.props.bridge.resolve(signedTx)
   }
 
-  handleCancel = () => {
+  handleCancel = (): void => {
     this.closeModal(null)
   }
 
-  handleConfirmation = async (reset: () => void) => {
+  handleConfirmation = async (reset: () => void): Promise<void> => {
     try {
       await this.signBroadcastAndSave()
     } finally {
@@ -132,7 +132,7 @@ export class AccelerateTxModalComponent extends PureComponent<Props, State> {
     return feeSyntax
   }
 
-  render() {
+  render(): React.ReactElement {
     const { acceleratedTx, bridge, replacedTx, theme } = this.props
     const { error, status } = this.state
 
@@ -192,7 +192,7 @@ export class AccelerateTxModalComponent extends PureComponent<Props, State> {
         )}
         <View style={styles.container}>
           <SafeSlider
-            disabled={isSending || !!error}
+            disabled={isSending || error != null}
             onSlidingComplete={this.handleConfirmation}
             disabledText={
               lstrings.transaction_details_accelerate_transaction_slider_disabled
@@ -225,7 +225,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   }
 }))
 
-export function AccelerateTxModal(props: OwnProps): React.ReactElement {
+export const AccelerateTxModal: React.FC<OwnProps> = props => {
   const theme = useTheme()
 
   const exchangeRates = useSelector(state => state.exchangeRates)

@@ -202,8 +202,6 @@ export default [
 
       'src/components/layout/Peek.tsx',
 
-      'src/components/modals/AccelerateTxModal.tsx',
-
       'src/components/modals/AirshipFullScreenSpinner.tsx',
       'src/components/modals/AutoLogoutModal.tsx',
       'src/components/modals/BackupModal.tsx',
@@ -218,7 +216,6 @@ export default [
       'src/components/modals/FundAccountModal.tsx',
       'src/components/modals/GradientFadeout.tsx',
 
-      'src/components/modals/InsufficientFeesModal.tsx',
       'src/components/modals/ListModal.tsx',
       'src/components/modals/LoanWelcomeModal.tsx',
 
