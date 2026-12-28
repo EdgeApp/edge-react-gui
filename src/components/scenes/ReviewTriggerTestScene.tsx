@@ -23,7 +23,7 @@ import { useHandler } from '../../hooks/useHandler'
 import { useState } from '../../types/reactHooks'
 import { useDispatch, useSelector } from '../../types/reactRedux'
 import type { RootState } from '../../types/reduxTypes'
-import type { EdgeSceneProps } from '../../types/routerTypes'
+import type { EdgeAppSceneProps } from '../../types/routerTypes'
 import { asReviewTriggerData, type ReviewTriggerData } from '../../types/types'
 import { EdgeButton } from '../buttons/EdgeButton'
 import { EdgeCard } from '../cards/EdgeCard'
@@ -35,7 +35,7 @@ import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { UnscaledTextInput } from '../text/UnscaledTextInput'
 import { EdgeText } from '../themed/EdgeText'
 
-interface Props extends EdgeSceneProps<'reviewTriggerTest'> {}
+interface Props extends EdgeAppSceneProps<'reviewTriggerTest'> {}
 
 export const ReviewTriggerTestScene: React.FC<Props> = () => {
   const dispatch = useDispatch()

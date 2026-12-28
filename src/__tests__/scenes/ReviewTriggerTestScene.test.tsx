@@ -23,7 +23,7 @@ import {
   type ReviewTriggerData
 } from '../../types/types'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
-import { fakeSceneProps } from '../../util/fake/fakeSceneProps'
+import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
 import { flushPromises } from '../../util/fake/flushPromises'
 
 jest.mock('react-native-store-review', () => ({ requestReview: jest.fn() }))
@@ -66,7 +66,7 @@ describe('ReviewTriggerTestScene', () => {
     rendered = render(
       <FakeProviders initialState={state}>
         <ReviewTriggerTestScene
-          {...fakeSceneProps('reviewTriggerTest', undefined)}
+          {...fakeEdgeAppSceneProps('reviewTriggerTest', undefined)}
         />
       </FakeProviders>
     )
