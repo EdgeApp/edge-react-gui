@@ -495,11 +495,14 @@ describe('the typing scenarios', () => {
     { platform: 'android' as const, scenario: 'appSimple' },
     { platform: 'android' as const, scenario: 'appFilled' },
     { platform: 'ios' as const, scenario: 'appSimple' },
-    { platform: 'ios' as const, scenario: 'appFilled' }
+    { platform: 'ios' as const, scenario: 'appFilled' },
+    { platform: 'android' as const, scenario: 'loginSimple' },
+    { platform: 'ios' as const, scenario: 'loginFilled' }
   ])(
     'passes on $platform with $scenario right',
     async ({ platform, scenario }) => {
       const isForm = scenario === 'appFilled'
+      const isLogin = scenario.startsWith('login')
       const phone = new FakePhone(platform, {
         // Mason warns of the letters the ten-letter field cuts:
         note: id => (id === 'appFilledShort' ? WARNING : undefined)
@@ -534,13 +537,16 @@ describe('the typing scenarios', () => {
         step => `appFilledNumber ${step}`
       )
       const numbers = isForm ? [...number, ...number, ...number] : []
-      expect(names(false)).toEqual([
+      const looks = [
         `${scenario} set`,
         ...look(scenario, 'set text'),
         `${scenario} empty`,
         `${scenario}Mounted typed after mounting`,
         ...look(`${scenario}Mounted`, 'typed text'),
-        `${scenario}Mounted empty`,
+        `${scenario}Mounted empty`
+      ]
+      expect(names(false)).toEqual([
+        ...(isLogin ? [] : looks),
         ...app,
         ...numbers
       ])
