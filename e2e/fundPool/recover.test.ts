@@ -1374,8 +1374,13 @@ describe('a wallet that is not read', () => {
     const [slow, ...others] = await importAll(pool, folder)
     const resyncs = readFor(pool, () => 0)
     const count = pool.fake.onCall
+    let resyncedAt: number | undefined
+    let lookedAt: number | undefined
     pool.fake.onCall = route => {
       count(route)
+      const now = pool.clock.now().getTime()
+      if (route === 'resync') resyncedAt ??= now
+      if (route === 'currencyWallets' && resyncedAt != null) lookedAt ??= now
       const { query, body } = pool.fake.calls[pool.fake.calls.length - 1]
       if ((query.walletId ?? body?.walletId) !== slow.id) return
       if (route === 'wallet' || route === 'resync') {
@@ -1392,6 +1397,9 @@ describe('a wallet that is not read', () => {
     ])
     assert.equal(slow.archived, false)
     assert.ok(others.every(({ archived }) => archived))
+    // Their minute has begun, so the first look at them comes soon:
+    const waited = Number(lookedAt) - Number(resyncedAt)
+    assert.ok(waited <= 10 * SECONDS, String(waited))
     // One resync is under way at a time, however long it takes:
     assert.ok((resyncs.get(slow.id) ?? 0) <= 3, String(resyncs.get(slow.id)))
   })
@@ -2654,8 +2662,8 @@ describe('the archive', () => {
       await pool.clock.pass(7 * DAYS)
       assert.deepEqual(kinds(), known)
       assert.equal(chain.balance(key.address), BigInt(5e6))
-      const line = `Wallet ${wallet.id} is in the archive, and may hold money`
-      const named = pool.logs.filter(log => log.startsWith(line)).length
+      const line = `Wallet ${wallet.id} is in the archive, and may hold money: the ledger does not say that it was found empty`
+      const named = pool.logs.filter(log => log === line).length
       assert.ok(named >= 3 && named <= 4, String(named))
 
       // As a person does it. The service goes on with it by itself:

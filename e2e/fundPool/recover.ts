@@ -984,7 +984,7 @@ export class Recoveries {
         // crash came before the entry, or a change of states that ended late:
         this.lookAgainAt.set(walletId, this.now() + NAME_AGAIN_MS)
         log(
-          `Wallet ${walletId} is in the archive, and may hold money: no look found it empty`
+          `Wallet ${walletId} is in the archive, and may hold money: the ledger does not say that it was found empty`
         )
       } else {
         due.push({
