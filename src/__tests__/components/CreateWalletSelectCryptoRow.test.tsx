@@ -1,5 +1,5 @@
-import { describe, expect, it } from '@jest/globals'
-import { render } from '@testing-library/react-native'
+import { describe, expect, it, jest } from '@jest/globals'
+import { act, fireEvent, render } from '@testing-library/react-native'
 import * as React from 'react'
 import IonIcon from 'react-native-vector-icons/Ionicons'
 
@@ -41,6 +41,40 @@ describe('WalletListRow', () => {
     )
 
     expect(rendered.toJSON()).toMatchSnapshot()
+    rendered.unmount()
+  })
+
+  it('ignores presses until the last one is handled', async () => {
+    let finishPress = (): void => {}
+    const handlePress = jest.fn(async () => {
+      await new Promise<void>(resolve => {
+        finishPress = resolve
+      })
+    })
+    const rendered = render(
+      <FakeProviders initialState={mockState}>
+        <CreateWalletSelectCryptoRow
+          pluginId="bitcoin"
+          tokenId={null}
+          walletName="My bitcoin wallet"
+          onPress={handlePress}
+        />
+      </FakeProviders>
+    )
+    const row = rendered.getByText('My bitcoin wallet')
+
+    fireEvent.press(row)
+    fireEvent.press(row)
+    expect(handlePress).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      finishPress()
+    })
+    fireEvent.press(row)
+    expect(handlePress).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      finishPress()
+    })
     rendered.unmount()
   })
 })

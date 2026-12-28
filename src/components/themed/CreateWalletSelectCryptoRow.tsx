@@ -7,7 +7,6 @@ import { useWatch } from '../../hooks/useWatch'
 import { useSelector } from '../../types/reactRedux'
 import { EdgeTouchableOpacity } from '../common/EdgeTouchableOpacity'
 import { CryptoIcon } from '../icons/CryptoIcon'
-import { showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { EdgeText } from './EdgeText'
 
@@ -58,11 +57,9 @@ export const CreateWalletSelectCryptoRowComponent: React.FC<Props> = props => {
     ? ` (${currencyConfigs[pluginId].currencyInfo.displayName})`
     : ''
 
-  const handlePress = useHandler(() => {
-    if (onPress != null)
-      onPress()?.catch((err: unknown) => {
-        showError(err)
-      })
+  // The touchable stays disabled until this promise settles:
+  const handlePress = useHandler(async () => {
+    await onPress?.()
   })
 
   return (
