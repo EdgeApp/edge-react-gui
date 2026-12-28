@@ -37,10 +37,17 @@ jest.mock('../../components/services/AirshipInstance', () => ({
 }))
 
 const mockShowInsufficientFeesModal =
-  jest.fn<(props: { coreError: unknown; wallet: unknown }) => void>()
+  jest.fn<
+    (props: {
+      coreError: unknown
+      hideBuyAndSwap?: boolean
+      wallet: unknown
+    }) => void
+  >()
 jest.mock('../../components/modals/InsufficientFeesModal', () => ({
   showInsufficientFeesModal: async (props: {
     coreError: unknown
+    hideBuyAndSwap?: boolean
     wallet: unknown
   }) => {
     mockShowInsufficientFeesModal(props)
@@ -180,6 +187,8 @@ describe('SweepPrivateKeyCalculateFeeScene', () => {
     expect(mockShowInsufficientFeesModal).toHaveBeenCalledWith(
       expect.objectContaining({
         coreError: fundsError,
+        // Buying or swapping would fund the receiving wallet:
+        hideBuyAndSwap: true,
         wallet: expect.objectContaining({ id: 'receiver' })
       })
     )

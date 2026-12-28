@@ -171,6 +171,9 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
     await showInsufficientFeesModal({
       coreError: error,
       countryCode,
+      // The swept key is what runs short, and buying or swapping
+      // cannot fund that:
+      hideBuyAndSwap: true,
       navigation: navigation as NavigationBase,
       wallet
     })

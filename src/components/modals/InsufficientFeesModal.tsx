@@ -24,6 +24,10 @@ interface ShowModalProps {
   wallet: EdgeCurrencyWallet
   countryCode?: string
 
+  // Leaves out the buy and swap buttons, for when those would
+  // fund a different wallet than the one that is short.
+  hideBuyAndSwap?: boolean
+
   // Called when the user wants to swap.
   // The default behavior is to navigate to the swap scene,
   // but the swap scene itself needs a different behavior here.
@@ -49,14 +53,25 @@ interface InsufficientFeesModalNoSwapBuyProps {
 
 /**
  * Show this modal when the wallet doesn't have enough funds to cover fees.
- * If UK and swaps are disabled, shows a simple modal without a swap CTA.
+ * Shows a simple modal without a buy or swap CTA if the caller hides those,
+ * or if the user is in the UK and swaps are disabled.
  */
 export const showInsufficientFeesModal = async (
   props: ShowModalProps
 ): Promise<void> => {
-  const { countryCode, coreError, navigation, wallet, onSwap } = props
+  const {
+    countryCode,
+    coreError,
+    hideBuyAndSwap = false,
+    navigation,
+    wallet,
+    onSwap
+  } = props
 
-  if (config.disableSwaps === true && countryCode === 'GB') {
+  if (
+    hideBuyAndSwap ||
+    (config.disableSwaps === true && countryCode === 'GB')
+  ) {
     await Airship.show<'ok' | undefined>(bridge => (
       <InsufficientFeesModalNoSwapBuy
         bridge={bridge}
