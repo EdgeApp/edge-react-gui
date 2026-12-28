@@ -251,7 +251,7 @@ export function formatDate(
  * Returns h:mm am/pm time string depending on locale
  */
 export function formatTime(date: Date): string {
-  const languageTag = locale.localeIdentifier.replace(/_/g, '-')
+  const languageTag = locale.localeIdentifier.replace('_', '-')
 
   try {
     // Needs the exact tag, since regions that share a language can differ in
@@ -290,20 +290,15 @@ export function formatTimeLeft(durationMs: number): string {
 const localeMap: Record<string, Locale | undefined> = locales
 
 /**
- * Finds the date-fns locale for the user's language, or undefined for English.
+ * Finds the date-fns locale for the user's language, or undefined if there is
+ * none, which formats in US English.
  */
 const getDateFnsLocale = (): Locale | undefined => {
-  const languageTag = locale.localeIdentifier.replace(/_/g, '-')
+  const languageTag = locale.localeIdentifier.replace('_', '-')
   const [language] = languageTag.split('-')
 
-  // Chinese tags can name a script, a region, or both, such as zh-Hans-HK.
-  // The region only matters if there is no script:
-  if (language === 'zh') {
-    const isTraditional =
-      /-Hant\b/.test(languageTag) ||
-      (/-(TW|HK|MO)\b/.test(languageTag) && !/-Hans\b/.test(languageTag))
-    return isTraditional ? locales['zh-TW'] : locales['zh-CN']
-  }
+  // The app's Chinese strings are Simplified for every script and region:
+  if (language === 'zh') return locales['zh-CN']
   return localeMap[languageTag] ?? localeMap[language]
 }
 

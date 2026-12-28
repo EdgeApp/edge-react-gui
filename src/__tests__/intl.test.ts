@@ -546,10 +546,8 @@ describe('formatTimeLeft', () => {
     ['es-MX', '13 días, 5 horas'],
     ['ru', '13 дней, 5 часов'],
     ['zh-Hans-CN', '13 天, 5 小时'],
-    ['zh-Hant-TW', '13 天, 5 小時'],
-    ['zh_HK', '13 天, 5 小時'],
-    ['zh-Hans-HK', '13 天, 5 小时'],
-    ['zh-Hant-CN', '13 天, 5 小時'],
+    ['zh-Hant-TW', '13 天, 5 小时'],
+    ['zh_TW', '13 天, 5 小时'],
     ['nl-NL', '13 days, 5 hours']
   ])('language %s', (localeIdentifier, expected) => {
     setLocale(localeIdentifier)
