@@ -188,6 +188,14 @@ export class Pool {
       const headers = { ...request.headers, 'x-test-call': callId }
       try {
         return await loopback({ ...request, headers }, signal)
+      } catch (error: any) {
+        // The computer has no free port. The client hides that, so end the test:
+        if (error.code === 'EADDRNOTAVAIL') {
+          process.nextTick(() => {
+            throw error
+          })
+        }
+        throw error
       } finally {
         open.delete(callId)
         active.delete(callId)
