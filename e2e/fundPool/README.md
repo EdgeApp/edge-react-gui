@@ -1404,15 +1404,16 @@ of them is `failed`. `sent` lists `{ currency, nativeAmount, txid, feeNative,
 feeUsd }`, and `dust` lists `{ currency, nativeAmount }`, whose amount is `null`
 when it is not known. The same key listed twice has its payments told once.
 
-| `outcome`   | Meaning                                                                                                                   | The caller                     |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `recovered` | all that could be sent is sent. For a `wif`, the sweep is also in a block                                                 | deletes the key                |
-| `empty`     | it holds nothing. For `privateKeys` an earlier call can have brought it all home. For a `wif`, the service never swept it | deletes the key                |
-| `dust`      | it holds too little to pay a fee, or less than the chain takes. `dust` says what is left                                  | deletes the key                |
-| `failed`    | it is not finished. `reason` says why. `sent` still has what was sent                                                     | keeps the key, and calls again |
+| `outcome`   | Meaning                                                                                                                   | The caller                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `recovered` | all that could be sent is sent. For a `wif`, the sweep is also in a block                                                 | deletes the key             |
+| `empty`     | it holds nothing. For `privateKeys` an earlier call can have brought it all home. For a `wif`, the service never swept it | deletes the key             |
+| `dust`      | it holds too little to pay a fee, or less than the chain takes. `dust` says what is left                                  | deletes the key             |
+| `failed`    | it is not finished. `reason` says why. `sent` still has what was sent                                                     | keeps the key: see `reason` |
 
 **Nothing else is a ground to delete a key**: no line of a log or of the ledger,
-and no block explorer. See [a key that is kept](#a-key-that-is-kept).
+and no block explorer. Nor is one of these answers, when anybody moved the key's
+money by hand. See [a key that is kept](#a-key-that-is-kept).
 
 A `recovered` key can have `dust` too, such as the rest of a token that grows by
 itself. It is what the last look at the wallet left, also when the service could
@@ -1420,13 +1421,13 @@ not look once more at the end of the call. A `reason` is a `code` of
 [the table above](#when-a-request-fails), or one of these. `busy` can last for up
 to three hours, when the service itself works on the key four days after a call.
 
-| `reason`                                     | The caller                                                                                                               |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `sent, not confirmed`                        | calls again some minutes later                                                                                           |
-| `out of time`                                | calls again: the call had no time left for this key                                                                      |
-| `not a wallet type of the pool`              | keeps the key for a person: the settings have no such chain                                                              |
-| `no seed or key to import`                   | keeps the key for a person: `privateKeys` has none for this chain                                                        |
-| `the import has another format or coin type` | keeps the key for a person: the pool account would give it other addresses, so its money has to be moved in the Edge app |
+| `reason`                                     | The caller                                                                                                    |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `sent, not confirmed`                        | calls again some minutes later                                                                                |
+| `out of time`                                | calls again: the call had no time left for this key                                                           |
+| `not a wallet type of the pool`              | keeps the key for a person: the settings have no such chain                                                   |
+| `no seed or key to import`                   | keeps the key for a person: `privateKeys` has none for this chain                                             |
+| `the import has another format or coin type` | keeps the key: the pool account gives it other addresses, so [the service cannot end it](#a-key-that-is-kept) |
 
 **A `wif` is never `recovered` by the first call.** The key is the only way to
 its money, and a chain can drop a payment that it took. So the first call sends
@@ -1445,8 +1446,7 @@ So `sent` can name a payment that an earlier answer named too. Count each `txid`
 once.
 
 **When it still waits after a day**, [set the key aside](#a-key-that-is-kept).
-Somebody else may have made a payment with it. The service does not know that
-one, and would wait for ever.
+Somebody may have moved its money by hand. Then this answer never ends.
 
 A service that is told to stop meanwhile, or whose ledger fails, answers `503`
 with `stopping` or `ledger unavailable`. When the call has already sent
@@ -1454,9 +1454,9 @@ something, or may have, it answers 200, and each key that it did not finish is
 `failed` with that reason, or with `unresolved` for a payment that may have been
 sent. `sent` has what was sent, so read it before you call again.
 
-A caller that sweeps a key itself, and not with `recover`, waits until its own
-sweep is in a block before it calls. The service does not know that sweep, and
-answers `empty` as soon as the key shows nothing.
+A caller that sweeps a key itself, and not with `recover`, keeps that key for
+good. The service does not know that sweep, and answers `empty` as soon as the
+key shows nothing, also when the chain drops the sweep later.
 
 For `privateKeys` the pool account keeps the key, so `recovered` does not wait
 for a block. A payment that is dropped after that is
@@ -1492,25 +1492,23 @@ If calling at once does not end it, [set the key aside](#a-key-that-is-kept).
 
 #### A key that is kept
 
-Until a `recover` call answers `recovered`, `empty` or `dust` for a key, that key
-may be the only way to its money. To set it aside, move its file out of the folder
-that the client calls with, to a place kept for such keys, with a note of its
-chain and the date. It costs nothing there, and `recover` can be called with it
-again at any later time.
+Keep a key until a `recover` call answers `recovered`, `empty` or `dust` for it.
+**One whose money anybody moved by hand is kept for good**, whatever a later
+`recover` answers. To set a key aside, move its file out of the folder that the
+client calls with, to a place kept for such keys, with a note of its chain, the
+date and which of these it is:
 
-- **When its wallet is in the pool account**, the service goes on by itself four
-  days after the first call. It reads the wallet for up to 45 minutes, and again an
-  hour after each try ended, and sends home what it finds. What it says of a
-  wallet that stays is in
-  [a recovered key's wallet that stays](#a-recovered-keys-wallet-that-stays).
-- **When the log says** `The engine has not loaded every wallet`, the ids after it
-  are other wallets', which hold this key up. Go to
-  [a wallet that will not load](#a-wallet-that-will-not-load) with them, and then
-  call again.
-- **When no call ends well**, as with a history that takes more than 45 minutes or
-  an import of another format, import the key in the Edge app and send all that it
-  holds to the pool, as in [Put money in](#put-money-in). Keep the key after that
-  too.
+- **Its wallet does not load, and a person archived it:** do not call with it until
+  [that wallet loads again](#a-wallet-that-will-not-load).
+- **Another format, or a history of more than 45 minutes:** the service cannot end
+  this key. Its money can only be moved by hand, by somebody who knows that
+  wallet, with the service stopped.
+- **A `wif`:** the service does nothing by itself, so call with it again every few
+  days until one of the three answers comes.
+- **Any other:** call with it again at any later time. When the pool account has
+  its wallet, the service [goes on by itself](#a-recovered-keys-wallet-that-stays)
+  four days after the first call. With the log line
+  `The engine has not loaded every wallet`, see [a wallet that waits](#a-wallet-that-waits).
 
 ## The files
 
