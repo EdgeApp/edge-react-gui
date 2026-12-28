@@ -279,33 +279,45 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
 
   return (
     <SceneWrapper>
-      <View style={styles.content}>
-        <SceneHeader
-          title={lstrings.sweep_private_key_calculate_fee_title}
-          withTopMargin
-        />
-        <EdgeText style={styles.instructionalText} numberOfLines={4}>
-          {lstrings.sweep_private_key_instructions_fragment}
-        </EdgeText>
-        <FlatList
-          automaticallyAdjustContentInsets={false}
-          data={sweepPrivateKeyList}
-          extraData={extraData}
-          keyExtractor={keyExtractor}
-          renderItem={renderCurrencyRow}
-          scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
-          contentContainerStyle={{ marginHorizontal: theme.rem(0.5) }}
-        />
-        <SafeSlider
-          parentStyle={{
-            marginTop: theme.rem(0.5),
-            marginBottom: theme.rem(1)
-          }}
-          disabled={sliderDisabled}
-          disabledText={lstrings.send_confirmation_slide_to_confirm}
-          onSlidingComplete={handleSlidingComplete}
-        />
-      </View>
+      {({ insetStyle, undoInsetStyle }) => (
+        <View style={styles.content}>
+          {/* SceneHeaderUi4 is deprecated too, and looks different. */}
+          {/* eslint-disable-next-line @typescript-eslint/no-deprecated */}
+          <SceneHeader
+            title={lstrings.sweep_private_key_calculate_fee_title}
+            withTopMargin
+          />
+          <EdgeText style={styles.instructionalText} numberOfLines={4}>
+            {lstrings.sweep_private_key_instructions_fragment}
+          </EdgeText>
+          <FlatList
+            automaticallyAdjustContentInsets={false}
+            data={sweepPrivateKeyList}
+            extraData={extraData}
+            keyExtractor={keyExtractor}
+            renderItem={renderCurrencyRow}
+            scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
+            style={{
+              marginLeft: undoInsetStyle.marginLeft,
+              marginRight: undoInsetStyle.marginRight
+            }}
+            contentContainerStyle={{
+              marginHorizontal: theme.rem(0.5),
+              paddingLeft: insetStyle.paddingLeft,
+              paddingRight: insetStyle.paddingRight
+            }}
+          />
+          <SafeSlider
+            parentStyle={{
+              marginTop: theme.rem(0.5),
+              marginBottom: theme.rem(1)
+            }}
+            disabled={sliderDisabled}
+            disabledText={lstrings.send_confirmation_slide_to_confirm}
+            onSlidingComplete={handleSlidingComplete}
+          />
+        </View>
+      )}
     </SceneWrapper>
   )
 }
