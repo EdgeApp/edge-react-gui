@@ -151,6 +151,35 @@ const makeLegacyProvider = async (): Promise<FiatProvider> =>
     }
   })
 
+it('warns once about each asset it cannot map', async () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+  cryptos = [
+    bitcoin,
+    { id: 'NEW', currency: 'NEW', blockchain: 'NEWCHAIN' },
+    {
+      id: 'TKN',
+      currency: 'TKN',
+      blockchain: 'BITCOIN',
+      smartContractAddress: '0xtoken'
+    }
+  ]
+  for (let i = 0; i < 2; ++i) {
+    expect(await fetchRampQuotes(jest.fn())).toHaveLength(1)
+    const provider = await makeLegacyProvider()
+    await provider.getSupportedAssets({
+      direction: 'buy',
+      regionCode: { countryCode: 'DE' },
+      paymentTypes: ['revolut']
+    })
+  }
+  const messages = warn.mock.calls.map(([message]) => String(message))
+  warn.mockRestore()
+  expect(messages.filter(message => message.includes('from Revolut'))).toEqual([
+    'Unknown blockchain from Revolut: NEWCHAIN',
+    'Unknown crypto currency from Revolut: TKN'
+  ])
+})
+
 describe('Revolut ramp plugin', () => {
   it.each(appendedForms)(
     'logs the order id it sent when the return link ends in "%s"',

@@ -29,7 +29,7 @@ import {
   type RevolutFiat
 } from '../util/fetchRevolut'
 import { parseReturnLinkQuery } from '../util/returnLink'
-import { makeCheckDue } from './common'
+import { makeCheckDue, warnOnce } from './common'
 import { ProviderSupportStore } from './ProviderSupportStore'
 
 const providerId = 'revolut'
@@ -264,7 +264,7 @@ function addRevolutCrypto(
       pluginId = crypto.blockchain.toLowerCase()
       break
     default:
-      console.warn(`Unknown blockchain from Revolut: ${crypto.blockchain}`)
+      warnOnce(`Unknown blockchain from Revolut: ${crypto.blockchain}`)
       return
   }
   if (crypto.smartContractAddress != null) {
@@ -292,7 +292,7 @@ function addRevolutCrypto(
     }
   }
   if (tokenId === undefined) {
-    console.warn(`Unknown crypto currency from Revolut: ${crypto.currency}`)
+    warnOnce(`Unknown crypto currency from Revolut: ${crypto.currency}`)
     return
   }
 
@@ -324,7 +324,7 @@ function addRevolutPaymentMethod(
       // Intentionally not supported
       return
     default:
-      console.warn(`Unknown payment method from Revolut: ${method}`)
+      warnOnce(`Unknown payment method from Revolut: ${method}`)
   }
 }
 
