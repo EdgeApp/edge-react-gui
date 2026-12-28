@@ -1003,9 +1003,8 @@ What the service does then:
   again, also when it is back.
 - **A recovered key's:** the service does not look at it while it is in the
   archive. From four days after its `recover` the log names it once a day, since it
-  can hold money. If its key was not deleted yet, **keep it.** But the next `recover` with that key takes the
-  wallet out of the archive, and the chain is blocked again. So see that nobody
-  sends that key.
+  can hold money. The next `recover` with its key takes the wallet out of the
+  archive, and the chain is blocked again. So [set the key aside](#a-key-that-is-kept).
 
 If it held money, or you could not tell, try again after the next update of the
 CLI: the same command with `--archived=false`, and then this, which shows the
@@ -1078,8 +1077,8 @@ time:
   coin for its fee. Set [`feeCoinTopUp`](#add-another-chain) for that chain in
   `pool.json` and restart the service, or send the wallet some of its coin, as
   in [the next part](#a-token-that-cannot-be-sent-home).
-- `is in the archive, and may hold money`, once a day: the service did not find
-  the wallet empty before it was archived. A person archived it, or the service
+- `is in the archive, and may hold money`, once a day: the ledger does not say
+  that the wallet was found empty. A person archived it, or the service
   stopped at that very moment, or the engine was very slow. If a person archived
   it because it does not load, go on as at the end of
   [a wallet that will not load](#a-wallet-that-will-not-load). Otherwise take it
@@ -1412,6 +1411,9 @@ when it is not known. The same key listed twice has its payments told once.
 | `dust`      | it holds too little to pay a fee, or less than the chain takes. `dust` says what is left                                  | deletes the key                |
 | `failed`    | it is not finished. `reason` says why. `sent` still has what was sent                                                     | keeps the key, and calls again |
 
+**Nothing else is a ground to delete a key**: no line of a log or of the ledger,
+and no block explorer. See [a key that is kept](#a-key-that-is-kept).
+
 A `recovered` key can have `dust` too, such as the rest of a token that grows by
 itself. It is what the last look at the wallet left, also when the service could
 not look once more at the end of the call. A `reason` is a `code` of
@@ -1442,20 +1444,9 @@ payment in `sent`. The caller keeps the key and calls again some minutes later:
 So `sent` can name a payment that an earlier answer named too. Count each `txid`
 once.
 
-**When it still waits after a day**, a person looks. The service does not know a
-payment that somebody else made with the key, and it would wait for ever. Read
-the `intent` line of each `txid` in `sent`, as in step 2 of
-[an open payment](#an-open-payment), with the `txid` in place of the intent id.
-Its `coins` are the coins that the sweep spends, each as `<txid>:<output>`.
-Delete the key only when a block explorer shows all of this:
-
-- None of the payments in `sent` is there, neither in a block nor waiting for
-  one.
-- Each of their `coins` was spent by another transaction, and that one is
-  confirmed.
-- The address that had those coins holds nothing.
-
-Otherwise keep the key, and call again.
+**When it still waits after a day**, [set the key aside](#a-key-that-is-kept).
+Somebody else may have made a payment with it. The service does not know that
+one, and would wait for ever.
 
 A service that is told to stop meanwhile, or whose ledger fails, answers `503`
 with `stopping` or `ledger unavailable`. When the call has already sent
@@ -1497,57 +1488,29 @@ the next call. Leave out the keys that are finished. With longer pauses, a
 key that holds nothing, and whose history takes more than 10 minutes to read,
 can be `failed` in every call.
 
-If calling at once does not end it, a person does. **Keep the key until one of
-these steps says to delete it.** The pool account may not have it.
+If calling at once does not end it, [set the key aside](#a-key-that-is-kept).
 
-1. Call `recover` once more, with this key alone, while nobody else calls it. If
-   the answer is `failed` again, read on the Mac what the service logged last:
+#### A key that is kept
 
-   ```sh
-   date -u; grep 'A recovery on' "$POOL/service.log" | tail -n 1
-   ```
+Until a `recover` call answers `recovered`, `empty` or `dust` for a key, that key
+may be the only way to its money. To set it aside, move its file out of the folder
+that the client calls with, to a place kept for such keys, with a note of its
+chain and the date. It costs nothing there, and `recover` can be called with it
+again at any later time.
 
-   **Good:** `A recovery on <chain> failed for wallet <wallet id>: …`, with this
-   key's chain and about the time at which the call ended, in UTC. Write that id down
-   beside the key's name. It is the key's wallet in the pool account.
-
-   **Otherwise** you do not have the key's wallet id. With an older time or
-   another chain it is another key's line: begin here again. Without `for wallet`,
-   the pool account may not have the key at all. An id at the end of such a line is
-   **another** wallet's, which holds this key up: go to
-   [a wallet that will not load](#a-wallet-that-will-not-load) with that id, and
-   then begin here again.
-
-2. Look the key's own address up in a block explorer, with its tokens. Step 2 of
-   [a wallet that will not load](#a-wallet-that-will-not-load) shows it for the
-   wallet id that you wrote down. On Litecoin, Dogecoin and Bitcoin a key has many
-   addresses, so look up the extended public key that the step shows, and not one
-   address.
-
-   - It holds no token, and none of its coin but a reserve that the chain does not
-     let go, or less than a fee. And no payment to it or from it still waits for a
-     block: **delete the key.**
-   - It holds more, or you cannot tell: keep the key, and go on.
-
-3. Leave it to the service, and call no more with this key. Four days after the
-   first call the service reads the wallet with more time, up to 45 minutes, and
-   again an hour after each try ended. It sends home what it finds, and archives
-   the wallet. This shows the last thing that happened to it:
-
-   ```sh
-   grep -hE '"(imported|archived)"' "$POOL"/ledger/*.jsonl | grep '<wallet id>' | tail -n 1 | jq -r .kind
-   ```
-
-   With `imported` the service is not done with it, so keep the key. Look in the
-   log for the wallet's id, and in
-   [a recovered key's wallet that stays](#a-recovered-keys-wallet-that-stays) for
-   what it says. With `archived` the service found the wallet empty. Money can
-   have come since, so do step 2 once more, and delete the key only when that says
-   so. If it holds more by then, call `recover` with it again.
-
-A history that takes more than 45 minutes is never read to its end, and the
-service never archives that wallet. Then only step 2 can end it. If you cannot
-tell there, keep the key.
+- **When its wallet is in the pool account**, the service goes on by itself four
+  days after the first call. It reads the wallet for up to 45 minutes, and again an
+  hour after each try ended, and sends home what it finds. What it says of a
+  wallet that stays is in
+  [a recovered key's wallet that stays](#a-recovered-keys-wallet-that-stays).
+- **When the log says** `The engine has not loaded every wallet`, the ids after it
+  are other wallets', which hold this key up. Go to
+  [a wallet that will not load](#a-wallet-that-will-not-load) with them, and then
+  call again.
+- **When no call ends well**, as with a history that takes more than 45 minutes or
+  an import of another format, import the key in the Edge app and send all that it
+  holds to the pool, as in [Put money in](#put-money-in). Keep the key after that
+  too.
 
 ## The files
 
