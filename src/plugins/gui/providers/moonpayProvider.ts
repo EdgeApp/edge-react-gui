@@ -659,6 +659,9 @@ export const moonpayProvider: FiatProviderFactory = {
                   transactionStatus !== 'pending' &&
                   transactionStatus !== 'completed'
                 ) {
+                  console.warn(
+                    `Moonpay buy ${transactionId} returned as ${transactionStatus}`
+                  )
                   return
                 }
                 await showUi.trackConversion('Buy_Success', {

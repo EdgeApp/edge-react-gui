@@ -189,9 +189,15 @@ describe.each([
       ok: true,
       json: async () => fakeMoonpayApi(url)
     })) as unknown as typeof fetch
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
     const logged = await buy(status)
+    const warnings = warn.mock.calls
+    warn.mockRestore()
     expect(logged).toHaveBeenCalledTimes(count)
-    if (count === 0) return
+    if (count === 0) {
+      expect(warnings).toEqual([['Moonpay buy order-id returned as failed']])
+      return
+    }
     expect(logged).toHaveBeenCalledWith(
       'Buy_Success',
       expect.objectContaining({
@@ -218,4 +224,25 @@ it('shows why the legacy provider could not finish a buy', async () => {
   global.fetch = originalFetch
   expect(showError).toHaveBeenCalledTimes(1)
   expect(showError).toHaveBeenCalledWith(new Error('no modal'))
+})
+
+it('logs why a buy could not be verified', async () => {
+  const originalFetch = global.fetch
+  global.fetch = (async (url: string) =>
+    new URL(url).pathname.includes('/transactions/')
+      ? { ok: false, status: 404, text: async () => 'not found' }
+      : {
+          ok: true,
+          json: async () => fakeMoonpayApi(url)
+        }) as unknown as typeof fetch
+  const logged = await buyWithRampPlugin('completed')
+  global.fetch = originalFetch
+  expect(logged).toHaveBeenCalledTimes(1)
+  expect(logged).toHaveBeenCalledWith(
+    'Buy_Tracking_Mismatch',
+    expect.objectContaining({
+      error:
+        'API query failed: Moonpay: Unable to fetch transaction order-id: 404 not found'
+    })
+  )
 })

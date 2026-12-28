@@ -857,6 +857,9 @@ export const moonpayRampPlugin: RampPluginFactory = (
                         transactionStatus !== 'pending' &&
                         transactionStatus !== 'completed'
                       ) {
+                        console.warn(
+                          `Moonpay buy ${transactionId} returned as ${transactionStatus}`
+                        )
                         return
                       }
 
