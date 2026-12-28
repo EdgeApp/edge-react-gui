@@ -23,7 +23,7 @@ import type { StringMap } from '../../../types/types'
 import { CryptoAmount } from '../../../util/CryptoAmount'
 import { findTokenIdByNetworkLocation } from '../../../util/CurrencyInfoHelpers'
 import { logUrl } from '../../../util/stripUrlQuery'
-import { removeIsoPrefix } from '../../../util/utils'
+import { makeResponseError, removeIsoPrefix } from '../../../util/utils'
 import { SendErrorNoTransaction } from '../../gui/fiatPlugin'
 import type {
   FiatDirection,
@@ -870,8 +870,11 @@ export const moonpayRampPlugin: RampPluginFactory = (
                           `${apiUrl}/v1/transactions/${transactionId}?apiKey=${apiKey}`
                         )
                         if (!txResponse.ok) {
-                          throw new Error(
-                            `Moonpay tx query returned ${txResponse.status}`
+                          const text = await txResponse.text()
+                          throw makeResponseError(
+                            `Moonpay: Unable to fetch transaction ${transactionId}`,
+                            txResponse.status,
+                            text
                           )
                         }
                         const txResult = await txResponse.json()

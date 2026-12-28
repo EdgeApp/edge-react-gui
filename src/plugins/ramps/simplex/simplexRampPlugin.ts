@@ -9,7 +9,7 @@ import { attestedJsonHeaders } from '../../../util/attestation'
 import { CryptoAmount } from '../../../util/CryptoAmount'
 import { fetchInfo } from '../../../util/network'
 import { makeUuid } from '../../../util/rnUtils'
-import { MAX_ERROR_BODY_LENGTH, truncateString } from '../../../util/utils'
+import { makeResponseError } from '../../../util/utils'
 import { FiatProviderError } from '../../gui/fiatProviderTypes'
 import {
   addExactRegion,
@@ -310,10 +310,10 @@ export const simplexRampPlugin: RampPluginFactory = (
     )
     if (!response.ok) {
       const text = await response.text()
-      throw new Error(
-        `Simplex: Failed to fetch JWT token: ${
-          response.status
-        } ${truncateString(text, MAX_ERROR_BODY_LENGTH)}`
+      throw makeResponseError(
+        'Simplex: Failed to fetch JWT token',
+        response.status,
+        text
       )
     }
     const result = await response.json()
@@ -592,11 +592,10 @@ export const simplexRampPlugin: RampPluginFactory = (
       const quoteText = await response.text()
       const quote = asMaybe(asJSON(asSimplexQuote))(quoteText)
       if (quote == null) {
-        throw new Error(
-          `Simplex: Failed to fetch quote: ${response.status} ${truncateString(
-            quoteText,
-            MAX_ERROR_BODY_LENGTH
-          )}`
+        throw makeResponseError(
+          'Simplex: Failed to fetch quote',
+          response.status,
+          quoteText
         )
       }
 

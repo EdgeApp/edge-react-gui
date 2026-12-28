@@ -56,6 +56,16 @@ export const isEmail = (text: string): boolean =>
  */
 export const MAX_ERROR_BODY_LENGTH = 300
 
+/** Makes the error for a response that failed or cannot be read. */
+export const makeResponseError = (
+  label: string,
+  status: number,
+  body: string
+): Error =>
+  new Error(
+    `${label}: ${status} ${truncateString(body, MAX_ERROR_BODY_LENGTH)}`
+  )
+
 // Replaces extra chars with '...' either in the middle or end of the input string
 export const truncateString = (
   input: string | number,

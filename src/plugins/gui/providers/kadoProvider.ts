@@ -24,11 +24,7 @@ import { lstrings } from '../../../locales/strings'
 import { getExchangeDenom } from '../../../selectors/DenominationSelectors'
 import { CryptoAmount } from '../../../util/CryptoAmount'
 import { logUrl } from '../../../util/stripUrlQuery'
-import {
-  isHex,
-  MAX_ERROR_BODY_LENGTH,
-  truncateString
-} from '../../../util/utils'
+import { isHex, makeResponseError } from '../../../util/utils'
 import { SendErrorBackPressed, SendErrorNoTransaction } from '../fiatPlugin'
 import type {
   FiatDirection,
@@ -820,10 +816,10 @@ export const kadoProvider: FiatProviderFactory = {
                     )
                     if (!response.ok) {
                       const text = await response.text()
-                      throw new Error(
-                        `Kado: Unable to fetch order ${orderId}: ${
-                          response.status
-                        } ${truncateString(text, MAX_ERROR_BODY_LENGTH)}`
+                      throw makeResponseError(
+                        `Kado: Unable to fetch order ${orderId}`,
+                        response.status,
+                        text
                       )
                     }
                     const result = await response.json()

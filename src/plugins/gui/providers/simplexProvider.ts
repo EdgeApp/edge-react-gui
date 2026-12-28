@@ -17,7 +17,7 @@ import { attestedJsonHeaders } from '../../../util/attestation'
 import { CryptoAmount } from '../../../util/CryptoAmount'
 import { fetchInfo } from '../../../util/network'
 import { logUrl } from '../../../util/stripUrlQuery'
-import { MAX_ERROR_BODY_LENGTH, truncateString } from '../../../util/utils'
+import { makeResponseError } from '../../../util/utils'
 import { asFiatPaymentType, type FiatPaymentType } from '../fiatPluginTypes'
 import {
   type FiatProvider,
@@ -367,10 +367,10 @@ export const simplexProvider: FiatProviderFactory = {
         )
         if (!response.ok) {
           const text = await response.text()
-          throw new Error(
-            `Simplex failed to fetch jwttoken: ${
-              response.status
-            } ${truncateString(text, MAX_ERROR_BODY_LENGTH)}`
+          throw makeResponseError(
+            'Simplex failed to fetch jwttoken',
+            response.status,
+            text
           )
         }
         const result = await response.json()
@@ -383,10 +383,10 @@ export const simplexProvider: FiatProviderFactory = {
         const quoteText = await response2.text()
         const quote = asMaybe(asJSON(asSimplexQuote))(quoteText)
         if (quote == null) {
-          throw new Error(
-            `Simplex failed to fetch quote: ${
-              response2.status
-            } ${truncateString(quoteText, MAX_ERROR_BODY_LENGTH)}`
+          throw makeResponseError(
+            'Simplex failed to fetch quote',
+            response2.status,
+            quoteText
           )
         }
 
@@ -465,10 +465,10 @@ export const simplexProvider: FiatProviderFactory = {
             // A 403 here means attestation was required but missing/rejected.
             if (!response.ok) {
               const text = await response.text()
-              throw new Error(
-                `Simplex failed to sign approval request: ${
-                  response.status
-                } ${truncateString(text, MAX_ERROR_BODY_LENGTH)}`
+              throw makeResponseError(
+                'Simplex failed to sign approval request',
+                response.status,
+                text
               )
             }
             const result = await response.json()
