@@ -18,7 +18,11 @@ import {
   resetLocalAccountSettingsCache
 } from '../../actions/LocalSettingsActions'
 import { ReviewTriggerTestScene } from '../../components/scenes/ReviewTriggerTestScene'
-import { Airship, showToast } from '../../components/services/AirshipInstance'
+import {
+  Airship,
+  showError,
+  showToast
+} from '../../components/services/AirshipInstance'
 import {
   asLocalAccountSettings,
   type ReviewTriggerData
@@ -32,7 +36,8 @@ jest.mock('react-native-in-app-review', () => ({
   isAvailable: jest.fn(() => false)
 }))
 jest.mock('../../components/services/AirshipInstance', () => ({
-  ...jest.requireActual<object>('../../components/services/AirshipInstance'),
+  Airship: { show: jest.fn() },
+  showError: jest.fn(),
   showToast: jest.fn()
 }))
 
@@ -80,6 +85,7 @@ describe('ReviewTriggerTestScene', () => {
     rendered.unmount()
     resetLocalAccountSettingsCache(account)
     jest.restoreAllMocks()
+    jest.mocked(showError).mockClear()
     jest.mocked(showToast).mockClear()
   })
 
@@ -169,14 +175,26 @@ describe('ReviewTriggerTestScene', () => {
     expect(requestReview).toHaveBeenCalledTimes(1)
   })
 
-  it('says which action failed', async () => {
-    jest.spyOn(console, 'log').mockImplementation(() => {})
-    jest.spyOn(console, 'warn').mockImplementation(() => {})
+  it('shows a failed save instead of a success message', async () => {
+    jest.spyOn(disklet, 'setText').mockRejectedValue(new Error('disk full'))
+    await press('Increment Transaction Count')
+    expect(showError).toHaveBeenCalledWith(new Error('disk full'))
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('shows that the counters to reset could not be read', async () => {
+    resetLocalAccountSettingsCache(account)
+    await disklet.setText(LOCAL_SETTINGS_FILENAME, '{ damaged')
+    await press('Reset All Data')
+    expect(showError).toHaveBeenCalledTimes(1)
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('shows why an action failed', async () => {
     await press('Increment Transaction Count')
     jest.spyOn(Airship, 'show').mockRejectedValue(new Error('closed'))
     await press('Track App Usage After Upgrade')
-    expect(showToast).toHaveBeenCalledWith(
-      'Error tracking app usage after upgrade'
-    )
+    expect(showError).toHaveBeenCalledTimes(1)
+    expect(showError).toHaveBeenCalledWith(new Error('closed'))
   })
 })

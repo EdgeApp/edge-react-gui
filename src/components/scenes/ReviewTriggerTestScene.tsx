@@ -53,13 +53,8 @@ export const ReviewTriggerTestScene: React.FC<Props> = () => {
 
   // Function to refresh review trigger data
   const refreshReviewData = useHandler(async () => {
-    try {
-      const settings = await getLocalAccountSettings(account)
-      setReviewData(settings.reviewTrigger)
-    } catch (error) {
-      console.log('Error reading review trigger data:', JSON.stringify(error))
-      showToast('Error reading review trigger data')
-    }
+    const settings = await getLocalAccountSettings(account)
+    setReviewData(settings.reviewTrigger)
   })
 
   useAsyncEffect(
@@ -71,105 +66,67 @@ export const ReviewTriggerTestScene: React.FC<Props> = () => {
   )
 
   const handleRequestReview = useHandler(async () => {
-    try {
-      await requestReview()
-    } catch (error) {
-      console.log('Error requesting review:', JSON.stringify(error))
-      showToast('Error requesting review')
-    }
+    await requestReview()
   })
 
   // Handler for updating deposit amount
   const handleUpdateDepositAmount = useHandler(async () => {
-    try {
-      const amount = parseFloat(depositAmount)
-      if (isNaN(amount)) {
-        showToast('Please enter a valid number')
-        return
-      }
-      await dispatch(updateDepositAmount(amount))
-      showToast(`Updated deposit amount: $${amount}`)
-      await refreshReviewData()
-    } catch (error) {
-      console.log('Error updating deposit amount:', JSON.stringify(error))
-      showToast('Error updating deposit amount')
+    const amount = parseFloat(depositAmount)
+    if (isNaN(amount)) {
+      showToast('Please enter a valid number')
+      return
     }
+    await dispatch(updateDepositAmount(amount))
+    showToast(`Updated deposit amount: $${amount}`)
+    await refreshReviewData()
   })
 
   // Handler for updating transaction count
   const handleUpdateTransactionCount = useHandler(async () => {
-    try {
-      await dispatch(updateTransactionCount())
-      showToast('Updated transaction count')
-      await refreshReviewData()
-    } catch (error) {
-      console.log('Error updating transaction count:', JSON.stringify(error))
-      showToast('Error updating transaction count')
-    }
+    await dispatch(updateTransactionCount())
+    showToast('Updated transaction count')
+    await refreshReviewData()
   })
 
   // Handler for updating fiat purchase count
   const handleUpdateFiatPurchaseCount = useHandler(async () => {
-    try {
-      await dispatch(updateFiatPurchaseCount())
-      showToast('Updated fiat purchase count')
-      await refreshReviewData()
-    } catch (error) {
-      console.log('Error updating fiat purchase count:', JSON.stringify(error))
-      showToast('Error updating fiat purchase count')
-    }
+    await dispatch(updateFiatPurchaseCount())
+    showToast('Updated fiat purchase count')
+    await refreshReviewData()
   })
 
   // Handler for marking account as upgraded
   const handleMarkAccountUpgraded = useHandler(async () => {
-    try {
-      await dispatch(markAccountUpgraded())
-      showToast('Marked account as upgraded')
-      await refreshReviewData()
-    } catch (error) {
-      console.log('Error marking account as upgraded:', JSON.stringify(error))
-      showToast('Error marking account as upgraded')
-    }
+    await dispatch(markAccountUpgraded())
+    showToast('Marked account as upgraded')
+    await refreshReviewData()
   })
 
   // Handler for tracking app usage after upgrade
   const handleTrackAppUsageAfterUpgrade = useHandler(async () => {
-    try {
-      const newDate = await Airship.show<Date | undefined>(bridge => (
-        <DateModal bridge={bridge} initialValue={new Date()} />
-      ))
-      await dispatch(trackAppUsageAfterUpgrade(newDate))
-      showToast('Tracked app usage after upgrade')
-      await refreshReviewData()
-    } catch (error) {
-      console.log(
-        'Error tracking app usage after upgrade:',
-        JSON.stringify(error)
-      )
-      showToast('Error tracking app usage after upgrade')
-    }
+    const newDate = await Airship.show<Date | undefined>(bridge => (
+      <DateModal bridge={bridge} initialValue={new Date()} />
+    ))
+    await dispatch(trackAppUsageAfterUpgrade(newDate))
+    showToast('Tracked app usage after upgrade')
+    await refreshReviewData()
   })
 
   // Handler to reset all review trigger data
   const handleResetReviewData = useHandler(async () => {
-    try {
-      // Get the current account settings
-      const settings = await getLocalAccountSettings(account)
-
-      // Remove review trigger data if it exists
-      if (settings.reviewTrigger != null) {
-        await updateLocalAccountSettings(account, () => ({
-          reviewTrigger: asReviewTriggerData({})
-        }))
-        showToast('Reset review trigger data')
-        await refreshReviewData()
-      } else {
-        showToast('No review trigger data to reset')
-      }
-    } catch (error) {
-      console.log('Error resetting review trigger data:', JSON.stringify(error))
-      showToast('Error resetting review trigger data')
+    // Get the current account settings
+    const settings = await updateLocalAccountSettings(
+      account,
+      ({ reviewTrigger }) =>
+        reviewTrigger == null ? {} : { reviewTrigger: asReviewTriggerData({}) }
+    )
+    if (settings.reviewTrigger == null) {
+      showToast('No review trigger data to reset')
+      return
     }
+
+    showToast('Reset review trigger data')
+    await refreshReviewData()
   })
 
   // Handler for setting next trigger date
@@ -185,25 +142,20 @@ export const ReviewTriggerTestScene: React.FC<Props> = () => {
       />
     ))
     if (date != null) {
-      try {
-        const { reviewTrigger } = await updateLocalAccountSettings(
-          account,
-          ({ reviewTrigger }) =>
-            reviewTrigger == null
-              ? {}
-              : { reviewTrigger: { ...reviewTrigger, nextTriggerDate: date } }
-        )
-        if (reviewTrigger == null) {
-          showToast('No review trigger data found')
-          return
-        }
-
-        showToast('Set next trigger date')
-        await refreshReviewData()
-      } catch (error) {
-        console.log('Error setting next trigger date:', JSON.stringify(error))
-        showToast('Error setting next trigger date')
+      const { reviewTrigger } = await updateLocalAccountSettings(
+        account,
+        ({ reviewTrigger }) =>
+          reviewTrigger == null
+            ? {}
+            : { reviewTrigger: { ...reviewTrigger, nextTriggerDate: date } }
+      )
+      if (reviewTrigger == null) {
+        showToast('No review trigger data found')
+        return
       }
+
+      showToast('Set next trigger date')
+      await refreshReviewData()
     }
   })
 
