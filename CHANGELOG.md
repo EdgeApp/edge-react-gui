@@ -40,6 +40,7 @@
 - fixed: Insufficient funds rows in migrations and sweeps not opening the insufficient funds modal when tapped
 - fixed: Wallet migration disabling tokens it did not move
 - fixed: Wallet migration resetting synced settings it cannot read
+- fixed: Accelerated transactions shown as failed when they were sent but not saved
 
 ## 4.51.1 (2026-09-23)
 

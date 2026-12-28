@@ -15,6 +15,7 @@ import {
   selectDisplayDenom
 } from '../../selectors/DenominationSelectors'
 import { useSelector } from '../../types/reactRedux'
+import { saveSentTransaction } from '../../util/sentTransactions'
 import {
   convertTransactionFeeToDisplayFee,
   getTxFeesByAsset
@@ -71,15 +72,18 @@ export class AccelerateTxModalComponent extends PureComponent<Props, State> {
       // Sign, broadcast, and save the accelerated transaction
       const signedTx = await wallet.signTx(acceleratedTx)
       await wallet.broadcastTx(signedTx)
-      await wallet.saveTx(signedTx)
+      await saveSentTransaction(wallet, signedTx)
 
       if (this.state.mounted) {
         this.setState({ status: 'sent' })
       }
       this.closeModal(signedTx)
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (this.state.mounted) {
-        this.closeModal(null, error)
+        this.closeModal(
+          null,
+          error instanceof Error ? error : new Error(String(error))
+        )
       }
     }
   }
@@ -150,7 +154,8 @@ export class AccelerateTxModalComponent extends PureComponent<Props, State> {
     return (
       <EdgeModal
         bridge={bridge}
-        onCancel={this.handleCancel}
+        // Closing would hide how a send that is already underway ends:
+        onCancel={isSending ? undefined : this.handleCancel}
         title={lstrings.transaction_details_accelerate_transaction_header}
       >
         <Paragraph>
