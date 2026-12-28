@@ -3,12 +3,14 @@ import type { EdgeCurrencyWallet } from 'edge-core-js'
 import { sprintf } from 'sprintf-js'
 
 import { lstrings } from '../../../../locales/strings'
+import { SendErrorBackPressed } from '../../../../plugins/gui/fiatPlugin'
 import type {
   FiatPluginUi,
   FiatPluginUtils
 } from '../../../../plugins/gui/fiatPluginTypes'
 import type {
   FiatProvider,
+  FiatProviderGetQuoteParams,
   FiatProviderQuote
 } from '../../../../plugins/gui/fiatProviderTypes'
 import {
@@ -19,11 +21,15 @@ import type { FiatPluginAddressFormParams } from '../../../../plugins/gui/scenes
 import type { FiatPluginSepaFormParams } from '../../../../plugins/gui/scenes/SepaFormScene'
 import { btcCurrencyInfo } from '../../../../util/fake/fakeBtcInfo'
 import { makeFakeCurrencyConfig } from '../../../../util/fake/fakeCurrencyConfig'
+import { flushPromises } from '../../../../util/fake/flushPromises'
 
 jest.mock('../../../../components/services/AirshipInstance', () => ({
   showError: jest.fn(),
   showToast: jest.fn()
 }))
+
+/** Takes the errors that a form's scene would show. */
+const mockSceneError = jest.fn()
 
 const ORDER_ID = 'f4a1c2d0-1111-4222-8333-444455556666'
 
@@ -106,6 +112,7 @@ describe('Bity provider', () => {
   const originalFetch = global.fetch
   afterEach(() => {
     global.fetch = originalFetch
+    mockSceneError.mockClear()
   })
 
   it('supports no crypto while the currency list is unreachable', async () => {
@@ -198,9 +205,12 @@ describe('Bity provider', () => {
     }) as unknown as typeof fetch
   }
 
-  const getQuote = async (): Promise<FiatProviderQuote> => {
+  const getQuote = async (
+    overrides: Partial<FiatProviderGetQuoteParams> = {}
+  ): Promise<FiatProviderQuote> => {
     const provider = await makeProvider()
-    await provider.getSupportedAssets(assetQuery)
+    const { direction = assetQuery.direction } = overrides
+    await provider.getSupportedAssets({ ...assetQuery, direction })
     return await provider.getQuote({
       // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
       pluginUtils: {} as FiatPluginUtils,
@@ -211,34 +221,46 @@ describe('Bity provider', () => {
       exchangeAmount: '0.01',
       fiatCurrencyCode: 'iso:EUR',
       amountType: 'crypto',
-      ...assetQuery
+      ...assetQuery,
+      ...overrides
     })
   }
 
-  const sell = async (): Promise<{
+  /** Sells through both forms, which the seller submits `attempts` times. */
+  const sell = async (
+    attempts: number = 1,
+    sendPayment: () => Promise<void> = async () => {}
+  ): Promise<{
     send: jest.Mock
     showError: jest.Mock
     signMessage: jest.Mock
     trackConversion: jest.Mock
   }> => {
     const quote = await getQuote()
-    const send = jest.fn(async () => {})
+    const send = jest.fn(sendPayment)
     const showError = jest.fn(async () => {})
     const signMessage = jest.fn(async () => 'signature')
     const trackConversion = jest.fn()
     const showUi = {
       sepaForm: async (params: FiatPluginSepaFormParams) => {
-        await params.onDone({ name: 'A', iban: 'B', swift: 'C' })
+        params
+          .onDone({ name: 'A', iban: 'B', swift: 'C' })
+          .catch(mockSceneError)
+        await flushPromises(100)
       },
       addressForm: async (params: FiatPluginAddressFormParams) => {
-        await params.onSubmit({
-          address: '1 Main',
-          address2: undefined,
-          city: 'Berlin',
-          country: 'DE',
-          state: 'BE',
-          postalCode: '10115'
-        })
+        for (let i = 0; i < attempts; ++i) {
+          await params
+            .onSubmit({
+              address: '1 Main',
+              address2: undefined,
+              city: 'Berlin',
+              country: 'DE',
+              state: 'BE',
+              postalCode: '10115'
+            })
+            .catch(mockSceneError)
+        }
       },
       send,
       showError,
@@ -274,6 +296,19 @@ describe('Bity provider', () => {
     })
   })
 
+  it.each([
+    ['nothing after the seller backs out', SendErrorBackPressed, []],
+    ['why the send failed', 'offline', [[new Error('offline')]]]
+  ])('shows %s', async (_name, message, sceneErrors) => {
+    fakeBity()
+    const { showError, trackConversion } = await sell(1, async () => {
+      throw new Error(message)
+    })
+    expect(mockSceneError.mock.calls).toEqual(sceneErrors)
+    expect(showError).not.toHaveBeenCalled()
+    expect(trackConversion).not.toHaveBeenCalled()
+  })
+
   it('signs the order with the address the order names', async () => {
     fakeBity({ order: { status: 200, body: unsignedOrder } })
     const { send, signMessage } = await sell()
@@ -300,25 +335,71 @@ describe('Bity provider', () => {
       `Bity: Unable to sign order ${ORDER_ID}: 500 no`
     ],
     [
-      'the signed order is unavailable',
-      { signedOrder: { status: 502, body: 'down' } },
+      'the signed order is unavailable and the first reply has no address',
+      {
+        order: {
+          status: 200,
+          body: { ...unsignedOrder, payment_details: undefined }
+        },
+        signedOrder: { status: 502, body: 'down' }
+      },
       `Bity: Unable to fetch signed order ${ORDER_ID}: 502 down`
     ]
   ])('sends nothing when %s', async (_name, failure, message) => {
-    const logged = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const logged = jest.spyOn(console, 'warn').mockImplementation(() => {})
     fakeBity({ order: { status: 200, body: unsignedOrder }, ...failure })
     const { send, showError, trackConversion } = await sell()
     expect(showError).toHaveBeenCalledTimes(1)
     expect(showError).toHaveBeenCalledWith(
-      lstrings.fiat_plugin_sell_failed_try_again
+      `${lstrings.fiat_plugin_sell_failed_try_again}\n\n${message}`
     )
-    expect(logged).toHaveBeenCalledWith(
-      'Bity order error: ',
-      new Error(message)
-    )
+    expect(logged).toHaveBeenCalledWith('Bity order error:', new Error(message))
     logged.mockRestore()
     expect(send).not.toHaveBeenCalled()
     expect(trackConversion).not.toHaveBeenCalled()
+  })
+
+  it('pays a signed order from its first reply', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    fakeBity({
+      order: { status: 200, body: unsignedOrder },
+      signedOrder: { status: 502, body: 'down' }
+    })
+    const { send, showError } = await sell()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(showError).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith(
+      'Bity signed order fetch error:',
+      new Error(`Bity: Unable to fetch signed order ${ORDER_ID}: 502 down`)
+    )
+    warn.mockRestore()
+  })
+
+  it("shows Bity's reason and takes a second try", async () => {
+    const logged = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const errors = [{ code: 'invalid_iban', message: 'Bad IBAN' }]
+    fakeBity()
+    const workingFetch = global.fetch
+    let isRefused = false
+    global.fetch = (async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/v2/orders') && !isRefused) {
+        isRefused = true
+        fakeBity({ creation: { status: 400, body: { errors } } })
+        const refusal = await global.fetch(url, init)
+        global.fetch = workingFetch
+        return refusal
+      }
+      return await workingFetch(url, init)
+    }) as unknown as typeof fetch
+
+    const { send, showError, trackConversion } = await sell(2)
+    expect(showError.mock.calls).toEqual([
+      [`${lstrings.fiat_plugin_sell_failed_try_again}\n\nBad IBAN`]
+    ])
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(trackConversion).toHaveBeenCalledTimes(1)
+    expect(mockSceneError).not.toHaveBeenCalled()
+    logged.mockRestore()
   })
 
   it('asks for more verification when the order exceeds the quota', async () => {
@@ -349,6 +430,93 @@ describe('Bity provider', () => {
     fakeBity({ estimate: { status: 400, body: { errors } } })
     await expect(getQuote()).rejects.toMatchObject({
       quoteError: { errorType: 'overLimit' }
+    })
+  })
+
+  describe('buy', () => {
+    const buyOrder = {
+      id: ORDER_ID,
+      input: { amount: '100', currency: 'EUR' },
+      output: {
+        amount: '0.001',
+        currency: 'BTC',
+        crypto_address: 'bc1qbuyer'
+      },
+      payment_details: {
+        iban: 'CH00',
+        recipient: 'Bity SA, Geneva',
+        recipient_name: 'Bity SA',
+        reference: 'reference',
+        swift_bic: 'SWIFT',
+        type: 'bank_account'
+      }
+    }
+
+    /** Buys through the bank form. */
+    const buy = async (): Promise<{
+      sepaTransferInfo: jest.Mock
+      showError: jest.Mock
+    }> => {
+      const quote = await getQuote({
+        direction: 'buy',
+        exchangeAmount: '100',
+        amountType: 'fiat'
+      })
+      const sepaTransferInfo = jest.fn(async () => {})
+      const showError = jest.fn(async () => {})
+      const showUi = {
+        sepaForm: async (params: FiatPluginSepaFormParams) => {
+          await params.onDone({ name: 'A', iban: 'B', swift: 'C' })
+        },
+        sepaTransferInfo,
+        showError,
+        exitScene: async () => {}
+      } as unknown as FiatPluginUi
+      const coreWallet = {
+        ...wallet,
+        getAddresses: async () => [
+          { addressType: 'publicAddress', publicAddress: 'bc1qbuyer' }
+        ]
+      } as unknown as EdgeCurrencyWallet
+      await quote.approveQuote({ showUi, coreWallet })
+      return { sepaTransferInfo, showError }
+    }
+
+    it('shows where to send the bank transfer', async () => {
+      const { input, output } = buyOrder
+      fakeBity({
+        estimate: { status: 200, body: { input, output } },
+        order: { status: 200, body: buyOrder }
+      })
+      const { sepaTransferInfo, showError } = await buy()
+      expect(showError).not.toHaveBeenCalled()
+      expect(sepaTransferInfo).toHaveBeenCalledTimes(1)
+      expect(sepaTransferInfo).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transferInfo: expect.objectContaining({
+            paymentDetails: expect.objectContaining({
+              id: ORDER_ID,
+              iban: 'CH00'
+            })
+          })
+        })
+      )
+    })
+
+    it("shows Bity's reason for a refused order", async () => {
+      const logged = jest.spyOn(console, 'warn').mockImplementation(() => {})
+      const errors = [{ code: 'invalid_iban', message: 'Bad IBAN' }]
+      const { input, output } = buyOrder
+      fakeBity({
+        creation: { status: 400, body: { errors } },
+        estimate: { status: 200, body: { input, output } }
+      })
+      const { sepaTransferInfo, showError } = await buy()
+      expect(sepaTransferInfo).not.toHaveBeenCalled()
+      expect(showError.mock.calls).toEqual([
+        [`${lstrings.fiat_plugin_buy_failed_try_again}\n\nBad IBAN`]
+      ])
+      logged.mockRestore()
     })
   })
 })
