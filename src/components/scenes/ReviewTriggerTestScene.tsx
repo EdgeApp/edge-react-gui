@@ -208,7 +208,7 @@ export const ReviewTriggerTestScene: React.FC<Props> = () => {
   })
 
   return (
-    <SceneWrapper scroll>
+    <SceneWrapper keyboardShouldPersistTaps="handled" scroll>
       {/* Current status section */}
       <EdgeCard>
         {reviewData != null ? (
@@ -258,7 +258,12 @@ export const ReviewTriggerTestScene: React.FC<Props> = () => {
           value={depositAmount}
           onChangeText={setDepositAmount}
         />
-        <EdgeButton label="Update" onPress={handleUpdateDepositAmount} />
+        {/* The default layout's tap area would cover the text field: */}
+        <EdgeButton
+          layout="column"
+          label="Update"
+          onPress={handleUpdateDepositAmount}
+        />
       </View>
 
       {/* Counts section */}

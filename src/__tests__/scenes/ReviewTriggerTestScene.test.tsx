@@ -10,6 +10,7 @@ import { act, fireEvent, render } from '@testing-library/react-native'
 import { type Disklet, makeMemoryDisklet } from 'disklet'
 import type { EdgeAccount } from 'edge-core-js'
 import * as React from 'react'
+import { StyleSheet } from 'react-native'
 import { requestReview } from 'react-native-store-review'
 
 import {
@@ -102,6 +103,19 @@ describe('ReviewTriggerTestScene', () => {
     })
     expect(rendered.getByText(/Deposit Amount: \$25\.00/)).toBeTruthy()
     expect(rendered.getByText('Account Upgraded: Yes')).toBeTruthy()
+  })
+
+  it('leaves the deposit field tappable beside its button', () => {
+    let button = rendered.getByText('Update').parent
+    while (button != null && button.props.hitSlop == null) {
+      button = button.parent
+    }
+    // A wider tap area would cover the text field in the same row:
+    const gap = StyleSheet.flatten(
+      rendered.getByPlaceholderText('Enter deposit amount (USD)').props.style
+    ).marginRight
+    expect(gap).toBeGreaterThan(0)
+    expect(button?.props.hitSlop).toBeLessThanOrEqual(gap)
   })
 
   it('refuses a deposit that is not a number', async () => {
