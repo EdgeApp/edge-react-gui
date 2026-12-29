@@ -104,7 +104,7 @@ export const GiftCardDisplayCard: React.FC<Props> = props => {
   })
 
   return (
-    <View style={cardContainerStyle}>
+    <View style={cardContainerStyle} testID={testID}>
       {/* Brand image background */}
       <FastImage
         source={{ uri: order.brandImage }}

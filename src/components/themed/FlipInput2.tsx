@@ -76,8 +76,9 @@ export interface Props {
   onFocus?: () => void
   onNext?: () => void
 
-  // Prefix for the test ids of the flip and clear buttons. A scene that
-  // renders two flip inputs must pass a distinct id to each:
+  // Identifies the whole input. The showing text field gets
+  // `${testID}.textInput`, and the buttons `.flipButton` and `.clearButton`.
+  // A scene that renders two flip inputs must pass a distinct id to each:
   testID?: string
 }
 
@@ -222,6 +223,11 @@ export const FlipInput2 = React.forwardRef<FlipInputRef, Props>(
             returnKeyType={returnKeyType}
             autoFocus={primaryField === fieldNum && keyboardVisible}
             ref={inputRefs[fieldNum]}
+            // Only the showing side carries the id, so it is never on
+            // two inputs at once:
+            testID={
+              primaryField === fieldNum ? `${testID}.textInput` : undefined
+            }
             onSubmitEditing={onNext}
             onFocus={handleBottomFocus}
             onBlur={handleBottomBlur}
@@ -290,6 +296,7 @@ export const FlipInput2 = React.forwardRef<FlipInputRef, Props>(
       <ContainerView
         disableAnimation={disableAnimation}
         focusAnimation={focusAnimation}
+        testID={testID}
       >
         {renderHeader != null ? renderHeader() : null}
 

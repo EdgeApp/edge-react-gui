@@ -53,7 +53,11 @@ const WalletListSortableRowComponent: React.FC<Props> = props => {
 
   if (wallet == null || exchangeDenomination == null) {
     return (
-      <EdgeTouchableOpacity style={styles.container} activeOpacity={0.95}>
+      <EdgeTouchableOpacity
+        style={styles.container}
+        activeOpacity={0.95}
+        testID={testID}
+      >
         <View style={[styles.rowContainer, styles.loaderContainer]}>
           <ActivityIndicator color={theme.primaryText} size="small" />
         </View>
@@ -95,7 +99,7 @@ const WalletListSortableRowComponent: React.FC<Props> = props => {
     : ''
 
   return (
-    <View style={[styles.container, styles.rowContainer]}>
+    <View style={[styles.container, styles.rowContainer]} testID={testID}>
       <EdgeTouchableOpacity
         delayLongPress={1}
         style={styles.handleContainer}

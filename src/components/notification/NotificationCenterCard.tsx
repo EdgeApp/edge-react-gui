@@ -100,7 +100,11 @@ const NotificationCenterCard: React.FC<NotificationCenterCardProps> = props => {
 
   return (
     <View style={styles.cardContainer}>
-      <EdgeTouchableOpacity style={styles.touchable} onPress={handlePress}>
+      <EdgeTouchableOpacity
+        style={styles.touchable}
+        onPress={handlePress}
+        testID={testID}
+      >
         <FastImage style={styles.icon} source={{ uri: iconUri }} />
         <View style={styles.cardContentContainer}>
           <View style={styles.titleContainer}>

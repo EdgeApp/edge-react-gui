@@ -906,6 +906,7 @@ exports[`SwapCreateScene should render with loading props 1`] = `
                       "padding": 11,
                     }
                   }
+                  testID="swapCreate.stealthSwapRow"
                 >
                   <Text
                     allowFontScaling={false}
@@ -1025,6 +1026,7 @@ exports[`SwapCreateScene should render with loading props 1`] = `
                               },
                             ]
                           }
+                          testID="swapCreate.stealthSwapRow.toggle"
                           tintColor="#888888"
                           value={false}
                         />

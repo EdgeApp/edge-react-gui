@@ -173,6 +173,7 @@ export const RewardsCard: React.FC<RewardsCardProps> = props => {
         onLongPress={onLongPress}
         // Disable opacity effect if no onPress handler
         activeOpacity={onPress == null ? 1 : undefined}
+        testID={testID}
       >
         <CardInner shouldStack={shouldStack}>
           <CardHeader>

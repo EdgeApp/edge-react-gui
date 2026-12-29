@@ -859,6 +859,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
                   value={stealth}
                   disabled={stealthBlockedReason != null}
                   onPress={handleToggleStealth}
+                  testID="swapCreate.stealthSwapRow"
                 />
                 {stealthBlockedReason != null ? (
                   <StealthInfoText message={stealthBlockedReason} />
