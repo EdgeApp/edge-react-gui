@@ -179,6 +179,8 @@ export interface FakeMason {
   snapshots: FakeSnapshot[]
   /** The states each new snapshot passes through, one per GET of it. */
   snapshotSteps: string[]
+  /** The disk a machine made from a new snapshot needs, which Mason tells once it is available. */
+  snapshotDiskGb: number
   /** Where a build download redirects (a `serveSpace` URL), else it answers 200 itself. */
   downloadRedirect?: string
   /** A build's bytes, by id. */
@@ -239,6 +241,7 @@ export interface FakeSnapshot {
   state: string
   mode: string
   ttlHours?: number
+  minDiskGb?: number
   steps: string[]
 }
 
@@ -1510,6 +1513,8 @@ function answerMachines(
       fake.snapshots.find(item => item.name === ref && item.state !== 'deleted')
     if (found == null) return json(404, { error: `No snapshot ${ref}` })
     step(found)
+    if (found.state === 'available' && found.minDiskGb == null)
+      found.minDiskGb = fake.snapshotDiskGb
     const { steps, ...rest } = found
     return json(200, rest)
   }
@@ -1788,6 +1793,7 @@ export function fakeMason(): FakeMason {
     pairs: [],
     snapshots: [],
     snapshotSteps: ['available'],
+    snapshotDiskGb: 50,
     addMachine: (owner, machine = {}) => {
       const made: FakeMachine = {
         id: fakeMachineId(),

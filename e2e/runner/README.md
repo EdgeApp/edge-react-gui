@@ -384,7 +384,8 @@ machine list --all --target <admin target>`.
 - **TTL.** Mason ends a stack after `stackTtlMinutes` (1440, a day), or
   `--ttl <minutes>` (5 or more). Take stacks down yourself when you are done.
 - **The image** is a Mason snapshot `edge-e2e-stack-<hash>-<place>`, named
-  by the pinned servers, the image script and where the pool's pairs are.
+  by the pinned servers, the image script, the builder's disk and where the
+  pool's pairs are.
   Any developer's `stack up` reuses it; `stack image` makes it when it is
   missing, on a builder machine labelled `edge-e2e-image` that is destroyed
   once the snapshot is taken. Two developers making it at once share one.
@@ -449,10 +450,10 @@ with the testing team's DigitalOcean token, raises `POOL_SIZE` in
 
 ## Machine sizes
 
-| Machine           | Size                      | Set by                                        |
-| ----------------- | ------------------------- | --------------------------------------------- |
-| A stack           | at least 4 cores and 8 GB | the settings `stackCores` and `stackMemoryGb` |
-| The image builder | Mason's default           | the image is made from it                     |
+| Machine           | Size                                     | Set by                                                |
+| ----------------- | ---------------------------------------- | ----------------------------------------------------- |
+| A stack           | at least 4 cores and 8 GB                | the settings `stackCores` and `stackMemoryGb`         |
+| The image builder | at least 4 cores, 8 GB and 50 GB of disk | `image.ts`; a stack needs at least its builder's disk |
 
 Mason places a stack in the region of its address pair; the image builder
 asks for the region of the pool's pairs, and a builder placed anywhere else
