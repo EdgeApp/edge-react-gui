@@ -254,6 +254,101 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["navigation/home/shortcuts#everyTile"]
+    },
+    {
+      "id": "LANE27",
+      "name": "app-smoke",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "app/launch/noCrash#launch",
+        "app/launch/noCrash#relaunch",
+        "navigation/sideMenu/noCrash#everyItemOpens",
+        "help/support/loggedIn#rows"
+      ]
+    },
+    {
+      "id": "LANE28",
+      "name": "markets-and-accounts",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "markets/list/scene#markets",
+        "exchange/quotes/maxXrpDex#maxQuote",
+        "wallets/receive/scene#addresses",
+        "accounts/login/switchAndForget#switchAndForget"
+      ]
+    },
+    {
+      "id": "LANE29",
+      "name": "wallets-keys-fixture",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/keys/viewXpub#bitcoin",
+        "wallets/keys/masterPrivateKey#created",
+        "wallets/keys/rawKeys#created",
+        "wallets/tokens/addAndEdit#builtinAndCustom"
+      ]
+    },
+    {
+      "id": "LANE30",
+      "name": "wallets-keys-fresh",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/keys/privateViewKey#created",
+        "assets/balances/monero#newWallet",
+        "notifications/reminders/ipValidation#shownOnce"
+      ]
+    },
+    {
+      "id": "LANE31",
+      "name": "wallets-migrate",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/manage/migrate#offWithoutFunds",
+        "wallets/manage/migrate#fromImport"
+      ]
+    },
+    {
+      "id": "LANE32",
+      "name": "wallets-standing",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "assets/balances/utxo#standingWallets",
+        "wallets/transactions/details#tiles"
+      ]
+    },
+    {
+      "id": "LANE33",
+      "name": "wallets-tokens",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/networks/autoDetect#detectedTokens",
+        "wallets/tokens/detectAndDisable#detectDisableEnable"
+      ]
+    },
+    {
+      "id": "LANE34",
+      "name": "wallets-split",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/networks/splitAllEvm#everyNetwork",
+        "wallets/networks/splitWallet#baseToEthereum"
+      ]
     }
   ]
 }
