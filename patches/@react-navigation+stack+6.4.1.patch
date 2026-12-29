@@ -1,0 +1,37 @@
+diff --git a/node_modules/@react-navigation/stack/src/views/Header/HeaderContainer.tsx b/node_modules/@react-navigation/stack/src/views/Header/HeaderContainer.tsx
+index 0000000..0000001 100644
+--- a/node_modules/@react-navigation/stack/src/views/Header/HeaderContainer.tsx
++++ b/node_modules/@react-navigation/stack/src/views/Header/HeaderContainer.tsx
+@@ -48,8 +48,21 @@
+   const focusedRoute = getFocusedRoute();
+   const parentHeaderBack = React.useContext(HeaderBackContext);
+ 
++  // A transparent header is positioned absolutely. In `screen` mode this
++  // container has no other children, so it would have no height and the
++  // header would sit outside its bounds, which hides the header from
++  // Android accessibility and UI automation. Position the container
++  // instead, so it takes the height of the header inside it:
++  const lastScene = scenes[scenes.length - 1];
++  const isScreenTransparent =
++    mode === 'screen' &&
++    lastScene?.descriptor.options.headerTransparent === true;
++
+   return (
+-    <Animated.View pointerEvents="box-none" style={style}>
++    <Animated.View
++      pointerEvents="box-none"
++      style={isScreenTransparent ? [styles.header, style] : style}
++    >
+       {scenes.slice(-3).map((scene, i, self) => {
+         if ((mode === 'screen' && i !== self.length - 1) || !scene) {
+           return null;
+@@ -161,7 +174,8 @@
+                 style={
+                   // Avoid positioning the focused header absolutely
+                   // Otherwise accessibility tools don't seem to be able to find it
+-                  (mode === 'float' && !isFocused) || headerTransparent
++                  (mode === 'float' && !isFocused) ||
++                  (headerTransparent && !isScreenTransparent)
+                     ? styles.header
+                     : null
+                 }
