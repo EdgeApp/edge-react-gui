@@ -22,6 +22,7 @@ import {
   QUOTE_SEARCH_TITLE
 } from '../../../rigs/swap'
 import { tapFirm, tapOneOf } from '../../../rigs/tap'
+import { agreeToTokenTerms } from '../../../rigs/tokens'
 import { walletRowId } from '../../../rigs/walletList'
 
 /** The XRP wallet the scenario makes, as the app names an account's first. */
@@ -56,11 +57,6 @@ const PICKER_XRP: ElementSelector[] = [
 const RLUSD_CODE = 'RLUSD'
 const RLUSD_ROW = '.*RLUSD \\(XRPL?\\).*'
 
-/** The token notice an account's first token of a chain raises. */
-const TOKEN_TERMS = 'XRP Needed to Send Tokens'
-const TERMS_AGREE = '^I understand and agree to the terms$'
-const TERMS_CONFIRM = 'Confirm & Finish'
-
 /** What the swap scene and the quote scene show. */
 const MAX_BUTTON = '^MAX$'
 const QUOTE_SHOWN = 'Tap to Change Provider'
@@ -70,31 +66,6 @@ const QUOTE_SHOWN = 'Tap to Change Provider'
  * in place of a failed quote's own card (`renderAlert`).
  */
 const NO_QUOTE_CARDS = ['Minimum Balance Required', 'Insufficient Funds']
-
-/**
- * Accepts the "XRP Needed to Send Tokens" notice, which the app raises
- * before it adds an account's first token of a chain, and which has no
- * cancel: the agreement, then the "Confirm & Finish" it fades in.
- */
-async function acceptTokenTerms(ctx: EdgeE2eContext): Promise<void> {
-  const device = ctx.device('phone')
-  await device.assertVisible({ text: TOKEN_TERMS, timeout: ELEMENT_TIMEOUT_MS })
-  await device.scrollUntilVisible({
-    element: { text: TERMS_AGREE },
-    direction: 'DOWN'
-  })
-  // The agreement is a toggle, so it is tapped only while it is off:
-  const agreed = hierarchyTexts(await device.hierarchy()).some(text =>
-    text.includes(TERMS_CONFIRM)
-  )
-  if (!agreed) await tapFirm(device, { text: TERMS_AGREE })
-  await device.scrollUntilVisible({
-    element: { text: TERMS_CONFIRM },
-    direction: 'DOWN'
-  })
-  await tapFirm(device, { text: TERMS_CONFIRM })
-  await device.waitForAnimationToEnd({})
-}
 
 /** Whether a text shows within the usual wait. A device error is thrown. */
 async function shows(ctx: EdgeE2eContext, text: string): Promise<boolean> {
@@ -110,21 +81,25 @@ async function shows(ctx: EdgeE2eContext, text: string): Promise<boolean> {
   }
 }
 
-// Ported from maestro/10-assets/C999004-no-crash-max-xrp-dex.yaml (C999004,
-// "No crash on Exchange Max XRP with XRP DEX"). That flow signed in to a
-// tester account whose "My XRP" wallet held XRP and a Ripple USD trust line,
-// tapped MAX and waited for the quote scene's "Tap to Change Provider".
-//
-// A world's wallets are empty, so this makes the XRP wallet itself and adds
-// Ripple USD to it from the receiving picker. With nothing to spend, a max
-// quote search ends back on the swap scene instead of on a quote, so the
-// scenario proves what the flow's title says, that the app survives the max
-// quote search, and records which way the search ended. It stops there:
-// nothing on the quote scene is tapped, and no swap is made.
+/**
+ * Case: C999004.
+ *
+ * Ported from maestro/10-assets/C999004-no-crash-max-xrp-dex.yaml (C999004,
+ * "No crash on Exchange Max XRP with XRP DEX"). That flow signed in to a
+ * tester account whose "My XRP" wallet held XRP and a Ripple USD trust line,
+ * tapped MAX and waited for the quote scene's "Tap to Change Provider".
+ *
+ * A world's wallets are empty, so this makes the XRP wallet itself and adds
+ * Ripple USD to it from the receiving picker. With nothing to spend, a max
+ * quote search ends back on the swap scene instead of on a quote, so the
+ * scenario proves what the flow's title says, that the app survives the max
+ * quote search, and records which way the search ended. It stops there:
+ * nothing on the quote scene is tapped, and no swap is made.
+ */
 export default defineHarness({
   id: 'exchange/quotes/maxXrpDex',
   title:
-    'A max quote from XRP to Ripple USD ends on a quote or a card, and the app does not crash (C999004)',
+    'A max quote from XRP to Ripple USD ends on a quote or a card, and the app does not crash',
   kind: 'e2e',
   covers: [
     'src/components/scenes/SwapCreateScene.tsx',
@@ -135,7 +110,8 @@ export default defineHarness({
     'src/components/themed/WalletListCreateRow.tsx',
     'src/actions/TokenTermsActions.tsx',
     'src/hooks/swap/useSwapRequestOptions.ts',
-    'src/util/swapErrorDisplay.ts'
+    'src/util/swapErrorDisplay.ts',
+    'e2e/rigs/tokens.ts'
   ],
   surfaces: {
     'ios-app': {
@@ -195,7 +171,7 @@ export default defineHarness({
       await tapFirm(device, { id: `${PICKER_SEARCH}.textInput` })
       await device.inputText({ text: RLUSD_CODE })
       await tapFirm(device, { text: RLUSD_ROW })
-      await acceptTokenTerms(ctx)
+      await agreeToTokenTerms(ctx, XRP_CODE, 'phone')
 
       // Both wallets are chosen, and XRP offers MAX:
       await ctx.checkpoint('pair-chosen', {

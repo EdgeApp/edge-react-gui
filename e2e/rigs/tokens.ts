@@ -2,6 +2,7 @@ import type { EdgeE2eContext } from '../core/context'
 import {
   ELEMENT_TIMEOUT_MS,
   type ElementSelector,
+  hierarchyTexts,
   stepPassed
 } from '../core/device'
 import { CheckpointFailure } from '../core/result'
@@ -114,9 +115,15 @@ export async function saveTokens(
 export const tokenTermsTitle = (currencyCode: string): string =>
   `${currencyCode} Needed to Send Tokens`
 
+/** The warning's agreement, and the button that only comes once it is given. */
+const TERMS_AGREE = 'I understand and agree to the terms'
+const TERMS_CONFIRM = 'Confirm & Finish'
+
 /**
- * Agrees to that warning: its checkbox, then the button that only comes once
- * the box is ticked.
+ * Agrees to that warning, which has no cancel: its agreement, then the
+ * button it fades in. The warning is taller than some screens, so each is
+ * scrolled to first. The agreement is a toggle, so it is tapped only while
+ * it is off, which the button's absence tells.
  */
 export async function agreeToTokenTerms(
   ctx: EdgeE2eContext,
@@ -124,9 +131,22 @@ export async function agreeToTokenTerms(
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
-  await tapFirm(device, { text: 'I understand and agree to the terms' })
-  await tapFirm(device, { text: 'Confirm & Finish' })
-  await waitGone(ctx, { text: tokenTermsTitle(currencyCode) }, role)
+  const title = tokenTermsTitle(currencyCode)
+  await device.assertVisible({ text: title, timeout: ELEMENT_TIMEOUT_MS })
+  await device.scrollUntilVisible({
+    element: { text: TERMS_AGREE },
+    direction: 'DOWN'
+  })
+  const agreed = hierarchyTexts(await device.hierarchy()).some(text =>
+    text.includes(TERMS_CONFIRM)
+  )
+  if (!agreed) await tapFirm(device, { text: TERMS_AGREE })
+  await device.scrollUntilVisible({
+    element: { text: TERMS_CONFIRM },
+    direction: 'DOWN'
+  })
+  await tapFirm(device, { text: TERMS_CONFIRM })
+  await waitGone(ctx, { text: title }, role)
 }
 
 /** What the Add Token scene's fields hold, from the top. */

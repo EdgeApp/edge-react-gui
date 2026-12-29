@@ -51,24 +51,28 @@ const PEER_WAIT_MS = 180000
 const row = ({ name, code }: NamedWallet): ElementSelector =>
   namedRow(name, code)
 
-// Ported from maestro/07-wallets/C000037-split-wallets.yaml ("Split
-// wallets"). That flow signed up in the app, imported the suite's funded
-// tester seed into Base, split My Base to Ethereum, opened the new wallet's
-// rename modal and closed it, split, and then waited, without failing, for
-// the Ether the seed holds to show as the new wallet's balance.
-//
-// Here the seed is made for the run and is never funded, so no balance is
-// read. In its place the peer says that the split wallet has the address of
-// My Base, and that it is the address the seed gives an Ethereum wallet. The
-// flow's Litecoin to Bitcoin split was commented out there, and is not here.
-//
-// The seed is on the screen during `importSelected` alone; no checkpoint is
-// taken there, and with `showsKeys` Mason captures nothing of a step that
-// fails.
+/**
+ * Case: C000037.
+ *
+ * Ported from maestro/07-wallets/C000037-split-wallets.yaml ("Split
+ * wallets"). That flow signed up in the app, imported the suite's funded
+ * tester seed into Base, split My Base to Ethereum, opened the new wallet's
+ * rename modal and closed it, split, and then waited, without failing, for
+ * the Ether the seed holds to show as the new wallet's balance.
+ *
+ * Here the seed is made for the run and is never funded, so no balance is
+ * read. In its place the peer says that the split wallet has the address of
+ * My Base, and that it is the address the seed gives an Ethereum wallet. The
+ * flow's Litecoin to Bitcoin split was commented out there, and is not here.
+ *
+ * The seed is on the screen during `importSelected` alone; no checkpoint is
+ * taken there, and with `showsKeys` Mason captures nothing of a step that
+ * fails.
+ */
 export default defineHarness({
   id: 'wallets/networks/splitWallet',
   title:
-    'C000037: an imported Base wallet splits to an Ethereum wallet with its address',
+    'An imported Base wallet splits to an Ethereum wallet with its address',
   kind: 'e2e',
   covers: [
     'src/components/scenes/CreateWalletSelectCryptoScene.tsx',

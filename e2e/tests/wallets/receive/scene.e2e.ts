@@ -22,12 +22,16 @@ const CAROUSEL_SWIPES = 3
 /** A Bitcoin address of the older, base58 kind, whole. */
 const LEGACY_ADDRESS = '^[13][1-9A-HJ-NP-Za-km-z]{25,34}$'
 
-// Ported from maestro/99-misc/C999001-receive.yaml ("Navigate to Receive
-// scene and verify addresses"). That flow signed in to a funded tester
-// account and read its DigiByte wallet's balance and addresses. A world's
-// wallets are empty and sync against public chains, so this reads the
-// world's Bitcoin wallet, checks the address the world recorded for it, and
-// states no balance.
+/**
+ * Case: C999001.
+ *
+ * Ported from maestro/99-misc/C999001-receive.yaml ("Navigate to Receive
+ * scene and verify addresses"). That flow signed in to a funded tester
+ * account and read its DigiByte wallet's balance and addresses. A world's
+ * wallets are empty and sync against public chains, so this reads the
+ * world's Bitcoin wallet, checks the address the world recorded for it, and
+ * states no balance.
+ */
 export default defineHarness({
   id: 'wallets/receive/scene',
   title: 'A wallet shows its receive addresses on the Receive scene',

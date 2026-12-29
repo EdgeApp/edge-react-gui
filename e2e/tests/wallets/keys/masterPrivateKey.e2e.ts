@@ -5,6 +5,7 @@ import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { openAssets } from '../../../rigs/navigation'
 import {
+  CLOSE_BUTTON,
   isSeedPhrase,
   opensWallet,
   phraseOf,
@@ -27,7 +28,6 @@ const BITCOIN_WORDS = 24
 
 /** The title of the modal that shows the key, and the label of its question's button. */
 const GET_SEED = 'Get Seed'
-const CLOSE_BUTTON = 'modal-close-button'
 
 /**
  * What the password question says before the key shows: its title, and the
@@ -48,7 +48,9 @@ const PASSWORD_QUESTION = [
 ]
 
 /**
- * C000018, ported from `maestro/07-wallets/C000018-master-private-key.yaml`,
+ * Case: C000018.
+ *
+ * Ported from `maestro/07-wallets/C000018-master-private-key.yaml`,
  * which read the master private key of a Bitcoin wallet made with a new
  * account, and of a Bitcoin Cash wallet imported from a seed.
  *
@@ -66,7 +68,7 @@ const PASSWORD_QUESTION = [
 export default defineHarness({
   id: 'wallets/keys/masterPrivateKey',
   title:
-    "A wallet's menu shows its master private key once the password is given (C000018)",
+    "A wallet's menu shows its master private key once the password is given",
   kind: 'e2e',
   covers: [
     'src/actions/WalletListMenuActions.tsx',

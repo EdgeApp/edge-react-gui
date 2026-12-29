@@ -67,22 +67,26 @@ const PHONE_HISTORY_MS = 2 * PHONE_SYNC_MS
 /** How long a scroll down a scene may take to bring a tile up. */
 const SCROLL_WAIT_MS = 60000
 
-// Ported from maestro/10-assets/C999000-tx-details.yaml (C999000, "Navigate
-// to tx details and verify Tile headers"). That flow signed in to a tester
-// account whose "My Bitcoin" held a history. No fixture world has one, and
-// none can: a world's wallets are never funded. So this takes the standing
-// Bitcoin wallet, as sync/crossDevice/standingKeys does, and opens the same
-// kind of row the old flow did, a send with no payee.
-//
-// Not ported: the wallet's balance, "0.00003462 BTC", which was the tester
-// account's own and is no recorded fact of the standing wallet.
-//
-// Every checkpoint on the details scene takes `screenshot: false`: the scene
-// shows the real Transaction ID and addresses, which no run file may hold.
+/**
+ * Case: C999000.
+ *
+ * Ported from maestro/10-assets/C999000-tx-details.yaml (C999000, "Navigate
+ * to tx details and verify Tile headers"). That flow signed in to a tester
+ * account whose "My Bitcoin" held a history. No fixture world has one, and
+ * none can: a world's wallets are never funded. So this takes the standing
+ * Bitcoin wallet, as sync/crossDevice/standingKeys does, and opens the same
+ * kind of row the old flow did, a send with no payee.
+ *
+ * Not ported: the wallet's balance, "0.00003462 BTC", which was the tester
+ * account's own and is no recorded fact of the standing wallet.
+ *
+ * Every checkpoint on the details scene takes `screenshot: false`: the scene
+ * shows the real Transaction ID and addresses, which no run file may hold.
+ */
 export default defineHarness({
   id: 'wallets/transactions/details',
   title:
-    "A sent transaction's details show every tile, and Done and back return to the wallet (C999000)",
+    "A sent transaction's details show every tile, and Done and back return to the wallet",
   kind: 'e2e',
   covers: [
     'src/components/scenes/TransactionDetailsScene.tsx',

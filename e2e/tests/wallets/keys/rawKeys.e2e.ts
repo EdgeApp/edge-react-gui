@@ -7,6 +7,7 @@ import { dismissModals } from '../../../rigs/modals'
 import { goBack, openAssets } from '../../../rigs/navigation'
 import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
 import {
+  CLOSE_BUTTON,
   fieldsMissing,
   isSeedPhrase,
   opensWallet,
@@ -31,7 +32,6 @@ const BITCOIN_WORDS = 24
 
 /** The title of the modal that shows the keys. */
 const RAW_KEYS = 'Raw Keys'
-const CLOSE_BUTTON = 'modal-close-button'
 
 /**
  * What the password question says before the keys show: its title, and the
@@ -104,7 +104,9 @@ function requireCreatedKeys(
 }
 
 /**
- * C000035, ported from `maestro/07-wallets/C000035-get-raw-keys.yaml`, which
+ * Case: C000035.
+ *
+ * Ported from `maestro/07-wallets/C000035-get-raw-keys.yaml`, which
  * turned Developer Mode on and read the raw keys of a Bitcoin wallet made with
  * a new account, and of an Ethereum wallet imported from a seed.
  *
@@ -122,7 +124,7 @@ function requireCreatedKeys(
 export default defineHarness({
   id: 'wallets/keys/rawKeys',
   title:
-    "With Developer Mode on, a wallet's menu shows its raw keys once the password is given (C000035)",
+    "With Developer Mode on, a wallet's menu shows its raw keys once the password is given",
   kind: 'e2e',
   covers: [
     'src/actions/WalletListMenuActions.tsx',

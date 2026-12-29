@@ -48,20 +48,24 @@ const DETECT_WAIT_MS = 2 * PHONE_SYNC_MS
 /** How long the app may take to list a token it was just told to turn on. */
 const ENABLE_WAIT_MS = 30000
 
-// Ported from maestro/07-wallets/C000034-detect-disable-tokens.yaml (C000034,
-// "Add/Edit tokens and detect tokens"). That flow made an account in the app
-// and typed a tester seed into the import scene, so the phone's own engine
-// was the first to find the address's tokens and showed the "Tokens Detected"
-// card. No fixture world's wallet holds a token, and no scenario is handed a
-// funded key to type, so the wallet here is the standing Ethereum wallet,
-// which the scenario's CLI imports. Either engine, the CLI's or the phone's,
-// may then be the first to find the token, and only the first one to do so
-// says that it did: the card, and the "Auto Detected Tokens" and "All Tokens"
-// headers its tap alone leads to, are not checked.
+/**
+ * Case: C000034.
+ *
+ * Ported from maestro/07-wallets/C000034-detect-disable-tokens.yaml (C000034,
+ * "Add/Edit tokens and detect tokens"). That flow made an account in the app
+ * and typed a tester seed into the import scene, so the phone's own engine
+ * was the first to find the address's tokens and showed the "Tokens Detected"
+ * card. No fixture world's wallet holds a token, and no scenario is handed a
+ * funded key to type, so the wallet here is the standing Ethereum wallet,
+ * which the scenario's CLI imports. Either engine, the CLI's or the phone's,
+ * may then be the first to find the token, and only the first one to do so
+ * says that it did: the card, and the "Auto Detected Tokens" and "All Tokens"
+ * headers its tap alone leads to, are not checked.
+ */
 export default defineHarness({
   id: 'wallets/tokens/detectAndDisable',
   title:
-    "C000034: a token on a wallet's address is detected and listed, turned off in Add / Edit Tokens, turned on again from Asset Settings, and disabled from its own menu",
+    "A token on a wallet's address is detected and listed, turned off in Add / Edit Tokens, turned on again from Asset Settings, and disabled from its own menu",
   kind: 'e2e',
   covers: [
     'src/components/scenes/ManageTokensScene.tsx',

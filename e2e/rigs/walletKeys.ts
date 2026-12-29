@@ -6,6 +6,9 @@ import { seedWallets } from './seedAddresses'
  * back here: nothing in this file logs, quotes or keeps what it is given.
  */
 
+/** The close button of the modal that shows a key (`EdgeModal`'s own). */
+export const CLOSE_BUTTON = 'modal-close-button'
+
 /** A wallet as a world's `accounts.json` lists it. */
 export interface ListedWallet {
   type: string

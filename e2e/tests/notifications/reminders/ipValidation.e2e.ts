@@ -23,16 +23,20 @@ const RELAUNCHES = 5
 /** Home without the reminder card. */
 const NO_CARD = [{ text: 'Buy Crypto' }, { id: CARD_ID, absent: true }]
 
-// Ported from maestro/12-notifications/C000015-ip-validation-reminder.yaml
-// ("IP Validation Reminder Notification"). As there, the account is made in
-// the app, since a guest account gets no such card. That flow then read the
-// support article's title in the phone's browser; this one checks only that
-// another app came in front, since the article is a page on the public web
-// that no stack serves and whose browser may put its own screens first.
+/**
+ * Case: C000015.
+ *
+ * Ported from maestro/12-notifications/C000015-ip-validation-reminder.yaml
+ * ("IP Validation Reminder Notification"). As there, the account is made in
+ * the app, since a guest account gets no such card. That flow then read the
+ * support article's title in the phone's browser; this one checks only that
+ * another app came in front, since the article is a page on the public web
+ * that no stack serves and whose browser may put its own screens first.
+ */
 export default defineHarness({
   id: 'notifications/reminders/ipValidation',
   title:
-    'C000015: a new account gets the IP validation reminder card once, and a tap on it opens its article',
+    'A new account gets the IP validation reminder card once, and a tap on it opens its article',
   kind: 'e2e',
   covers: [
     'src/components/notification/NotificationView.tsx',

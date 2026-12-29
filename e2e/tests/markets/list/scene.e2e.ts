@@ -67,6 +67,8 @@ async function openMarkets(ctx: EdgeE2eContext): Promise<void> {
 }
 
 /**
+ * Case: C202732.
+ *
  * Ported from `maestro/11-markets/C202732-markets.yaml` (TestRail C202732):
  * the Markets list, its two tappable column headers, and one asset's scene.
  */

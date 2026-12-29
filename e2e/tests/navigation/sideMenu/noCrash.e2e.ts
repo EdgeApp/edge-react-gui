@@ -1,12 +1,21 @@
+import type { EdgeE2eContext } from '../../../core/context'
 import { ELEMENT_TIMEOUT_MS } from '../../../core/device'
 import { defineHarness } from '../../../core/e2eSpec'
+import { CheckpointFailure } from '../../../core/result'
 import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { goBack, openAssets } from '../../../rigs/navigation'
+import { pollUntil } from '../../../rigs/pollUntil'
+import {
+  SHARE_BACK_MS,
+  SHARE_BACK_PRESSES,
+  SHARE_POLL_MS,
+  SHARE_SHEET_MS
+} from '../../../rigs/recovery'
 import { EXIT_PIN, logOutToPin } from '../../../rigs/securitySettings'
 import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
-import { tapFirm } from '../../../rigs/tap'
+import { tapFirm, tapOneOf } from '../../../rigs/tap'
 
 /**
  * Six of the seven rows named by the original test, by their visible labels.
@@ -26,19 +35,88 @@ const MENU_ROWS = [
 const SCENE_HEADER = [{ id: 'sideMenuButton' }, { id: 'chevronBack' }]
 
 /**
- * The share sheet's copy action: "Copy" on Android, "Copy" or "Copy text …"
- * on an iPhone.
+ * The share sheet's copy action, which proves the sheet is up: "Copy" on
+ * Android, "Copy" or "Copy text …" on an iPhone. It is looked for and never
+ * tapped: the phone's clipboard is not the scenario's own.
  */
 const COPY_TEXT = '^Copy.*'
 
 /**
+ * Closes the system share sheet that Share Edge opens, without choosing any
+ * of its actions, the way `rigs/recovery.ts` closes the one that saving
+ * recovery opens. On an iPhone, by the dimmed area above the sheet, whose
+ * label is "dismiss popup", else a `Close` button, for an iOS whose sheet
+ * has one. On Android, by Back once the sheet is in front of the app and has
+ * settled, up to `SHARE_BACK_PRESSES` times, each waiting `SHARE_BACK_MS`
+ * for the app to be in front again: a Back can be lost, or close one layer
+ * of the sheet and leave another. Back is never pressed with the app in
+ * front, where it would close the menu, nor when the phone cannot tell what
+ * is in front.
+ */
+async function closeShareSheet(
+  ctx: EdgeE2eContext,
+  role: string
+): Promise<void> {
+  const device = ctx.device(role)
+  if (ctx.platform(role) !== 'android') {
+    await tapOneOf(device, [{ text: '^dismiss popup$' }, { text: '^Close$' }])
+    return
+  }
+  const app = ctx.app(role)
+  const inFront = async (): Promise<string> =>
+    (await device.foregroundApp()) ?? 'no app'
+  let foreground = await pollUntil(
+    inFront,
+    seen => (seen !== app && seen !== 'no app' ? seen : undefined),
+    {
+      timeoutMs: SHARE_SHEET_MS,
+      intervalMs: SHARE_POLL_MS,
+      failure: seen =>
+        `no share sheet came over the app within ${
+          SHARE_SHEET_MS / 1000
+        } s of Share Edge: ${seen} is in front`
+    }
+  )
+  for (let round = 0; round < SHARE_BACK_PRESSES; ++round) {
+    await device.waitForAnimationToEnd({})
+    // A sheet still closing at the last look can have closed by now:
+    foreground = await inFront()
+    if (foreground === app) return
+    if (foreground !== 'no app') await device.back()
+    try {
+      await pollUntil(inFront, seen => (seen === app ? seen : undefined), {
+        timeoutMs: SHARE_BACK_MS,
+        intervalMs: SHARE_POLL_MS,
+        failure: seen => seen
+      })
+      return
+    } catch (error: unknown) {
+      if (!(error instanceof CheckpointFailure)) throw error
+      foreground = error.message
+    }
+  }
+  throw new CheckpointFailure(
+    `the share sheet did not close on Back within ${
+      SHARE_SHEET_MS / 1000
+    } s: ${foreground} is in front`
+  )
+}
+
+/**
+ * Case: C202842.
+ *
  * Ported from `maestro/12-side-menu/C202842-side-menu-no-crash.yaml`
  * (TestRail C202842): the menu opens the FIO, WalletConnect, scanner
  * and Settings scenes, presents the system share sheet, and signs out.
+ *
+ * The old flow closed the share sheet with its Copy action. That writes to
+ * the clipboard of a phone other people use, so the sheet is closed here
+ * without choosing an action, and its checkpoint saves no picture: a share
+ * sheet lists the phone owner's suggested contacts and apps.
  */
 export default defineHarness({
   id: 'navigation/sideMenu/noCrash',
-  title: 'The seven side menu actions in C202842 open without a crash',
+  title: 'The seven side menu actions open without a crash',
   kind: 'e2e',
   covers: [
     'src/components/themed/SideMenu.tsx',
@@ -47,6 +125,8 @@ export default defineHarness({
     'src/components/scenes/WcConnectionsScene.tsx',
     'src/components/scenes/SettingsScene.tsx',
     'src/actions/ScanActions.tsx',
+    'e2e/rigs/pollUntil.ts',
+    'e2e/rigs/recovery.ts',
     'e2e/rigs/securitySettings.ts'
   ],
   surfaces: {
@@ -137,15 +217,18 @@ export default defineHarness({
       await device.waitForAnimationToEnd({})
 
       // Share Edge opens the phone's own share sheet, with the app behind
-      // it. Copy closes the sheet; the menu stays open underneath:
+      // it. The sheet lists the phone owner's contacts and apps, so its
+      // checkpoint saves no picture, and it is closed without choosing an
+      // action; the menu stays open underneath:
       await openSideMenu(ctx, 'phone')
       await tapFirm(device, { text: 'Share Edge' })
       await ctx.checkpoint('share-sheet', {
         on: 'phone',
         systemScreen: true,
+        screenshot: false,
         expect: [{ text: COPY_TEXT }]
       })
-      await device.tapOn({ text: COPY_TEXT, timeout: ELEMENT_TIMEOUT_MS })
+      await closeShareSheet(ctx, 'phone')
       await device.assertVisible({
         text: 'Close drawer',
         timeout: ELEMENT_TIMEOUT_MS

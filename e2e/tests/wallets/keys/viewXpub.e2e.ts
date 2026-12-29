@@ -29,6 +29,8 @@ const BITCOIN_XPUB = '^[xyz]pub[1-9A-HJ-NP-Za-km-z]{107}$'
 const IS_BITCOIN_XPUB = new RegExp(BITCOIN_XPUB)
 
 /**
+ * Case: C000047.
+ *
  * Ported from `maestro/07-wallets/C000047-view-xpub.yaml`, which read the
  * xpub of a Dash wallet made with the account and of a Dogecoin wallet
  * imported from a seed. The imported half is

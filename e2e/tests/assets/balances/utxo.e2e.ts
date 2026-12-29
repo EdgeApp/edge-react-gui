@@ -63,26 +63,30 @@ interface Held {
  */
 const PHONE_BALANCE_MS = 2 * PHONE_SYNC_MS
 
-// Ported from maestro/10-assets/C184035-utxo-01.yaml (C184035, "UTXO Assets
-// balances load and show correctly"). That flow signed in to a funded tester
-// account and compared each of twelve wallets' balances with a number
-// written in the flow, which went stale whenever the account moved. A stack
-// serves no chain data, a world's wallets are empty, and a secret world takes
-// only Bitcoin, Litecoin and Dogecoin of these chains (`SPEND_READERS`). So
-// this reads standing wallets, which hold real transactions and come from
-// the same tester accounts, and takes each expected balance from the CLI,
-// signed in to the same account, once its own wallet has synced.
-//
-// Not ported: the written amounts themselves. The phone and the CLI run the
-// same currency plugins, so this proves that the app shows the balance its
-// engine worked out, and not that the engine is right about the chain.
-//
-// It sends nothing: the old flow only read, and `ctx.standingKeys` refuses
-// every spend from its first call on.
+/**
+ * Case: C184035.
+ *
+ * Ported from maestro/10-assets/C184035-utxo-01.yaml (C184035, "UTXO Assets
+ * balances load and show correctly"). That flow signed in to a funded tester
+ * account and compared each of twelve wallets' balances with a number
+ * written in the flow, which went stale whenever the account moved. A stack
+ * serves no chain data, a world's wallets are empty, and a secret world takes
+ * only Bitcoin, Litecoin and Dogecoin of these chains (`SPEND_READERS`). So
+ * this reads standing wallets, which hold real transactions and come from
+ * the same tester accounts, and takes each expected balance from the CLI,
+ * signed in to the same account, once its own wallet has synced.
+ *
+ * Not ported: the written amounts themselves. The phone and the CLI run the
+ * same currency plugins, so this proves that the app shows the balance its
+ * engine worked out, and not that the engine is right about the chain.
+ *
+ * It sends nothing: the old flow only read, and `ctx.standingKeys` refuses
+ * every spend from its first call on.
+ */
 export default defineHarness({
   id: 'assets/balances/utxo',
   title:
-    "C184035: each UTXO standing wallet's own scene shows the balance the CLI reads for it",
+    "Each UTXO standing wallet's own scene shows the balance the CLI reads for it",
   kind: 'e2e',
   covers: [
     'src/components/themed/TransactionListTop.tsx',

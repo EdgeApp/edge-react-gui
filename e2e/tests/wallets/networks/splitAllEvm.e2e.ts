@@ -33,8 +33,9 @@ const ETHER = { name: 'My Ether', code: 'ETH' }
 
 /**
  * The networks C000048 split an Ethereum wallet to, in its order, each with
- * the currency code its wallet's row has. Robinhood Chain's code is taken to
- * be ETH: the installed plugin this was checked against does not have it yet.
+ * the currency code its wallet's row has. Robinhood Chain's is ETH, by the
+ * `currencyInfo` of edge-currency-accountbased 4.111.1
+ * (`src/ethereum/info/robinhoodInfo.ts`), a version `package.json` allows.
  */
 const EVM_SPLITS: Array<{ pluginId: string; code: string }> = [
   { pluginId: 'zksync', code: 'ETH' },
@@ -89,17 +90,21 @@ const PEER_WAIT_MS = 180000
 const row = ({ name, code }: NamedWallet): ElementSelector =>
   namedRow(name, code)
 
-// Ported from maestro/07-wallets/C000048-split-all-evm.yaml ("Split EVM
-// networks available"). That flow signed up in the app with one Ethereum
-// wallet, opened its menu's Split Wallet, scrolled to and tapped each of
-// nineteen EVM networks, split, and checked that the wallet list came back
-// with no error on it. Here the account is made for the run, the wallet is
-// created in the app, each network is found by search, and the split wallets
-// are then proved by name on the phone and by address on the peer.
+/**
+ * Case: C000048.
+ *
+ * Ported from maestro/07-wallets/C000048-split-all-evm.yaml ("Split EVM
+ * networks available"). That flow signed up in the app with one Ethereum
+ * wallet, opened its menu's Split Wallet, scrolled to and tapped each of
+ * nineteen EVM networks, split, and checked that the wallet list came back
+ * with no error on it. Here the account is made for the run, the wallet is
+ * created in the app, each network is found by search, and the split wallets
+ * are then proved by name on the phone and by address on the peer.
+ */
 export default defineHarness({
   id: 'wallets/networks/splitAllEvm',
   title:
-    'C000048: an Ethereum wallet splits to every EVM network of the old suite at once',
+    'An Ethereum wallet splits to every EVM network of the old suite at once',
   kind: 'e2e',
   covers: [
     'src/components/scenes/CreateWalletSelectCryptoScene.tsx',

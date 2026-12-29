@@ -28,28 +28,32 @@ const CREATE_WAIT_MS = 30000
  */
 const SYNC_WAIT_MS = PHONE_SYNC_MS
 
-// Ported from maestro/10-assets/C209290-xmr-01.yaml (C209290, "XMR Asset
-// balances load and show correctly"). That flow signed in to a funded tester
-// account and read `0.0112 XMR` on its Monero wallet's own scene.
-//
-// Not ported: the funded balance. Nothing here can put a funded Monero
-// wallet on a phone:
-//   - a stack serves no chain data, and a world's wallets are empty, with
-//     their keys in this public repository;
-//   - a secret world takes only the chains whose spends the runner can read
-//     (`SPEND_READERS` in e2e/runner/spendReaders.ts), and Monero is not one;
-//   - a standing key is imported by the scenario's CLI, which never loads
-//     the Monero plugin (`CLI_DISABLED_PLUGINS`), so the CLI can neither
-//     import such a wallet nor say what it holds.
-// So this makes a Monero wallet in a fresh account and reads the balance its
-// own scene shows, which is zero. It proves that a build with the Monero
-// plugin on makes the wallet, opens it and draws its balance, and nothing
-// about a balance read from the chain: the scene shows `0 XMR` before the
-// engine has synced too.
+/**
+ * Case: C209290.
+ *
+ * Ported from maestro/10-assets/C209290-xmr-01.yaml (C209290, "XMR Asset
+ * balances load and show correctly"). That flow signed in to a funded tester
+ * account and read `0.0112 XMR` on its Monero wallet's own scene.
+ *
+ * Not ported: the funded balance. Nothing here can put a funded Monero
+ * wallet on a phone:
+ *   - a stack serves no chain data, and a world's wallets are empty, with
+ *     their keys in this public repository;
+ *   - a secret world takes only the chains whose spends the runner can read
+ *     (`SPEND_READERS` in e2e/runner/spendReaders.ts), and Monero is not one;
+ *   - a standing key is imported by the scenario's CLI, which never loads
+ *     the Monero plugin (`CLI_DISABLED_PLUGINS`), so the CLI can neither
+ *     import such a wallet nor say what it holds.
+ * So this makes a Monero wallet in a fresh account and reads the balance its
+ * own scene shows, which is zero. It proves that a build with the Monero
+ * plugin on makes the wallet, opens it and draws its balance, and nothing
+ * about a balance read from the chain: the scene shows `0 XMR` before the
+ * engine has synced too.
+ */
 export default defineHarness({
   id: 'assets/balances/monero',
   title:
-    "C209290: a new Monero wallet's own scene shows its zero balance (no funded wallet yet)",
+    "A new Monero wallet's own scene shows its zero balance (no funded wallet yet)",
   kind: 'e2e',
   covers: [
     'src/components/themed/TransactionListTop.tsx',

@@ -2,8 +2,12 @@ import { defineHarness } from '../../../core/e2eSpec'
 import { launchCleared, WELCOME_TEXT } from '../../../rigs/launch'
 
 /**
- * Ports the Maestro flows C310 (launch without crashing) and C311 (relaunch
- * without crashing), `maestro/02-launch-login/`.
+ * Cases: C310 (launch), C311 (relaunch).
+ *
+ * Ported from `maestro/02-launch-login/C310-launch-no-crash.yaml` (C310,
+ * "Launch Edge without crashing"), which is `launch`, and
+ * `maestro/02-launch-login/C311-relaunch-no-crash.yaml` (C311, "Verify
+ * you're able to Re-Launch/Open App"), which is `relaunch`.
  *
  * Neither scenario signs in, so the spec is a `fixture` one that restores no
  * world: the other two kinds need the CLI, which nothing here calls.

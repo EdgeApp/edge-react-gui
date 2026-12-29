@@ -31,25 +31,29 @@ const NETWORKS: Array<{ pluginId: string; token: string }> = [
  */
 const DETECT_WAIT_MS = 2 * PHONE_SYNC_MS
 
-// Ported from maestro/07-wallets/C000036-autodetect-all-networks.yaml
-// ("Autodetect all networks"). That flow signed up in the app, imported the
-// suite's funded tester seed into nine networks through the import scene,
-// checked that no error showed, and scrolled the wallet list for a token of
-// seven of them, which the app had detected and enabled by itself.
-//
-// A seed made for a run holds no token, and no world here has such wallets, so
-// each network's wallet is a standing one: a tester wallet's stored key, which
-// the scenario's CLI imports before the phone signs in. A network with no
-// stored key ends the run as `blocked`. The import scene itself is
-// `wallets/import/seed`'s to prove. Nothing is sent from a standing wallet.
-//
-// Every standing wallet has one name, so a token's row is told by its code.
-// Osmosis and Thorchain, which the flow imported and whose tokens it had
-// already dropped (ION, TCY), are left out.
+/**
+ * Case: C000036.
+ *
+ * Ported from maestro/07-wallets/C000036-autodetect-all-networks.yaml
+ * ("Autodetect all networks"). That flow signed up in the app, imported the
+ * suite's funded tester seed into nine networks through the import scene,
+ * checked that no error showed, and scrolled the wallet list for a token of
+ * seven of them, which the app had detected and enabled by itself.
+ *
+ * A seed made for a run holds no token, and no world here has such wallets, so
+ * each network's wallet is a standing one: a tester wallet's stored key, which
+ * the scenario's CLI imports before the phone signs in. A network with no
+ * stored key ends the run as `blocked`. The import scene itself is
+ * `wallets/import/seed`'s to prove. Nothing is sent from a standing wallet.
+ *
+ * Every standing wallet has one name, so a token's row is told by its code.
+ * Osmosis and Thorchain, which the flow imported and whose tokens it had
+ * already dropped (ION, TCY), are left out.
+ */
 export default defineHarness({
   id: 'wallets/networks/autoDetect',
   title:
-    'C000036: the tokens that funded wallets hold on seven networks are detected and listed',
+    'The tokens that funded wallets hold on seven networks are detected and listed',
   kind: 'e2e',
   covers: [
     'src/components/services/AccountCallbackManager.tsx',

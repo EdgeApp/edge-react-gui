@@ -21,21 +21,25 @@ import { tapFirm } from '../../../rigs/tap'
 /** How long signing out may take, up to the PIN login screen. */
 const LOGOUT_WAIT_MS = 30000
 
-// Ported from maestro/01-accounts/C000001-switch-and-forget-account.yaml
-// ("Switch and forget accounts"). That flow signed in to three tester
-// accounts, each with a PIN, so every logout landed on the PIN login screen.
-// The `three-accounts` world gives a PIN to `pin` alone, so the CLI sets one
-// on `second` and `third` first; nothing types them.
-//
-// `accounts/login/pin#pinAndSwitch` already switches and forgets saved
-// accounts from the same three places. What this one adds is the old flow's
-// own path: three accounts that all have a PIN, the saved username on the
-// password scene after each logout, forgetting the second account in the
-// side menu's list, and forgetting the account the PIN login screen is on.
+/**
+ * Case: C000001.
+ *
+ * Ported from maestro/01-accounts/C000001-switch-and-forget-account.yaml
+ * ("Switch and forget accounts"). That flow signed in to three tester
+ * accounts, each with a PIN, so every logout landed on the PIN login screen.
+ * The `three-accounts` world gives a PIN to `pin` alone, so the CLI sets one
+ * on `second` and `third` first; nothing types them.
+ *
+ * `accounts/login/pin#pinAndSwitch` already switches and forgets saved
+ * accounts from the same three places. What this one adds is the old flow's
+ * own path: three accounts that all have a PIN, the saved username on the
+ * password scene after each logout, forgetting the second account in the
+ * side menu's list, and forgetting the account the PIN login screen is on.
+ */
 export default defineHarness({
   id: 'accounts/login/switchAndForget',
   title:
-    'C000001: three saved accounts are listed, switched between and forgotten from the side menu and both login screens',
+    'Three saved accounts are listed, switched between and forgotten from the side menu and both login screens',
   kind: 'e2e',
   covers: [
     'src/components/scenes/LoginScene.tsx',

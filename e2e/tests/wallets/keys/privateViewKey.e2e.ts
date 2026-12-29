@@ -12,6 +12,7 @@ import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { openAssets } from '../../../rigs/navigation'
 import { tapFirm } from '../../../rigs/tap'
+import { CLOSE_BUTTON } from '../../../rigs/walletKeys'
 import {
   chooseInMenu,
   openWalletMenu,
@@ -43,7 +44,6 @@ const WALLETS = ROWS.map(({ name, type, phoneCode = '' }) => ({
 
 /** The menu's option, and the title of the modal it opens. */
 const PRIVATE_VIEW_KEY = 'Private View Key'
-const CLOSE_BUTTON = 'modal-close-button'
 
 /**
  * How long the four wallets may take to be created, and then to load far
@@ -54,7 +54,9 @@ const CREATE_WAIT_MS = 60000
 const ROWS_WAIT_MS = 60000
 
 /**
- * C000043, ported from `maestro/07-wallets/C000043-private-view-key.yaml`:
+ * Case: C000043.
+ *
+ * Ported from `maestro/07-wallets/C000043-private-view-key.yaml`:
  * a Monero, a Zcash, a Zano and a Pirate Chain wallet, created in the app,
  * each show a private view key of its chain's form, under a warning that
  * names the wallet and above a Copy button.
@@ -71,8 +73,7 @@ const ROWS_WAIT_MS = 60000
  */
 export default defineHarness({
   id: 'wallets/keys/privateViewKey',
-  title:
-    "A privacy wallet's menu shows its private view key, with a warning (C000043)",
+  title: "A privacy wallet's menu shows its private view key, with a warning",
   kind: 'e2e',
   covers: [
     'src/actions/WalletListMenuActions.tsx',
@@ -84,6 +85,7 @@ export default defineHarness({
     'e2e/rigs/createWallet.ts',
     'e2e/rigs/lap.ts',
     'e2e/rigs/readHierarchy.ts',
+    'e2e/rigs/walletKeys.ts',
     'e2e/rigs/walletMenu.ts',
     'e2e/rigs/walletTypes.ts'
   ],

@@ -59,15 +59,19 @@ const WALLETS_WAIT_MS = 120000
  */
 const LOOKUP_WAIT_MS = 30000
 
-// Ported from maestro/07-wallets/C000045-add-edit-tokens.yaml (C000045,
-// "Add/Edit tokens"). That flow made an account in the app and imported a
-// tester seed whose Ethereum address holds MOG; it then read the MOG balance
-// (348,083) after a new login. A world's wallets are empty, so this edits the
-// tokens of the world's own Ethereum wallet and states no balance.
+/**
+ * Case: C000045.
+ *
+ * Ported from maestro/07-wallets/C000045-add-edit-tokens.yaml (C000045,
+ * "Add/Edit tokens"). That flow made an account in the app and imported a
+ * tester seed whose Ethereum address holds MOG; it then read the MOG balance
+ * (348,083) after a new login. A world's wallets are empty, so this edits the
+ * tokens of the world's own Ethereum wallet and states no balance.
+ */
 export default defineHarness({
   id: 'wallets/tokens/addAndEdit',
   title:
-    'C000045: a built-in token is turned on past the first-token warning, a custom token is added by its contract, and a new login keeps both',
+    'A built-in token is turned on past the first-token warning, a custom token is added by its contract, and a new login keeps both',
   kind: 'e2e',
   covers: [
     'src/components/scenes/ManageTokensScene.tsx',

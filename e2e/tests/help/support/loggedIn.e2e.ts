@@ -78,21 +78,25 @@ async function lookInWebView(
   }
 }
 
-// Ported from maestro/13-settings/C999003-help-logged-in.yaml (C999003,
-// "Help modal is correct"): signed in, Help opens from the wallet list, shows
-// its four rows, and each row opens. That flow ran on Android only, with a
-// tester account; this signs in to the world's account on both phones.
-//
-// A spec sees the app's own views, so each page Help opens is proved by its
-// header or its modal, and the page's own content is left to the
-// checkpoint's screenshot. The call row leaves the app, so it goes last
-// (the old flow came back for the official site), and only on Android: an
-// iPhone asks whether to call, and Mason answers a physical iPhone's system
-// prompts by itself, which could place the call.
+/**
+ * Case: C999003.
+ *
+ * Ported from maestro/13-settings/C999003-help-logged-in.yaml (C999003,
+ * "Help modal is correct"): signed in, Help opens from the wallet list, shows
+ * its four rows, and each row opens. That flow ran on Android only, with a
+ * tester account; this signs in to the world's account on both phones.
+ *
+ * A spec sees the app's own views, so each page Help opens is proved by its
+ * header or its modal, and the page's own content is left to the
+ * checkpoint's screenshot. The call row leaves the app, so it goes last
+ * (the old flow came back for the official site), and only on Android: an
+ * iPhone asks whether to call, and Mason answers a physical iPhone's system
+ * prompts by itself, which could place the call.
+ */
 export default defineHarness({
   id: 'help/support/loggedIn',
   title:
-    'Signed in, Help shows its rows, and the knowledge base, the live chat, the official site and the dialer open from it (C999003)',
+    'Signed in, Help shows its rows, and the knowledge base, the live chat, the official site and the dialer open from it',
   kind: 'e2e',
   covers: [
     'src/components/modals/HelpModal.tsx',
