@@ -384,7 +384,8 @@ machine list --all --target <admin target>`.
 - **TTL.** Mason ends a stack after `stackTtlMinutes` (1440, a day), or
   `--ttl <minutes>` (5 or more). Take stacks down yourself when you are done.
 - **The image** is a Mason snapshot `edge-e2e-stack-<hash>-<place>`, named
-  by the pinned servers, the image script and where the pool's pairs are.
+  by the pinned servers, the image script, its cleanup, the disk its builder
+  asks for and where the pool's pairs are.
   Any developer's `stack up` reuses it; `stack image` makes it when it is
   missing, on a builder machine labelled `edge-e2e-image` that is destroyed
   once the snapshot is taken. Two developers making it at once share one.
@@ -449,14 +450,40 @@ with the testing team's DigitalOcean token, raises `POOL_SIZE` in
 
 ## Machine sizes
 
-| Machine           | Size                      | Set by                                        |
-| ----------------- | ------------------------- | --------------------------------------------- |
-| A stack           | at least 4 cores and 8 GB | the settings `stackCores` and `stackMemoryGb` |
-| The image builder | Mason's default           | the image is made from it                     |
+| Machine           | Size                                                    | Set by                                                             |
+| ----------------- | ------------------------------------------------------- | ------------------------------------------------------------------ |
+| A stack           | at least 4 cores, 8 GB and its image's disk, 50 GB      | the settings `stackCores` and `stackMemoryGb`; the image's builder |
+| The image builder | cpu-optimized, at least 4 cores, 8 GB and 50 GB of disk | `stacks/image.ts`                                                  |
 
 Mason places a stack in the region of its address pair; the image builder
 asks for the region of the pool's pairs, and a builder placed anywhere else
 is destroyed and the image blocked.
+
+Every stack needs a disk as large as the one its image's builder got. Mason
+makes test machines only in the pools an admin labels `tester`, in those
+pools' sizes, and gives the cheapest size that fits in a pool with room. The
+cheapest size it knows with 4 cores and 8 GB has 160 GB of disk. No tester
+pool offers that one now, and the builder asks for the `cpu-optimized` class
+so that it does not win if one does.
+
+A builder that got more than 100 GB is destroyed and the image blocked. To
+find out why, ask Mason what a builder gets when every pool has room:
+
+    mason machine platforms 'ubuntu@24.04' --region <the pairs' region> \
+      --cpu-class cpu-optimized --min-cores 4 --min-memory 8 --min-disk 50 \
+      --target <the master>
+
+- It shows 50 to 100 GB: that pool was only full. Try again later.
+- It shows more, or nothing: an admin labels a `cpu-optimized` pool in that
+  region `tester` whose size has at least 4 cores and 8 GB, 50 to 100 GB of
+  disk, and is the cheapest that fits.
+
+An image whose builder got 51 to 100 GB is kept, and the runner says what its
+stacks need each time it uses it. It has the same name as a 50 GB one, so it is
+used until it is deleted. When its stacks are refused, and nobody is making one
+from it, delete it with `mason snapshot delete <image> --target <the master>`.
+Then run `stack image`, once the command above shows 50 GB and that pool has
+room.
 
 ## Compositions and builds
 
