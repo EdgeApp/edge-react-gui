@@ -111,6 +111,7 @@ export class PasswordReminderModalComponent extends React.PureComponent<
           autoFocus={false}
           error={errorMessage}
           placeholder={lstrings.password}
+          testID="passwordReminderModal.passwordInput"
           onChangeText={this.handleChangeText}
           onSubmitEditing={this.handleSubmit}
           secureTextEntry

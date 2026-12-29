@@ -538,6 +538,7 @@ export const TransactionDetailsComponent: React.FC<Props> = props => {
           <EdgeCard>
             <EdgeRow
               rightButtonType="editable"
+              testID="transactionDetails.editPayeeButton"
               icon={
                 hasThumbnail ? (
                   <FastImage
@@ -581,6 +582,7 @@ export const TransactionDetailsComponent: React.FC<Props> = props => {
             <TxCryptoAmountRow transaction={transaction} wallet={wallet} />
             <EdgeRow
               rightButtonType="editable"
+              testID="transactionDetails.editFiatAmountButton"
               title={sprintf(
                 lstrings.transaction_details_amount_in_fiat,
                 defaultFiat
@@ -632,12 +634,14 @@ export const TransactionDetailsComponent: React.FC<Props> = props => {
           <EdgeCard sections>
             <EdgeRow
               rightButtonType="editable"
+              testID="transactionDetails.editCategoryButton"
               title={lstrings.transaction_details_category_title}
               onPress={openCategoryInput}
               body={categoriesText}
             />
             <EdgeRow
               rightButtonType="editable"
+              testID="transactionDetails.editNotesButton"
               title={lstrings.transaction_details_notes_title}
               body={
                 localMetadata.notes == null || localMetadata.notes.trim() === ''

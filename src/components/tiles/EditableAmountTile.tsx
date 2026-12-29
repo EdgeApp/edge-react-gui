@@ -27,6 +27,9 @@ interface Props {
   lockInputs: boolean
   compressed?: boolean
   onPress: () => void
+
+  // Forwarded to the row's right-side action button, for UI test automation:
+  testID?: string
 }
 
 export const EditableAmountTile: React.FC<Props> = props => {
@@ -43,7 +46,8 @@ export const EditableAmountTile: React.FC<Props> = props => {
     displayDenomination,
     lockInputs,
     onPress,
-    compressed = false
+    compressed = false,
+    testID
   } = props
   const isoFiatCurrencyCode = useSelector(
     state => state.ui.settings.defaultIsoFiat
@@ -96,6 +100,7 @@ export const EditableAmountTile: React.FC<Props> = props => {
           rightButtonType={lockInputs ? 'none' : 'delete'}
           title={title}
           body={`Amount: ${cryptoAmountSyntax} (${fiatAmountSyntax})`}
+          testID={testID}
           onPress={onPress}
         />
       </EdgeAnim>
@@ -110,6 +115,7 @@ export const EditableAmountTile: React.FC<Props> = props => {
         <EdgeRow
           rightButtonType={lockInputs ? 'none' : 'editable'}
           title={title}
+          testID={testID}
           onPress={lockInputs ? undefined : onPress}
         >
           <EdgeText

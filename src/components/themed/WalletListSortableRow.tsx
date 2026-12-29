@@ -29,10 +29,13 @@ import { EdgeText } from './EdgeText'
 
 interface Props {
   wallet?: EdgeCurrencyWallet
+
+  // Identifies the row. The drag handle gets `${testID}.dragHandle`:
+  testID?: string
 }
 
 const WalletListSortableRowComponent: React.FC<Props> = props => {
-  const { wallet } = props
+  const { wallet, testID } = props
 
   const handleDrag = useReorderableDrag()
 
@@ -96,6 +99,7 @@ const WalletListSortableRowComponent: React.FC<Props> = props => {
       <EdgeTouchableOpacity
         delayLongPress={1}
         style={styles.handleContainer}
+        testID={testID == null ? undefined : `${testID}.dragHandle`}
         onLongPress={handleDrag}
       >
         <View style={styles.iconContainer}>

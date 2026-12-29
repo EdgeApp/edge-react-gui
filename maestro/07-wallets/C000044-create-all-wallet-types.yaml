@@ -37,9 +37,9 @@ tags:
       # option 1
       # Preferred quicker method, but iOS wallet search is not currently reliable when maestro types too fast
     #   - tapOn:
-    #       id: "undefined.textInput"
+    #       id: "WalletListScene-SearchFooter.textInput"
     #   - tapOn:
-    #       id: "undefined.clearIcon"
+    #       id: "WalletListScene-SearchFooter.clearIcon"
     #   - inputText: ${walletNames[index]}
     #   - assertVisible: ${"My .*"}
       

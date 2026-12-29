@@ -249,6 +249,7 @@ export const ScanModal: React.FC<Props> = props => {
               <EdgeTouchableOpacity
                 style={styles.iconButton}
                 onPress={handleFlash}
+                testID="scanModal.flashButton"
               >
                 <Ionicon
                   style={styles.icon}
@@ -259,6 +260,7 @@ export const ScanModal: React.FC<Props> = props => {
               <EdgeTouchableOpacity
                 style={styles.iconButton}
                 onPress={handleAlbum}
+                testID="scanModal.albumButton"
               >
                 <Ionicon style={styles.icon} name="albums-outline" />
                 <EdgeText>{lstrings.fragment_send_album}</EdgeText>

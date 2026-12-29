@@ -534,7 +534,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
             accessibilityState={
               {
                 "busy": undefined,
-                "checked": undefined,
+                "checked": true,
                 "disabled": false,
                 "expanded": undefined,
                 "selected": undefined,
@@ -702,7 +702,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
             accessibilityState={
               {
                 "busy": undefined,
-                "checked": undefined,
+                "checked": false,
                 "disabled": false,
                 "expanded": undefined,
                 "selected": undefined,
@@ -870,7 +870,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
             accessibilityState={
               {
                 "busy": undefined,
-                "checked": undefined,
+                "checked": false,
                 "disabled": false,
                 "expanded": undefined,
                 "selected": undefined,
@@ -1038,7 +1038,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
             accessibilityState={
               {
                 "busy": undefined,
-                "checked": undefined,
+                "checked": false,
                 "disabled": false,
                 "expanded": undefined,
                 "selected": undefined,
@@ -1206,7 +1206,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
             accessibilityState={
               {
                 "busy": undefined,
-                "checked": undefined,
+                "checked": false,
                 "disabled": false,
                 "expanded": undefined,
                 "selected": undefined,

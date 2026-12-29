@@ -30,6 +30,9 @@ interface Props {
 
   // From EdgeButton
   layout?: 'row' | 'column' | 'solo'
+
+  // Forwarded to the pressable view, for UI test automation:
+  testID?: string
 }
 
 /**
@@ -46,7 +49,8 @@ export const MainButton: React.FC<Props> = props => {
     onPress,
     type = 'primary',
     layout,
-    spinner = false
+    spinner = false,
+    testID
   } = props
 
   return (
@@ -58,6 +62,7 @@ export const MainButton: React.FC<Props> = props => {
       spinner={spinner}
       type={type === 'escape' ? 'tertiary' : type}
       layout={layout}
+      testID={testID}
     >
       {children}
     </EdgeButton>

@@ -202,6 +202,7 @@ export class ChangeMiningFeeComponent extends React.PureComponent<
           <FilledTextInput
             aroundRem={1}
             key={key}
+            testID={`changeMiningFee.customFeeInput.${key}`}
             autoFocus={false}
             autoCorrect={false}
             onChangeText={text => {

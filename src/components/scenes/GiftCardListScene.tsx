@@ -242,7 +242,10 @@ export const GiftCardListScene: React.FC<Props> = (props: Props) => {
     []
   )
 
-  const renderCard = (order: PhazeDisplayOrder): React.ReactElement => {
+  const renderCard = (
+    order: PhazeDisplayOrder,
+    index: number
+  ): React.ReactElement => {
     const status = getCardStatus(order)
 
     if (status === 'redeemed') {
@@ -276,6 +279,7 @@ export const GiftCardListScene: React.FC<Props> = (props: Props) => {
     return (
       <View key={order.quoteId} style={styles.cardContainer}>
         <GiftCardDisplayCard
+          testID={`giftCardList.orderCard.${String(index)}`}
           order={order}
           status={status}
           onMenuPress={() => {
@@ -391,7 +395,7 @@ export const GiftCardListScene: React.FC<Props> = (props: Props) => {
                 ) : null}
 
                 {/* Active Cards Section */}
-                {activeOrders.map(order => renderCard(order))}
+                {activeOrders.map((order, index) => renderCard(order, index))}
 
                 {/* Redeemed Cards Section */}
                 {redeemedOrders.length > 0 && (
@@ -402,7 +406,9 @@ export const GiftCardListScene: React.FC<Props> = (props: Props) => {
                       </EdgeText>
                       <DividerLineUi4 extendRight />
                     </View>
-                    {redeemedOrders.map(order => renderCard(order))}
+                    {redeemedOrders.map((order, index) =>
+                      renderCard(order, index)
+                    )}
                   </>
                 )}
               </>

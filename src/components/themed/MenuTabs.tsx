@@ -69,6 +69,17 @@ const title: Readonly<Record<string, string>> = {
   devTab: lstrings.title_dev_tab
 }
 
+// Stable test ids, keyed by route name and never by the translated label:
+const tabTestIds: Readonly<Record<string, string>> = {
+  home: 'tabBar.homeTab',
+  walletsTab: 'tabBar.assetsTab',
+  buyTab: 'tabBar.buyTab',
+  sellTab: 'tabBar.sellTab',
+  swapTab: 'tabBar.swapTab',
+  extraTab: 'tabBar.extraTab',
+  devTab: 'tabBar.devTab'
+}
+
 export const MenuTabs = (props: BottomTabBarProps): React.ReactElement => {
   const { navigation, state } = props
   const theme = useTheme()
@@ -317,9 +328,11 @@ const Tab = ({
   return (
     <TabContainer
       accessible={false}
+      accessibilityState={{ selected: isActive }}
       insetBottom={insets.bottom}
       key={route.key}
       onPress={handleOnPress}
+      testID={tabTestIds[route.name]}
     >
       {icon[route.name]}
       <Label

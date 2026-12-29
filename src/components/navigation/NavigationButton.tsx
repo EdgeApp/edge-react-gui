@@ -11,6 +11,9 @@ interface Props {
   children: React.ReactNode
   paddingRem?: number[] | number
   onPress: () => void
+
+  // Lets tests and agents target the touchable itself:
+  testID?: string
 }
 
 /**
@@ -18,7 +21,7 @@ interface Props {
  * Place a child element, such as an icon or text element in here.
  */
 export const NavigationButton: React.FC<Props> = props => {
-  const { children, paddingRem: marginRem, onPress } = props
+  const { children, paddingRem: marginRem, onPress, testID } = props
   const theme = useTheme()
 
   const frame = useSafeAreaFrame()
@@ -38,6 +41,7 @@ export const NavigationButton: React.FC<Props> = props => {
       accessible={false}
       style={touchableStyle}
       onPress={onPress}
+      testID={testID}
     >
       {children}
     </EdgeTouchableOpacity>

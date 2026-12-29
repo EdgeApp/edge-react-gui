@@ -495,6 +495,7 @@ exports[`CreateWalletAccountSelect renders 1`] = `
               },
             ]
           }
+          testID="createWalletAccountSetup.handleInput"
         >
           <View
             collapsable={false}
@@ -767,7 +768,7 @@ exports[`CreateWalletAccountSelect renders 1`] = `
                   },
                 ]
               }
-              testID="undefined.textInput"
+              testID="createWalletAccountSetup.handleInput.textInput"
               textAlignVertical="top"
             />
           </View>
@@ -808,7 +809,7 @@ exports[`CreateWalletAccountSelect renders 1`] = `
                 "paddingVertical": 28,
               }
             }
-            testID="undefined.clearIcon"
+            testID="createWalletAccountSetup.handleInput.clearIcon"
           >
             <View
               collapsable={false}

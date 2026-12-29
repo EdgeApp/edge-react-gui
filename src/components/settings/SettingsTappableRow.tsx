@@ -26,6 +26,9 @@ interface Props {
   // If the callback returns a promise, the row will disable itself
   // and show a spinner until the promise resolves.
   onPress?: () => void | Promise<void>
+
+  // Lets tests and agents target the row:
+  testID?: string
 }
 
 /**
@@ -39,7 +42,8 @@ const SettingsTappableRowComponent: React.FC<Props> = props => {
     disabled,
     dangerous,
     label,
-    onPress
+    onPress,
+    testID
   } = props
   const theme = useTheme()
   const style = {
@@ -67,6 +71,7 @@ const SettingsTappableRowComponent: React.FC<Props> = props => {
       label={label}
       right={rightIcon}
       onPress={onPress}
+      testID={testID}
     >
       {children}
     </SettingsRow>

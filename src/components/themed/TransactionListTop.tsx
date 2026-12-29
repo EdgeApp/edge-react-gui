@@ -543,6 +543,7 @@ export const TransactionListTop: React.FC<Props> = props => {
           <EdgeTouchableOpacity
             accessible={false}
             style={styles.balanceBoxWalletNameContainer}
+            testID="walletDetails.walletPickerButton"
             onPress={handleOpenWalletListModal}
           >
             <WalletIcon
@@ -570,6 +571,7 @@ export const TransactionListTop: React.FC<Props> = props => {
         </View>
         <EdgeTouchableOpacity
           accessible={false}
+          testID="walletDetails.balanceVisibilityButton"
           onPress={handleBalanceVisibility}
         >
           <View style={styles.balanceBoxCryptoBalanceContainer}>
@@ -809,6 +811,7 @@ export const TransactionListTop: React.FC<Props> = props => {
         <IconButton
           label={lstrings.fragment_request_subtitle}
           onPress={handleRequest}
+          testID="walletDetails.requestButton"
         >
           <Ionicons
             name="arrow-down"
@@ -819,6 +822,7 @@ export const TransactionListTop: React.FC<Props> = props => {
         <IconButton
           label={lstrings.fragment_send_subtitle}
           onPress={handleSend}
+          testID="walletDetails.sendButton"
         >
           <Ionicons
             name="arrow-up"
@@ -834,6 +838,7 @@ export const TransactionListTop: React.FC<Props> = props => {
             }
             label={getUkCompliantString(countryCode, 'stake_earn_button_label')}
             onPress={handleStakePress}
+            testID="walletDetails.earnButton"
             superscriptLabel={bestApyText}
           >
             <Feather
@@ -846,6 +851,7 @@ export const TransactionListTop: React.FC<Props> = props => {
         {hideSwap ? null : (
           <IconButton
             label={lstrings.trade_currency}
+            testID="walletDetails.tradeButton"
             onPress={
               countryCode === 'GB'
                 ? () => {

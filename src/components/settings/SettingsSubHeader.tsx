@@ -6,6 +6,9 @@ import { UnscaledText } from '../text/UnscaledText'
 
 interface Props {
   label: string
+
+  // Lets tests and agents target the row:
+  testID?: string
 }
 
 /**
@@ -13,12 +16,12 @@ interface Props {
  * Place this below a settings header row.
  */
 export const SettingsSubHeader: React.FC<Props> = props => {
-  const { label } = props
+  const { label, testID } = props
   const theme = useTheme()
   const styles = getStyles(theme)
 
   return (
-    <View style={styles.instructionArea}>
+    <View style={styles.instructionArea} testID={testID}>
       <UnscaledText style={styles.instructionText}>{label}</UnscaledText>
     </View>
   )

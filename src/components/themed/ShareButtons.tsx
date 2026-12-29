@@ -58,17 +58,20 @@ export const ShareButtons: React.FC<Props> = props => {
           icon="FIO-geometric"
           text={lstrings.fio_reject_request_title}
           onPress={openFioAddressModal}
+          testID="request.fioRequestButton"
         />
       )}
       <ShareButton
         icon="Copy-icon"
         text={lstrings.fragment_request_copy_title}
         onPress={copyToClipboard}
+        testID="request.copyButton"
       />
       <ShareButton
         icon="FIO-share"
         text={lstrings.string_share}
         onPress={openShareModal}
+        testID="request.shareButton"
       />
     </View>
   )
@@ -78,8 +81,9 @@ const ShareButton: React.FC<{
   text: string
   onPress: () => Promise<void>
   icon: string
+  testID?: string
 }> = props => {
-  const { icon, text, onPress } = props
+  const { icon, text, onPress, testID } = props
   const theme = useTheme()
   const styles = getStyles(theme)
 
@@ -87,6 +91,7 @@ const ShareButton: React.FC<{
     <EdgeTouchableOpacity
       accessible={false}
       style={styles.button}
+      testID={testID}
       onPress={onPress}
     >
       <Fontello

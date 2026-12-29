@@ -303,7 +303,10 @@ export const LoanDetailsSceneComponent = (props: Props): React.ReactElement => {
     <SceneWrapper>
       <SceneHeader
         tertiary={
-          <EdgeTouchableOpacity onPress={handleInfoIconPress}>
+          <EdgeTouchableOpacity
+            onPress={handleInfoIconPress}
+            testID="loanDetails.infoButton"
+          >
             <Ionicon
               name="information-circle-outline"
               size={theme.rem(1.25)}

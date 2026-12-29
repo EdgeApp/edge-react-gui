@@ -47,6 +47,9 @@ interface Props {
   onGetHelpPress?: () => void
   /** Called when user taps redeem and completes viewing (webview closes) */
   onRedeemComplete?: () => void
+
+  // Identifies the card. The menu button gets `${testID}.menuButton`:
+  testID?: string
 }
 
 /**
@@ -55,7 +58,14 @@ interface Props {
  * and redemption link overlaid.
  */
 export const GiftCardDisplayCard: React.FC<Props> = props => {
-  const { order, status, onMenuPress, onGetHelpPress, onRedeemComplete } = props
+  const {
+    order,
+    status,
+    onMenuPress,
+    onGetHelpPress,
+    onRedeemComplete,
+    testID = 'giftCardDisplayCard'
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
 
@@ -110,7 +120,10 @@ export const GiftCardDisplayCard: React.FC<Props> = props => {
         {/* Top row: Amount + Brand name (left) + Menu icon (right) */}
         <View style={styles.topRow1}>
           <EdgeText style={styles.amountText}>{formattedAmount}</EdgeText>
-          <EdgeTouchableOpacity onPress={onMenuPress}>
+          <EdgeTouchableOpacity
+            onPress={onMenuPress}
+            testID={`${testID}.menuButton`}
+          >
             <DotsThreeVerticalIcon
               size={theme.rem(1)}
               color={theme.giftCardText}

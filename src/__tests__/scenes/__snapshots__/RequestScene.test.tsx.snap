@@ -1334,6 +1334,7 @@ exports[`Request should render with loaded props 1`] = `
                       "paddingTop": 22,
                     }
                   }
+                  testID="flipInput.flipButton"
                 >
                   <Text
                     adjustsFontSizeToFit={true}
@@ -1941,6 +1942,7 @@ exports[`Request should render with loaded props 1`] = `
                         "opacity": 1,
                       }
                     }
+                    testID="flipInput.clearButton"
                   >
                     <Text
                       allowFontScaling={false}
@@ -2247,6 +2249,7 @@ exports[`Request should render with loaded props 1`] = `
             "opacity": 1,
           }
         }
+        testID="request.fioRequestButton"
       >
         <Text
           allowFontScaling={false}
@@ -2332,6 +2335,7 @@ exports[`Request should render with loaded props 1`] = `
             "opacity": 1,
           }
         }
+        testID="request.copyButton"
       >
         <Text
           allowFontScaling={false}
@@ -2417,6 +2421,7 @@ exports[`Request should render with loaded props 1`] = `
             "opacity": 1,
           }
         }
+        testID="request.shareButton"
       >
         <Text
           allowFontScaling={false}

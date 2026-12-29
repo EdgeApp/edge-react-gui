@@ -1090,6 +1090,7 @@ exports[`CreateWalletEditNameComponent should render with loading props 1`] = `
               "position": "relative",
             }
           }
+          testID="createWalletEditName.createButton"
         >
           <ExpoLinearGradient
             colors={
@@ -1243,6 +1244,7 @@ exports[`CreateWalletEditNameComponent should render with loading props 1`] = `
               "position": "relative",
             }
           }
+          testID="createWalletEditName.importButton"
         >
           <ExpoLinearGradient
             colors={

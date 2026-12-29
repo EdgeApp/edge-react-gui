@@ -753,11 +753,13 @@ export const SwapCreateScene: React.FC<Props> = props => {
             primary={{
               label: lstrings.string_next_capitalized,
               onPress: handleNext,
-              disabled: isNextHidden
+              disabled: isNextHidden,
+              testID: 'swapCreate.nextButton'
             }}
             tertiary={{
               label: lstrings.string_cancel_cap,
-              onPress: handleCancelKeyPress
+              onPress: handleCancelKeyPress,
+              testID: 'swapCreate.cancelButton'
             }}
           />
         )
@@ -771,6 +773,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
                 type="secondary"
                 onPress={handleFromSelectWallet}
                 marginRem={[1, 0]}
+                testID="swapCreate.selectFromWalletButton"
                 label={lstrings.select_src_wallet}
               />
             ) : (
@@ -790,12 +793,17 @@ export const SwapCreateScene: React.FC<Props> = props => {
                 tokenId={fromTokenId}
                 wallet={fromWallet}
                 walletPillTestID="swapFromWalletPill"
+                testID="swapCreate.fromAmountInput"
               />
             )}
           </EdgeAnim>
           <EdgeAnim>
             <LineTextDivider lowerCased>
-              <ButtonBox onPress={handleFlipWalletPress} paddingRem={[0, 0.5]}>
+              <ButtonBox
+                onPress={handleFlipWalletPress}
+                paddingRem={[0, 0.5]}
+                testID="swapCreate.flipButton"
+              >
                 <SwapVerticalIcon
                   color={theme.iconTappable}
                   size={theme.rem(2)}
@@ -803,7 +811,10 @@ export const SwapCreateScene: React.FC<Props> = props => {
               </ButtonBox>
               {hasMaxSpend ? (
                 <MaxButtonContainerView>
-                  <EdgeTouchableOpacity onPress={handleMaxPress}>
+                  <EdgeTouchableOpacity
+                    onPress={handleMaxPress}
+                    testID="swapCreate.maxButton"
+                  >
                     <MaxButtonText>{lstrings.string_max_cap}</MaxButtonText>
                   </EdgeTouchableOpacity>
                 </MaxButtonContainerView>
@@ -816,6 +827,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
                 type="secondary"
                 onPress={handleToSelectWallet}
                 marginRem={[1, 0]}
+                testID="swapCreate.selectToWalletButton"
                 label={lstrings.select_recv_wallet}
               />
             ) : (
@@ -834,6 +846,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
                 tokenId={toTokenId}
                 wallet={toWallet}
                 walletPillTestID="swapToWalletPill"
+                testID="swapCreate.toAmountInput"
                 heading={lstrings.exchange_title_receiving}
               />
             )}
@@ -867,7 +880,8 @@ export const SwapCreateScene: React.FC<Props> = props => {
               <SceneButtons
                 primary={{
                   label: lstrings.string_next_capitalized,
-                  onPress: handleNext
+                  onPress: handleNext,
+                  testID: 'swapCreate.nextButton'
                 }}
               />
             )}

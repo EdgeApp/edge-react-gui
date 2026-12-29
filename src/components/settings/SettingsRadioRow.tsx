@@ -21,13 +21,16 @@ interface Props {
   // If the callback returns a promise, the row will disable itself
   // and show a spinner until the promise resolves.
   onPress?: () => void | Promise<void>
+
+  // Lets tests and agents target the row:
+  testID?: string
 }
 
 /**
  * A settings row with a radio selector on the right side.
  */
 const SettingsRadioRowComponent: React.FC<Props> = props => {
-  const { children, disabled = false, label, value, onPress } = props
+  const { children, disabled = false, label, value, onPress, testID } = props
   const theme = useTheme()
 
   const style = {
@@ -55,10 +58,12 @@ const SettingsRadioRowComponent: React.FC<Props> = props => {
   )
   return (
     <SettingsRow
+      accessibilityState={{ checked: value, disabled }}
       disabled={disabled}
       label={label}
       right={rightIcon}
       onPress={onPress}
+      testID={testID}
     >
       {children}
     </SettingsRow>

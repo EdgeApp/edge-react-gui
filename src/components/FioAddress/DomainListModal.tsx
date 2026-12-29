@@ -199,6 +199,7 @@ class DomainListModalComponent extends React.Component<Props, State> {
           returnKeyType="search"
           autoCapitalize="none"
           placeholder={lstrings.fio_domain_label}
+          testID="domainListModal.searchInput"
           onChangeText={this.onSearchFilterChange}
           onSubmitEditing={this.selectCustom}
           value={input}

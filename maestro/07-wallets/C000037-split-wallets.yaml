@@ -71,7 +71,7 @@ tags:
 - inputRandomText
 ## Unable to target text input field to test changing name
 # - copyTextFrom:
-#     id: "undefined.textInput"
+#     id: "walletSettingsNameInput.textInput"
 # - evalScript: ${var newETHName = maestro.copiedText}
 # - tapOn: Done
 - assertVisible: Done

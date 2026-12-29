@@ -19,6 +19,9 @@ interface Props {
   pinned?: boolean
   iconUri?: string
 
+  // Identifies the card. The close button gets `${testID}.closeButton`:
+  testID?: string
+
   onPress: () => void | Promise<void>
   onClose?: () => void | Promise<void>
 }
@@ -34,6 +37,7 @@ export const NotificationCenterRow: React.FC<Props> = props => {
     type,
     message,
     pinned = false,
+    testID,
     onPress,
     onClose
   } = props
@@ -49,6 +53,7 @@ export const NotificationCenterRow: React.FC<Props> = props => {
           title={title}
           type={type}
           iconUri={iconUri}
+          testID={testID}
           onPress={onPress}
           onClose={onClose}
         />
@@ -66,6 +71,7 @@ interface NotificationCenterCardProps {
   /** If true, no close button is present, and the notification will remain
    * visible if the body is tapped. Default false. */
   iconUri?: string
+  testID?: string
 
   onPress: () => void | Promise<void>
   onClose?: () => void | Promise<void>
@@ -75,7 +81,7 @@ const NotificationCenterCard: React.FC<NotificationCenterCardProps> = props => {
   const theme = useTheme()
   const styles = getStyles(theme)
 
-  const { date, title, type, message, onPress, onClose } = props
+  const { date, title, type, message, testID, onPress, onClose } = props
   const {
     iconUri = type === 'warning'
       ? getThemedIconUri(theme, 'notifications/icon-warning')
@@ -122,7 +128,11 @@ const NotificationCenterCard: React.FC<NotificationCenterCardProps> = props => {
         </View>
       </EdgeTouchableOpacity>
       {onClose == null ? null : (
-        <EdgeTouchableOpacity style={styles.closeButton} onPress={handleClose}>
+        <EdgeTouchableOpacity
+          style={styles.closeButton}
+          onPress={handleClose}
+          testID={testID == null ? undefined : `${testID}.closeButton`}
+        >
           <CloseIcon color={theme.iconTappable} size={theme.rem(1.25)} />
         </EdgeTouchableOpacity>
       )}

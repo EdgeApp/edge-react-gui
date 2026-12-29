@@ -75,6 +75,10 @@ export interface Props {
   onBlur?: () => void
   onFocus?: () => void
   onNext?: () => void
+
+  // Prefix for the test ids of the flip and clear buttons. A scene that
+  // renders two flip inputs must pass a distinct id to each:
+  testID?: string
 }
 
 const FLIP_DURATION = 300
@@ -108,7 +112,8 @@ export const FlipInput2 = React.forwardRef<FlipInputRef, Props>(
       // Events:
       onBlur,
       onFocus,
-      onNext
+      onNext,
+      testID = 'flipInput'
     } = props
     const animatedValue = useSharedValue<number>(forceFieldNum)
 
@@ -289,7 +294,11 @@ export const FlipInput2 = React.forwardRef<FlipInputRef, Props>(
         {renderHeader != null ? renderHeader() : null}
 
         <InputContainerView>
-          <ButtonBox onPress={onToggleFlipInput} paddingRem={[1, 0.5, 1, 1]}>
+          <ButtonBox
+            onPress={onToggleFlipInput}
+            paddingRem={[1, 0.5, 1, 1]}
+            testID={`${testID}.flipButton`}
+          >
             {renderIcon != null ? (
               renderIcon()
             ) : (
@@ -325,7 +334,11 @@ export const FlipInput2 = React.forwardRef<FlipInputRef, Props>(
             </InputTextView>
           </AmountFieldContainerTouchable>
           <SideContainer scale={clearIconScale}>
-            <EdgeTouchableOpacity accessible onPress={handleClearPress}>
+            <EdgeTouchableOpacity
+              accessible
+              onPress={handleClearPress}
+              testID={`${testID}.clearButton`}
+            >
               <CloseIconAnimated color={clearIconColor} size={clearIconSize} />
             </EdgeTouchableOpacity>
           </SideContainer>

@@ -277,6 +277,7 @@ const CreateWalletImportComponent = (props: Props): React.JSX.Element => {
             onChangeText={setImportText}
             returnKeyType="none"
             ref={textInputRef}
+            testID="createWalletImport.keyInput"
           />
           {importOptsEntries.length > 0 ? (
             <EdgeText style={styles.optionsHeading}>
@@ -330,10 +331,12 @@ const CreateWalletImportComponent = (props: Props): React.JSX.Element => {
                         handleOptionChange(text, pluginId, opt)
                       }}
                       returnKeyType={returnKeyType}
+                      testID={`createWalletImport.optionInput.${pluginId}.${opt.optionName}`}
                     />
                     {knowledgeBaseUri != null ? (
                       <EdgeTouchableOpacity
                         style={styles.infoButton}
+                        testID={`createWalletImport.optionInfoButton.${pluginId}.${opt.optionName}`}
                         onPress={() => {
                           Linking.openURL(knowledgeBaseUri).catch(
                             (err: unknown) => {
@@ -357,7 +360,8 @@ const CreateWalletImportComponent = (props: Props): React.JSX.Element => {
             primary={{
               label: lstrings.string_next_capitalized,
               disabled: disableNextButton,
-              onPress: handleNext
+              onPress: handleNext,
+              testID: 'createWalletImport.nextButton'
             }}
           />
         </KeyboardAwareScrollView>

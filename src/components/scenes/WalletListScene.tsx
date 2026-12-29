@@ -159,11 +159,13 @@ export const WalletListScene: React.FC<Props> = props => {
         <SceneButtons
           primary={{
             label: lstrings.wallet_list_add_wallet,
-            onPress: handlePressAddWallets
+            onPress: handlePressAddWallets,
+            testID: 'walletList.addWalletButton'
           }}
           secondary={{
             label: lstrings.add_custom_token,
-            onPress: handlePressAddEditToken
+            onPress: handlePressAddEditToken,
+            testID: 'walletList.addCustomTokenButton'
           }}
         />
       )
@@ -173,11 +175,13 @@ export const WalletListScene: React.FC<Props> = props => {
         <SceneButtons
           primary={{
             label: lstrings.wallet_list_add_wallet,
-            onPress: handlePressAddWallets
+            onPress: handlePressAddWallets,
+            testID: 'walletList.addWalletButton'
           }}
           secondary={{
             label: lstrings.restore_wallets_modal_title,
-            onPress: handlePressRestoreWallets
+            onPress: handlePressRestoreWallets,
+            testID: 'walletList.restoreWalletsButton'
           }}
         />
       )
@@ -186,7 +190,8 @@ export const WalletListScene: React.FC<Props> = props => {
       <SceneButtons
         secondary={{
           label: lstrings.wallet_list_add_wallet,
-          onPress: handlePressAddWallets
+          onPress: handlePressAddWallets,
+          testID: 'walletList.addWalletButton'
         }}
       />
     )
@@ -216,6 +221,7 @@ export const WalletListScene: React.FC<Props> = props => {
               type="primary"
               label={lstrings.string_done_cap}
               onPress={handlePressDone}
+              testID="walletList.sortDoneButton"
             />
           </View>
         </SceneFooterWrapper>
