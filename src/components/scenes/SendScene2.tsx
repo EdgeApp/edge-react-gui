@@ -3,7 +3,6 @@ import { asMaybe } from 'cleaners'
 import {
   asMaybeInsufficientFundsError,
   asMaybeNoAmountSpecifiedError,
-  asMaybePendingFundsError,
   asMaybeSwapCurrencyError,
   type EdgeAccount,
   type EdgeAddress,
@@ -137,7 +136,10 @@ import {
   getSendSwapMode,
   makeSwapConversionValues
 } from '../../util/swapConversionValues'
-import { processSwapQuoteError } from '../../util/swapErrorDisplay'
+import {
+  getPendingFundsMessage,
+  processSwapQuoteError
+} from '../../util/swapErrorDisplay'
 import { logEvent } from '../../util/tracking'
 import {
   convertTransactionFeeToDisplayFee,
@@ -3407,17 +3409,13 @@ const SendComponent: React.FC<Props> = props => {
           console.log(err)
           const errorCasted =
             err instanceof Error ? err : new Error(String(err))
-          if (asMaybePendingFundsError(err) != null) {
+          const pendingFundsMessage = getPendingFundsMessage(err)
+          if (pendingFundsMessage != null) {
             // The wallet refused the deposit before submitting it, the same
             // refusal the plain-send path re-arms on, so nothing was sent:
             broadcastAttemptedRef.current = false
             setSwapError(
-              new I18nError(
-                lstrings.transaction_failure,
-                errorCasted.message !== ''
-                  ? errorCasted.message
-                  : lstrings.send_funds_not_spendable_error_message
-              )
+              new I18nError(lstrings.transaction_failure, pendingFundsMessage)
             )
           } else {
             logActivity(
@@ -3699,6 +3697,7 @@ const SendComponent: React.FC<Props> = props => {
       } catch (err: unknown) {
         console.log(err)
         const errorCasted = err instanceof Error ? err : new Error(String(err))
+        const pendingFundsMessage = getPendingFundsMessage(err)
         let error = err
 
         if (errorCasted.name === 'ErrorAlgoRecipientNotActivated') {
@@ -3751,7 +3750,7 @@ const SendComponent: React.FC<Props> = props => {
             lstrings.transaction_failure,
             lstrings.transaction_failure_504_message
           )
-        } else if (asMaybePendingFundsError(error) != null) {
+        } else if (pendingFundsMessage != null) {
           // A wallet that was spendable when the transaction was built can
           // still refuse it at broadcast, which the plugin reports this way.
           // The plugin's own text names the reason (syncing, rescanning,
@@ -3762,9 +3761,7 @@ const SendComponent: React.FC<Props> = props => {
           broadcastAttemptedRef.current = false
           error = new I18nError(
             lstrings.transaction_failure,
-            errorCasted.message !== ''
-              ? errorCasted.message
-              : lstrings.send_funds_not_spendable_error_message
+            pendingFundsMessage
           )
         }
 
@@ -3992,15 +3989,13 @@ const SendComponent: React.FC<Props> = props => {
         // this way, and the generic error card blames the network for it.
         // Ethereum's pending-transaction case is excluded because it has its
         // own warning card below:
-        const pendingFundsError = isTxPending
+        const pendingFundsMessage = isTxPending
           ? undefined
-          : asMaybePendingFundsError(error)
-        if (pendingFundsError != null) {
+          : getPendingFundsMessage(error)
+        if (pendingFundsMessage != null) {
           error = new I18nError(
             lstrings.transaction_failure,
-            pendingFundsError.message !== ''
-              ? pendingFundsError.message
-              : lstrings.send_funds_not_spendable_error_message
+            pendingFundsMessage
           )
         }
 

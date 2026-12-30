@@ -6,12 +6,14 @@ import {
   type EdgeSwapRequest,
   type EdgeSwapSendRequest,
   InsufficientFundsError,
+  PendingFundsError,
   SwapAboveLimitError,
   SwapBelowLimitError,
   SwapCurrencyError,
   SwapPermissionError
 } from 'edge-core-js'
 
+import { lstrings } from '../../locales/strings'
 import { processSwapQuoteError } from '../../util/swapErrorDisplay'
 
 const swapInfo: EdgeSwapInfo = {
@@ -201,6 +203,15 @@ describe('processSwapQuoteError', () => {
     )
     expect(info?.message).toContain('rate limit exceeded')
     expect(info?.message).not.toContain('No enabled exchanges')
+  })
+
+  it('explains funds that are not spendable yet', () => {
+    expect(describeError(new PendingFundsError('Rescanning'))?.message).toEqual(
+      'Rescanning'
+    )
+    expect(describeError(new PendingFundsError(''))?.message).toEqual(
+      lstrings.send_funds_not_spendable_error_message
+    )
   })
 
   it('stringifies a thrown non-error', () => {

@@ -1,6 +1,7 @@
 import { captureException } from '@sentry/react-native'
 import {
   asMaybeInsufficientFundsError,
+  asMaybePendingFundsError,
   asMaybeSwapAboveLimitError,
   asMaybeSwapBelowLimitError,
   asMaybeSwapCurrencyError,
@@ -13,6 +14,7 @@ import { sprintf } from 'sprintf-js'
 
 import { lstrings } from '../locales/strings'
 import { getCurrencyCode } from './CurrencyInfoHelpers'
+import { isPendingTransactionError } from './pendingTransactions'
 import { convertNativeToDisplay, zeroString } from './utils'
 
 /** A swap failure, phrased for the user. */
@@ -32,6 +34,19 @@ interface ProcessSwapQuoteErrorOpts {
    * destination wallet to read one from, so the caller supplies it.
    */
   toCurrencyCode?: string
+}
+
+/**
+ * The reason a wallet gives for funds it cannot spend yet, such as syncing or
+ * rescanning, or our own text when it gives none. Returns undefined for any
+ * other error.
+ */
+export function getPendingFundsMessage(error: unknown): string | undefined {
+  const pendingFunds = asMaybePendingFundsError(error)
+  if (pendingFunds == null) return
+  return pendingFunds.message !== ''
+    ? pendingFunds.message
+    : lstrings.send_funds_not_spendable_error_message
 }
 
 /**
@@ -67,13 +82,19 @@ export function processSwapQuoteError({
     }
   }
 
-  if (
-    error instanceof Error &&
-    error.message === 'Unexpected pending transactions'
-  ) {
+  if (isPendingTransactionError(error)) {
     return {
       title: lstrings.exchange_insufficient_funds_title,
       message: lstrings.exchange_pending_funds_error,
+      error
+    }
+  }
+
+  const pendingFundsMessage = getPendingFundsMessage(error)
+  if (pendingFundsMessage != null) {
+    return {
+      title: lstrings.exchange_insufficient_funds_title,
+      message: pendingFundsMessage,
       error
     }
   }
