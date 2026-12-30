@@ -292,7 +292,8 @@ export const SettingsScene: React.FC<Props> = props => {
     const items = (['light', 'dark', 'system'] as ThemeMode[]).map(mode => ({
       icon: null,
       name: themeModeLabels[mode],
-      value: mode
+      value: mode,
+      testKey: mode
     }))
 
     // Rows carry the mode as their value, so the modal matches `selected`

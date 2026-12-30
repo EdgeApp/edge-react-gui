@@ -11,6 +11,7 @@ import { SimpleTextInput, type SimpleTextInputRef } from './SimpleTextInput'
 interface SearchFooterProps {
   // This component requires a key for the onLayoutHeight prop
   name: string
+  testID?: string
 
   placeholder: string
 
@@ -29,6 +30,7 @@ interface SearchFooterProps {
 export const SearchFooter: React.FC<SearchFooterProps> = props => {
   const {
     name,
+    testID,
     placeholder,
     isSearching,
     searchText,
@@ -104,7 +106,7 @@ export const SearchFooter: React.FC<SearchFooterProps> = props => {
         horizontalRem={1}
         verticalRem={0.5}
         autoCorrect={false}
-        testID={name}
+        testID={testID ?? name}
       />
     </SceneFooterWrapper>
   )

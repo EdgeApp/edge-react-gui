@@ -305,6 +305,7 @@ const CoinRankingComponent: React.FC<Props> = props => {
     sceneWrapperInfo => {
       return (
         <SearchFooter
+          testID="coinRanking.searchFooter"
           name="CoinRankingScene-SearchFooter"
           placeholder={lstrings.search_assets}
           isSearching={isSearching}

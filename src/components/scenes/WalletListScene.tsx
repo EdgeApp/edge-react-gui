@@ -227,6 +227,7 @@ export const WalletListScene: React.FC<Props> = props => {
         </SceneFooterWrapper>
       ) : (
         <SearchFooter
+          testID="walletList.searchFooter"
           name={key}
           placeholder={lstrings.wallet_list_wallet_search}
           isSearching={isSearching}

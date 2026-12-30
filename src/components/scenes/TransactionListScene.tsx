@@ -252,6 +252,7 @@ const TransactionListComponent: React.FC<Props> = props => {
     sceneWrapperInfo => {
       return (
         <SearchFooter
+          testID="transactionList.searchFooter"
           name="TransactionListScene2-SearchFooter"
           placeholder={lstrings.transaction_list_search}
           isSearching={isSearching}

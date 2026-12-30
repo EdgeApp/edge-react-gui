@@ -472,6 +472,7 @@ export const GiftCardMarketScene: React.FC<Props> = props => {
     sceneWrapperInfo => {
       return (
         <SearchFooter
+          testID="giftCardMarket.searchFooter"
           name="GiftCardMarketScene-SearchFooter"
           placeholder={lstrings.search_gift_cards}
           isSearching={isSearching}

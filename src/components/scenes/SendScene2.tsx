@@ -1515,6 +1515,7 @@ const SendComponent: React.FC<Props> = props => {
             name: displayName,
             text: chainCode,
             value: candidate.pluginId,
+            testKey: candidate.pluginId,
             icon: (
               <CryptoIcon
                 pluginId={candidate.pluginId}

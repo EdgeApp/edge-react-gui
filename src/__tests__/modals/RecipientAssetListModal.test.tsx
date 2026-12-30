@@ -48,7 +48,11 @@ const renderModal = (
 const visibleRows = (rendered: ReturnType<typeof render>): string[] =>
   rows
     .map(row => row.value)
-    .filter(value => rendered.queryByTestId(`radioListItem_${value}`) != null)
+    .filter(
+      value =>
+        rendered.queryByTestId(`recipientAssetListModal.assetRow.${value}`) !=
+        null
+    )
 
 describe('RecipientAssetListModal', () => {
   it('names the asset, its network and its code on every row', () => {
@@ -74,7 +78,9 @@ describe('RecipientAssetListModal', () => {
     const resolve = jest.fn<Resolve>()
     const rendered = renderModal(resolve)
 
-    fireEvent.press(rendered.getByTestId('radioListItem_tron:usdt'))
+    fireEvent.press(
+      rendered.getByTestId('recipientAssetListModal.assetRow.tron:usdt')
+    )
 
     expect(resolve).toHaveBeenCalledTimes(1)
     expect(resolve).toHaveBeenCalledWith('tron:usdt')
