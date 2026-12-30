@@ -75,11 +75,15 @@ function wakeup(state: State, tag?: string): void {
 
   // Run the effect again, if needed:
   if (state.dirty) {
-    state.dirty = false
     state.running = true
     // Leave the rendering thread before running the effect:
     Promise.resolve()
-      .then(async () => await state.effect())
+      .then(async () => {
+        // A render since the wakeup has already replaced `state.effect`, so
+        // this run covers its deps too:
+        state.dirty = false
+        return await state.effect()
+      })
       .then(cleanup => {
         state.lastCleanup = cleanup ?? undefined
         state.running = false

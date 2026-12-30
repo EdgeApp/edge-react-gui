@@ -32,6 +32,7 @@ import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controlle
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { sprintf } from 'sprintf-js'
 
+import type { DisablePluginMap } from '../../actions/ExchangeInfoActions'
 import type { GuiExchangeRates } from '../../actions/ExchangeRateActions'
 import { showSendScamWarningModal } from '../../actions/ScamWarningActions'
 import {
@@ -55,6 +56,7 @@ import { useIconColor } from '../../hooks/useIconColor'
 import { useMount } from '../../hooks/useMount'
 import { useUnmount } from '../../hooks/useUnmount'
 import { useWatch } from '../../hooks/useWatch'
+import { locale } from '../../locales/intl'
 import { lstrings } from '../../locales/strings'
 import { getExchangeDenom } from '../../selectors/DenominationSelectors'
 import {
@@ -388,6 +390,10 @@ const SendComponent: React.FC<Props> = props => {
 
   // -1 = no max spend, otherwise equal to the index the spendTarget that requested the max spend.
   const [maxSpendSetter, setMaxSpendSetter] = useState<number>(-1)
+  // The plain send's amount modal writes every keystroke to `spendInfo`:
+  const [isAmountModalOpen, setIsAmountModalOpen] = useState<boolean>(false)
+  // Max was pressed, and `spendInfo` does not hold its amount yet:
+  const [isMaxAmountPending, setIsMaxAmountPending] = useState<boolean>(false)
 
   // Send-to-address swap state (Stealth Send / cross-asset recipient). The
   // recipient asset defaults to the source asset (undefined); picking another
@@ -417,7 +423,8 @@ const SendComponent: React.FC<Props> = props => {
   const [receiveNativeAmount, setReceiveNativeAmount] = useState<
     string | undefined
   >(undefined)
-  // Bumped when the quote expires, to force a re-quote:
+  // Bumped to force a re-quote, by `replaceSwapQuote` and by the retry that
+  // follows a missing exchange rate:
   const [swapQuoteNonce, setSwapQuoteNonce] = useState<number>(0)
   // Route capabilities learned from the provider's live answers, keyed by
   // `${sourcePluginId}:${tokenId}->${destPluginId}:${destTokenId}`.
@@ -441,11 +448,26 @@ const SendComponent: React.FC<Props> = props => {
   // only the newest is allowed to write state. Without this a slow response
   // for a superseded amount lands last and wins.
   const swapQuoteGeneration = React.useRef<number>(0)
+  // Set on unmount. A quote run queued behind a slow request still starts once
+  // that request settles, even if the scene has closed by then.
+  const isUnmountedRef = React.useRef<boolean>(false)
   // The live quote, for the one read that resumes after an await. The slider
   // awaits the PIN check before approving, and every term the quote was priced
   // against retires it meanwhile, so the closed-over `swapQuote` can still name
   // an order the scene has already dropped.
   const swapQuoteRef = React.useRef<EdgeSwapQuote | undefined>(undefined)
+
+  /**
+   * Drops the standing quote and fetches another, even if no term changed.
+   * A request still in flight is retired as well: the quote effect does not
+   * run again until that request settles, and its answer would overwrite the
+   * amount or recipient that replaced its own.
+   */
+  const replaceSwapQuote = (): void => {
+    swapQuoteGeneration.current++
+    setSwapQuote(undefined)
+    setSwapQuoteNonce(nonce => nonce + 1)
+  }
 
   const countryCode = useSelector(state => state.ui.countryCode)
   const account = useSelector<EdgeAccount>(state => state.core.account)
@@ -467,7 +489,7 @@ const SendComponent: React.FC<Props> = props => {
   // The info server's swap kill switch. A send-to-address quote is a swap, so
   // a provider or asset switched off there must stop it the same as on the
   // Exchange scene:
-  const swapDisablePlugins = useSelector(
+  const swapDisablePlugins = useSelector<DisablePluginMap>(
     state => state.ui.exchangeInfo.swap.disablePlugins
   )
   const disableAssets = useSelector(
@@ -653,6 +675,10 @@ const SendComponent: React.FC<Props> = props => {
    */
   const selfPrivateAvailable = sourceAssetSupport?.hasSelfPrivate === true
 
+  // Read out here for the memo below: a max send writes its amount into the
+  // same `spendInfo` object, so depending on the object would miss it.
+  const sendNativeAmount = spendInfo.spendTargets[0].nativeAmount
+
   /**
    * The order size in USD, the unit Houdini states its minimums in. Priced off
    * whichever side the user fixed, so it matches the number they typed.
@@ -661,9 +687,7 @@ const SendComponent: React.FC<Props> = props => {
    */
   const orderUsdValue = React.useMemo<string | undefined>(() => {
     const useSendSide = guaranteedSide === 'send'
-    const nativeAmount = useSendSide
-      ? spendInfo.spendTargets[0].nativeAmount
-      : receiveNativeAmount
+    const nativeAmount = useSendSide ? sendNativeAmount : receiveNativeAmount
     const multiplier = useSendSide
       ? cryptoExchangeDenomination.multiplier
       : destExchangeDenom?.multiplier
@@ -691,7 +715,7 @@ const SendComponent: React.FC<Props> = props => {
     guaranteedSide,
     pluginId,
     receiveNativeAmount,
-    spendInfo,
+    sendNativeAmount,
     tokenId
   ])
 
@@ -730,6 +754,13 @@ const SendComponent: React.FC<Props> = props => {
     })}`
   }
 
+  // The spending limit is keyed on the total rather than on `spendInfo`, since
+  // a max send writes its amount into the same object.
+  const totalNativeAmount = spendInfo.spendTargets.reduce(
+    (prev, target) => add(target.nativeAmount ?? '0', prev),
+    '0'
+  )
+
   // The PIN spending limit gates every outbound flow, swap-send included.
   // Derived during render rather than written from the makeSpend effect: that
   // effect runs AFTER the render that already holds a live quote, so a flag it
@@ -744,10 +775,6 @@ const SendComponent: React.FC<Props> = props => {
         tokenId,
         defaultIsoFiat
       ) ?? INFINITY_STRING
-    const totalNativeAmount = spendInfo.spendTargets.reduce(
-      (prev, target) => add(target.nativeAmount ?? '0', prev),
-      '0'
-    )
     const totalExchangeAmount = div(
       totalNativeAmount,
       cryptoExchangeDenomination.multiplier,
@@ -762,8 +789,8 @@ const SendComponent: React.FC<Props> = props => {
     exchangeRates,
     pinSpendingLimitsAmount,
     pinSpendingLimitsEnabled,
-    spendInfo,
-    tokenId
+    tokenId,
+    totalNativeAmount
   ])
 
   // A raw swap failure renders as ErrorCard's catch-all "unexpected error"
@@ -820,6 +847,21 @@ const SendComponent: React.FC<Props> = props => {
     }))
   }
 
+  // The kill switch's answers for this pair. The quote effect depends on these
+  // rather than on the lists, because each info server refresh stores new lists
+  // and must not cost a request:
+  const isSwapProviderDisabled = swapDisablePlugins[STEALTH_SWAP_PLUGIN_ID]
+  const isSourceBanned = disableAssetsCover(
+    swapDisableAssets.source,
+    pluginId,
+    tokenId
+  )
+  const isDestinationBanned = disableAssetsCover(
+    swapDisableAssets.destination,
+    destPluginId,
+    destTokenId
+  )
+
   /**
    * Why the Stealth toggle cannot be armed right now, or `undefined` when it
    * can. Ordered most specific first, so the user reads the reason that
@@ -827,17 +869,9 @@ const SendComponent: React.FC<Props> = props => {
    * An asset the info server bans for the provider on its side has no route
    * at all, the same reason the Exchange scene dims its toggle for.
    */
-  const stealthBlockedReason: string | undefined = disableAssetsCover(
-    swapDisableAssets.source,
-    pluginId,
-    tokenId
-  )
+  const stealthBlockedReason: string | undefined = isSourceBanned
     ? sprintf(lstrings.stealth_asset_unsupported_1s, currencyCode)
-    : disableAssetsCover(
-        swapDisableAssets.destination,
-        destPluginId,
-        destTokenId
-      )
+    : isDestinationBanned
     ? sprintf(
         lstrings.stealth_asset_unsupported_1s,
         destCurrencyCode ?? destTokenId ?? destPluginId
@@ -978,12 +1012,10 @@ const SendComponent: React.FC<Props> = props => {
    * on a memo-required payout is the difference between the recipient being
    * credited and not.
    */
-  const changeDestinationTag = (tag: string | undefined): void => {
-    setDestinationTag(previous => {
-      if (previous !== tag) setSwapQuote(undefined)
-      return tag
-    })
-  }
+  const changeDestinationTag = useHandler((tag: string | undefined): void => {
+    if (tag !== destinationTag) replaceSwapQuote()
+    setDestinationTag(tag)
+  })
 
   const handleChangeAddress =
     (spendTarget: EdgeSpendTarget) =>
@@ -1027,7 +1059,7 @@ const SendComponent: React.FC<Props> = props => {
         // one up keeps the slider armed, and a slide during the re-quote would
         // approve an order created for the address the user just replaced.
         if (spendTarget.publicAddress !== parsedUri.publicAddress) {
-          setSwapQuote(undefined)
+          replaceSwapQuote()
         }
         // A scanned code's tag reaches the row here too, not only through the
         // detect-and-adopt path: picking the recipient asset BEFORE scanning is
@@ -1192,7 +1224,7 @@ const SendComponent: React.FC<Props> = props => {
       // WITH the new destination survives, since it describes this destination
       // rather than the one being left:
       setDestinationTag(crossChainMemo)
-      setSwapQuote(undefined)
+      replaceSwapQuote()
       setReceiveNativeAmount(undefined)
       setGuaranteedSide('send')
 
@@ -1228,7 +1260,7 @@ const SendComponent: React.FC<Props> = props => {
     ): Promise<void> => {
       setPickedRecipientAsset(undefined)
       setDestinationTag(undefined)
-      setSwapQuote(undefined)
+      replaceSwapQuote()
       setReceiveNativeAmount(undefined)
       setGuaranteedSide('send')
 
@@ -1301,7 +1333,7 @@ const SendComponent: React.FC<Props> = props => {
       }
       setPickedRecipientAsset(undefined)
       setDestinationTag(undefined)
-      setSwapQuote(undefined)
+      replaceSwapQuote()
       setReceiveNativeAmount(undefined)
       setGuaranteedSide('send')
       if (pick === 'plainSend') return false
@@ -1643,7 +1675,7 @@ const SendComponent: React.FC<Props> = props => {
     // Clearing the address ends the swap-send: leaving the destination asset,
     // tag, receive amount or standing quote behind means the next address
     // entered gets quoted against the previous recipient's state.
-    setSwapQuote(undefined)
+    replaceSwapQuote()
     setReceiveNativeAmount(undefined)
     setGuaranteedSide('send')
     setPickedRecipientAsset(undefined)
@@ -1760,6 +1792,7 @@ const SendComponent: React.FC<Props> = props => {
       setProcessingAmountChanged(true)
       setSpendInfo({ ...spendInfo })
       setMaxSpendSetter(-1)
+      setIsMaxAmountPending(false)
       setFieldChanged(newField)
       needsScrollToEnd.current = true
     }
@@ -1787,6 +1820,7 @@ const SendComponent: React.FC<Props> = props => {
       // target there is nothing left over for the others, so the button is
       // hidden rather than allowed to produce an insufficient-funds spend.
       const isMultipleTargets = spendInfo.spendTargets.length > 1
+      setIsAmountModalOpen(true)
       Airship.show<FlipInputModalResult>(bridge => (
         <FlipInputModal2
           ref={flipInputModalRef}
@@ -1798,6 +1832,9 @@ const SendComponent: React.FC<Props> = props => {
           onAmountsChanged={handleAmountsChanged(spendTarget)}
           onMaxSet={() => {
             setMaxSpendSetter(index)
+            setIsMaxAmountPending(true)
+            // Max pressed twice changes nothing else the calculation watches:
+            setSpendInfo({ ...spendInfo })
           }}
           onFeesChange={
             noChangeMiningFee === true ? undefined : handleFeesChange
@@ -1811,6 +1848,7 @@ const SendComponent: React.FC<Props> = props => {
           showError(error)
         })
         .finally(() => {
+          setIsAmountModalOpen(false)
           const insufficientFunds = pendingInsufficientFees.current
           if (insufficientFunds != null) {
             pendingInsufficientFees.current = undefined
@@ -1922,7 +1960,7 @@ const SendComponent: React.FC<Props> = props => {
         if (reset !== 'none') {
           setPickedRecipientAsset(undefined)
           setDestinationTag(undefined)
-          setSwapQuote(undefined)
+          replaceSwapQuote()
           setReceiveNativeAmount(undefined)
           setGuaranteedSide('send')
           setRateStarvedFallback(false)
@@ -2034,7 +2072,7 @@ const SendComponent: React.FC<Props> = props => {
   ): void => {
     carryMemoAcrossModes(swapAfter)
     setPickedRecipientAsset(nextAsset)
-    setSwapQuote(undefined)
+    replaceSwapQuote()
     setReceiveNativeAmount(undefined)
     setGuaranteedSide('send')
     setPinValue(undefined)
@@ -2059,7 +2097,7 @@ const SendComponent: React.FC<Props> = props => {
     // the re-quote effect to disable the slider a render later: the whole
     // point of the toggle is that a private send is never approved against a
     // transparent route, and the reverse.
-    setSwapQuote(undefined)
+    replaceSwapQuote()
     carryMemoAcrossModes(swapSendAllowed && (!stealth || crossAssetPicked))
     setStealth(value => !value)
     setPinValue(undefined)
@@ -2175,9 +2213,11 @@ const SendComponent: React.FC<Props> = props => {
   // (the picker, a detected or "Myself" destination, a cleared address), when
   // a swap-send becomes possible (the served Houdini list can land after the
   // mount seed found none), and when a blocked reason clears with nothing
-  // else changing, as an amount raised past the private minimum does. One
-  // effect, so a render doing two of these seeds once and cannot flip the
-  // toggle back.
+  // else changing, as an amount raised past the private minimum does. A seed
+  // waits for the plain amount modal to close, since arming under it would
+  // quote every further keystroke, and for a max amount to be calculated, since
+  // arming before it would quote the amount Max replaces. One effect, so a
+  // render doing two of these seeds once and cannot flip the toggle back.
   const reseedStealthRef = React.useRef(true)
   const seededSwapSendAllowedRef = React.useRef(false)
   const seededBlockedRef = React.useRef(stealthBlockedReason != null)
@@ -2187,6 +2227,7 @@ const SendComponent: React.FC<Props> = props => {
       : recipientAssetKey(pickedRecipientAsset)
   const seededRecipientKeyRef = React.useRef(pickedRecipientKey)
   React.useEffect(() => {
+    if (isAmountModalOpen || isMaxAmountPending) return
     const becameAllowed = swapSendAllowed && !seededSwapSendAllowedRef.current
     seededSwapSendAllowedRef.current = swapSendAllowed
     const recipientChanged =
@@ -2211,6 +2252,8 @@ const SendComponent: React.FC<Props> = props => {
     pickedRecipientKey,
     swapSendAllowed,
     stealthBlockedReason,
+    isAmountModalOpen,
+    isMaxAmountPending,
     seedStealth
   ])
 
@@ -2325,8 +2368,11 @@ const SendComponent: React.FC<Props> = props => {
         // moment a new one commits. Drop it here rather than leaving it up
         // until the refetch lands, which would keep the slider armed against
         // an amount the user just replaced.
-        setSwapQuote(undefined)
+        replaceSwapQuote()
         setGuaranteedSide('send')
+        // This amount replaces a max from the plain send. Turning the swap off
+        // would otherwise calculate the max again and send the whole balance:
+        setMaxSpendSetter(-1)
         setSpendInfo({ ...spendInfo })
       })
       .catch((error: unknown) => {
@@ -2366,8 +2412,9 @@ const SendComponent: React.FC<Props> = props => {
         .then(({ nativeAmount }) => {
           if (zeroString(nativeAmount)) return
           setReceiveNativeAmount(nativeAmount)
-          setSwapQuote(undefined)
+          replaceSwapQuote()
           setGuaranteedSide('receive')
+          setMaxSpendSetter(-1)
         })
         .catch((error: unknown) => {
           showError(error)
@@ -2392,10 +2439,21 @@ const SendComponent: React.FC<Props> = props => {
       />
     ))
       .then(amount => {
-        if (amount == null || amount === '') return
-        setReceiveNativeAmount(mul(amount, destExchangeDenom.multiplier))
-        setSwapQuote(undefined)
+        if (amount == null) return
+        // The decimal pad types a comma in some locales. Elsewhere a comma
+        // groups digits, and `mul` refuses the text rather than misread it:
+        const decimalAmount =
+          locale.decimalSeparator === ',' ? amount.replace(',', '.') : amount
+        const nativeAmount = toFixed(
+          mul(decimalAmount, destExchangeDenom.multiplier),
+          0,
+          0
+        )
+        if (zeroString(nativeAmount)) return
+        setReceiveNativeAmount(nativeAmount)
+        replaceSwapQuote()
         setGuaranteedSide('receive')
+        setMaxSpendSetter(-1)
       })
       .catch((error: unknown) => {
         showError(error)
@@ -2426,8 +2484,7 @@ const SendComponent: React.FC<Props> = props => {
     // left the expired quote in state until the effect got around to running,
     // and the slider gates on `swapQuote != null`, so there was a window where
     // a slide would approve an order the provider had already retired.
-    setSwapQuote(undefined)
-    setSwapQuoteNonce(nonce => nonce + 1)
+    replaceSwapQuote()
   })
 
   /**
@@ -3912,8 +3969,14 @@ const SendComponent: React.FC<Props> = props => {
     // Retire any quote request still in flight, so its answer is closed
     // rather than stored on a scene that is gone:
     swapQuoteGeneration.current++
+    isUnmountedRef.current = true
     if (onBack != null) onBack()
   })
+  // A dev-build Fast Refresh runs the unmount cleanup on a scene that stays
+  // open, so the flag clears when the effects mount again:
+  React.useEffect(() => {
+    isUnmountedRef.current = false
+  }, [])
 
   // Calculate the transaction
   useAsyncEffect(
@@ -3943,6 +4006,9 @@ const SendComponent: React.FC<Props> = props => {
         // over a perfectly good swap quote. Only a plain-send error is cleared
         // here; a swap error belongs to the quote effect.
         clearPlainSendError()
+        // A max that failed held Stealth back to keep that error on screen, so
+        // it lets go along with it:
+        setIsMaxAmountPending(false)
         return
       }
       pendingInsufficientFees.current = undefined
@@ -3951,6 +4017,7 @@ const SendComponent: React.FC<Props> = props => {
         if (spendInfo.spendTargets[0].publicAddress == null) {
           setEdgeTransaction(null)
           setMaxSpendSetter(-1)
+          setIsMaxAmountPending(false)
           setProcessingAmountChanged(false)
           return
         }
@@ -3958,6 +4025,10 @@ const SendComponent: React.FC<Props> = props => {
           spendInfo.spendTargets[0].nativeAmount = '0' // Some currencies error without a nativeAmount
           const maxSpendable = await coreWallet.getMaxSpendable(spendInfo)
           spendInfo.spendTargets[0].nativeAmount = maxSpendable
+          // A max that throws or is zero leaves this set until the next amount
+          // or a recipient asset that makes this a swap, since arming Stealth
+          // on it would replace the error with an empty swap:
+          if (maxSpendable !== '0') setIsMaxAmountPending(false)
         }
         if (spendInfo.spendTargets[0].nativeAmount == null) {
           flipInputModalRef.current?.setFees({
@@ -4114,9 +4185,7 @@ const SendComponent: React.FC<Props> = props => {
 
   // Fetch the send-to-address swap quote. Quotes are requested when the
   // guaranteed-side amount commits (not per keystroke), and re-requested when
-  // the destination, tag, or expiry nonce changes. Toggling stealth flips
-  // `swapSendActive` on same-asset pairs; on cross-asset pairs the request is
-  // identical either way, so the toggle alone never re-quotes.
+  // the destination, tag, Stealth toggle, or quote nonce changes.
   useAsyncEffect(
     async () => {
       // EVERY run of this effect retires any request still in flight from a
@@ -4124,6 +4193,7 @@ const SendComponent: React.FC<Props> = props => {
       // paths that fetch let a request issued before the amount fell under the
       // floor land afterwards and re-arm the slider under it.
       const generation = ++swapQuoteGeneration.current
+      if (isUnmountedRef.current) return
 
       // Frozen after an approve attempt, as the plain-send calculation is: a
       // re-quote would either arm a fresh order or retract the "status
@@ -4181,17 +4251,9 @@ const SendComponent: React.FC<Props> = props => {
         return
       }
 
-      const disabledAsset = disableAssetsCover(
-        swapDisableAssets.source,
-        pluginId,
-        tokenId
-      )
+      const disabledAsset = isSourceBanned
         ? { currencyCode, networkName: coreWallet.currencyInfo.displayName }
-        : disableAssetsCover(
-            swapDisableAssets.destination,
-            destPluginId,
-            destTokenId
-          )
+        : isDestinationBanned
         ? // A destination the account cannot describe is still banned:
           // name it by its ids rather than let the ban lapse.
           destDescription ?? {
@@ -4393,8 +4455,9 @@ const SendComponent: React.FC<Props> = props => {
       destTokenId,
       destinationTag,
       recipientWalletAddresses,
-      swapDisablePlugins,
-      swapDisableAssets,
+      isSwapProviderDisabled,
+      isSourceBanned,
+      isDestinationBanned,
       swapQuoteNonce
     ],
     'SendComponent:swapQuote'
