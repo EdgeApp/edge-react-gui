@@ -4,6 +4,42 @@ import {
   getReturnCurrencyCode,
   upgradeExtendedCurrencyCodes
 } from '../controllers/edgeProvider/EdgeProviderServer'
+import { methodCleaners } from '../controllers/edgeProvider/types/edgeProviderCleaners'
+
+describe('getWalletHistory reply', () => {
+  const transaction = {
+    walletId: 'walletId',
+    tokenId: null,
+    currencyCode: 'ETH',
+    nativeAmount: '-1',
+    networkFee: '1',
+    networkFees: [],
+    blockHeight: 1,
+    date: 1,
+    isSend: true,
+    memos: [],
+    ourReceiveAddresses: [],
+    signedTx: '',
+    txid: 'txid'
+  }
+
+  test.each([
+    'confirmed',
+    'dropped',
+    'failed',
+    'syncing',
+    'unconfirmed',
+    3
+  ] as const)('passes a transaction whose state is %s', confirmations => {
+    const history = {
+      fiatCurrencyCode: 'iso:USD',
+      balance: '0',
+      transactions: [{ ...transaction, confirmations }]
+    }
+    const clean = methodCleaners.getWalletHistory.asReturn(history)
+    expect(clean.transactions[0].confirmations).toBe(confirmations)
+  })
+})
 
 describe('upgradeExtendedCurrencyCodes', () => {
   describe('string list', () => {

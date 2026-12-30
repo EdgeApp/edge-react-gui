@@ -66,8 +66,8 @@ const asEdgeReceiveAddress = asObject<EdgeReceiveAddress>({
 })
 
 const asConfirmation = asValue<
-  ['confirmed', 'unconfirmed', 'syncing', 'dropped']
->('confirmed', 'unconfirmed', 'syncing', 'dropped')
+  ['confirmed', 'unconfirmed', 'syncing', 'dropped', 'failed']
+>('confirmed', 'unconfirmed', 'syncing', 'dropped', 'failed')
 
 const asEdgeMemo = asObject<EdgeMemo>({
   memoName: asString,
