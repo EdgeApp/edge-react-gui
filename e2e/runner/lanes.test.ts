@@ -21,6 +21,7 @@ import { Containment } from './contain'
 import { Blocked, EXIT_CODES, type RunStatus } from './errors'
 import { execFile } from './exec'
 import {
+  END_BROWSER_MS,
   INTERRUPTED_WAIT_MS,
   LANE_JSON,
   LANE_STACK_TTL_MINUTES,
@@ -420,6 +421,83 @@ describe('lane run with a browser', () => {
     assert.equal(await atExit, false)
     assert.deepEqual(signals.exits, [143])
   })
+
+  it('is let go on a signal that finds its lease on the way', async () => {
+    const b = await bench({
+      scenarios: { one: "async () => { throw new Error('it ran') }" },
+      extra: 'browser: true,'
+    })
+    addBrowser(b)
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    const { devices } = b.deps
+    b.deps.devices = dir => {
+      const client = devices(dir)
+      return {
+        ...client,
+        lease: async (id, given) => {
+          if (id === BROWSER) {
+            signals.send('SIGTERM')
+            // Mason grants it after the signal:
+            await new Promise(resolve => setTimeout(resolve, 50))
+          }
+          return await client.lease(id, given)
+        }
+      }
+    }
+    const atExit = signals.exited.then(() => isHeld(b))
+    await b.lane()
+    assert.equal(await atExit, false)
+    assert.deepEqual(signals.exits, [143])
+    assert.ok(b.deps.lines.some(line => line.startsWith(`released ${BROWSER}`)))
+  })
+
+  it('holds up an interrupted lane no longer than its limit', async () => {
+    const b = await bench({
+      scenarios: {
+        one: "async ctx => { globalThis.edgeE2eSignals.send('SIGTERM'); for (;;) await ctx.browser.tapOn({ text: 'mine' }) }"
+      },
+      extra: 'browser: true,'
+    })
+    addBrowser(b)
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    ;(globalThis as any).edgeE2eSignals = signals
+    // Mason answers no release of the browser until the process has exited:
+    const { devices } = b.deps
+    b.deps.devices = dir => {
+      const client = devices(dir)
+      return {
+        ...client,
+        release: async leaseId => {
+          const held = b.fake.devices.leases.get(leaseId)
+          if (held?.device === BROWSER) await signals.exited
+          await client.release(leaseId)
+        }
+      }
+    }
+    const began = Date.now()
+    const running = b.lane()
+    await signals.exited
+    assert.ok(Date.now() - began >= END_BROWSER_MS)
+    assert.ok(
+      b.deps.lines.includes(
+        "the scenario's browser was not let go within 10 s; its lease ends by itself"
+      )
+    )
+    await running
+  })
+
+  it('is asked for before the build, and blocks a lane that can have none', async () => {
+    const b = await bench({
+      scenarios: { one: PASS },
+      extra: 'browser: true,'
+    })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'blocked')
+    assert.match(answer.reason ?? '', /^no browser on /)
+    assert.ok(!b.events.includes('build'))
+  })
 })
 
 describe('lane run with images in the photo library', () => {
@@ -572,8 +650,10 @@ describe('lane run with images in the photo library', () => {
     assert.deepEqual(waits, [TAKE_OVER_MS, CLEAN_MS, LEAVE_MS, LEAVE_MS])
     assert.deepEqual(states(laneDir), Array(11).fill('left'))
     const longest = waits.reduce((sum, ms) => sum + ms, 0)
+    const network = TAKE_OVER_MS + 2 * RESTORE_MS
     assert.ok(
-      longest + 2 * RESTORE_MS + HIDE_KEYS_MS + 40_000 <= INTERRUPTED_WAIT_MS
+      longest + network + HIDE_KEYS_MS + END_BROWSER_MS + 40_000 <=
+        INTERRUPTED_WAIT_MS
     )
   })
 

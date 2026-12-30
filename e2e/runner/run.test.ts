@@ -1972,6 +1972,39 @@ export default {
       assert.equal(b.fake.devices.leases.size, 0)
     })
 
+    it('leaves no CLI session when the proof fails', async () => {
+      const b = await networkBench(
+        "return 'passed'",
+        'network: true, cli: true,'
+      )
+      b.fake.devices.fail = ({ path }) =>
+        path.endsWith('/commands/setTrafficShape')
+          ? { status: 422, code: 'COMMAND_FAILED', message: 'no' }
+          : undefined
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'blocked')
+      const { events } = b.deps
+      assert.equal(
+        events.filter(event => event === 'cli open').length,
+        events.filter(event => event === 'cli close').length
+      )
+    })
+
+    it('leases a phone Mason lists as one it can shape', async () => {
+      const b = await networkBench("return 'passed'")
+      b.fake.devices.phones[0].trafficShaping = false
+      b.fake.devices.addPhone({ id: 'phone-9@lab', platform: 'ios' })
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'passed', answer.reason)
+      assert.equal(result(answer.runDir).runner.devices.phone.id, 'phone-9@lab')
+    })
+
     it('restores it however the scenario ends, before the phone is released', async () => {
       const cases: Array<[string, string]> = [
         [`${CUT}; return 'passed'`, 'passed'],
@@ -2133,6 +2166,59 @@ export default {
       )
       assert.equal(answer.status, 'passed', answer.reason)
       assert.ok(!b.deps.lines.join('\n').includes(BROWSER))
+    })
+
+    it('blocks before any build when the target lists none it may take', async () => {
+      const b = await browserBench("throw new Error('it ran')")
+      b.deps.config.excludeDevices = [BROWSER]
+      const answer = await runTest(b.deps, options(b.testFile))
+      assert.equal(answer.status, 'blocked')
+      assert.match(answer.reason ?? '', /no browser that is not excluded/)
+      assert.ok(!b.deps.events.includes('build'))
+    })
+
+    it('leaves no CLI session when it cannot be attached', async () => {
+      const b = await browserBench(
+        "return 'passed'",
+        'browser: true, cli: true,'
+      )
+      b.fake.devices.fail = ({ path }) =>
+        path === `devices/${BROWSER}/attach`
+          ? { status: 502, code: 'DEVICE_ERROR', message: 'no page' }
+          : undefined
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'harness-error', answer.reason)
+      assert.equal(result(answer.runDir).runner.setupFailed.phase, 'browser')
+      const { events } = b.deps
+      assert.equal(
+        events.filter(event => event === 'cli open').length,
+        events.filter(event => event === 'cli close').length
+      )
+      assert.equal(b.fake.devices.leases.size, 0)
+    })
+
+    it('asks for none any more once a signal comes in the wait', async () => {
+      const signals = fakeSignals()
+      const b = await browserBench("throw new Error('it ran')")
+      b.deps.signals = signals
+      b.fake.devices.phones[2].ready = false
+      let waits = 0
+      b.deps.sleep = async () => {
+        waits += 1
+        signals.send('SIGTERM')
+        // A wait nobody ends, unless the signal does:
+        await new Promise(() => {})
+      }
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.reason, 'interrupted by SIGTERM')
+      assert.equal(waits, 1)
+      assert.equal(b.fake.devices.leases.size, 0)
     })
 
     it('blocks when none is free, and lets the phone go', async () => {
