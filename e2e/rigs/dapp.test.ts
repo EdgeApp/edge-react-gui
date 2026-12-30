@@ -80,24 +80,29 @@ beforeEach(() => {
 interface Bench {
   ctx: EdgeE2eContext
   steps: string[]
+  /** What each script was said to do. */
+  scripts: Set<string>
   clock: ReturnType<typeof makeFakeClock>['clock']
 }
 
 /** Runs the rig's own scripts on the stand-in page, as the browser would. */
 function bench(): Bench {
   const steps: string[] = []
+  const scripts = new Set<string>()
   const { clock } = makeFakeClock()
   const ctx = {
     browser: {
       open: async (url: string) => {
         steps.push(`open ${url}`)
       },
-      run: async (script: string) =>
+      run: async (script: string, what: string) => {
+        scripts.add(what)
         // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
-        await new Function(
+        return await new Function(
           ...Object.keys(page),
           `return (async () => { ${script} })()`
-        )(...Object.values(page)),
+        )(...Object.values(page))
+      },
       tapOn: async ({ text, placeholder }: Record<string, string>) => {
         steps.push(`tap ${text ?? placeholder}`)
       },
@@ -106,7 +111,7 @@ function bench(): Bench {
       }
     }
   } as unknown as EdgeE2eContext
-  return { ctx, steps, clock }
+  return { ctx, steps, scripts, clock }
 }
 
 const tokenFor = (body: object): string =>
@@ -141,6 +146,14 @@ describe('newPairingLink', () => {
       'tap All Wallets',
       'tap Search Wallet',
       'type WalletConnect'
+    ])
+    // What a failure of one would say, with nothing of the page's:
+    expect([...b.scripts]).toEqual([
+      "clear the dapp's storage",
+      'press "Connect"',
+      'press "Connect a Wallet"',
+      'press "WalletConnect"',
+      "copy the dapp's pairing link"
     ])
   })
 
@@ -195,7 +208,7 @@ describe('requireSignedIn', () => {
       other.ctx,
       ADDRESS,
       other.clock
-    ).catch((e: unknown) => e)
+    ).catch((error: unknown) => error)
     expect(error).toBeInstanceOf(CheckpointFailure)
     expect(String(error)).not.toContain('0x')
   })

@@ -18,9 +18,10 @@ export const PAGE_MS = 30000
 
 const LOOK_MS = 1000
 
-/** Runs a script until it answers something, for up to `timeoutMs`. */
+/** Runs a script, the step `what`, until it answers something, for up to `timeoutMs`. */
 async function until<T>(
   ctx: EdgeE2eContext,
+  what: string,
   script: string,
   read: (answer: unknown) => T | undefined,
   timeoutMs: number,
@@ -34,7 +35,7 @@ async function until<T>(
   } = clock
   const deadline = now() + timeoutMs
   for (;;) {
-    const found = read(await ctx.browser.run(script))
+    const found = read(await ctx.browser.run(script, what))
     if (found != null) return found
     if (now() >= deadline) return undefined
     await sleep(LOOK_MS)
@@ -58,6 +59,7 @@ async function press(
   const scope = where === 'dialog' ? '[role=dialog] button' : 'button'
   const pressed = await until(
     ctx,
+    `press "${label}"`,
     `const found = [...document.querySelectorAll(${JSON.stringify(scope)})]
       .find(button => button.innerText.trim() === ${JSON.stringify(label)})
     if (found == null) return 'absent'
@@ -91,7 +93,7 @@ export async function newPairingLink(
 ): Promise<string> {
   const { browser } = ctx
   await browser.open(DAPP_URL)
-  await browser.run(FORGET)
+  await browser.run(FORGET, "clear the dapp's storage")
   await browser.open(DAPP_URL)
   await press(ctx, 'Connect', 'page', clock)
   await press(ctx, 'Connect a Wallet', 'dialog', clock)
@@ -102,6 +104,7 @@ export async function newPairingLink(
   // The button is there before the link is, so it is pressed until one comes:
   const link = await until(
     ctx,
+    "copy the dapp's pairing link",
     `if (window.e2eLink == null) {
       navigator.clipboard.writeText = async text => { window.e2eLink = text }
       const copy = [...document.querySelectorAll('[role=dialog] button')]
@@ -141,6 +144,7 @@ export async function requireSignedIn(
 ): Promise<void> {
   const subject = await until(
     ctx,
+    "read the dapp's sign-in token",
     `const token = [...document.querySelectorAll('td')]
       .map(cell => cell.innerText.trim())
       .find(text => text.split('.').length === 3 && text.startsWith('ey'))
@@ -167,6 +171,7 @@ export async function requireDisconnected(
 ): Promise<void> {
   const isGone = await until(
     ctx,
+    'look whether the dapp still has the wallet',
     `const labels = [...document.querySelectorAll('button')]
       .map(button => button.innerText.trim())
     return labels.includes('Connect') ? 'done' : 'connected'`,
