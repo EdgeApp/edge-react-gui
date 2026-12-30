@@ -7,6 +7,7 @@ import {
   hierarchyTexts,
   isCommandFailure
 } from '../core/device'
+import { dropdownMessages, REPORT_ERROR } from '../core/invariants'
 import { CheckpointFailure, HarnessError } from '../core/result'
 import { PHONE_SYNC_MS } from './edgeCli'
 import { appName } from './permissions'
@@ -232,39 +233,97 @@ export const WC_SETTLE_MS = 25000
 /** The close icon of the app's alert dropdown (`AlertDropdown.tsx`). */
 const DROPDOWN_CLOSE = 'alertDropdownClose'
 
-/** The button an error's dropdown carries, which the error invariant fails. */
-const REPORT_ERROR = 'Report Error'
-
 /**
- * How a dropdown's message starts (`alert_dropdown_alert`,
- * `alert_dropdown_warning`): at the start of a label, or after the ", "
- * with which an iPhone joins the labels of one element (the dropdown's
- * icon, then its message).
- */
-const DROPDOWN_MESSAGE = /(?:^|, )((?:Alert|Warning)! .*)$/
-
-/**
- * How many times `settleWalletConnect` taps a dropdown's close icon that
+ * How many times `closeDropdown` taps a dropdown's close icon that
  * stays up with the same message: once, and twice more for a tap the phone
  * loses on the small icon.
  */
 export const DROPDOWN_CLOSE_TAPS = 3
 
-/**
- * What the dropdowns on a screen say: each label's text from its message
- * prefix on. Empty when no label holds one.
- */
-function dropdownMessages(tree: HierarchyNode): string[] {
-  return hierarchyTexts(tree).flatMap(text => {
-    const match = DROPDOWN_MESSAGE.exec(text)
-    return match == null ? [] : [match[1]]
-  })
-}
-
 /** What a failure or a log line names of a screen's dropdowns. */
 const dropdownsSaid = (tree: HierarchyNode): string => {
   const said = dropdownMessages(tree)
   return said.length === 0 ? 'no message found' : said.join(' | ')
+}
+
+const dropdownShows = (tree: HierarchyNode): boolean =>
+  findInHierarchy(tree, { id: DROPDOWN_CLOSE }) != null
+
+/** The messages of a screen's dropdowns, each named once, in one order. */
+const distinctSaid = (tree: HierarchyNode): string =>
+  [...new Set(dropdownMessages(tree))].sort().join(' | ')
+
+/**
+ * Closes the dropdown that `first` shows, and any more that say the same. A
+ * close icon still up with the same message once the dropdown's animation has
+ * ended is tapped again: the hierarchy lists fewer of them after a tap that
+ * closed one, and a tap after which it does not was lost, or closed one that
+ * lay on another it does not list. `DROPDOWN_CLOSE_TAPS` of those in a row
+ * fail. One up with another message is a second
+ * error, which fails the step, naming it, rather than be closed. `whose` says
+ * in a failure what raised it.
+ */
+async function closeDropdown(
+  ctx: EdgeE2eContext,
+  first: HierarchyNode,
+  whose: string,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  const said = distinctSaid(first)
+  let up = dropdownMessages(first).length
+  for (let taps = 1; ; ++taps) {
+    try {
+      await tapFirm(device, { id: DROPDOWN_CLOSE })
+    } catch (error: unknown) {
+      // The icon can go before a tap finds it: the look below judges.
+      if (!isCommandFailure(error)) throw error
+    }
+    // The dropdown slides away, and its icon shows until it has gone:
+    await device.waitForAnimationToEnd({})
+    const tree = await device.hierarchy()
+    if (!dropdownShows(tree)) return
+    const left = dropdownsSaid(tree)
+    if (distinctSaid(tree) !== said)
+      throw new CheckpointFailure(
+        `Another error dropdown is up once the one ${whose} has closed: ${left}`
+      )
+    const { length } = dropdownMessages(tree)
+    if (length < up) {
+      up = length
+      taps = 0
+      continue
+    }
+    if (taps >= DROPDOWN_CLOSE_TAPS)
+      throw new CheckpointFailure(
+        `The error dropdown ${whose} is still up after ${taps} taps on its close icon: ${left}`
+      )
+    ctx.log('the dropdown is still up after a tap on its close icon')
+  }
+}
+
+/**
+ * Closes the error dropdown whose message holds `message`, and answers whether
+ * one showed. Two that say the same, one on the other, are both closed. One
+ * that says anything else is an error nobody expected, and fails the step.
+ */
+export async function closeErrorDropdown(
+  ctx: EdgeE2eContext,
+  message: string,
+  role?: string
+): Promise<boolean> {
+  const tree = await ctx.device(role).hierarchy()
+  if (!dropdownShows(tree)) return false
+  const messages = dropdownMessages(tree)
+  if (messages.length === 0 || messages.some(said => !said.includes(message))) {
+    throw new CheckpointFailure(
+      `An error dropdown is up that does not say "${message}": ${dropdownsSaid(
+        tree
+      )}`
+    )
+  }
+  await closeDropdown(ctx, tree, `that says "${message}"`, role)
+  return true
 }
 
 /**
@@ -274,11 +333,8 @@ const dropdownsSaid = (tree: HierarchyNode): string => {
  * raises one per link (`onScanSuccess`). Waits until
  * `openedAt + WC_SETTLE_MS`, then closes the dropdown if it shows, logging
  * what it said, since the same tap would clear any other WalletConnect
- * error. A close icon still up with the same message once the dropdown's
- * animation has ended took a lost tap, and is tapped again,
- * `DROPDOWN_CLOSE_TAPS` times in all. One up with another message is a
- * second error, which fails the step, naming it, rather than be closed.
- * Then asserts that no error is left, naming what still shows if one is.
+ * error (`closeDropdown` says what it does with a second one). Then asserts
+ * that no error is left, naming what still shows if one is.
  */
 export async function settleWalletConnect(
   ctx: EdgeE2eContext,
@@ -287,34 +343,12 @@ export async function settleWalletConnect(
   clock: WaitClock = {}
 ): Promise<void> {
   const device = ctx.device(role)
-  let tree = await waitOut(device, openedAt + WC_SETTLE_MS, clock)
-  const closeShows = (): boolean =>
-    findInHierarchy(tree, { id: DROPDOWN_CLOSE }) != null
-  if (closeShows()) {
-    const said = dropdownsSaid(tree)
-    ctx.log(`closing the error dropdown WalletConnect left: ${said}`)
-    for (let taps = 1; ; ++taps) {
-      try {
-        await tapFirm(device, { id: DROPDOWN_CLOSE })
-      } catch (error: unknown) {
-        // The icon can go before a tap finds it: the look below judges.
-        if (!isCommandFailure(error)) throw error
-      }
-      // The dropdown slides away, and its icon shows until it has gone:
-      await device.waitForAnimationToEnd({})
-      tree = await device.hierarchy()
-      if (!closeShows()) break
-      const left = dropdownsSaid(tree)
-      if (left !== said)
-        throw new CheckpointFailure(
-          `Another error dropdown is up once WalletConnect's has closed: ${left}`
-        )
-      if (taps >= DROPDOWN_CLOSE_TAPS)
-        throw new CheckpointFailure(
-          `The error dropdown WalletConnect left is still up after ${taps} taps on its close icon: ${left}`
-        )
-      ctx.log('the dropdown is still up after a tap on its close icon')
-    }
+  const tree = await waitOut(device, openedAt + WC_SETTLE_MS, clock)
+  if (dropdownShows(tree)) {
+    ctx.log(
+      `closing the error dropdown WalletConnect left: ${dropdownsSaid(tree)}`
+    )
+    await closeDropdown(ctx, tree, 'WalletConnect left', role)
   }
   try {
     await device.assertNotVisible({
