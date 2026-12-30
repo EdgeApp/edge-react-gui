@@ -192,6 +192,11 @@ export interface LanePhone {
    */
   stuck?: boolean
   /**
+   * Why the phone's network may still be shaped after a scenario, if it may:
+   * the next one's app would fail for it.
+   */
+  networkFault?: string
+  /**
    * One of the lane's scenarios needs no captures: none is made as a scenario
    * is set up either, since the one before may have left its screen up.
    */
@@ -1507,6 +1512,7 @@ export async function runTest(
   if (phone != null) {
     phone.photoLibrary = undefined
     phone.network = undefined
+    phone.networkFault = network?.fault()
   }
   return finish()
 }

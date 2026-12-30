@@ -320,6 +320,37 @@ describe("lane run with a phone's network", () => {
     assert.match(atExit, /the network of phone may still be shaped/)
   })
 
+  it('starts no other scenario on a phone that may still be shaped', async () => {
+    const other = 'cat/other'
+    const b = await bench({
+      lane: { scenarios: [`${SPEC}#one`, `${other}#two`] },
+      specs: {
+        [SPEC]: specOf(
+          SPEC,
+          { one: `async ctx => { ${CUT}; return 'passed' }` },
+          'network: true,'
+        ),
+        [other]: specOf(other, { two: PASS })
+      }
+    })
+    let resets = 0
+    b.fake.devices.fail = ({ path }) =>
+      // The proof's own reset is the first:
+      path.endsWith('/commands/resetTrafficShape') && ++resets > 1
+        ? { status: 422, code: 'COMMAND_FAILED', message: 'gateway away' }
+        : undefined
+    const answer = await b.lane()
+    assert.equal(answer.status, 'harness-error')
+    const why = `after ${SPEC}#one, the network of phone may still be shaped`
+    assert.equal(answer.reason, why)
+    const [one, two] = laneJson(answer).scenarios
+    assert.equal(one.status, 'harness-error')
+    assert.equal(two.status, 'harness-error')
+    assert.equal(two.reason, `not run: ${why}`)
+    assert.equal(two.runDir, undefined)
+    assert.equal(b.fake.devices.leases.size, 0)
+  })
+
   it('proves it again for each scenario that declares it', async () => {
     const b = await bench({
       scenarios: { one: PASS, two: PASS },

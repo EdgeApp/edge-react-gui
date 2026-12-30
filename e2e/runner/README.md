@@ -999,8 +999,9 @@ or an outage may have cut off, the lane puts the phone back itself: the
 notifications away, the home screen up, and no recording left running.
 
 Images a scenario added to the photo library are removed, and a shape it left on
-the phone's network is cleared, before the next one starts. An interrupted
-`lane run` does both before it exits, then stops an
+the phone's network is cleared, before the next one starts. When the phone may
+still be shaped after that, the lane stops, and its other scenarios are not run.
+An interrupted `lane run` does both before it exits, then stops an
 app that shows a key or a seed, and starts no other scenario. `lanes run`
 passes a Ctrl-C on as a SIGTERM, which a lane that is already doing so takes as
 the same interrupt; a second Ctrl-C, or a second SIGTERM, exits at once and can
@@ -1033,11 +1034,11 @@ scenario, with every secret hidden:
   [check](#after-a-lane-on-a-secret-world)'s: `failed`, `harness-error`,
   `blocked`, `needs-review`, `unbaselined`, then `passed`. The exit code is
   that status's;
-- `reason`, when the lane itself stopped: in steps 2 to 4, with no phone,
-  with its lease ended, with a scenario that did not stop running, or on a
-  stray error that came while no scenario's own code ran, in a scenario's
-  set-up say. When the lane is a `harness-error` and the check holds wallets
-  against it, those too;
+- `reason`, when the lane itself stopped: in steps 2 to 4, with no phone, with
+  its lease ended, with a scenario that did not stop running, on a phone whose
+  network may still be shaped, or on a stray error that came while no
+  scenario's own code ran, in a scenario's set-up say. When the lane is a
+  `harness-error` and the check holds wallets against it, those too;
 - `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended
   and left it up (a scenario failed, or it could not be taken down);
 - `phone`: `id`, `class` and `os`;

@@ -757,7 +757,9 @@ export async function runLane(
         }
       // Without a phone there is nothing to run the rest on, and waiting again
       // would cost as long. A scenario still running, or an app on a phone
-      // that is no longer the lane's, could change the stack under the next:
+      // that is no longer the lane's, could change the stack under the next. On
+      // a phone whose network may still be shaped, the next one's app would fail
+      // for the bench's fault:
       const reason =
         held == null
           ? answer.reason ?? 'the lane has no phone'
@@ -765,7 +767,9 @@ export async function runLane(
           ? `${held.device.id} lost the lane's lease during ${id}`
           : phone.stuck === true
           ? `${id} did not stop running: ${String(answer.reason)}`
-          : undefined
+          : phone.networkFault == null
+          ? undefined
+          : `after ${id}, ${phone.networkFault}`
       if (reason == null) continue
       result.reason = reason
       for (const left of result.scenarios.slice(index + 1)) {
