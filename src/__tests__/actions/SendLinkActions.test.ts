@@ -4,33 +4,10 @@ import { launchDeepLink } from '../../actions/DeepLinkingActions'
 import { Airship } from '../../components/services/AirshipInstance'
 import { lstrings } from '../../locales/strings'
 import type { DeepLink } from '../../types/DeepLinkTypes'
+import type { RootState } from '../../types/reduxTypes'
+import { fakeLoggedInDeepLinkState } from '../../util/fake/fakeDeepLinkState'
 
 const showSpy = jest.spyOn(Airship, 'show')
-
-/** An account whose wallets have all loaded, one per entry. */
-function makeState(wallets: Record<string, string>): any {
-  const currencyWallets: Record<string, unknown> = {}
-  for (const walletId of Object.keys(wallets)) {
-    currencyWallets[walletId] = {
-      currencyInfo: { pluginId: wallets[walletId] },
-      enabledTokenIds: []
-    }
-  }
-  return {
-    core: {
-      account: {
-        loggedIn: true,
-        activeWalletIds: Object.keys(wallets),
-        currencyWallets,
-        currencyWalletErrors: {},
-        currencyConfig: {},
-        watch: () => () => {}
-      },
-      context: { clientId: '1111111111111111' }
-    },
-    ui: { settings: { defaultIsoFiat: 'iso:USD' } }
-  }
-}
 
 /**
  * Follow a send link, answering any picker it raises with `pick`, and return
@@ -38,7 +15,7 @@ function makeState(wallets: Record<string, string>): any {
  */
 async function follow(
   link: DeepLink,
-  state: any,
+  state: RootState,
   pick: unknown = undefined
 ): Promise<{ followed: boolean; pickers: any[]; navigation: any }> {
   const pickers: any[] = []
@@ -66,7 +43,12 @@ describe('launchDeepLink send', () => {
         asset: { pluginId: 'bitcoin', tokenId: null },
         stealth: true
       },
-      makeState({ a: 'bitcoin', b: 'ethereum' })
+      fakeLoggedInDeepLinkState({
+        wallets: new Map([
+          ['a', 'bitcoin'],
+          ['b', 'ethereum']
+        ])
+      })
     )
 
     expect(followed).toBe(true)
@@ -86,7 +68,13 @@ describe('launchDeepLink send', () => {
         asset: { pluginId: 'bitcoin', tokenId: null },
         stealth: true
       },
-      makeState({ a: 'bitcoin', b: 'bitcoin', c: 'ethereum' }),
+      fakeLoggedInDeepLinkState({
+        wallets: new Map([
+          ['a', 'bitcoin'],
+          ['b', 'bitcoin'],
+          ['c', 'ethereum']
+        ])
+      }),
       { type: 'wallet', walletId: 'b', tokenId: null }
     )
 
@@ -112,7 +100,12 @@ describe('launchDeepLink send', () => {
         asset: { pluginId: 'monero', tokenId: null },
         stealth: true
       },
-      makeState({ a: 'bitcoin', c: 'ethereum' }),
+      fakeLoggedInDeepLinkState({
+        wallets: new Map([
+          ['a', 'bitcoin'],
+          ['c', 'ethereum']
+        ])
+      }),
       { type: 'wallet', walletId: 'c', tokenId: null }
     )
 
@@ -132,7 +125,7 @@ describe('launchDeepLink send', () => {
   it('opens the balance card picker when the link names no asset', async () => {
     const { followed, pickers, navigation } = await follow(
       { type: 'send', stealth: true },
-      makeState({ a: 'bitcoin' }),
+      fakeLoggedInDeepLinkState({ wallets: new Map([['a', 'bitcoin']]) }),
       { type: 'wallet', walletId: 'a', tokenId: null }
     )
 
@@ -149,7 +142,7 @@ describe('launchDeepLink send', () => {
   it('does not navigate when the picker is dismissed', async () => {
     const { followed, navigation } = await follow(
       { type: 'send', stealth: true },
-      makeState({ a: 'bitcoin' }),
+      fakeLoggedInDeepLinkState({ wallets: new Map([['a', 'bitcoin']]) }),
       undefined
     )
 
@@ -164,7 +157,12 @@ describe('launchDeepLink send', () => {
         asset: { pluginId: 'bitcoin', tokenId: null },
         stealth: true
       },
-      makeState({ a: 'bitcoin', b: 'bitcoin' }),
+      fakeLoggedInDeepLinkState({
+        wallets: new Map([
+          ['a', 'bitcoin'],
+          ['b', 'bitcoin']
+        ])
+      }),
       undefined
     )
 
@@ -181,7 +179,12 @@ describe('launchDeepLink send', () => {
           pick = resolve
         })
     )
-    const state = makeState({ a: 'bitcoin', b: 'bitcoin' })
+    const state = fakeLoggedInDeepLinkState({
+      wallets: new Map([
+        ['a', 'bitcoin'],
+        ['b', 'bitcoin']
+      ])
+    })
     const dispatch: any = jest.fn()
     const navigation: any = { navigate: jest.fn(), push: jest.fn() }
     const btcLink: DeepLink = {
@@ -213,7 +216,7 @@ describe('launchDeepLink send', () => {
         asset: { pluginId: 'bitcoin', tokenId: null },
         stealth: false
       },
-      makeState({ a: 'bitcoin' })
+      fakeLoggedInDeepLinkState({ wallets: new Map([['a', 'bitcoin']]) })
     )
 
     expect(navigation.push).toHaveBeenCalledWith('send2', {

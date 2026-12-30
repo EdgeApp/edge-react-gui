@@ -11,7 +11,7 @@
 | Supersedes | - |
 | Related | [Asana: Deeplink - New format](https://app.asana.com/0/1215088146871429/1210180856778864) |
 
-<!-- tdd-code-fingerprint: de54f63457d8f8dd556e967dadd02580878d3b2a -->
+<!-- tdd-code-fingerprint: 42df77e0c7e81ad9c85dcb9c81d70212d366d923 -->
 
 Code blocks cite their file on the `jon/deeplink-new-format` branch rather than a commit sha: the doc is folded into the branch's first commit, so every push re-slots it ahead of the code it quotes and orphans any sha pinned before that push. The branch ref resolves for the life of the review, and these links move to `develop` when the branch merges. Direction came from the task description (growth's campaign-tracking request) and the operator's ruling on it.
 
@@ -329,23 +329,19 @@ function withCardPromoId(
     case 'rampCreate':
     case 'swap':
       return link.promoId == null ? { ...link, promoId } : link
-    case 'affiliate':
-      return { ...link, link: withCardPromoId(link.link, promoId) }
-    case 'marketing':
-      return link.link == null
-        ? link
-        : { ...link, link: withCardPromoId(link.link, promoId) }
     default:
-      return link
+      return mapInnerDeepLink(link, innerLink =>
+        withCardPromoId(innerLink, promoId)
+      )
   }
 }
 ```
 
-The `link.promoId == null` guard is the precedence rule from [decision 7.3](#73-a-url-promo-id-beats-the-cards-own): a promo id already in the URL survives. The `affiliate` and `marketing` cases exist because a card whose call-to-action carries `?af=` or a campaign wrapper parses as a wrapper around the link that actually opens the flow, and the stamp has to reach through it.
+The `link.promoId == null` guard is the precedence rule from [decision 7.3](#73-a-url-promo-id-beats-the-cards-own): a promo id already in the URL survives. The default case calls `mapInnerDeepLink`, which applies an update to the link inside an `affiliate` or `marketing` wrapper and returns any other link untouched, because a card whose call-to-action carries `?af=` or a campaign wrapper parses as a wrapper around the link that actually opens the flow, and the stamp has to reach through it.
 
 `checkAndAddExpiredPromos` writes the same `promoId` onto the notification it stores for an expired card, so a promo tapped after it lapses attributes to the card it came from just as the carousel copy does.
 
-The notification center previously sent every card call-to-action straight to `openBrowserUri`, which meant an `edge://exchange/...` card in that surface opened a browser. It now routes through `linkReferralWithCurrencies` like the carousel does; a non-Edge URL still ends up at `Linking.openURL` through that function's own `type === 'other'` fallback. The scene also completes the notification only when the launch returned `true`, so backing out of the wallet picker no longer retires the promo unread.
+The notification center previously sent every card call-to-action straight to `openBrowserUri`, which meant an `edge://exchange/...` card in that surface opened a browser. It now routes through `linkReferralWithCurrencies` like the carousel does; a non-Edge URL still ends up at `Linking.openURL` through that function's own `type === 'other'` fallback. The scene also completes the notification only when the launch returned `true`, so backing out of the wallet picker, or following a link that is refused with an error message, no longer retires the promo unread.
 
 ### 4.5 Outcomes
 
@@ -579,13 +575,13 @@ Reopen if: link assets need a field wallets do not have, such as a preferred pro
 
 ### 7.8 handleLink returns a boolean
 
-Chosen: `handleLink` and `launchDeepLink` return `Promise<boolean>`, false meaning the user backed out of a prompt the link raised.
+Chosen: `handleLink` and `launchDeepLink` return `Promise<boolean>`, false meaning the user backed out of a prompt the link raised, or the link was refused with an error message.
 
 Rejected: keeping `void` and having the notification center complete the notification unconditionally. Dismissing the wallet picker would then retire an unread promo, and the user has no way to get the card back.
 
 Rejected: throwing on dismissal. Dismissal is a normal outcome, and every existing caller would need a catch that swallows it.
 
-Reopen if: callers need to distinguish more outcomes than "followed" and "backed out", which would argue for a result object.
+Reopen if: callers need to distinguish more outcomes than "followed" and "not followed", which would argue for a result object.
 
 ### 7.9 A ramp link that names no asset replaces an earlier forced wallet
 

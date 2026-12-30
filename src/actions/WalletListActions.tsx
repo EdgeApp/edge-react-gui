@@ -13,6 +13,13 @@ import type { GetState, ThunkAction } from '../types/reduxTypes'
 import type { NavigationBase } from '../types/routerTypes'
 import { parseDeepLink } from '../util/DeepLinkParser'
 import { logActivity } from '../util/logger'
+import { mapInnerDeepLink } from '../util/mapInnerDeepLink'
+import {
+  addSurveyFields,
+  getSurveyFields,
+  type SurveyFields,
+  withSurveyFields
+} from '../util/surveyLink'
 import { getUniqueWalletName } from './CreateWalletActions'
 import { launchDeepLink } from './DeepLinkingActions'
 
@@ -39,9 +46,9 @@ export function updateWalletsSort(walletsSort: SortOption): ThunkAction<void> {
  * the URL itself wins, because an external link has no other way to name one,
  * so an explicit value there is a deliberate override.
  *
- * Returns false when the user backed out of a prompt the link raised, so a
- * caller that retires a surface on tap (the notification center) can leave it
- * in place.
+ * Returns false when the user backed out of a prompt the link raised, or when
+ * the link was refused with an error message. A caller that retires a surface
+ * on tap (the notification center) can then leave it in place.
  */
 export function linkReferralWithCurrencies(
   navigation: NavigationBase,
@@ -72,14 +79,14 @@ export function linkReferralWithCurrencies(
       }
     }
 
+    const getFields = (): SurveyFields => getSurveyFields(getState(), 'card')
     const parsed = parseDeepLink(uri)
     if (parsed.type === 'other') {
-      await Linking.openURL(uri)
+      await Linking.openURL(addSurveyFields(uri, getFields))
       return true
     }
-    return await dispatch(
-      launchDeepLink(navigation, withCardPromoId(parsed, promoId))
-    )
+    const link = withSurveyFields(withCardPromoId(parsed, promoId), getFields)
+    return await dispatch(launchDeepLink(navigation, link))
   }
 }
 
@@ -177,13 +184,9 @@ export function withCardPromoId(
     case 'rampCreate':
     case 'swap':
       return link.promoId == null ? { ...link, promoId } : link
-    case 'affiliate':
-      return { ...link, link: withCardPromoId(link.link, promoId) }
-    case 'marketing':
-      return link.link == null
-        ? link
-        : { ...link, link: withCardPromoId(link.link, promoId) }
     default:
-      return link
+      return mapInnerDeepLink(link, innerLink =>
+        withCardPromoId(innerLink, promoId)
+      )
   }
 }

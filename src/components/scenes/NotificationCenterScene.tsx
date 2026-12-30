@@ -14,7 +14,7 @@ import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
 import { config } from '../../theme/appConfig'
 import { useDispatch, useSelector } from '../../types/reactRedux'
-import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
+import type { EdgeAppSceneProps } from '../../types/routerTypes'
 import { getThemedIconUri } from '../../util/CdnUris.ts'
 import { showOtpReminderModal } from '../../util/otpReminder.tsx'
 import { openBrowserUri } from '../../util/WebUtils.ts'
@@ -48,7 +48,11 @@ export const NotificationCenterScene: React.FC<Props> = props => {
     await Airship.show(bridge => (
       <PasswordReminderModal
         bridge={bridge}
-        navigation={navigation as NavigationBase}
+        navigation={
+          navigation as React.ComponentProps<
+            typeof PasswordReminderModal
+          >['navigation']
+        }
       />
     ))
   })
@@ -70,7 +74,11 @@ export const NotificationCenterScene: React.FC<Props> = props => {
 
   const handleBackupPress = useHandler(async () => {
     // Device state directly handled by `NotificationServices`
-    await showBackupModal({ navigation: navigation as NavigationBase })
+    await showBackupModal({
+      navigation: navigation as Parameters<
+        typeof showBackupModal
+      >[0]['navigation']
+    })
   })
 
   const pinnedNotifInfoKeys = Object.keys(notifState)
@@ -258,34 +266,29 @@ export const NotificationCenterScene: React.FC<Props> = props => {
               return null
 
             const handlePromoPress = async (): Promise<void> => {
-              try {
-                // Route through the referral link handler so an Edge deep link
-                // (`edge://exchange/...`) opens the flow in-app carrying the
-                // card's promo id. Anything else stays a plain URL: the handler
-                // falls back to opening it externally, as a download link or a
-                // web page needs.
-                const followed = await dispatch(
-                  linkReferralWithCurrencies(
-                    // Same flat-navigation cast the other shared consumers in
-                    // this scene need, written against the callee's own
-                    // parameter type so it follows the v7 migration.
-                    navigation as Parameters<
-                      typeof linkReferralWithCurrencies
-                    >[0],
-                    ctaUrl,
-                    promoId
-                  )
+              // Route through the referral link handler so an Edge deep link
+              // (`edge://exchange/...`) opens the flow in-app carrying the
+              // card's promo id. Anything else stays a plain URL: the handler
+              // falls back to opening it externally, as a download link or a
+              // web page needs.
+              const followed = await dispatch(
+                linkReferralWithCurrencies(
+                  // Same flat-navigation cast the other shared consumers in
+                  // this scene need, written against the callee's own
+                  // parameter type so it follows the v7 migration.
+                  navigation as Parameters<
+                    typeof linkReferralWithCurrencies
+                  >[0],
+                  ctaUrl,
+                  promoId
                 )
+              )
 
-                // Complete the notification only when the link actually
-                // opened. Backing out of the wallet picker an exchange link
-                // raises would otherwise retire the promo unread.
-                if (followed) await completeNotif(key)()
-              } catch (error) {
-                console.error('Error handling promo card press:', error)
-                // Still mark as completed even if there was an error
-                await completeNotif(key)()
-              }
+              // Complete the notification only when the link actually
+              // opened. Backing out of the wallet picker an exchange link
+              // raises, or a link that fails, would otherwise retire the
+              // promo unread. The row's touchable shows any error.
+              if (followed) await completeNotif(key)()
             }
 
             return (

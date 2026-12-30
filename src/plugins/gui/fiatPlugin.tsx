@@ -78,26 +78,32 @@ const deeplinkListeners: {
   } | null
 } = { listener: null }
 
-export const fiatProviderDeeplinkHandler = (link: FiatProviderLink): void => {
+/**
+ * Hands a provider's callback link to the buy/sell flow waiting for it.
+ * Returns false if no flow is waiting for this link, after showing why.
+ */
+export const fiatProviderDeeplinkHandler = (
+  link: FiatProviderLink
+): boolean => {
   if (deeplinkListeners.listener == null) {
     showError(
       `No buy/sell interface currently open to handle fiatProvider deeplink`
     )
-    return
+    return false
   }
   const { direction, providerId, deeplinkHandler } = deeplinkListeners.listener
   if (link.providerId !== providerId) {
     showError(
       `Deeplink providerId ${link.providerId} does not match expected providerId ${providerId}`
     )
-    return
+    return false
   }
 
   if (link.direction !== direction) {
     showError(
       `Deeplink direction ${link.direction} does not match expected direction ${direction}`
     )
-    return
+    return false
   }
 
   // Close the SafariView if it's open. Otherwise we can't see the Edge app interface
@@ -108,6 +114,7 @@ export const fiatProviderDeeplinkHandler = (link: FiatProviderLink): void => {
   p?.catch((error: unknown) => {
     showError(error)
   })
+  return true
 }
 
 export const executePlugin = async (params: {
