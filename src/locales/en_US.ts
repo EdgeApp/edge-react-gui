@@ -231,6 +231,7 @@ const strings = {
   fragment_request_address_uri_copied:
     'Request address URI copied to clipboard',
   fragment_copied: 'Successfully copied to clipboard',
+  fragment_copied_clears: 'Copied. The clipboard will clear in 1 minute.',
   fragment_aggregate_id: 'Aggregate ID',
   fragment_copy_aggregate_id: 'Copy Aggregate ID',
   fragment_copy_event_id: 'Copy Event ID',
@@ -318,12 +319,29 @@ const strings = {
   fragment_wallets_view_private_view_key: 'Private View Key',
   fragment_wallets_view_private_view_key_warning_s: `The private view key allows the receiver to see the balance in your %1$s wallet. Do not share this key unless necessary, such as for tax purposes, accounting, or similar reasons.`,
   fragment_wallets_view_in_explorer: 'View in Explorer',
+  wallet_menu_no_public_keys_error:
+    'Unable to load the public keys for this wallet.',
   wallet_menu_explorer_no_address_error:
     'Unable to load a wallet address to view.',
   wallet_menu_explorer_no_account_title: 'No Account Yet',
   wallet_menu_explorer_no_account_message:
     'This wallet does not have an account on the network yet, so the explorer has nothing to show. Try again after the wallet receives its first deposit.',
   fragment_wallets_view_xpub: 'View XPub Address',
+  fragment_wallets_view_xpubs: 'View XPub Addresses',
+  fragment_wallets_copy_all_xpubs: 'Copy All',
+  fragment_wallets_xpub_segwit: 'Native SegWit',
+  fragment_wallets_xpub_wrapped_segwit: 'Wrapped SegWit',
+  fragment_wallets_xpub_legacy: 'Legacy',
+  fragment_wallets_xpub_legacy_bip32: 'Legacy (BIP32)',
+  fragment_wallets_xpub_public_key: 'Public Key',
+  public_key_label_account_xpub: 'Account XPub',
+  public_key_label_active: 'Active Public Key',
+  public_key_label_address: 'Address',
+  public_key_label_owner: 'Owner Public Key',
+  public_key_label_public_spend: 'Public Spend Key',
+  public_key_label_public_view: 'Public View Key',
+  public_key_label_root: 'Root Public Key',
+  public_key_label_viewing: 'Viewing Key',
   fragment_wallets_sign_message: 'Sign Message',
   sign_message_title: 'Sign Message',
   sign_message_instructions:
@@ -346,7 +364,6 @@ const strings = {
     'Unable to load a wallet address to sign with.',
   sign_message_address_not_owned_error:
     'This wallet does not control that address. Enter an address that belongs to this wallet.',
-  fragment_wallets_pubkey_copied_title: 'XPub Address Copied',
   fragment_wallets_export_transactions: 'Export Transactions',
   fragment_wallets_rename_wallet: 'Rename Wallet',
   fragment_wallets_resync_wallet_first_confirm_message_mobile:

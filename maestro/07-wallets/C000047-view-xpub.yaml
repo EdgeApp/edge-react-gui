@@ -3,9 +3,10 @@
 # Title: View XPub Address
 # Expected Result:
 #   1. XPub Address is visible for new Dash wallet
-#   2. XPub Address is visible for imported Dogecoin wallet
+#   2. Every xpub is visible on its own row for new Bitcoin wallet
+#   3. XPub Address is visible for imported Dogecoin wallet
 
-# Notes: Tests xpub visibility for Dash, Bitcoin Cash, and Dogecoin
+# Notes: Tests xpub visibility for Dash, Bitcoin, and Dogecoin
 
 appId: ${MAESTRO_APP_ID}
 env:
@@ -19,7 +20,7 @@ tags:
 - runFlow:
     file: ../common/create-account.yaml
     env:
-      NEW_WALLETS: '["Dash"]'
+      NEW_WALLETS: '["Bitcoin", "Dash"]'
 - runFlow:
     file: ../common/dismiss-modals.yaml
 
@@ -35,6 +36,19 @@ tags:
 - tapOn:
     id: "modal-close-button"
 
+# View xpubs for new Bitcoin wallet, which has one per address format
+- longPressOn: ".*My Bitcoin"
+- tapOn: ".*View XPub Address"
+- assertVisible: "View XPub Addresses"
+- assertVisible: "Native SegWit \\(zpub\\)"
+- assertVisible:
+    text: "^zpub[1-9A-HJ-NP-Za-km-z]{107}$"
+- assertVisible: "Wrapped SegWit \\(ypub\\)"
+- assertVisible:
+    text: "^ypub[1-9A-HJ-NP-Za-km-z]{107}$"
+- assertVisible: Copy All
+- tapOn:
+    id: "modal-close-button"
 
 # Import Dogecoin wallet
 - runFlow:

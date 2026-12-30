@@ -8,8 +8,8 @@ interface EdgeClipboardNative {
 /**
  * How long a copied secret stays on the clipboard.
  *
- * The `fragment_wallets_copied_seed_clears` toast says "1 minute", so that
- * string has to change along with this value.
+ * The `fragment_wallets_copied_seed_clears` and `fragment_copied_clears`
+ * toasts say "1 minute". Those strings have to change along with this value.
  */
 export const SENSITIVE_CLIPBOARD_SECONDS = 60
 

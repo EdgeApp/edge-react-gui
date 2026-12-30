@@ -1,8 +1,9 @@
 import { describe, expect, it, jest } from '@jest/globals'
-import { fireEvent, render } from '@testing-library/react-native'
+import Clipboard from '@react-native-clipboard/clipboard'
+import { act, fireEvent, render } from '@testing-library/react-native'
 import type { Mock } from 'jest-mock' // Import Mock type from jest-mock if needed
 import * as React from 'react'
-import { View } from 'react-native'
+import { NativeModules, View } from 'react-native'
 
 import { EdgeCard } from '../../components/cards/EdgeCard'
 import { EdgeRow } from '../../components/rows/EdgeRow'
@@ -194,5 +195,37 @@ describe('RowUi4', () => {
       </FakeProviders>
     )
     expect(rendered.toJSON()).toMatchSnapshot()
+  })
+
+  it('copies with the plain clipboard by default', async () => {
+    const setString = jest.spyOn(Clipboard, 'setString')
+    setString.mockClear()
+    const rendered = render(
+      <FakeProviders>
+        <EdgeRow body="body" rightButtonType="copy" testID="row" />
+      </FakeProviders>
+    )
+    await act(async () => {
+      fireEvent.press(rendered.getByTestId('row'))
+    })
+    expect(setString.mock.calls).toEqual([['body']])
+  })
+
+  it('copies sensitive rows with an expiring clipboard', async () => {
+    const setString = jest.spyOn(Clipboard, 'setString')
+    setString.mockClear()
+    const setSensitiveString = jest.fn(async () => {})
+    NativeModules.EdgeClipboard = { setSensitiveString }
+    const rendered = render(
+      <FakeProviders>
+        <EdgeRow body="body" rightButtonType="copy" sensitive testID="row" />
+      </FakeProviders>
+    )
+    await act(async () => {
+      fireEvent.press(rendered.getByTestId('row'))
+    })
+    delete NativeModules.EdgeClipboard
+    expect(setSensitiveString.mock.calls).toEqual([['body', 60]])
+    expect(setString).not.toHaveBeenCalled()
   })
 })

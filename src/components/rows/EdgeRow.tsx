@@ -1,4 +1,3 @@
-import Clipboard from '@react-native-clipboard/clipboard'
 import * as React from 'react'
 import {
   ActivityIndicator,
@@ -8,7 +7,7 @@ import {
 } from 'react-native'
 
 import { useHandler } from '../../hooks/useHandler'
-import { lstrings } from '../../locales/strings'
+import { copyText } from '../../util/copyText'
 import { triggerHaptic } from '../../util/haptic'
 import { fixSides, mapSides, sidesToMargin } from '../../util/sides'
 import { EdgeTouchableOpacity } from '../common/EdgeTouchableOpacity'
@@ -19,7 +18,6 @@ import {
   EditIcon,
   QuestionIcon
 } from '../icons/ThemedIcons'
-import { showToast } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { EdgeText } from '../themed/EdgeText'
 
@@ -49,6 +47,9 @@ interface Props {
   /** Draws the right button in the deactivated color. Presses still reach
    * `onPress`, so the caller can explain why the action is unavailable. */
   rightButtonDeactivated?: boolean
+
+  /** Makes the copy button clear the clipboard after a minute. */
+  sensitive?: boolean
   title?: string
 
   /** A state node for the title, rendered after it. Supply it wrapped in a
@@ -75,6 +76,7 @@ export const EdgeRow: React.FC<Props> = (props: Props) => {
     marginRem,
     maximumHeight = 'medium',
     rightButtonDeactivated = false,
+    sensitive = false,
     testID,
     title,
     titleState,
@@ -105,8 +107,7 @@ export const EdgeRow: React.FC<Props> = (props: Props) => {
   const handlePress = useHandler(async () => {
     if (rightButtonType === 'copy' && body != null) {
       triggerHaptic('impactLight')
-      Clipboard.setString(body)
-      showToast(lstrings.fragment_copied)
+      await copyText(body, { sensitive })
     } else if (onPress != null) {
       triggerHaptic('impactLight')
       await onPress()
