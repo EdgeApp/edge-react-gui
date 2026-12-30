@@ -2452,8 +2452,8 @@ const strings = {
   pending_transaction_modal_message:
     'You have a pending transaction which is preventing another send. If it appears in a block explorer, you may wait for it to confirm or accelerate it. If it is not found after a few minutes, resync the wallet.',
   pending_transaction_modal_go_to_transaction: 'Go to Transaction',
-  pending_transactions_confirmed:
-    'Pending transactions confirmed, you may proceed with your transaction.',
+  pending_transactions_settled:
+    'No transactions are pending. You may proceed with your transaction.',
   split_from_1s: 'Split from %1$s',
   split_description: 'This action creates wallets from pre-existing wallets.',
   split_description_evm:

@@ -5,6 +5,8 @@ import {
   type EdgeCurrencyWallet,
   type EdgeSwapQuote,
   type EdgeSwapRequest,
+  type EdgeTransaction,
+  PendingFundsError,
   SwapAboveLimitError,
   SwapCurrencyError
 } from 'edge-core-js'
@@ -14,8 +16,9 @@ import {
   SwapProcessingScene,
   type ToQuoteFallback
 } from '../../components/scenes/SwapProcessingScene'
-import { showToast } from '../../components/services/AirshipInstance'
+import { Airship, showToast } from '../../components/services/AirshipInstance'
 import { lstrings } from '../../locales/strings'
+import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
 import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
@@ -311,5 +314,68 @@ describe('SwapProcessingScene "to" quote fallback', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(showToast).not.toHaveBeenCalled()
     expect(shownErrorMessage(navigate)).toBeDefined()
+  })
+})
+
+describe('SwapProcessingScene pending transaction', () => {
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  const pendingTx = { txid: 'blocking' } as unknown as EdgeTransaction
+
+  /** Fails the quote on a pending transaction and answers the notice */
+  const runPending = async (
+    wallet: EdgeCurrencyWallet,
+    answer: EdgeTransaction | undefined
+  ): Promise<{ routes: unknown[][]; showCount: number }> => {
+    const show = jest
+      .spyOn(Airship, 'show')
+      .mockImplementation(async renderModal => {
+        expect(renderModal(fakeAirshipBridge)).toBeDefined()
+        return answer
+      })
+    const { navigate, unmount } = await renderScene({
+      fetchSwapQuotes: async () => {
+        throw new PendingFundsError()
+      },
+      swapRequest: { ...toRequest, fromWallet: wallet, toWallet: fromWallet }
+    })
+    await flush()
+    const routes = navigate.mock.calls as unknown as unknown[][]
+    unmount()
+    return { routes, showCount: show.mock.calls.length }
+  }
+
+  it('opens the transaction the notice returns', async () => {
+    const { routes } = await runPending(toWallet, pendingTx)
+    expect(routes.map(([route]) => route)).toEqual([
+      'swapTab',
+      'transactionDetails'
+    ])
+    expect(routes[1][1]).toEqual({
+      edgeTransaction: pendingTx,
+      walletId: 'toWallet'
+    })
+  })
+
+  it('stays on the swap when the notice is dismissed', async () => {
+    const { routes, showCount } = await runPending(toWallet, undefined)
+    expect(showCount).toBe(1)
+    expect(routes.map(([route]) => route)).toEqual(['swapTab'])
+  })
+
+  it('shows the error for a wallet that is not EVM', async () => {
+    const { routes, showCount } = await runPending(fromWallet, pendingTx)
+    expect(showCount).toBe(0)
+    expect(routes).toHaveLength(1)
+    expect(routes[0][1]).toMatchObject({
+      params: {
+        errorDisplayInfo: {
+          title: lstrings.exchange_insufficient_funds_title,
+          message: new PendingFundsError().message
+        }
+      }
+    })
   })
 })

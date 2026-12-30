@@ -16,6 +16,10 @@
 - fixed: A settings change made while the account's settings could not be read is refused with a message, where it was written over them with defaults, and for synced settings those defaults reached every device.
 - fixed: Choosing a wallet no longer replaces the saved list of recent wallets with that one wallet when the account's settings failed to load at login.
 - fixed: Exports give every fiat amount its transaction's sign, so a send whose fiat amount was edited no longer exports as positive beside computed negative amounts, and a transfer's network-fee row carries the fee's fiat value, where it carried 0 and the transfer row kept the fee's value as well.
+- fixed: The pending transaction notice opens the transaction that blocks the wallet, whichever asset it is on
+- fixed: The send scene keeps its pending transaction warning until no asset in the wallet has one, then builds the send
+- fixed: Swaps from wallets with unspendable funds show the reason instead of closing without a message
+- fixed: Web plugins can read the history of a wallet that holds a failed transaction
 
 ## 4.53.3 (staging)
 
