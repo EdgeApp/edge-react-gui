@@ -50,7 +50,10 @@ import {
 import { DECIMAL_PRECISION } from '../util/utils'
 import { validatePassword } from './AccountActions'
 import { updateExchangeRates } from './ExchangeRateActions'
-import { writeSpendingLimits } from './LocalSettingsActions'
+import {
+  hasCachedLocalSettings,
+  writeSpendingLimits
+} from './LocalSettingsActions'
 import { registerNotificationsV2 } from './NotificationActions'
 
 export function checkEnabledExchanges(): ThunkAction<void> {
@@ -151,6 +154,7 @@ export function setDefaultFiatRequest(
 
     // update spending limits in account settings
     await writeSpendingLimits(account, nextSpendingLimits)
+    if (!hasCachedLocalSettings(account)) return
     // update spending limits in settings
     dispatch({
       type: 'SPENDING_LIMITS/NEW_SPENDING_LIMITS',

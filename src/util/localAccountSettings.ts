@@ -32,6 +32,15 @@ const uncleanLocalAccountSettings = uncleaner(asLocalAccountSettingsInner)
 export const LOCAL_SETTINGS_FILENAME = 'Settings.json'
 
 /**
+ * The part of an account these functions use.
+ *
+ * `EdgeAccount.localDisklet` stops answering once the account logs out, so a
+ * caller whose work can outlive the session passes the disklet it already
+ * holds.
+ */
+export type LocalSettingsStorage = Pick<EdgeAccount, 'localDisklet'>
+
+/**
  * Read account.localDisklet Settings.json.
  *
  * An **absent** file yields the cleaner's defaults (`spamFilterOn: true`),
@@ -50,7 +59,7 @@ export const LOCAL_SETTINGS_FILENAME = 'Settings.json'
  * that.
  */
 export async function readLocalAccountSettingsFromDisk(
-  account: EdgeAccount
+  account: LocalSettingsStorage
 ): Promise<LocalAccountSettings> {
   let text: string
   try {
@@ -118,7 +127,7 @@ function parseLocalAccountSettings(text: string): LocalAccountSettings {
  * never to these defaults.
  */
 export async function readLocalAccountSettingsOrDefaults(
-  account: EdgeAccount
+  account: LocalSettingsStorage
 ): Promise<{ settings: LocalAccountSettings; trusted: boolean }> {
   try {
     return {
@@ -174,7 +183,7 @@ export type LocalSettingsRecovery =
  * file left in place (`isContentFailure`).
  */
 export async function quarantineUnreadableLocalSettings(
-  account: EdgeAccount
+  account: LocalSettingsStorage
 ): Promise<{
   settings: LocalAccountSettings
   recovery: LocalSettingsRecovery | undefined
@@ -224,7 +233,7 @@ export async function quarantineUnreadableLocalSettings(
  * when it read, the defaults only when `recovery` says the file is gone.
  */
 export async function readLocalAccountSettingsForWrite(
-  account: EdgeAccount
+  account: LocalSettingsStorage
 ): Promise<{
   settings: LocalAccountSettings
   recovery: LocalSettingsRecovery | undefined
@@ -253,7 +262,7 @@ export async function readLocalAccountSettingsForWrite(
 }
 
 export async function writeLocalAccountSettingsToDisk(
-  account: EdgeAccount,
+  account: LocalSettingsStorage,
   settings: LocalAccountSettings
 ): Promise<LocalAccountSettings> {
   // `isPlainObject` first, for the same reason the read has it: `asObject`

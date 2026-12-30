@@ -17,6 +17,7 @@ import {
 import { errorMessage } from '../util/errorMessage'
 import {
   LOCAL_SETTINGS_FILENAME,
+  type LocalSettingsStorage,
   readLocalAccountSettingsForWrite,
   readLocalAccountSettingsOrDefaults,
   writeLocalAccountSettingsToDisk
@@ -54,29 +55,87 @@ watchAccountSettings(s => {
 type SettingsTrust = 'unread' | 'trusted' | 'untrusted'
 let settingsTrust: SettingsTrust = 'unread'
 
-/**
- * Advanced by every logout, so a change still queued across one stays out
- * of the next account's cache.
- */
-let settingsEpoch = 0
+/** Whose settings the cache holds, by `settingsKey`, once it holds any. */
+let cachedKey: string | undefined
 
 /**
- * Resets the local account settings cache. Must be called on logout to prevent
- * one account's settings from persisting to a subsequent account's session.
+ * Accounts whose session a logout has ended.
+ *
+ * The cache belongs to whoever is logged in now. Work that outlives its
+ * session, whether it was queued before the logout or starts after it, still
+ * reads and writes its own account's file and stays out of this cache.
  */
-export const resetLocalAccountSettingsCache = (): void => {
-  ++settingsEpoch
+const endedSessions = new WeakSet<EdgeAccount>()
+
+/**
+ * Settings that are decided and still on their way to the disk, by
+ * `settingsKey`.
+ *
+ * Until the write lands the file is older than the last change, and a logout
+ * clears the cache that knew better. A read that went to the file in between
+ * would miss the change, and the next write would then undo it.
+ */
+const pendingSettings = new Map<string, LocalAccountSettings>()
+
+/**
+ * One account's `Settings.json`: where it is, and its name in the maps here.
+ */
+interface SettingsFile extends LocalSettingsStorage {
+  settingsKey: string
+}
+
+const settingsFiles = new WeakMap<EdgeAccount, SettingsFile>()
+
+/**
+ * Finds an account's `Settings.json`, and remembers it.
+ *
+ * Every read and write calls this before its first `await`. Once the account
+ * has logged out core throws from the `localDisklet` getter, while a disklet
+ * taken earlier still works, so queued work can finish after the logout.
+ */
+const getSettingsFile = (account: EdgeAccount): SettingsFile => {
+  const known = settingsFiles.get(account)
+  if (known != null) return known
+
+  // A main account and its duress account share a `rootLoginId`, and each has
+  // a local disklet of its own.
+  const { isDuressAccount, localDisklet, rootLoginId } = account
+  const file: SettingsFile = {
+    localDisklet,
+    settingsKey: `${rootLoginId}:${isDuressAccount ? 'duress' : 'main'}`
+  }
+  settingsFiles.set(account, file)
+  return file
+}
+
+/**
+ * Resets the local account settings cache. Must be called on logout, with the
+ * account that is leaving, to prevent one account's settings from persisting
+ * to a subsequent account's session. `undefined` means nobody was logged in.
+ */
+export const resetLocalAccountSettingsCache = (
+  account: EdgeAccount | undefined
+): void => {
+  if (account != null) endedSessions.add(account)
   settingsTrust = 'unread'
+  cachedKey = undefined
   localAccountSettings = asLocalAccountSettings({})
 }
 
 export const getLocalAccountSettings = async (
   account: EdgeAccount
 ): Promise<LocalAccountSettings> => {
-  if (settingsTrust === 'trusted') return localAccountSettings
-  const settings = await readLocalAccountSettings(account)
-  return settings
+  return await readLocalAccountSettings(account)
 }
+
+/**
+ * True while the cache holds this account's settings.
+ *
+ * A write can finish after a logout. Its caller checks this before it copies
+ * the setting into Redux, which by then may show another account.
+ */
+export const hasCachedLocalSettings = (account: EdgeAccount): boolean =>
+  cachedKey === getSettingsFile(account).settingsKey
 
 export function useAccountSettings(): LocalAccountSettings {
   const [accountSettings, setAccountSettings] =
@@ -168,6 +227,7 @@ export function setDeveloperModeOn(
     const state = getState()
     const { account } = state.core
     await writeDeveloperModeSetting(account, developerModeOn)
+    if (!hasCachedLocalSettings(account)) return
     if (developerModeOn) {
       dispatch({ type: 'DEVELOPER_MODE_ON' })
     } else {
@@ -183,6 +243,7 @@ export function setSpamFilterOn(
     const state = getState()
     const { account } = state.core
     await writeSpamFilterSetting(account, spamFilterOn)
+    if (!hasCachedLocalSettings(account)) return
     if (spamFilterOn) {
       dispatch({ type: 'SPAM_FILTER_ON' })
     } else {
@@ -340,23 +401,35 @@ export const readLocalAccountSettings = async (
   // If we've already read from disk, return the cached settings.
   // This prevents stale disk reads from overwriting newer in-memory writes
   // that may not have been persisted to disk yet.
-  if (settingsTrust === 'trusted') {
-    return localAccountSettings
-  }
+  const isCached = (): boolean =>
+    settingsTrust === 'trusted' && !endedSessions.has(account)
+  if (isCached()) return localAccountSettings
+  const file = getSettingsFile(account)
 
-  // Lenient: this is the GUI's read-only cached reader, reached from
-  // `initializeAccount`, and a `Settings.json` that is present but
-  // unreadable must not stop the login. The trust state records that it
-  // could not be read, which does two things: this reader tries again on the
-  // next call, and `updateLocalAccountSettings` reads the file for itself
-  // rather than building on these defaults — the loss the strict reader
-  // exists to prevent.
-  const { settings, trusted } = await readLocalAccountSettingsOrDefaults(
-    account
-  )
-  emitAccountSettings(settings)
-  settingsTrust = trusted ? 'trusted' : 'untrusted'
-  return settings
+  // Behind any change that is still being settled, which may be one asked for
+  // before a logout: reading beside it would cache the file without it.
+  return await serializeByKey(`localSettings:${file.settingsKey}`, async () => {
+    if (isCached()) return localAccountSettings
+
+    // Lenient: this is the GUI's read-only cached reader, reached from
+    // `initializeAccount`, and a `Settings.json` that is present but
+    // unreadable must not stop the login. The trust state records that it
+    // could not be read, which does two things: this reader tries again on
+    // the next call, and `updateLocalAccountSettings` reads the file for
+    // itself rather than building on these defaults, the loss the strict
+    // reader exists to prevent.
+    const pending = pendingSettings.get(file.settingsKey)
+    const { settings, trusted } =
+      pending != null
+        ? { settings: pending, trusted: true }
+        : await readLocalAccountSettingsOrDefaults(file)
+    if (!endedSessions.has(account)) {
+      emitAccountSettings(settings)
+      settingsTrust = trusted ? 'trusted' : 'untrusted'
+      cachedKey = file.settingsKey
+    }
+    return settings
+  })
 }
 
 /**
@@ -373,48 +446,57 @@ export const updateLocalAccountSettings = async (
   account: EdgeAccount,
   update: (settings: LocalAccountSettings) => LocalAccountSettings
 ): Promise<LocalAccountSettings> => {
-  const epoch = settingsEpoch
+  const file = getSettingsFile(account)
+  const key = file.settingsKey
   // The base and the change are settled one at a time per account, in call
   // order. Two writers racing on an unreadable file would both fail their
   // reads and both recover it, and the second could remove or overwrite the
   // file the first had just written, losing the first change.
-  const settings = await serializeByKey(
-    `localSettings:${account.rootLoginId}`,
-    async () => await settleLocalAccountSettings(account, update, epoch)
-  )
+  const settings = await serializeByKey(`localSettings:${key}`, async () => {
+    const settled = await settleLocalAccountSettings(account, file, update)
+    pendingSettings.set(key, settled)
+    return settled
+  })
   // The disk writes go one at a time per account too, in the same order, so
   // the last write is the last change. Settling does not wait for them: two
   // quick changes are both decided at once, before a logout can come between
   // them, and only their writes wait.
-  await serializeByKey(
-    `localSettingsWrite:${account.rootLoginId}`,
-    async () => {
-      await writeLocalAccountSettingsToDisk(account, settings)
+  await serializeByKey(`localSettingsWrite:${key}`, async () => {
+    try {
+      await writeLocalAccountSettingsToDisk(file, settings)
+    } finally {
+      // A later change may be waiting to be written by now:
+      if (pendingSettings.get(key) === settings) pendingSettings.delete(key)
     }
-  )
+  })
   return settings
 }
 
 /**
  * The settings `update` makes, applied to the file's real contents, and
- * cached unless a logout has come since the change was asked for: the cache
- * then belongs to the next account, so the change is applied to this
- * account's file alone.
+ * cached unless a logout has ended this account's session: the cache then
+ * belongs to the next session.
  */
 const settleLocalAccountSettings = async (
   account: EdgeAccount,
-  update: (settings: LocalAccountSettings) => LocalAccountSettings,
-  epoch: number
+  file: SettingsFile,
+  update: (settings: LocalAccountSettings) => LocalAccountSettings
 ): Promise<LocalAccountSettings> => {
-  if (epoch !== settingsEpoch) {
-    return update(await readLocalAccountSettingsBase(account))
+  if (endedSessions.has(account)) {
+    return settleEndedSession(
+      file,
+      update(await readLocalAccountSettingsBase(file))
+    )
   }
   let base = localAccountSettings
   if (settingsTrust !== 'trusted') {
-    base = await readLocalAccountSettingsBase(account)
+    base = await readLocalAccountSettingsBase(file)
     // A logout can land while the file is being read, too.
-    if (epoch !== settingsEpoch) return update(base)
+    if (endedSessions.has(account)) {
+      return settleEndedSession(file, update(base))
+    }
     settingsTrust = 'trusted'
+    cachedKey = file.settingsKey
   }
   const settings = update(base)
   // Refresh cache, notify callers
@@ -423,12 +505,30 @@ const settleLocalAccountSettings = async (
 }
 
 /**
- * What the file holds, read strictly for a write, recovering it when it is
- * unreadable.
+ * A change from a session that has ended. When the same account has logged in
+ * again the cache holds this very file, so it takes the change too: the new
+ * session's next write starts from the cache and would undo it otherwise.
+ */
+const settleEndedSession = (
+  file: SettingsFile,
+  settings: LocalAccountSettings
+): LocalAccountSettings => {
+  if (cachedKey === file.settingsKey && settingsTrust === 'trusted') {
+    emitAccountSettings(settings)
+  }
+  return settings
+}
+
+/**
+ * What the file holds, or is about to: read strictly for a write, recovering
+ * it when it is unreadable.
  */
 const readLocalAccountSettingsBase = async (
-  account: EdgeAccount
+  file: SettingsFile
 ): Promise<LocalAccountSettings> => {
+  const pending = pendingSettings.get(file.settingsKey)
+  if (pending != null) return pending
+
   // Strictly, because this is a write path: an unreadable file must not be
   // answered with the defaults and written back, and an absent one is
   // answered with those defaults exactly as the lenient reader would.
@@ -448,9 +548,7 @@ const readLocalAccountSettingsBase = async (
   // and is deleted. The error below is for the case where even that fails:
   // a disklet that cannot be read or written at all.
   try {
-    const { settings, recovery } = await readLocalAccountSettingsForWrite(
-      account
-    )
+    const { settings, recovery } = await readLocalAccountSettingsForWrite(file)
     if (recovery?.kind === 'moved') {
       logActivity(
         `Moved unreadable ${LOCAL_SETTINGS_FILENAME} to ${recovery.to}`

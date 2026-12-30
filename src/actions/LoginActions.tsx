@@ -379,7 +379,7 @@ export function logoutRequest(
     const { account } = state.core
     Keyboard.dismiss()
     Airship.clear()
-    resetLocalAccountSettingsCache()
+    resetLocalAccountSettingsCache(account)
     // The synced twin of the same state, for the same reason: one account's
     // login read must not decide whether the next account's export is
     // trusted.
