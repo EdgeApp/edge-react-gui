@@ -19,6 +19,7 @@ import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 
 jest.mock('../../actions/LocalSettingsActions', () => ({
   ...jest.requireActual<object>('../../actions/LocalSettingsActions'),
+  hasCachedLocalSettings: () => true,
   writeContactsPermissionShown: jest.fn(async () => ({}))
 }))
 
