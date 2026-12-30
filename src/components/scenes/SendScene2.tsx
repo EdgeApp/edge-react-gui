@@ -2370,6 +2370,9 @@ const SendComponent: React.FC<Props> = props => {
         // an amount the user just replaced.
         replaceSwapQuote()
         setGuaranteedSide('send')
+        // This amount replaces a max from the plain send. Turning the swap off
+        // would otherwise calculate the max again and send the whole balance:
+        setMaxSpendSetter(-1)
         setSpendInfo({ ...spendInfo })
       })
       .catch((error: unknown) => {
@@ -2411,6 +2414,7 @@ const SendComponent: React.FC<Props> = props => {
           setReceiveNativeAmount(nativeAmount)
           replaceSwapQuote()
           setGuaranteedSide('receive')
+          setMaxSpendSetter(-1)
         })
         .catch((error: unknown) => {
           showError(error)
@@ -2453,6 +2457,7 @@ const SendComponent: React.FC<Props> = props => {
         setReceiveNativeAmount(nativeAmount)
         replaceSwapQuote()
         setGuaranteedSide('receive')
+        setMaxSpendSetter(-1)
       })
       .catch((error: unknown) => {
         showError(error)
