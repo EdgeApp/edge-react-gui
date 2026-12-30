@@ -574,9 +574,13 @@ message. `rigs/walletConnect.ts` has the app's side. The stack has no
 WalletConnect project id of its own, so `withProjectId` puts the secret
 `WALLETCONNECT_PROJECT_ID` among the app's keys and takes it out again, trying
 for three minutes. When it cannot, the run is a harness error that says the
-secret is still on the stack: take it out by hand if the stack stays up. The app
-starts on the keys it saved last, so `launchOnServedKeys` launches it twice.
-`confirmMessage` refuses a request that shows an amount or a fee.
+secret is still on the stack: take it out by hand if the stack stays up. A run
+that a signal or a stray error ends does not wait for that. Its log says when the
+secret goes in and when it is out, so take it out by hand when the second line is
+missing. The app starts on the keys it saved last, so `launchOnServedKeys`
+launches it twice. `confirmMessage` refuses a request that shows an amount or a
+fee. That proves no request harmless, so the lint keeps this rig from specs on a
+secret world.
 
 ## The control server
 
