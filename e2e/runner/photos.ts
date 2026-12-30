@@ -60,7 +60,8 @@ export const TAKE_OVER_MS = 30_000
  * look went through the whole list, which adds about 10 s.
  *
  * `INTERRUPTED_WAIT_MS` (lanes.ts) holds TAKE_OVER_MS, this, LEAVE_MS twice,
- * HIDE_KEYS_MS (apps.ts) and 40 s more, in which `lanes run` lets go of the
+ * then for the network TAKE_OVER_MS again and RESTORE_MS twice (network.ts),
+ * HIDE_KEYS_MS (apps.ts) and 50 s more, in which `lanes run` lets go of the
  * phone and the stack: raise it with any of these.
  */
 export const CLEAN_MS = 100_000

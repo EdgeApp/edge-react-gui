@@ -503,8 +503,10 @@ export async function stopApp(
 }
 
 /**
- * The longest a phone that shows a key is held for its app to stop.
- * `INTERRUPTED_WAIT_MS` (lanes.ts) holds it: raise that one with it.
+ * The longest a phone is held for its app to stop: one that shows a key, or
+ * whose app is on a stack that outlives a `run`. `INTERRUPTED_WAIT_MS`
+ * (lanes.ts) holds it for the first alone, since a lane never does the second:
+ * raise that one with it.
  */
 export const HIDE_KEYS_MS = 30_000
 

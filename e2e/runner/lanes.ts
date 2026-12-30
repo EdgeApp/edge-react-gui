@@ -122,10 +122,10 @@ export const MAX_KEPT_STACKS = 4
  * How long an interrupted `lanes run` goes on, for its lanes to end and for
  * their phones and stacks to be let go. A lane first removes its scenario's
  * images, which takes up to TAKE_OVER_MS, CLEAN_MS and twice LEAVE_MS
- * (photos.ts), 150 seconds, and stops an app that shows a key, in HIDE_KEYS_MS
- * (apps.ts), 30 more. Between the two it clears a shape its scenario left on
- * the phone's network, in RESTORE_MS twice (network.ts), 40. At least 40 are
- * left for the phone and the stack.
+ * (photos.ts), 150 seconds. Then it clears a shape its scenario left on the
+ * phone's network, in TAKE_OVER_MS and twice RESTORE_MS (network.ts), 70 more,
+ * and stops an app that shows a key, in HIDE_KEYS_MS (apps.ts), 30. At least 50
+ * are left for the phone and the stack.
  */
 export const INTERRUPTED_WAIT_MS = 5 * 60_000
 

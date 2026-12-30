@@ -909,8 +909,11 @@ The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
 used), `setupFailed` (`{ phase, role, device }`
 when setup broke, and not when a signal ended it: `cli`, `build`, `stack`, `stopApp`, `restore`, `lease`, `installApp`,
-`clearState`, `stackLink`, `launch` or `handoff`), `accepted` and
-`acceptInterrupted` (step 10), and `masonOutage`. When
+`clearState`, `stackLink`, `launch`, `handoff` or `network` (the proof that the
+phone can be shaped)), `accepted` and
+`acceptInterrupted` (step 10), `networkUnchecked` (an iPhone's network was cut,
+and nothing checked afterwards that the phone is still on it, so look at the
+phone, also after a run that passed), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.
 
 A run by itself does not check whether a secret world's accounts sent anything,
@@ -1142,8 +1145,9 @@ its own stack and phone:
    in its place, and its `lane.json` then says `kept: false`.
 
 Ctrl-C (or SIGTERM, or the SIGHUP of a terminal that closes) starts no more
-lanes and ends those that run, which first remove a scenario's images and stop
-an app that shows a key or a seed. For up to four minutes
+lanes and ends those that run, which first remove a scenario's images, restore
+its phone's network and stop an app that shows a key or a seed. For up to five
+minutes
 (`INTERRUPTED_WAIT_MS`) the command waits for them and then lets go of each
 one's phone and stack, as for any lane whose process ended early (below), even
 when the Ctrl-C also ended the `tee` its output goes to. Those lanes count as
