@@ -20,7 +20,7 @@ import { MainButton } from '../themed/MainButton'
 
 interface Props extends EdgeAppSceneProps<'spendingLimits'> {}
 
-export const SpendingLimitsScene = (props: Props): React.ReactElement => {
+export const SpendingLimitsScene: React.FC<Props> = props => {
   const { navigation } = props
   const theme = useTheme()
   const styles = getStyles(theme)
