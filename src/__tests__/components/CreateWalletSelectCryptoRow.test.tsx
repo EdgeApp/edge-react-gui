@@ -1,5 +1,5 @@
-import { describe, expect, it } from '@jest/globals'
-import { render } from '@testing-library/react-native'
+import { describe, expect, it, jest } from '@jest/globals'
+import { act, fireEvent, render } from '@testing-library/react-native'
 import * as React from 'react'
 import IonIcon from 'react-native-vector-icons/Ionicons'
 
@@ -41,6 +41,42 @@ describe('WalletListRow', () => {
     )
 
     expect(rendered.toJSON()).toMatchSnapshot()
+    rendered.unmount()
+  })
+
+  it('ignores taps while an async press is running', async () => {
+    let finish = (): void => {}
+    const onPress = jest.fn(async () => {
+      await new Promise<void>(resolve => {
+        finish = resolve
+      })
+    })
+    const rendered = render(
+      <FakeProviders initialState={mockState}>
+        <CreateWalletSelectCryptoRow
+          testID="row"
+          pluginId="bitcoin"
+          tokenId={null}
+          walletName="My bitcoin wallet"
+          onPress={onPress}
+        />
+      </FakeProviders>
+    )
+    const press = async (): Promise<void> => {
+      await act(async () => {
+        fireEvent.press(rendered.getByTestId('row'))
+      })
+    }
+
+    await press()
+    await press()
+    expect(onPress).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      finish()
+    })
+    await press()
+    expect(onPress).toHaveBeenCalledTimes(2)
     rendered.unmount()
   })
 })

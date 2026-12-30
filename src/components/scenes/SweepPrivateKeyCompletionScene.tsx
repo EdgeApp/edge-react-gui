@@ -1,4 +1,3 @@
-import { add } from 'biggystring'
 import type {
   EdgeCurrencyWallet,
   EdgeMemoryWallet,
@@ -96,33 +95,49 @@ const SweepPrivateKeyCompletionComponent: React.FC<Props> = props => {
     })
   }
 
+  // Rows can be unmeasured or out of range. Without this handler the scroll
+  // throws, and a sent transaction would be marked as failed:
+  const handleScrollToIndexFailed = useHandler(
+    (info: { averageItemLength: number; index: number }) => {
+      flatListRef.current?.scrollToOffset({
+        animated: true,
+        offset: info.averageItemLength * info.index
+      })
+    }
+  )
+
   // Sweep the funds and enable the tokens
   useAsyncEffect(
     async () => {
-      const mainnetTransaction =
-        unsignedEdgeTransactions[unsignedEdgeTransactions.length - 1]
+      // Missing when a token could not be priced, to leave it fee money:
+      const mainnetTransaction = unsignedEdgeTransactions.find(
+        tx => tx.tokenId == null
+      )
       const tokenTransactions = unsignedEdgeTransactions.filter(
         tx => tx.tokenId != null
       )
 
       // Send tokens
-      let feeTotal = '0'
       let hasError = false
       const successfullyTransferredTokenIds: EdgeTokenId[] = []
       for (const unsignedTx of tokenTransactions) {
+        // Nonces are in order, and nothing after a failed send can confirm:
+        if (hasError) {
+          handleTxStatus(unsignedTx, 'error')
+          continue
+        }
         try {
           const tx = await signBroadcastAndSave(memoryWallet, unsignedTx)
           successfullyTransferredTokenIds.push(tx.tokenId)
-          const txFee = tx.parentNetworkFee ?? tx.networkFee
-          feeTotal = add(feeTotal, txFee)
           handleTxStatus(tx, 'complete')
-        } catch (e: any) {
+        } catch (error: unknown) {
+          showError(error)
           handleTxStatus(unsignedTx, 'error')
           hasError = true
         }
       }
 
-      if (!hasError) {
+      if (mainnetTransaction != null && !hasError) {
         // Send mainnet
         try {
           const tx = await signBroadcastAndSave(
@@ -140,7 +155,7 @@ const SweepPrivateKeyCompletionComponent: React.FC<Props> = props => {
           showError(e)
           handleTxStatus(mainnetTransaction, 'error')
         }
-      } else {
+      } else if (mainnetTransaction != null) {
         handleTxStatus(mainnetTransaction, 'error')
       }
 
@@ -243,6 +258,7 @@ const SweepPrivateKeyCompletionComponent: React.FC<Props> = props => {
             extraData={itemStatus}
             fadingEdgeLength={10}
             keyExtractor={keyExtractor}
+            onScrollToIndexFailed={handleScrollToIndexFailed}
             ref={flatListRef}
             renderItem={renderRow}
             scrollEnabled={done}

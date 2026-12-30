@@ -57,7 +57,11 @@ import {
   type EdgeGuiPluginOptions,
   type InfoServerResponse
 } from '../util/internalTypes'
-import { getEvmApprovalData, getEvmDepositWithExpiryData } from './defiUtils'
+import {
+  getEvmApprovalData,
+  getEvmDepositWithExpiryData,
+  getEvmSendGasLimit
+} from './defiUtils'
 
 const EXCHANGE_INFO_UPDATE_FREQ_MS = 10 * 60 * 1000 // 2 min
 const INBOUND_ADDRESSES_UPDATE_FREQ_MS = 10 * 60 * 1000 // 2 min
@@ -79,7 +83,6 @@ const DIVIDE_PRECISION = 18
 
 // Thorchain max units per 1 unit of any supported currency
 export const THOR_LIMIT_UNITS = '100000000'
-const EVM_SEND_GAS = '80000'
 
 interface PolicyCurrencyInfo {
   type: 'utxo' | 'evm'
@@ -597,6 +600,7 @@ async function fetchClaimableTcy(
   const raw = await response.json()
   const json = asTcyClaim(raw)
 
+  if (json.tcy_claimer.length === 0) return '0'
   return json.tcy_claimer[0].amount
 }
 
@@ -827,7 +831,7 @@ const stakeRequest = async (
     spendInfo.networkFeeOption = 'custom'
     spendInfo.customNetworkFee = {
       ...spendInfo.customNetworkFee,
-      gasLimit: EVM_SEND_GAS
+      gasLimit: getEvmSendGasLimit(pluginId)
     }
   }
 
@@ -971,7 +975,7 @@ const stakeRequest = async (
     parentToTokenRate,
     parentBalance
   ).catch((e: unknown) => {
-    console.error(e instanceof Error ? e.message : String(e))
+    console.warn(e instanceof Error ? e.message : String(e))
   })
 
   if (futureUnstakeFee != null) {
@@ -1269,7 +1273,7 @@ const unstakeRequestInner = async (
     spendInfo.networkFeeOption = 'custom'
     spendInfo.customNetworkFee = {
       ...spendInfo.customNetworkFee,
-      gasLimit: EVM_SEND_GAS
+      gasLimit: getEvmSendGasLimit(pluginId)
     }
   }
 
@@ -1425,6 +1429,11 @@ const claimRequest = async (
     tokenId
   )
 
+  const claimableTcy = await fetchClaimableTcy(opts, primaryAddress)
+  if (claimableTcy === '0') {
+    throw new Error(lstrings.stake_error_no_tcy_to_claim)
+  }
+
   const asset = edgeToTcAsset(wallet.currencyConfig, tokenId)
   const [chain] = asset.split('.')
   const poolAddress = inboundAddresses?.find(ia => ia.chain === chain)?.address
@@ -1461,6 +1470,9 @@ const claimRequest = async (
   const thorchainAddresses = await thorchainWallet.getAddresses({
     tokenId: null
   })
+  if (thorchainAddresses.length === 0) {
+    throw new Error('Missing THORChain address')
+  }
   const thorchainAddress = thorchainAddresses[0].publicAddress
 
   let router: string | undefined
@@ -1487,8 +1499,6 @@ const claimRequest = async (
       })
     ).replace('0x', '')
   }
-
-  const claimableTcy = await fetchClaimableTcy(opts, primaryAddress)
 
   // Try to spend right out of the primaryAddress
   const spendInfo: EdgeSpendInfo = {
@@ -1541,7 +1551,7 @@ const claimRequest = async (
     spendInfo.networkFeeOption = 'custom'
     spendInfo.customNetworkFee = {
       ...spendInfo.customNetworkFee,
-      gasLimit: EVM_SEND_GAS
+      gasLimit: getEvmSendGasLimit(pluginId)
     }
   }
 

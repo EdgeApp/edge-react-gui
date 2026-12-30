@@ -16,6 +16,14 @@
 - fixed: A settings change made while the account's settings could not be read is refused with a message, where it was written over them with defaults, and for synced settings those defaults reached every device.
 - fixed: Choosing a wallet no longer replaces the saved list of recent wallets with that one wallet when the account's settings failed to load at login.
 - fixed: Exports give every fiat amount its transaction's sign, so a send whose fiat amount was edited no longer exports as positive beside computed negative amounts, and a transfer's network-fee row carries the fee's fiat value, where it carried 0 and the transfer row kept the fee's value as well.
+- fixed: ETH fee estimates for sells and wallet migration after the Glamsterdam upgrade
+- fixed: Gas limit for TCY claims from ETH wallets after the Glamsterdam upgrade
+- fixed: Gas limits for Kiln ETH staking and unstaking after the Glamsterdam upgrade
+- fixed: Migrating or sweeping no longer leaves a failed token behind without its fee balance
+- fixed: Tapping a wallet with insufficient funds during migration opens the options to add funds
+- fixed: Tapping a key sweep that cannot pay its fee says the private key needs more funds
+- fixed: Wallet migration shows an error when a wallet cannot be priced, instead of loading forever
+- fixed: Private key sweeps no longer get stuck on "Searching for balances"
 
 ## 4.53.3 (staging)
 

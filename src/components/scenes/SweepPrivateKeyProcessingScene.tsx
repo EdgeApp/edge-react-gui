@@ -56,6 +56,8 @@ export const SweepPrivateKeyProcessingScene: React.FC<Props> = props => {
 
     memoryWallet.watch('syncRatio', syncRatioWatcher)
     memoryWallet.watch('detectedTokenIds', detectedTokenIdsWatcher)
+    // The wallet can finish syncing before the watcher is attached:
+    syncRatioWatcher(memoryWallet.syncStatus.totalRatio)
 
     await syncRatioPromise
 

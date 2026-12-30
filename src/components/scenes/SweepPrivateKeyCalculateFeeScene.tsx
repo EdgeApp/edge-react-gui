@@ -18,13 +18,15 @@ import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { getExchangeDenom } from '../../selectors/DenominationSelectors'
 import { useSelector } from '../../types/reactRedux'
-import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
+import type { EdgeAppSceneProps } from '../../types/routerTypes'
+import { getFeeRowError } from '../../util/feeRowError'
+import { getMainnetFee } from '../../util/getMainnetFee'
 import {
   convertTransactionFeeToDisplayFee,
   truncateDecimals
 } from '../../util/utils'
-import { SceneWrapper } from '../common/SceneWrapper'
-import { showInsufficientFeesModal } from '../modals/InsufficientFeesModal'
+import { SceneWrapper, type SceneWrapperInfo } from '../common/SceneWrapper'
+import { showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { CreateWalletSelectCryptoRow } from '../themed/CreateWalletSelectCryptoRow'
 import { EdgeText } from '../themed/EdgeText'
@@ -55,7 +57,6 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
 
   const defaultFiat = useSelector(state => state.ui.settings.defaultIsoFiat)
   const exchangeRates = useSelector(state => state.exchangeRates)
-  const countryCode = useSelector(state => state.ui.countryCode)
   const displayDenominations = useSelector(state => {
     const { denominationSettings = {} } = state.ui.settings
     return denominationSettings
@@ -64,7 +65,9 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
   React.useEffect(() => {
     const unsubscribe = navigation.addListener('beforeRemove', ev => {
       if (sweepPrivateKeyList.length === 1) {
-        memoryWallet.close().catch(() => {})
+        memoryWallet.close().catch((error: unknown) => {
+          console.warn('Cannot close the swept key wallet:', error)
+        })
       }
     })
     return unsubscribe
@@ -99,22 +102,27 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
       } else if (tx instanceof Error) {
         rightSide = (
           <EdgeText
-            style={{ color: theme.negativeText, fontSize: theme.rem(0.75) }}
+            numberOfLines={2}
+            style={{
+              color: theme.negativeText,
+              fontSize: theme.rem(0.75),
+              maxWidth: theme.rem(10)
+            }}
           >
             {tx.message}
           </EdgeText>
         )
 
-        if (tx instanceof InsufficientFundsError) {
+        // Core errors lose their class crossing the bridge, so match by name:
+        const insufficientFundsError = asMaybeInsufficientFundsError(tx)
+        if (insufficientFundsError != null) {
           return (
             <CreateWalletSelectCryptoRow
               pluginId={pluginId}
               tokenId={tokenId}
               walletName=""
               rightSide={rightSide}
-              onPress={async () => {
-                await handleInsufficientFunds(receivingWallet, tx)
-              }}
+              onPress={handleInsufficientFunds}
             />
           )
         }
@@ -172,12 +180,11 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
     }
   )
 
-  const handleInsufficientFunds = useHandler(async (wallet, error) => {
-    await showInsufficientFeesModal({
-      coreError: error,
-      countryCode,
-      navigation: navigation as NavigationBase,
-      wallet
+  // The private key's own address pays the fee, so adding funds to the
+  // receiving wallet would not help:
+  const handleInsufficientFunds = useHandler(() => {
+    showError(lstrings.private_key_modal_sweep_insufficient_funds, {
+      trackError: false
     })
   })
 
@@ -210,16 +217,18 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
         sweepPrivateKeyList.length - 1,
         1
       )[0]
-      const publicAddress = (
-        await receivingWallet.getReceiveAddress({ tokenId: null })
-      ).publicAddress
       let enableSlider = false
-      if (
-        ((memoryWallet as any).otherMethods?.makeMaxSpend as
-          | MakeMaxSpendMethod
-          | undefined) != null
-      ) {
-        try {
+      try {
+        const addresses = await receivingWallet.getAddresses({ tokenId: null })
+        if (addresses.length === 0) throw new Error('No addresses available')
+        const { publicAddress } =
+          addresses.find(address => address.addressType === 'publicAddress') ??
+          addresses[0]
+        if (
+          ((memoryWallet as any).otherMethods?.makeMaxSpend as
+            | MakeMaxSpendMethod
+            | undefined) != null
+        ) {
           const tokenIds = sweepPrivateKeyList.map(item => item.tokenId)
           const edgeTransaction = await (
             (memoryWallet as any).otherMethods
@@ -237,100 +246,101 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
             )
           )
           enableSlider = true
-        } catch (e) {
-          const insufficientFundsError = asMaybeInsufficientFundsError(e)
-          const error =
-            insufficientFundsError ??
-            Error(lstrings.migrate_unknown_error_fragment)
-          setTransactionState(
-            new Map(sweepPrivateKeyList.map(item => [item.key, error]))
-          )
-        }
-      } else {
-        let feeTotal = '0'
-        const getMax = async (
-          asset: SweepPrivateKeyItem,
-          numPendingTxs: number
-        ): Promise<void> => {
-          const fakeEdgeTransaction: EdgeTransaction = {
-            blockHeight: 0,
-            currencyCode: '',
-            date: 0,
-            memos: [],
-            isSend: true,
-            nativeAmount: '0',
-            networkFee: '0',
-            networkFees: [],
-            ourReceiveAddresses: [],
-            signedTx: '',
-            tokenId: null,
-            txid: '',
-            walletId: ''
+        } else {
+          let feeTotal = '0'
+          const getMax = async (
+            asset: SweepPrivateKeyItem,
+            numPendingTxs: number
+          ): Promise<Error | undefined> => {
+            const fakeEdgeTransaction: EdgeTransaction = {
+              blockHeight: 0,
+              currencyCode: '',
+              date: 0,
+              memos: [],
+              isSend: true,
+              nativeAmount: '0',
+              networkFee: '0',
+              networkFees: [],
+              ourReceiveAddresses: [],
+              signedTx: '',
+              tokenId: null,
+              txid: '',
+              walletId: ''
+            }
+
+            const spendInfo: EdgeSpendInfo = {
+              tokenId: asset.tokenId,
+              spendTargets: [{ publicAddress }],
+              networkFeeOption: 'standard',
+              pendingTxs: Array.from(
+                { length: numPendingTxs },
+                () => fakeEdgeTransaction
+              )
+            }
+
+            try {
+              const maxAmount = await memoryWallet.getMaxSpendable(spendInfo)
+              if (maxAmount === '0') {
+                throw new InsufficientFundsError({ tokenId: asset.tokenId })
+              }
+              let nativeAmount = maxAmount
+              if (asset.tokenId === null) {
+                nativeAmount = sub(nativeAmount, feeTotal)
+              }
+              const maxSpendInfo = {
+                ...spendInfo,
+                spendTargets: [{ publicAddress, nativeAmount }]
+              }
+              const edgeTransaction = await memoryWallet.makeSpend(maxSpendInfo)
+              const txFee = getMainnetFee(edgeTransaction)
+              setTransactionState(
+                prevState =>
+                  new Map([...prevState, [asset.key, edgeTransaction]])
+              )
+              feeTotal = add(feeTotal, txFee)
+              // While imperfect, sanity check that the total fee spent so far to send tokens + fee to send mainnet currency is under the total mainnet balance
+              if (lt(memoryWallet.balanceMap.get(null) ?? '0', feeTotal)) {
+                throw new InsufficientFundsError({
+                  tokenId: null,
+                  networkFee: feeTotal
+                })
+              }
+              enableSlider = true
+              return undefined
+            } catch (error: unknown) {
+              const rowError = getFeeRowError(error, 'key sweep')
+              setTransactionState(
+                prevState => new Map([...prevState, [asset.key, rowError]])
+              )
+              return rowError
+            }
           }
 
-          const spendInfo: EdgeSpendInfo = {
-            tokenId: asset.tokenId,
-            spendTargets: [{ publicAddress }],
-            networkFeeOption: 'standard',
-            pendingTxs: Array.from(
-              { length: numPendingTxs },
-              () => fakeEdgeTransaction
-            )
+          // Only count tokens that will be sent. A skipped nonce would leave
+          // every later transaction pending:
+          let pricedCount = 0
+          let tokenError: Error | undefined
+          for (const item of tokenItems) {
+            const error = await getMax(item, pricedCount)
+            if (error == null) pricedCount++
+            else tokenError ??= error
           }
-
-          try {
-            const maxAmount = await memoryWallet.getMaxSpendable(spendInfo)
-            if (maxAmount === '0') {
-              throw new InsufficientFundsError({ tokenId: asset.tokenId })
-            }
-            let nativeAmount = maxAmount
-            if (asset.tokenId === null) {
-              nativeAmount = sub(nativeAmount, feeTotal)
-            }
-            const maxSpendInfo = {
-              ...spendInfo,
-              spendTargets: [{ publicAddress, nativeAmount }]
-            }
-            const edgeTransaction = await memoryWallet.makeSpend(maxSpendInfo)
-            const txFee =
-              edgeTransaction.parentNetworkFee ?? edgeTransaction.networkFee
+          if (tokenError != null && mainnetItem.tokenId == null) {
+            // Sweeping the mainnet balance would take what the failed token
+            // needs for its fee:
             setTransactionState(
-              prevState => new Map([...prevState, [asset.key, edgeTransaction]])
+              prevState =>
+                new Map([...prevState, [mainnetItem.key, tokenError]])
             )
-            feeTotal = add(feeTotal, txFee)
-            // While imperfect, sanity check that the total fee spent so far to send tokens + fee to send mainnet currency is under the total mainnet balance
-            if (lt(memoryWallet.balanceMap.get(null) ?? '0', feeTotal)) {
-              throw new InsufficientFundsError({
-                tokenId: null,
-                networkFee: feeTotal
-              })
-            }
-            enableSlider = true
-          } catch (e) {
-            const insufficientFundsError = asMaybeInsufficientFundsError(e)
-            if (insufficientFundsError != null) {
-              setTransactionState(
-                prevState =>
-                  new Map([...prevState, [asset.key, insufficientFundsError]])
-              )
-            } else {
-              setTransactionState(
-                prevState =>
-                  new Map([
-                    ...prevState,
-                    [asset.key, Error(lstrings.migrate_unknown_error_fragment)]
-                  ])
-              )
-            }
+          } else {
+            await getMax(mainnetItem, pricedCount)
           }
         }
-
-        await Promise.all(
-          tokenItems.map(async (item, index) => {
-            await getMax(item, index)
-          })
+      } catch (error: unknown) {
+        const rowError = getFeeRowError(error, 'key sweep')
+        setTransactionState(
+          new Map(sweepPrivateKeyList.map(item => [item.key, rowError]))
         )
-        await getMax(mainnetItem, tokenItems.length)
       }
 
       if (enableSlider && mounted.current) {
@@ -349,8 +359,11 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
   const extraData = React.useMemo(() => [], [transactionState, exchangeRates])
   const keyExtractor = useHandler((item: SweepPrivateKeyItem) => item.key)
 
-  return (
-    <SceneWrapper>
+  const renderContent = ({
+    insetStyle,
+    undoInsetStyle
+  }: SceneWrapperInfo): React.ReactElement => {
+    return (
       <View style={styles.content}>
         <SceneHeader
           title={lstrings.sweep_private_key_calculate_fee_title}
@@ -361,12 +374,20 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
         </EdgeText>
         <FlatList
           automaticallyAdjustContentInsets={false}
+          style={{
+            marginLeft: undoInsetStyle.marginLeft,
+            marginRight: undoInsetStyle.marginRight
+          }}
           data={sweepPrivateKeyList}
           extraData={extraData}
           keyExtractor={keyExtractor}
           renderItem={renderCurrencyRow}
           scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
-          contentContainerStyle={{ marginHorizontal: theme.rem(0.5) }}
+          contentContainerStyle={{
+            marginHorizontal: theme.rem(0.5),
+            paddingLeft: insetStyle.paddingLeft,
+            paddingRight: insetStyle.paddingRight
+          }}
         />
         <SafeSlider
           parentStyle={{
@@ -378,8 +399,10 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
           onSlidingComplete={handleSlidingComplete}
         />
       </View>
-    </SceneWrapper>
-  )
+    )
+  }
+
+  return <SceneWrapper>{renderContent}</SceneWrapper>
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
