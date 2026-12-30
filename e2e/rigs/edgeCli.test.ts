@@ -95,6 +95,23 @@ describe('cliWalletChanges', () => {
       /^edge-cli change-wallet-states exited 1/
     )
   })
+
+  it("quotes nothing of a new wallet's sync that failed", async () => {
+    const { ctx } = makeCliContext(([command]) =>
+      command === 'wallet-sync'
+        ? {
+            code: 1,
+            stderr:
+              '{"error":{"code":"SYNC","message":"its words","status":500}}'
+          }
+        : json({ walletId: 'id' })
+    )
+    const error: unknown = await cliWalletChanges(ctx)
+      .create('wallet:bitcoin', 'A')
+      .catch((error: unknown) => error)
+    expect(String(error)).toMatch(/edge-cli wallet-sync exited 1/)
+    expect(String(error)).not.toContain('its words')
+  })
 })
 
 describe('cliWaitForWalletName', () => {

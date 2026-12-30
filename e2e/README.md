@@ -147,7 +147,8 @@ the app's plugin table for one `config.json` cannot turn on), `cliSignIn(ctx,
 account)`, `cliWalletNames`, `cliWaitForWalletName` (until a change made on a
 phone reaches the CLI, for up to `PEER_SYNC_MS`), `cliWalletChanges(ctx)` (the
 wallets the CLI creates, renames and archives, which a signed-in phone shows
-within `PHONE_SYNC_MS`), `cliEnable2fa` (answers the backup code),
+within `PHONE_SYNC_MS`; a new wallet's name is on the server once `create`
+answers), `cliEnable2fa` (answers the backup code),
 `cliWaitForVoucher`, `cliApproveVoucher` and `cliRejectVoucher` (the login a
 phone's Approve Login screen shows a Lock ID for, which `readLockId` of
 `rigs/login.ts` reads, and after a rejection `waitForNewLockId`),

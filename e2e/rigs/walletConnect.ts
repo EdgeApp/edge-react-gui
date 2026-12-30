@@ -166,8 +166,9 @@ export async function pairFirstTime(
 /**
  * Pairs the phone with the dapp, up to the wallet picker, with a second link
  * if the first brings nothing. The first pairing of an app that has been open
- * for more than about 10 s fails today (`FIRST_PAIRING_ISSUE`), which
- * `pairFirstTime` tests on its own. Once that is fixed, this can be one link too.
+ * for more than about 10 s fails most of the time today
+ * (`FIRST_PAIRING_ISSUE`), which `pairFirstTime` tests on its own. Once that is
+ * fixed, this can be one link too.
  */
 export async function pairWithRetry(
   ctx: EdgeE2eContext,
