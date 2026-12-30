@@ -124,18 +124,52 @@ export async function newPairingLink(
   return link
 }
 
+/**
+ * Has the page note how its sign-in request ends, the one that carries the
+ * signature to the dapp's server, and which cookies it had before. The notes
+ * stay in the page.
+ */
+const NOTE_SIGN_IN = `const send = window.fetch
+  const note = { end: 'not sent', cookies: document.cookie }
+  window.e2eSignIn = note
+  window.fetch = async (...given) => {
+    const body = given[1]?.body
+    if (typeof body !== 'string' || !body.includes('"signature":'))
+      return await send(...given)
+    note.end = 'unanswered'
+    const answer = await send(...given)
+    note.end = answer.status >= 500 ? 'server error' : 'answered'
+    return answer
+  }
+  return 'done'`
+
+/**
+ * How the sign-in ended, in a word. The server answers a signature it refuses
+ * like one it takes, but only the latter gets a new token, in a cookie.
+ */
+const SIGN_IN_END = `const note = window.e2eSignIn
+  if (note?.end !== 'answered') return note?.end ?? 'not sent'
+  const isAccepted = document.cookie
+    .split('; ')
+    .map(cookie => cookie.slice(cookie.indexOf('=') + 1))
+    .some(value => value.startsWith('ey') &&
+      value.split('.').length === 3 && !note.cookies.includes(value))
+  return isAccepted ? 'accepted' : 'refused'`
+
 /** Asks the connected wallet for the dapp's sign-in message. */
 export async function askForSignature(
   ctx: EdgeE2eContext,
   clock: WaitClock = {}
 ): Promise<void> {
+  await ctx.browser.run(NOTE_SIGN_IN, "watch the dapp's sign-in")
   await press(ctx, 'Sign in', 'dialog', clock)
 }
 
 /**
  * Waits until the dapp's server has taken the signature, and checks that the
- * token it answered names this address. Neither the token nor the address is
- * logged.
+ * token it answered names this address. A server that fails, or a page that
+ * shows no token for a signature it took, blocks. Neither the token nor the
+ * address is logged.
  */
 export async function requireSignedIn(
   ctx: EdgeE2eContext,
@@ -156,8 +190,19 @@ export async function requireSignedIn(
     PAGE_MS,
     clock
   )
-  if (subject == null)
+  if (subject == null) {
+    const end = await ctx.browser.run(
+      SIGN_IN_END,
+      "look how the dapp's sign-in ended"
+    )
+    if (end === 'server error' || end === 'unanswered')
+      throw new BlockedError("The dapp's server failed at the sign-in")
+    if (end === 'accepted')
+      throw new BlockedError(
+        'The dapp took the signature, but its page shows no sign-in token'
+      )
     throw new CheckpointFailure('The dapp did not take the signature')
+  }
   if (subject.toLowerCase() !== address.toLowerCase())
     throw new CheckpointFailure(
       "The dapp took a signature of another address than the wallet's"

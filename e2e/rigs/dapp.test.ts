@@ -67,6 +67,7 @@ beforeEach(() => {
       deleteDatabase: (name: string) => stored.delete(name)
     },
     document: {
+      cookie: '',
       querySelectorAll: (selector: string) =>
         selector === 'td'
           ? cells
@@ -211,6 +212,72 @@ describe('requireSignedIn', () => {
     ).catch((error: unknown) => error)
     expect(error).toBeInstanceOf(CheckpointFailure)
     expect(String(error)).not.toContain('0x')
+  })
+})
+
+describe('a sign-in without a token to read', () => {
+  const REFUSED = [CheckpointFailure, 'The dapp did not take the signature']
+  const SERVER = [BlockedError, "The dapp's server failed at the sign-in"]
+  const NO_TOKEN = [
+    BlockedError,
+    'The dapp took the signature, but its page shows no sign-in token'
+  ]
+  const OLD = `jwt=${tokenFor({ sub: '0x02' })}`
+  const NEW = `jwt=${tokenFor({ sub: ADDRESS })}`
+  const SIGNED = '[{"payload":{},"signature":"0x12"}]'
+
+  /** The error of `requireSignedIn` after a press that sends these requests. */
+  const errorAfter = async (
+    bodies: unknown[],
+    server: () => Promise<{ status: number }>
+  ): Promise<unknown[]> => {
+    const b = bench()
+    const window = page.window as any
+    const sent: unknown[] = []
+    window.fetch = async (_url: string, options?: { body: unknown }) => {
+      sent.push(options?.body)
+      return await server()
+    }
+    ;(page.document as any).cookie = `theme=dark; ${OLD}`
+    button('Sign in', 'dialog', () => {
+      for (const body of bodies)
+        window.fetch('/', body == null ? undefined : { body }).catch(() => {})
+    })
+    await askForSignature(b.ctx, b.clock)
+    const error: any = await requireSignedIn(b.ctx, ADDRESS, b.clock).catch(
+      (error: unknown) => error
+    )
+    // The page's requests still go out as they were:
+    expect(sent).toEqual(bodies)
+    return [error?.constructor, error?.message]
+  }
+  const answers = (status: number, cookie?: string) => async () => {
+    if (cookie != null) (page.document as any).cookie = `theme=dark; ${cookie}`
+    return { status }
+  }
+
+  it("is the app's failure when the phone never answered, or its signature was refused", async () => {
+    // Other requests of the page's, which may fail, say nothing of it:
+    expect(await errorAfter([undefined, '["0x01"]'], answers(500))).toEqual(
+      REFUSED
+    )
+    buttons = []
+    expect(await errorAfter([SIGNED], answers(200))).toEqual(REFUSED)
+  })
+
+  it("blocks when the dapp's server fails or does not answer", async () => {
+    const away = async (): Promise<never> => {
+      throw new Error('offline')
+    }
+    const silent = async (): Promise<never> => await new Promise(() => {})
+    for (const server of [answers(500), away, silent]) {
+      buttons = []
+      expect(await errorAfter([SIGNED], server)).toEqual(SERVER)
+    }
+  })
+
+  it('blocks when the signature was taken and the page shows no token', async () => {
+    expect(await errorAfter([SIGNED], answers(200, NEW))).toEqual(NO_TOKEN)
   })
 })
 
