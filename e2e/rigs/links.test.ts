@@ -577,6 +577,23 @@ describe('settleWalletConnect', () => {
     )
   })
 
+  it('counts the lost taps in a row, not those that each closed one of several', async () => {
+    const { clock } = makeFakeClock()
+    const device = dropdownDevice(clock, {
+      showsAt: 0,
+      labels: [MESSAGE, MESSAGE, MESSAGE],
+      lostTaps: DROPDOWN_CLOSE_TAPS - 1
+    })
+    await settleWalletConnect(
+      makeDeviceContext(device),
+      clock.now(),
+      'phone',
+      clock
+    )
+    expect(count(device, 'tapOn')).toBe(DROPDOWN_CLOSE_TAPS + 2)
+    expect(device.screen).toEqual([])
+  })
+
   it('fails, naming the message, when every close tap is lost', async () => {
     const { clock } = makeFakeClock()
     const device = dropdownDevice(clock, { showsAt: 0, lostTaps: 99 })

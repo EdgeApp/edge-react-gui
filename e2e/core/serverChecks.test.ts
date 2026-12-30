@@ -117,6 +117,22 @@ describe('stackRequests', () => {
     expect(hostsOf(text, 'android')).toEqual(['info', 'sync'])
     expect(hostsOf(text, 'ios')).toEqual(['login'])
   })
+
+  it("counts no phone's browser, as which crawlers ask too", () => {
+    const webView =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
+    const text = [
+      'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1)',
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1'
+    ]
+      .map(agent => line('login.p07.edgetest.co', 'GET', '/', agent))
+      .join('\n')
+    expect(hostsOf(text, 'android')).toEqual([])
+    expect(hostsOf(text, 'ios')).toEqual([])
+    expect(
+      hostsOf(line('sync.p07.edgetest.co', 'GET', '/', webView), 'ios')
+    ).toEqual(['sync'])
+  })
 })
 
 describe('appRequests', () => {

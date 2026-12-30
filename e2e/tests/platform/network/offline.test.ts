@@ -58,7 +58,16 @@ function bench(platform: 'android' | 'ios' = 'ios'): Bench {
       steps.push('launch')
     }
   }
-  const serverLog = fakeServerLog(() => log.join('\n'))
+  const read = fakeServerLog(() => log.join('\n'))
+  let isRestored = false
+  const serverLog: typeof read = async (unit, since) => {
+    // The app reaches the stack again by itself, for whoever looks:
+    if (isRestored && !steps.includes('hear')) {
+      steps.push('hear')
+      log.push(logLine('sync', platform === 'ios' ? undefined : 'okhttp/4'))
+    }
+    return await read(unit, since)
+  }
   const network = {
     cut: async () => {
       steps.push('cut')
@@ -66,8 +75,7 @@ function bench(platform: 'android' | 'ios' = 'ios'): Bench {
     },
     restore: async () => {
       steps.push('restore')
-      // The app reaches the stack again by itself:
-      log.push(logLine('sync', platform === 'ios' ? undefined : 'okhttp/4'))
+      isRestored = true
     },
     proveReached: async ({ stop, start }: AppSwitch) => {
       steps.push('prove')
@@ -111,6 +119,7 @@ describe('platform/network/offline', () => {
     'checkpoint pin-refused',
     'checkpoint signed-in-offline',
     'restore',
+    'hear',
     // The cleanup's, which is safe with none:
     'restore',
     'checkpoint back-online'
@@ -150,6 +159,40 @@ describe('platform/network/offline', () => {
       await expect(run(b)).rejects.toBeInstanceOf(HarnessError)
       expect(b.steps.slice(-1)).toEqual(['restore'])
     }
+  })
+
+  it('checks the refusal, and the wallets of the account opened offline', async () => {
+    const b = bench()
+    await run(b)
+    expect(b.options['pin-refused'].expect).toEqual([
+      { text: REFUSED },
+      { text: 'Exit PIN' }
+    ])
+    expect(b.options['signed-in-offline'].expect).toEqual([
+      { text: 'My Bitcoin' },
+      { text: 'My Ethereum' }
+    ])
+  })
+
+  it('takes no login for an offline one when the app was heard, though every step passed', async () => {
+    const early = bench()
+    jest.mocked(signInAs).mockImplementationOnce(async () => {
+      early.log.push(logLine('login'))
+    })
+    await expect(run(early)).rejects.toBeInstanceOf(HarnessError)
+    expect(early.steps).not.toContain('checkpoint signed-in-offline')
+
+    const late = bench()
+    const { checkpoint } = late.ctx
+    late.ctx.checkpoint = async (name, opts) => {
+      await checkpoint(name, opts)
+      if (name === 'signed-in-offline') late.log.push(logLine('login'))
+    }
+    await expect(run(late)).rejects.toBeInstanceOf(HarnessError)
+    expect(late.steps.slice(-2)).toEqual([
+      'checkpoint signed-in-offline',
+      'restore'
+    ])
   })
 
   it('looks at the log before it judges a dropdown', async () => {

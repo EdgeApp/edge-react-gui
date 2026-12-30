@@ -173,11 +173,13 @@ export function appRequests(
 
 /**
  * The user agents of the app on each platform: its native requests (`okhttp`,
- * `CFNetwork`) and those of the web view the core runs in.
+ * `CFNetwork`) and those of the web view the core runs in. A phone's browser is
+ * told from a web view by the `wv` it lacks on Android, and by the `Safari/` it
+ * has on an iPhone: crawlers send phone browsers' agents too.
  */
 const APP_AGENTS: Record<Platform, RegExp> = {
-  android: /okhttp|\bAndroid\b/,
-  ios: /CFNetwork|\biPhone\b/
+  android: /okhttp|; wv\)/,
+  ios: /CFNetwork|\biPhone\b(?!.*\bSafari\/)/
 }
 
 /**
@@ -189,7 +191,8 @@ const APP_AGENTS: Record<Platform, RegExp> = {
  *   which Caddy logs only when it ends, and a phone that is cut cannot close
  *   it, so its line comes minutes late.
  * - Only an agent of the phone's platform counts. A stack's servers are on the
- *   public internet, where scanners ask them for `/` as desktop browsers.
+ *   public internet, where scanners and crawlers ask them for `/` as desktop
+ *   and phone browsers.
  */
 export function stackRequests(
   text: string,

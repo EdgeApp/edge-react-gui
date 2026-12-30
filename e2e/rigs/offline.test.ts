@@ -50,6 +50,7 @@ interface Bench {
   /** The screens the phone shows, one for each look; the last one stays. */
   screens: HierarchyNode[]
   taps: string[]
+  logs: string[]
   clock: ReturnType<typeof makeFakeClock>['clock']
 }
 
@@ -57,6 +58,7 @@ function bench(platform: 'android' | 'ios' = 'ios'): Bench {
   const log: string[] = []
   const screens: HierarchyNode[] = [screen()]
   const taps: string[] = []
+  const logs: string[] = []
   const { clock } = makeFakeClock()
   const device = {
     hierarchy: async () => (screens.length > 1 ? screens.shift() : screens[0]),
@@ -68,7 +70,7 @@ function bench(platform: 'android' | 'ios' = 'ios'): Bench {
   const ctx = {
     device: () => device,
     platform: () => platform,
-    log: () => {},
+    log: (line: string) => logs.push(line),
     network: () => ({
       restore: async () => {
         taps.push('restore')
@@ -80,7 +82,7 @@ function bench(platform: 'android' | 'ios' = 'ios'): Bench {
       control: { serverLog: fakeServerLog(() => log.join('\n')) }
     }
   } as unknown as EdgeE2eContext
-  return { ctx, log, screens, taps, clock }
+  return { ctx, log, screens, taps, logs, clock }
 }
 
 describe('expectedErrorProblems', () => {
@@ -260,6 +262,22 @@ describe('whileCut', () => {
     await expect(whileCut(b.ctx, 0, failing, 'phone')).rejects.toBeInstanceOf(
       HarnessError
     )
+    // What the phone showed is still told:
+    expect(b.logs).toEqual(['a step failed during the cut: no refusal'])
+  })
+
+  it('names the step and the log that could not be read', async () => {
+    const b = bench()
+    b.ctx.stack.control.serverLog = async () => {
+      throw new Error('fetch failed')
+    }
+    const error: unknown = await whileCut(b.ctx, 0, failing, 'phone').catch(
+      (error: unknown) => error
+    )
+    expect(error).toBeInstanceOf(HarnessError)
+    expect(String(error)).toMatch(/could not be read \(fetch failed\)/)
+    expect(String(error)).toMatch(/a step failed during the cut: no refusal$/)
+    expect(b.logs).toEqual(['a step failed during the cut: no refusal'])
   })
 
   it("leaves the app's failure when nothing was heard since the cut", async () => {
@@ -284,11 +302,32 @@ describe('restoreAndHear', () => {
     expect(b.taps).toEqual(['restore'])
   })
 
-  it("is the app's failure when it stays silent", async () => {
-    const b = bench()
-    b.log.push(logLine('login'))
+  it("is an Android app's failure when it stays silent", async () => {
+    const b = bench('android')
+    b.log.push(logLine('login', 'okhttp/4.12.0'))
     await expect(
       restoreAndHear(b.ctx, 'phone', b.clock)
     ).rejects.toBeInstanceOf(CheckpointFailure)
+  })
+
+  it('is a harness error on an iPhone, which may not be back on its Wi-Fi', async () => {
+    const b = bench()
+    b.log.push(logLine('login'))
+    const error: unknown = await restoreAndHear(b.ctx, 'phone', b.clock).catch(
+      (error: unknown) => error
+    )
+    expect(error).toBeInstanceOf(HarnessError)
+    expect(String(error)).toMatch(
+      /within 60 s .*may not be back on its network/
+    )
+  })
+
+  it('passes on a log that cannot be read', async () => {
+    const b = bench()
+    const lost = new Error('fetch failed')
+    b.ctx.stack.control.serverLog = async () => {
+      throw lost
+    }
+    await expect(restoreAndHear(b.ctx, 'phone', b.clock)).rejects.toBe(lost)
   })
 })

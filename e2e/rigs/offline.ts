@@ -1,7 +1,8 @@
+import { errorMessage } from '../../src/util/errorMessage'
 import type { EdgeE2eContext } from '../core/context'
 import { hierarchyTexts } from '../core/device'
 import { HEARD_MS } from '../core/network'
-import { HarnessError } from '../core/result'
+import { CheckpointFailure, HarnessError } from '../core/result'
 import { stackRequests } from '../core/serverChecks'
 import { closeErrorDropdown } from './links'
 import { pollUntil, type WaitClock } from './pollUntil'
@@ -43,8 +44,10 @@ export async function closeNoInternet(
 /**
  * Runs steps made while the phone's network is cut. When one fails, the web log
  * is judged first, from `cutAt` on: a phone that reached the stack was not cut,
- * and what its app then showed is no failure of the app's. Stop the app before
- * the cut, since a request already under way is logged after it.
+ * and what its app then showed is no failure of the app's. Nor can it be told
+ * for one when the log cannot be read. The step's own error is logged either
+ * way. Stop the app before the cut, since a request already under way is logged
+ * after it.
  */
 export async function whileCut<T>(
   ctx: EdgeE2eContext,
@@ -55,7 +58,18 @@ export async function whileCut<T>(
   try {
     return await steps()
   } catch (error: unknown) {
-    await requireSilence(ctx, cutAt, role)
+    const failed = `a step failed during the cut: ${errorMessage(error)}`
+    ctx.log(failed)
+    try {
+      await requireSilence(ctx, cutAt, role)
+    } catch (problem: unknown) {
+      if (problem instanceof HarnessError) throw problem
+      throw new HarnessError(
+        `The web log, which says whether the phone was cut, could not be read (${errorMessage(
+          problem
+        )}); ${failed}`
+      )
+    }
     throw error
   }
 }
@@ -111,7 +125,9 @@ export async function waitForPinRefusal(
 
 /**
  * Restores the phone's network and waits until the stack hears the app again,
- * with no step on the phone: the app recovers by itself.
+ * with no step on the phone: the app recovers by itself. An Android phone stays
+ * on its Wi-Fi during a cut, so its silence is the app's failure. An iPhone may
+ * have left it and not be back on it, so there it is a harness error.
  */
 export async function restoreAndHear(
   ctx: EdgeE2eContext,
@@ -121,24 +137,32 @@ export async function restoreAndHear(
   const { control, hosts } = ctx.stack
   const { to: since } = await control.serverLog('caddy', 'end')
   await ctx.network(role).restore()
-  await pollUntil(
-    async () =>
-      stackRequests(
-        (
-          await control.serverLog('caddy', since)
-        ).text,
-        hosts,
-        ctx.platform(role)
-      ),
-    heard => heard[0],
-    {
-      timeoutMs: HEARD_MS,
-      intervalMs: LOOK_MS,
-      failure: () =>
-        `The app sent the stack nothing within ${
-          HEARD_MS / 1000
-        } s of getting its network back`,
-      clock
-    }
-  )
+  const platform = ctx.platform(role)
+  try {
+    await pollUntil(
+      async () =>
+        stackRequests(
+          (
+            await control.serverLog('caddy', since)
+          ).text,
+          hosts,
+          platform
+        ),
+      heard => heard[0],
+      {
+        timeoutMs: HEARD_MS,
+        intervalMs: LOOK_MS,
+        failure: () =>
+          `The app sent the stack nothing within ${
+            HEARD_MS / 1000
+          } s of getting its network back`,
+        clock
+      }
+    )
+  } catch (error: unknown) {
+    if (platform !== 'ios' || !(error instanceof CheckpointFailure)) throw error
+    throw new HarnessError(
+      `${error.message}: the iPhone may not be back on its network, and must be looked at by hand`
+    )
+  }
 }
