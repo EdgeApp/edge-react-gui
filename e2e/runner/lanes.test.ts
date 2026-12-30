@@ -358,6 +358,70 @@ describe("lane run with a phone's network", () => {
   })
 })
 
+describe('lane run with a browser', () => {
+  const BROWSER = 'browser-1@lab'
+  const addBrowser = (b: Bench): void => {
+    b.fake.devices.addPhone({
+      id: BROWSER,
+      platform: 'web',
+      kind: 'browser',
+      capabilities: undefined
+    })
+  }
+  /** Notes which devices are leased, by name, as the scenario runs. */
+  const isHeld = (b: Bench): boolean =>
+    b.fake.devices.phones.some(
+      ({ id, lease }) => id === BROWSER && lease != null
+    )
+
+  it("is the scenario's, not the lane's, and the lane says its note", async () => {
+    const other = 'cat/other'
+    const b = await bench({
+      lane: {
+        scenarios: [`${SPEC}#one`, `${other}#two`],
+        note: 'Fails until the issue is fixed.'
+      },
+      specs: {
+        [SPEC]: specOf(
+          SPEC,
+          { one: "async ctx => { globalThis.edgeE2eHeld(); return 'passed' }" },
+          'browser: true,'
+        ),
+        [other]: specOf(other, {
+          two: "async ctx => { globalThis.edgeE2eHeld(); return 'passed' }"
+        })
+      }
+    })
+    addBrowser(b)
+    const seen: boolean[] = []
+    ;(globalThis as any).edgeE2eHeld = () => seen.push(isHeld(b))
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.deepEqual(seen, [true, false])
+    assert.equal(b.fake.devices.leases.size, 0)
+    assert.equal(laneJson(answer).note, 'Fails until the issue is fixed.')
+    assert.ok(b.deps.lines.includes('note: Fails until the issue is fixed.'))
+  })
+
+  it('is let go on a signal', async () => {
+    const b = await bench({
+      scenarios: {
+        one: "async ctx => { globalThis.edgeE2eSignals.send('SIGTERM'); for (;;) await ctx.browser.tapOn({ text: 'mine' }) }",
+        two: PASS
+      },
+      extra: 'browser: true,'
+    })
+    addBrowser(b)
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    ;(globalThis as any).edgeE2eSignals = signals
+    const atExit = signals.exited.then(() => isHeld(b))
+    await b.lane()
+    assert.equal(await atExit, false)
+    assert.deepEqual(signals.exits, [143])
+  })
+})
+
 describe('lane run with images in the photo library', () => {
   const ELEVEN = JSON.stringify(
     Object.fromEntries('abcdefghijk'.split('').map(name => [name, name]))
