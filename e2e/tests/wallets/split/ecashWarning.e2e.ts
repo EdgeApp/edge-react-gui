@@ -1,5 +1,6 @@
 import { ELEMENT_TIMEOUT_MS } from '../../../core/device'
 import { defineHarness } from '../../../core/e2eSpec'
+import { cleanUp } from '../../../rigs/cleanUp'
 import { cliWalletChanges } from '../../../rigs/edgeCli'
 import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
@@ -42,7 +43,7 @@ const DELAY_MS = 4000
  */
 const SPLIT_MS = 360000
 
-/** How long the card may take to go after it: 31 and 34 s in two timed runs. */
+/** How long the card may take to go once the network is restored: 31 and 34 s in two timed runs. */
 const CARD_GONE_MS = 60000
 
 /** How long the card must stay while the split is pending. */
@@ -106,6 +107,7 @@ export default defineHarness({
         timeout: ELEMENT_TIMEOUT_MS
       })
       await device.waitForAnimationToEnd({})
+      let passed = false
       try {
         await network.delay(DELAY_MS)
         await tapFirm(device, CONFIRM_SPLIT)
@@ -119,8 +121,9 @@ export default defineHarness({
           expect: [{ text: PENDING_CARD }]
         })
         await outlast(ctx, { text: PENDING_CARD }, CARD_STAYS_MS, 'phone')
+        passed = true
       } finally {
-        await network.restore()
+        await cleanUp(ctx, passed, [network.restore])
       }
 
       await device.assertNotVisible({
