@@ -466,7 +466,8 @@ export async function runLane(
   const laneDir = resolve(options.runDir ?? join(config.runsDir, runId))
   const phone: LanePhone = {
     label: leaseLabel(runId),
-    noCaptures: scenarios.some(({ needs }) => needsNoCaptures(needs))
+    noCaptures: scenarios.some(({ needs }) => needsNoCaptures(needs)),
+    shapesNetwork: scenarios.some(({ needs }) => needs.network === true)
   }
   const laneAccount: LaneAccount = {}
   const result: LaneResult = {

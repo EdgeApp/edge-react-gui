@@ -809,6 +809,62 @@ describe('procuring a role', () => {
     assert.equal(polls, 3)
   })
 
+  it('passes over a phone Mason lists as one it cannot shape, for a run that shapes it', async () => {
+    const devices = [
+      phone('a@lab', { trafficShapingReason: 'no Wi-Fi IPv4 address' }),
+      phone('b@lab'),
+      phone('c@lab', { trafficShaping: true })
+    ]
+    const lines: string[] = []
+    const procure = async (
+      listed: ListedDevice[],
+      shapesNetwork?: boolean
+    ): Promise<string> => {
+      let clock = 0
+      const held = await procureDevice(
+        {
+          devices: async () => listed,
+          lease: async ({ device: id }) =>
+            ({
+              id,
+              lease: { id: `lease-${id}`, device: id },
+              renew: async () => undefined,
+              release: async () => undefined
+            } as any)
+        },
+        IOS,
+        {
+          ttlSec: 60,
+          holder: 'l',
+          target: TEST_MASON_HOST,
+          shapesNetwork,
+          timers: { setTimeout: () => 1, clearTimeout: () => undefined },
+          say: line => lines.push(line),
+          wait: {
+            minutes: 1,
+            clock: () => clock,
+            sleep: async ms => {
+              clock += ms
+            }
+          }
+        }
+      )
+      return held.device.id
+    }
+    assert.equal(await procure(devices), 'a@lab')
+    assert.deepEqual(lines, [])
+    assert.equal(await procure(devices, true), 'c@lab')
+    assert.deepEqual(lines, [
+      'device: passing over a@lab, whose network Mason cannot shape (no Wi-Fi IPv4 address)',
+      'device: passing over b@lab, whose network Mason cannot shape'
+    ])
+    await assert.rejects(procure(devices.slice(1, 2), true), {
+      name: 'Blocked',
+      message:
+        'no free ios-phone on mason.example.test; passed over b@lab, whose network Mason cannot shape'
+    })
+  })
+
   it('ends a wait for a busy phone when its signal is aborted', async () => {
     const stop = new AbortController()
     let sleeps = 0

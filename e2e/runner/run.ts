@@ -192,6 +192,8 @@ export interface LanePhone {
    * is set up either, since the one before may have left its screen up.
    */
   noCaptures?: boolean
+  /** One of the lane's scenarios shapes the phone's network. */
+  shapesNetwork?: boolean
   /** The images of the scenario that runs now, for a signal to the lane. */
   photoLibrary?: PhotoLibrary
   /** The phones' networks, of the scenario that runs now, for the same. */
@@ -1150,6 +1152,8 @@ export async function runTest(
             role: role.role,
             excluded,
             taken,
+            shapesNetwork:
+              needs.network === true || phone?.shapesNetwork === true,
             timers: deps.timers,
             say,
             wait: {
