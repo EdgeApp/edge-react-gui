@@ -35,7 +35,7 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
 | Path                            | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `readHierarchy`, `lap`, `createWallet`, `walletMenu`, `walletTypes`, `peerWallets`, `seedAddresses`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`, `edgePeer`, `twoFactor`, `readUntil`, `settings`, `relogin`, `newPhone`, `pollUntil`, `links`, `scan`, `receive`, `edgeLogin`, `securitySettings`, `recovery`, `duress`, `txDetails`, `waitGone`, `savedAccounts`, `credentials`, `cards`, `home`, `signUp`, `captcha`, `challengeModal`, `goldenMasks`) and fixed `prices` |
+| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `readHierarchy`, `lap`, `createWallet`, `walletMenu`, `walletTypes`, `peerWallets`, `seedAddresses`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`, `edgePeer`, `twoFactor`, `readUntil`, `settings`, `relogin`, `newPhone`, `pollUntil`, `links`, `scan`, `receive`, `edgeLogin`, `securitySettings`, `recovery`, `duress`, `txDetails`, `waitGone`, `savedAccounts`, `credentials`, `cards`, `home`, `signUp`, `captcha`, `challengeModal`, `goldenMasks`, `offline`, `outlast`, `dapp`, `walletConnect`) and fixed `prices` |
 | `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/`                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -57,10 +57,11 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
 - `stackOptions` (optional): what a scenario's stack needs beyond the default, `{ <scenario>: { push: 'deliver' } }`. That scenario's stack sends pushes through Firebase to the phone; every other scenario's stack captures them. Validation refuses an entry that names no scenario, or an unknown option or push mode. See the runner README's Delivering push.
 - `world`: where the accounts come from. `fixture` is the worlds in `fixtures`, `fresh` is accounts made during the run, and `secret` is a world kept outside the repository. `fresh` and `secret` need `cli: true`.
 - `funds: true` (optional): the scenarios spend real money from the fund pool. It needs `cli: true`.
-- `fixtures`: the worlds the runner restores before the scenario; `apps`: `edge-ios` and `edge-android`, whose ids the caller passes; `secrets`: the third-party keys the test reads with `ctx.secret`, none today.
+- `fixtures`: the worlds the runner restores before the scenario; `apps`: `edge-ios` and `edge-android`, whose ids the caller passes; `secrets`: the third-party keys the test reads with `ctx.secret`, such as the WalletConnect project id. Without one, the run is blocked.
 - `cli: true` (optional): the scenario drives this checkout's own CLI with `ctx.cli`. The runner builds it (`npm run build:cli`, `lib/edgeCli.js`) before it procures anything, so a CLI that does not build costs no app build, stack or lease. See The CLI below.
 - `photos: true` (optional): the scenario adds images to the phone's photo library with `ctx.photoLibrary`. See Images in the photo library below.
 - `network: true` (optional): the scenario cuts or slows its phone's network with `ctx.network`. See A phone's network below.
+- `browser: true` (optional): the scenario uses a web page beside its phone, in a shared browser, with `ctx.browser`. See A browser below.
 - `showsKeys: true` (optional): the scenario shows a private key, a seed, a 2FA key, a recovery link or a backup code on its phone, so Mason saves no picture or hierarchy of a step that fails, and the runner stops the app before it lets the phone go. `ctx.oneRunSeed` and `ctx.oneRunPrivateKey` need it.
 - `minutes`: one figure for every scenario, or a map with each scenario's own, `{ <scenario>: 8 }`, which names every scenario.
 - `scenarios`, named functions of the context.
@@ -77,8 +78,8 @@ runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
 `ctx.standingKeys(walletType)`, for a wallet that already holds transactions
 ([below](#standing-keys)); `ctx.photoLibrary`, for an image the app picks
 ([below](#images-in-the-photo-library)); `ctx.network(role)`, to cut or slow
-a phone's network ([below](#a-phones-network)); `ctx.stack.control`, the
-stack's control routes; `ctx.secret(name)`, declared names only;
+a phone's network ([below](#a-phones-network)); `ctx.browser`, for a web page
+([below](#a-browser)); `ctx.stack.control`, the stack's control routes; `ctx.secret(name)`, declared names only;
 `ctx.composition`, the modules the app was built from (module → commit, or
 `npm:<version>`; a module the run did not name may be absent);
 `ctx.checkpoint`, `ctx.recordScreen` and `ctx.streamScreen`; `ctx.cli`, for a
@@ -105,6 +106,7 @@ phone, with the app installed once. Every scenario is in exactly one lane of
 - `funds`, true when one of them spends from the fund pool;
 - `iosClass` (optional), the class of iPhone it runs on; `ios-phone` without it;
 - `with` (optional), module → ref, what the lane's app and stack are built with, as `--with` gives for one run;
+- `note` (optional), what someone who judges the lane has to know, such as the open issue that fails it today. A run says it, and `lane.json` holds it;
 - `scenarios`, one `<spec id>#<scenario>` per line, in the order they run. A lane no test is written for yet has none.
 
 `validate` refuses a `lanes.json` it cannot read, a field of the wrong shape,
@@ -554,6 +556,27 @@ gateway of its Wi-Fi, so nothing on the phone itself is changed.
 
 `rigs/offline.ts` has the app's side: the PIN login's refusal, the silence of a
 phone that is cut, and the app's recovery. `tests/platform/network/offline.e2e.ts` uses it all.
+
+## A browser
+
+`ctx.browser` is a shared Mason browser, for a web page the app works with. The
+spec declares `browser: true`. The runner leases a free one without a GPU for
+each scenario, also in a lane, and lets it go when the scenario ends.
+
+- It has `open(url)`, `run(script)` (a function's body, which answers what it returns), `tapOn`, `inputText` and `screenshot(name)`, which writes in the run directory.
+- **A page is a third party's,** so a step it does not take blocks the run. Only what the app did wrong fails a scenario.
+- **Nothing of the page is logged or captured,** since a pairing link holds a key: neither a script nor its answer, and no picture of a failed step.
+- The browser is shared, so clear the site's storage before you use it, as `newPairingLink` does.
+
+`rigs/dapp.ts` drives the dapp of the WalletConnect scenarios, thirdweb's
+playground: it needs no account and no funds, and it only asks for a signed
+message. `rigs/walletConnect.ts` has the app's side. The stack has no
+WalletConnect project id of its own, so `withProjectId` puts the secret
+`WALLETCONNECT_PROJECT_ID` among the app's keys and takes it out again, trying
+for three minutes. When it cannot, the run is a harness error that says the
+secret is still on the stack: take it out by hand if the stack stays up. The app
+starts on the keys it saved last, so `launchOnServedKeys` launches it twice.
+`confirmMessage` refuses a request that shows an amount or a fee.
 
 ## The control server
 

@@ -861,6 +861,10 @@ it; a test file of another checkout blocks. In order:
    has ended, a shape it left is cleared, or else the phone's session is
    ended, which clears it too, each within `RESTORE_MS`, 20 seconds. A phone
    that may still be shaped is a harness error that names its role.
+   For a spec with `browser: true`, the runner also leases a free browser
+   without a GPU, waiting for one as for a phone, and attaches it with no
+   captures for `ctx.browser`. It is the scenario's own, in a lane too, and
+   is released when the scenario ends.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
@@ -993,8 +997,8 @@ or an outage may have cut off, the lane puts the phone back itself: the
 notifications away, the home screen up, and no recording left running.
 
 Images a scenario added to the photo library are removed, and a shape it left on
-the phone's network is cleared, before the next one starts. An interrupted
-`lane run` does both before it exits, then stops an
+the phone's network is cleared, and its browser is released, before the next one
+starts. An interrupted `lane run` does all of that before it exits, then stops an
 app that shows a key or a seed, and starts no other scenario. `lanes run`
 passes a Ctrl-C on as a SIGTERM, which a lane that is already doing so takes as
 the same interrupt; a second Ctrl-C, or a second SIGTERM, exits at once and can
