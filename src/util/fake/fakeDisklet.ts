@@ -50,6 +50,13 @@ export interface FakeDiskletAccountOpts {
   /** Text the *local* disklet returns, or absent for a missing file. */
   local?: string
   /**
+   * What the *local* disklet holds, by path, in place of `local`. Writes and
+   * deletes land here, so a later read sees them as a real disklet's would.
+   */
+  localFiles?: Map<string, string>
+  /** Runs before each local read, so a test can hold one open. */
+  onLocalRead?: () => Promise<void>
+  /**
    * An error the *local* disklet raises instead of answering.
    *
    * For a file that is present and unreadable, which is a different case
@@ -64,9 +71,10 @@ export interface FakeDiskletAccountOpts {
    * Every write, so a suite can assert what reached the disklet without
    * replacing the fixture's own `setText` through a cast, which is the
    * hazard this module exists to remove. Without a callback, `setText`
-   * resolves and discards.
+   * resolves and discards. The write lands once this resolves, so a test
+   * can hold one open, or fail it by throwing.
    */
-  onLocalWrite?: (path: string, text: string) => void
+  onLocalWrite?: (path: string, text: string) => void | Promise<void>
   /** The same for the synced disklet, where `Categories.json` lives. */
   onSyncedWrite?: (path: string, text: string) => void
   /**
@@ -84,9 +92,15 @@ export interface FakeDiskletAccountOpts {
   deleteError?: Error
   username?: string
   rootLoginId?: string
+  isDuressAccount?: boolean
 }
 
-/** An account that is nothing but two disklets. */
+/**
+ * An account that is nothing but two disklets.
+ *
+ * After `logout`, reading `localDisklet` throws, as core's getter does. A
+ * disklet taken before that still works, which is also what core does.
+ */
 export function makeFakeDiskletAccount(
   opts: FakeDiskletAccountOpts = {}
 ): EdgeAccount {
@@ -94,10 +108,34 @@ export function makeFakeDiskletAccount(
     if (text == null) throw missingFileError()
     return text
   }
+  let loggedOut = false
+  const localDisklet = {
+    getText: async (path: string) => {
+      await opts.onLocalRead?.()
+      if (opts.localError != null) throw opts.localError
+      if (opts.localFiles == null) return await read(opts.local)
+      const text = opts.localFiles.get(path)
+      if (text == null) throw missingFileError(path)
+      return text
+    },
+    setText: async (path: string, text: string) => {
+      if (opts.writeError != null) throw opts.writeError
+      await opts.onLocalWrite?.(path, text)
+      opts.localFiles?.set(path, text)
+    },
+    delete: async (path: string) => {
+      if (opts.deleteError != null) throw opts.deleteError
+      opts.onLocalDelete?.(path)
+      opts.localFiles?.delete(path)
+    }
+  }
   return {
     username: opts.username ?? 'demo-user',
     rootLoginId: opts.rootLoginId ?? 'root123',
-    logout: async () => {},
+    isDuressAccount: opts.isDuressAccount ?? false,
+    logout: async () => {
+      loggedOut = true
+    },
     waitForAllWallets: async () => {},
     disklet: {
       getText: async () => {
@@ -113,19 +151,13 @@ export function makeFakeDiskletAccount(
         if (opts.deleteError != null) throw opts.deleteError
       }
     },
-    localDisklet: {
-      getText: async () => {
-        if (opts.localError != null) throw opts.localError
-        return await read(opts.local)
-      },
-      setText: async (path: string, text: string) => {
-        if (opts.writeError != null) throw opts.writeError
-        opts.onLocalWrite?.(path, text)
-      },
-      delete: async (path: string) => {
-        if (opts.deleteError != null) throw opts.deleteError
-        opts.onLocalDelete?.(path)
+    get localDisklet() {
+      if (loggedOut) {
+        throw new TypeError(
+          "Cannot read properties of undefined (reading 'localDisklet')"
+        )
       }
+      return localDisklet
     }
   } as unknown as EdgeAccount
 }
