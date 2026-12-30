@@ -18,7 +18,9 @@
 //      before the lane has a phone does, so a phone is waited for once, and
 //      so does one whose own code will not stop, since it shares the stack.
 //      So does one that did not pass and whose phone's lease has ended: its
-//      app, still signed in, can then no longer be stopped;
+//      app, still signed in, can then no longer be stopped. So does one that
+//      leaves a phone whose network may still be shaped, or an iPhone it cut
+//      and did not prove to be back;
 //   6. after scenarios on secret worlds, stop the app, and once the phone is
 //      released look whether the worlds' accounts sent anything
 //      (checkUnspent), while the stack is still up. A spend, or an account
@@ -759,8 +761,9 @@ export async function runLane(
       // Without a phone there is nothing to run the rest on, and waiting again
       // would cost as long. A scenario still running, or an app on a phone
       // that is no longer the lane's, could change the stack under the next. On
-      // a phone whose network may still be shaped, the next one's app would fail
-      // for the bench's fault:
+      // a phone whose network may still be shaped, or an iPhone that was cut
+      // and may not be back on its Wi-Fi, the next one's app would fail for the
+      // bench's fault:
       const reason =
         held == null
           ? answer.reason ?? 'the lane has no phone'
@@ -774,7 +777,11 @@ export async function runLane(
       if (reason == null) continue
       result.reason = reason
       for (const left of result.scenarios.slice(index + 1)) {
-        left.status = state.lost ? 'harness-error' : answer.status
+        // The scenario before a phone without a network may have passed:
+        left.status =
+          state.lost || phone.networkFault != null
+            ? 'harness-error'
+            : answer.status
         left.reason = `not run: ${reason}`
       }
       break

@@ -192,8 +192,9 @@ export interface LanePhone {
    */
   stuck?: boolean
   /**
-   * Why the phone's network may still be shaped after a scenario, if it may:
-   * the next one's app would fail for it.
+   * Set after a scenario that may have left the phone without a network, and
+   * says why: it may still be shaped, or it is an iPhone that was cut and not
+   * proved to be back. The next one's app would fail for it.
    */
   networkFault?: string
   /**
@@ -1534,7 +1535,7 @@ export async function runTest(
   if (phone != null) {
     phone.photoLibrary = undefined
     phone.network = undefined
-    phone.networkFault = network?.fault()
+    phone.networkFault = network?.fault() ?? network?.unchecked()
   }
   return finish()
 }

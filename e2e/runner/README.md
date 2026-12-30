@@ -967,7 +967,7 @@ installed once:
    again by the one after a scenario whose `clearState` broke.
    Each one after that stops the app the last one left running, so it cannot sync into a world while it is restored, and then
    restores its fixtures, clears the app and links it to the stack like any
-   run. A scenario that does not pass does not stop the next, but for three:
+   run. A scenario that does not pass does not stop the next, but for four:
 
    - one that ends before the lane has a phone, so a phone is waited for once;
    - one after which the phone's lease has ended (an admin released it, say).
@@ -976,10 +976,13 @@ installed once:
    - one that a stray error (a rejection nothing awaited, a throw from a
      timer) ended and whose own code still runs three minutes later. The next
      one starts only once that code has stopped, since it would share the
-     stack with it.
+     stack with it;
+   - one, even one that passed, that leaves a phone whose network may still be
+     shaped, or an iPhone it cut and did not prove to be back (`proveReached`).
+     The next one's app would fail for it.
 
    The rest are then recorded as `not run`, with its status, or as a
-   `harness-error` when the lease ended.
+   `harness-error` when the lease ended or the phone may have no network.
 
    `ctx.freshAccount({ shared: true })` makes one account for the lane, at
    its first call, and signs each later scenario's CLI in to it by password.
@@ -1005,7 +1008,8 @@ notifications away, the home screen up, and no recording left running.
 
 Images a scenario added to the photo library are removed, and a shape it left on
 the phone's network is cleared, before the next one starts. When the phone may
-still be shaped after that, the lane stops, and its other scenarios are not run.
+still be shaped after that, or is an iPhone that was cut and not proved to be
+back, the lane stops, and its other scenarios are not run.
 An interrupted `lane run` does both before it exits, then stops an
 app that shows a key or a seed, and starts no other scenario. `lanes run`
 passes a Ctrl-C on as a SIGTERM, which a lane that is already doing so takes as
@@ -1041,7 +1045,8 @@ scenario, with every secret hidden:
   that status's;
 - `reason`, when the lane itself stopped: in steps 2 to 4, with no phone, with
   its lease ended, with a scenario that did not stop running, on a phone whose
-  network may still be shaped, or on a stray error that came while no
+  network may still be shaped, on an iPhone that was cut and not proved to be
+  back, or on a stray error that came while no
   scenario's own code ran, in a scenario's set-up say. When the lane is a
   `harness-error` and the check holds wallets against it, those too;
 - `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended

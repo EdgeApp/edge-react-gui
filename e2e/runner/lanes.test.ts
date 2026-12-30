@@ -260,7 +260,9 @@ describe("lane run with a phone's network", () => {
       specs: {
         [SPEC]: specOf(
           SPEC,
-          { one: `async ctx => { ${CUT}; return 'passed' }` },
+          {
+            one: `async ctx => { ${CUT}; ctx.network.reached('phone'); return 'passed' }`
+          },
           'network: true,'
         ),
         [other]: specOf(other, { two: PASS })
@@ -349,6 +351,40 @@ describe("lane run with a phone's network", () => {
     assert.equal(two.reason, `not run: ${why}`)
     assert.equal(two.runDir, undefined)
     assert.equal(b.fake.devices.leases.size, 0)
+  })
+
+  it('starts no other scenario on an iPhone that was cut and not proved to be back', async () => {
+    const other = 'cat/other'
+    for (const [end, status] of [
+      ["return 'passed'", 'passed'],
+      ["throw new Error('not reached')", 'failed']
+    ]) {
+      const b = await bench({
+        lane: { scenarios: [`${SPEC}#one`, `${other}#two`] },
+        specs: {
+          [SPEC]: specOf(
+            SPEC,
+            { one: `async ctx => { ${CUT}; ${end} }` },
+            'network: true,'
+          ),
+          [other]: specOf(other, { two: PASS })
+        }
+      })
+      const answer = await b.lane()
+      const [one, two] = laneJson(answer).scenarios
+      assert.equal(one.status, status, one.reason)
+      // Every reset was answered:
+      assert.deepEqual(shapes(b), [...SET_AND_RESET, ...SET_AND_RESET])
+      const why = `after ${SPEC}#one, the network of phone was cut, and where the phone is was not checked afterwards`
+      assert.equal(answer.reason, why)
+      assert.equal(two.status, 'harness-error')
+      assert.equal(two.reason, `not run: ${why}`)
+      assert.equal(two.runDir, undefined)
+      assert.equal(
+        answer.status,
+        status === 'passed' ? 'harness-error' : status
+      )
+    }
   })
 
   it('blocks before the build when Mason can shape no phone', async () => {
