@@ -249,11 +249,17 @@ const dropdownsSaid = (tree: HierarchyNode): string => {
 const dropdownShows = (tree: HierarchyNode): boolean =>
   findInHierarchy(tree, { id: DROPDOWN_CLOSE }) != null
 
+/** The messages of a screen's dropdowns, each named once, in one order. */
+const distinctSaid = (tree: HierarchyNode): string =>
+  [...new Set(dropdownMessages(tree))].sort().join(' | ')
+
 /**
  * Closes the dropdown that `first` shows, and any more that say the same. A
  * close icon still up with the same message once the dropdown's animation has
- * ended took a lost tap, or lies on a second one, and is tapped again,
- * `DROPDOWN_CLOSE_TAPS` times in all. One up with another message is a second
+ * ended is tapped again: the hierarchy lists fewer of them after a tap that
+ * closed one, and a tap after which it does not was lost, or closed one that
+ * lay on another it does not list. `DROPDOWN_CLOSE_TAPS` of those in a row
+ * fail. One up with another message is a second
  * error, which fails the step, naming it, rather than be closed. `whose` says
  * in a failure what raised it.
  */
@@ -264,7 +270,8 @@ async function closeDropdown(
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
-  const said = dropdownsSaid(first)
+  const said = distinctSaid(first)
+  let up = dropdownMessages(first).length
   for (let taps = 1; ; ++taps) {
     try {
       await tapFirm(device, { id: DROPDOWN_CLOSE })
@@ -277,10 +284,16 @@ async function closeDropdown(
     const tree = await device.hierarchy()
     if (!dropdownShows(tree)) return
     const left = dropdownsSaid(tree)
-    if (left !== said)
+    if (distinctSaid(tree) !== said)
       throw new CheckpointFailure(
         `Another error dropdown is up once the one ${whose} has closed: ${left}`
       )
+    const { length } = dropdownMessages(tree)
+    if (length < up) {
+      up = length
+      taps = 0
+      continue
+    }
     if (taps >= DROPDOWN_CLOSE_TAPS)
       throw new CheckpointFailure(
         `The error dropdown ${whose} is still up after ${taps} taps on its close icon: ${left}`

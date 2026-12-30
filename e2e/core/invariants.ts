@@ -37,7 +37,9 @@ const overlap = (a: Bounds, b: Bounds): boolean =>
 /**
  * What is wrong with a screen that must show one error dropdown, whose message
  * holds `expected`. Android lists a button's text on its row and again on its
- * label, so buttons whose bounds overlap are one.
+ * label, so buttons whose bounds overlap are one. Every dropdown opens in the
+ * same place, so two with the same message pass as one: `closeErrorDropdown`
+ * (rigs/links.ts) closes both.
  */
 export function expectedErrorProblems(
   hierarchy: HierarchyNode,
