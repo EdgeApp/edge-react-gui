@@ -11,9 +11,9 @@ export const REPORT_ERROR = 'Report Error'
  * How a dropdown's message starts (`alert_dropdown_alert`,
  * `alert_dropdown_warning`): at the start of a label, or after the ", "
  * with which an iPhone joins the labels of one element (the dropdown's
- * icon, then its message).
+ * icon, then its message). A message can have several lines.
  */
-const DROPDOWN_MESSAGE = /(?:^|, )((?:Alert|Warning)! .*)$/
+const DROPDOWN_MESSAGE = /(?:^|, )((?:Alert|Warning)! .*)$/s
 
 /**
  * What the dropdowns on a screen say: each label's text from its message

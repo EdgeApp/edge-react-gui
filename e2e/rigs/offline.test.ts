@@ -127,6 +127,13 @@ describe('expectedErrorProblems', () => {
     ).toEqual(['error text on screen: "Error: no route"'])
   })
 
+  it('names another message of several lines', () => {
+    const tree = screen(dropdown(), dropdown('Alert! Failed\nstatus 500'))
+    expect(expectedErrorProblems(tree, NO_INTERNET)).toEqual([
+      'another error dropdown: "Alert! Failed\\nstatus 500"'
+    ])
+  })
+
   it('refuses a second button elsewhere on the screen', () => {
     expect(
       expectedErrorProblems(
@@ -173,17 +180,19 @@ describe('closeNoInternet', () => {
     await closeNoInternet(both.ctx, 'phone')
     expect(both.taps).toEqual(['alertDropdownClose', 'alertDropdownClose'])
 
-    const other = bench()
-    other.screens.splice(
-      0,
-      1,
-      screen(dropdown(), dropdown('Alert! Timed out')),
-      screen(dropdown('Alert! Timed out'))
-    )
-    await expect(closeNoInternet(other.ctx, 'phone')).rejects.toThrow(
-      /does not say "No Internet connection"/
-    )
-    expect(other.taps).toEqual([])
+    for (const message of ['Alert! Timed out', 'Alert! Failed\nstatus 500']) {
+      const other = bench()
+      other.screens.splice(
+        0,
+        1,
+        screen(dropdown(), dropdown(message)),
+        screen(dropdown(message))
+      )
+      await expect(closeNoInternet(other.ctx, 'phone')).rejects.toThrow(
+        /does not say "No Internet connection"/
+      )
+      expect(other.taps).toEqual([])
+    }
   })
 
   it('fails on a dropdown whose message it cannot read, tapping nothing', async () => {
