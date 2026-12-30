@@ -760,7 +760,9 @@ export async function cliSignInWithPin(
 
 /** `get-addresses`: the wallet's receive addresses, of which only the text is read. */
 const asAddressesAnswer = asObject({
-  addresses: asArray(asObject({ publicAddress: asString }))
+  addresses: asArray(
+    asObject({ addressType: asOptional(asString), publicAddress: asString })
+  )
 })
 
 /** The first receive address of a wallet of the CLI's signed-in account. */
@@ -779,6 +781,30 @@ export async function cliReceiveAddress(
       `edge-cli get-addresses answered no address for wallet ${walletId}`
     )
   return first.publicAddress
+}
+
+/**
+ * The wallet's address of the type `publicAddress`, else its first: the one the
+ * app gives out as the wallet's own (`getReceiveAddress` of edge-core-js). A
+ * Litecoin wallet, say, has a SegWit address first.
+ */
+export async function cliPublicAddress(
+  ctx: EdgeE2eContext,
+  walletId: string
+): Promise<string> {
+  const { addresses } = await cliOk(
+    ctx,
+    ['get-addresses', `--wallet-id=${walletId}`],
+    asAddressesAnswer
+  )
+  const own =
+    addresses.find(({ addressType }) => addressType === 'publicAddress') ??
+    addresses[0]
+  if (own == null)
+    throw new CheckpointFailure(
+      `edge-cli get-addresses answered no address for wallet ${walletId}`
+    )
+  return own.publicAddress
 }
 
 /** `get-num-transactions`: how many transactions the wallet knows of. */
