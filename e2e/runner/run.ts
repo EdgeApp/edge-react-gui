@@ -517,15 +517,20 @@ export function failedOnlyOnGoldens(result: any): boolean {
 /**
  * The device pre-check, before any build or stack: a role with no physical
  * match at all, whose every match is excluded, or none of whose others has a
- * model that models.json names, blocks now. A match that is only busy does
- * not: procurement waits for it.
+ * model that models.json names, blocks now. So does one whose phone's network
+ * is to be shaped, when Mason can shape none of them. A match that is only busy
+ * does not, nor one that Mason gives a reason for not shaping now, such as a
+ * missing Wi-Fi address: procurement waits for it.
  */
 export function checkListed(
   listing: ListedDevice[],
   roles: NormalizedNeeds['surfaces'][number]['roles'],
   excluded: Set<string>,
   target: string,
-  onRole: (role: string) => void = () => undefined
+  {
+    onRole = () => undefined,
+    shapesNetwork = false
+  }: { onRole?: (role: string) => void; shapesNetwork?: boolean } = {}
 ): void {
   for (const role of roles) {
     onRole(role.role)
@@ -541,6 +546,20 @@ export function checkListed(
       )
     const { usable, unnamed } = splitMatches(listing, need, { excluded })
     if (usable.length === 0) throw noModelName(unnamed)
+    if (
+      shapesNetwork &&
+      !usable.some(
+        ({ trafficShaping, trafficShapingReason }) =>
+          trafficShaping === true || trafficShapingReason != null
+      )
+    )
+      throw new Blocked(
+        `no ${describeNeed(
+          need
+        )} on ${target} whose network Mason can shape (listed: ${usable
+          .map(({ id }) => id)
+          .join(', ')})`
+      )
   }
 }
 
@@ -1016,8 +1035,11 @@ export async function runTest(
         )
     }
     const excluded = excludedSet(config.excludeDevices, options.excludeDevices)
-    checkListed(listing, surface.roles, excluded, devices.name, role => {
-      setPhase('lease', role)
+    checkListed(listing, surface.roles, excluded, devices.name, {
+      onRole: role => {
+        setPhase('lease', role)
+      },
+      shapesNetwork: needs.network === true
     })
     phase = undefined
     // A stack taken with --stack is read now, before any build: a scenario

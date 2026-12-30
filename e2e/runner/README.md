@@ -859,7 +859,9 @@ it; a test file of another checkout blocks. In order:
    when Mason refuses: its listing says only that a phone has a Wi-Fi
    address, not that the conditioner shapes that network. A phone that Mason
    lists without `trafficShaping` is passed over, and said, when a phone is
-   leased. When the scenario has ended, a shape it left is reset, once
+   leased. A target that lists no other blocks before the build, unless Mason
+   gives a reason (`trafficShapingReason`), which may pass, such as a missing
+   Wi-Fi address. When the scenario has ended, a shape it left is reset, once
    the calls in flight have ended or `TAKE_OVER_MS` has passed. A shape that
    Mason failed is reset too, since it may still hold. When Mason does not
    answer that reset, the phone's session is ended and the reset sent again on
@@ -1129,7 +1131,9 @@ its own stack and phone:
    phone as a run does. `--parallel` caps them all. When a lane has waited in vain and no other of its class is running, the phones
    are listed again. With none free, the class's other lanes are `blocked`,
    `not run: no free <class> on <target>`, with no stack and no `lane.json`,
-   so one command waits for a class once. The other classes' lanes go on.
+   so one command waits for a class once. The other classes' lanes go on. A
+   lane that shapes its phone's network and waited in vain beside free phones
+   that Mason cannot shape changes nothing for the others.
 4. The lanes start in the order given. One whose class has no phone left
    does not hold up one whose class has. Each line a lane prints is shown as
    `[<lane>] …`.

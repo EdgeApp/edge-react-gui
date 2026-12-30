@@ -351,6 +351,19 @@ describe("lane run with a phone's network", () => {
     assert.equal(b.fake.devices.leases.size, 0)
   })
 
+  it('blocks before the build when Mason can shape no phone', async () => {
+    const b = await bench({
+      scenarios: { one: PASS },
+      extra: 'network: true,'
+    })
+    b.fake.devices.phones[0].trafficShaping = false
+    b.fake.devices.phones[0].trafficShapingReason = undefined
+    const answer = await b.lane()
+    assert.equal(answer.status, 'blocked')
+    assert.match(answer.reason ?? '', /whose network Mason can shape/)
+    assert.ok(!b.events.includes('build'))
+  })
+
   it('proves it again for each scenario that declares it', async () => {
     const b = await bench({
       scenarios: { one: PASS, two: PASS },
@@ -3719,6 +3732,39 @@ describe('lanes run', () => {
     await b.lanes()
     assert.deepEqual(starts(b), names)
     assert.equal(b.most.all, 1)
+  })
+
+  it('keeps the places of a class after a lane that found no phone it can shape', async () => {
+    const names = ['a', 'b', 'c', 'd']
+    const placesAfter = async (shaping: string[]): Promise<number> => {
+      const b = await lanesBench(
+        names,
+        lane =>
+          lane === 'a'
+            ? { status: 'blocked' }
+            : { status: 'passed', phone: 'ios-phone' },
+        shaping
+      )
+      b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+      // a ends while b still runs, and c and d are left:
+      let together = 0
+      let running = 0
+      const { laneProcess } = b.deps
+      b.deps.laneProcess = async (args, line, stop) => {
+        const isLast = args[2] === 'c' || args[2] === 'd'
+        if (isLast) together = Math.max(together, ++running)
+        if (args[2] !== 'a')
+          await new Promise(resolve => setTimeout(resolve, 40))
+        const code = await laneProcess(args, line, stop)
+        if (isLast) running--
+        return code
+      }
+      await b.lanes()
+      assert.deepEqual([...starts(b)].sort(), names)
+      return together
+    }
+    assert.equal(await placesAfter(['a']), 2)
+    assert.equal(await placesAfter([]), 1)
   })
 
   it('lists the phones after the image is made, through an outage', async () => {

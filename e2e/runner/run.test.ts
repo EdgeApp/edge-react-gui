@@ -1972,6 +1972,35 @@ export default {
       assert.equal(b.fake.devices.leases.size, 0)
     })
 
+    it('blocks before the build when no phone can be shaped, and waits for one that only lacks its address', async () => {
+      const b = await networkBench("return 'passed'")
+      const [phone] = b.fake.devices.phones
+      phone.trafficShaping = false
+      const { trafficShapingReason } = phone
+      phone.trafficShapingReason = undefined
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'blocked')
+      assert.match(
+        answer.reason ?? '',
+        /^no ios-phone on \S+ whose network Mason can shape \(listed: phone-1@lab\)$/
+      )
+      assert.ok(!b.deps.events.includes('build'))
+
+      phone.trafficShapingReason = trafficShapingReason
+      const waited = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.match(
+        waited.reason ?? '',
+        /no free ios-phone .*whose network Mason cannot shape \(no Wi-Fi IPv4 address\)/
+      )
+      assert.ok(b.deps.events.includes('build'))
+    })
+
     it('restores it however the scenario ends, before the phone is released', async () => {
       const cases: Array<[string, string]> = [
         [`${CUT}; return 'passed'`, 'passed'],

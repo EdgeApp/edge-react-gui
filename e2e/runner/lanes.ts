@@ -617,7 +617,8 @@ export async function runLane(
       await client.list(),
       [role],
       excludedSet(config.excludeDevices),
-      client.name
+      client.name,
+      { shapesNetwork: phone.shapesNetwork }
     )
 
     // 3. The CLI and the app, answered to every scenario from memory:
@@ -1220,24 +1221,34 @@ export async function runLanes(
    * such a phone would wait as long. While others of them run, their phones
    * are the only places left. With none running, the phones are listed once
    * more, and when none is free those lanes are not run.
+   *
+   * A lane that shapes its phone's network also waits in vain beside free
+   * phones that Mason cannot shape, which says nothing of the class's others.
    */
-  const afterNoPhone = async ({ role }: LanePlan): Promise<void> => {
+  const afterNoPhone = async ({ role, scenarios }: LanePlan): Promise<void> => {
     const phone = describeNeed(role)
+    const freeNow = async (): Promise<number | undefined> => {
+      try {
+        const again = await endCall(
+          containment,
+          'lanes run',
+          async () => await client.list()
+        )
+        return candidates(again, role, { excluded }).length
+      } catch (error) {
+        say(`could not list the phones again: ${errorMessage(error)}`)
+      }
+    }
+    if (
+      scenarios.some(({ needs }) => needs.network === true) &&
+      ((await freeNow()) ?? 0) > 0
+    )
+      return
     const others = runningOn(phone).length - 1
     limits.set(phone, Math.max(1, others))
     if (others > 0) return
-    let free: number
-    try {
-      const again = await endCall(
-        containment,
-        'lanes run',
-        async () => await client.list()
-      )
-      free = candidates(again, role, { excluded }).length
-    } catch (error) {
-      say(`could not list the phones again: ${errorMessage(error)}`)
-      return
-    }
+    const free = await freeNow()
+    if (free == null) return
     say(`${free} free ${phone} on ${client.name}`)
     if (free > 0) {
       limits.set(phone, free)

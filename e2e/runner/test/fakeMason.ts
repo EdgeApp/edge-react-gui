@@ -492,6 +492,8 @@ export interface FakePhone {
   capabilities?: unknown
   /** Mason lists the phone as one whose network it can shape, as by default. */
   trafficShaping: boolean
+  /** Why it lists it as one it cannot shape: a missing address, or no reason. */
+  trafficShapingReason?: string
   ready: boolean
   /** The lease id holding it. */
   lease?: string
@@ -761,6 +763,7 @@ export function fakeDevices(): FakeDevices {
         name: phone.id.split('@')[0],
         model: phone.platform === 'ios' ? 'iPhone15,4' : 'Pixel 6 Pro',
         trafficShaping: true,
+        trafficShapingReason: 'no Wi-Fi IPv4 address',
         ready: true,
         stackSet: false,
         signedIn: false,
@@ -863,7 +866,9 @@ function answerDevices(
         : { capabilities: phone.capabilities }),
       ...(phone.trafficShaping
         ? { trafficShaping: true }
-        : { trafficShapingReason: 'no Wi-Fi IPv4 address' }),
+        : phone.trafficShapingReason == null
+        ? {}
+        : { trafficShapingReason: phone.trafficShapingReason }),
       ...(held == null
         ? {}
         : { lease: { holder: held.holder, label: held.label } })
