@@ -2,7 +2,10 @@ import * as React from 'react'
 import { View } from 'react-native'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 
-import { writeSpendingLimits } from '../../actions/LocalSettingsActions'
+import {
+  hasCachedLocalSettings,
+  writeSpendingLimits
+} from '../../actions/LocalSettingsActions'
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { getFiatSymbol } from '../../constants/WalletAndCurrencyConstants'
 import { useHandler } from '../../hooks/useHandler'
@@ -57,6 +60,7 @@ export const SpendingLimitsScene: React.FC<Props> = props => {
       }
     }
     await writeSpendingLimits(account, spendingLimits)
+    if (!hasCachedLocalSettings(account)) return
     dispatch({
       type: 'SPENDING_LIMITS/NEW_SPENDING_LIMITS',
       data: { spendingLimits }
