@@ -2042,6 +2042,119 @@ export default {
     })
   })
 
+  describe('with a browser', () => {
+    const BROWSER = 'browser-1@lab'
+    const SCRIPT =
+      "await ctx.browser.command('evalBrowserScript', { script: 'return key' })"
+    const browserBench = async (
+      then: string,
+      extra = 'browser: true,'
+    ): Promise<
+      Awaited<ReturnType<typeof bench>> & {
+        /** The browser's commands, and what it was attached with. */
+        steps: () => string[]
+      }
+    > => {
+      const b = await bench(spec(`async ctx => { ${then} }`, extra))
+      b.fake.devices.addPhone({
+        id: BROWSER,
+        platform: 'web',
+        kind: 'browser',
+        capabilities: undefined
+      })
+      const steps = (): string[] =>
+        b.fake.devices.commands
+          .filter(({ device }) => device === BROWSER)
+          .map(({ name }) => name)
+      return { ...b, steps }
+    }
+
+    it('leases one for a spec that declares it, keeps no capture, and lets it go however it ends', async () => {
+      const cases: Array<[string, string]> = [
+        [`${SCRIPT}; return 'passed'`, 'passed'],
+        [`${SCRIPT}; throw new Error('no picker')`, 'failed']
+      ]
+      for (const [then, status] of cases) {
+        const b = await browserBench(then)
+        const attached: unknown[] = []
+        const devices = b.deps.devices
+        b.deps.devices = dir => {
+          const client = devices(dir)
+          return {
+            ...client,
+            attachDevice: async opts => {
+              if (opts.device === BROWSER) attached.push(opts)
+              return await client.attachDevice(opts)
+            }
+          }
+        }
+        const answer = await runTest(
+          b.deps,
+          options(b.testFile, { stack: 'p07' })
+        )
+        assert.equal(answer.status, status, b.deps.lines.join('\n'))
+        assert.deepEqual(b.steps(), ['evalBrowserScript'])
+        assert.deepEqual(attached, [
+          {
+            device: BROWSER,
+            platform: 'web',
+            artifacts: 'none',
+            discardReports: true
+          }
+        ])
+        assert.equal(b.fake.devices.leases.size, 0)
+        const lines = b.deps.lines.join('\n')
+        assert.match(lines, /released browser-1@lab/)
+        assert.ok(!lines.includes('return key'))
+        // It is no phone of the run:
+        assert.deepEqual(Object.keys(result(answer.runDir).runner.devices), [
+          'phone'
+        ])
+      }
+    })
+
+    it('leases none for any other spec', async () => {
+      const b = await browserBench(
+        "if (ctx.browser != null) throw new Error('has one')",
+        ''
+      )
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'passed', answer.reason)
+      assert.ok(!b.deps.lines.join('\n').includes(BROWSER))
+    })
+
+    it('blocks when none is free, and lets the phone go', async () => {
+      const b = await browserBench("throw new Error('it ran')")
+      b.fake.devices.phones[2].ready = false
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'blocked')
+      assert.match(answer.reason ?? '', /no free browser on /)
+      assert.equal(b.fake.devices.leases.size, 0)
+    })
+
+    it('lets it go on a signal', async () => {
+      const signals = fakeSignals()
+      ;(globalThis as any).edgeE2eSignals = signals
+      const b = await browserBench(
+        `globalThis.edgeE2eSignals.send('SIGTERM'); for (;;) ${SCRIPT}`
+      )
+      b.deps.signals = signals
+      const atExit = signals.exited.then(() => b.fake.devices.leases.size)
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(await atExit, 0)
+      assert.equal(answer.reason, 'interrupted by SIGTERM')
+    })
+  })
+
   it('has Mason keep no picture of a key, however the scenario ends', async () => {
     const tap = "await ctx.device('phone').tapOn({ text: 'Next' })"
     const cases: Array<[string, string, RegExp]> = [
