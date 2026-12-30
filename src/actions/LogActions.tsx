@@ -305,7 +305,12 @@ export const sendLogs = async (
     logs.userMessage += ' (DURESS MODE)'
   }
 
-  const uri = await logsUri()
+  // TEMPORARY, for the sync check on paul/upgradeNativesPhoneTest only: a
+  // message that is an address sends the logs there, not to production.
+  const target = /^https:\/\/[a-z0-9.-]+\.edgetest\.co$/.exec(
+    logs.userMessage.trim().toLowerCase()
+  )
+  const uri = target != null ? `${target[0]}/v1/log/` : await logsUri()
   await fetch(uri, {
     method: 'PUT',
     headers: {
