@@ -31,6 +31,7 @@ const IPHONE_MENU = screen(
 interface Bench {
   ctx: EdgeE2eContext
   steps: string[]
+  logs: string[]
   clock: ReturnType<typeof makeFakeClock>['clock']
 }
 
@@ -40,6 +41,7 @@ function bench(
   ...screens: HierarchyNode[]
 ): Bench {
   const steps: string[] = []
+  const logs: string[] = []
   const device = {
     hierarchy: async () => (screens.length > 1 ? screens.shift() : screens[0]),
     screenSize: async () => ({ width: 400, height: 800 }),
@@ -68,9 +70,10 @@ function bench(
   const ctx = {
     device: () => device,
     platform: () => platform,
-    app: () => DEVELOP_APP_ID
+    app: () => DEVELOP_APP_ID,
+    log: (line: string) => logs.push(line)
   } as unknown as EdgeE2eContext
-  return { ctx, steps, clock: makeFakeClock().clock }
+  return { ctx, steps, logs, clock: makeFakeClock().clock }
 }
 
 describe('openShortcut', () => {
@@ -81,7 +84,9 @@ describe('openShortcut', () => {
     ] as const) {
       const b = bench(platform, screen(ICON), menu)
       await openShortcut(b.ctx, SAVE_2FA_SHORTCUT, 'phone', b.clock)
-      expect(b.steps).toEqual(['Home', 'hold 130, 220', 'tap 130, 320'])
+      // An iPhone's second press goes to the first page of its home screen:
+      const home = platform === 'ios' ? ['Home', 'Home'] : ['Home']
+      expect(b.steps).toEqual([...home, 'hold 130, 220', 'tap 130, 320'])
     }
   })
 
@@ -92,7 +97,7 @@ describe('openShortcut', () => {
     expect(android.steps[1]).toBe('swipe from 50%, 80%')
     const ios = bench('ios', offScreen, screen(ICON), IPHONE_MENU)
     await openShortcut(ios.ctx, SAVE_2FA_SHORTCUT, 'phone', ios.clock)
-    expect(ios.steps[1]).toBe('swipe from 85%, 45%')
+    expect(ios.steps[2]).toBe('swipe from 85%, 45%')
   })
 
   it('fails with no icon, touching nothing', async () => {
@@ -120,6 +125,20 @@ describe('openShortcut', () => {
       ).rejects.toThrow(/offers no "⚠️ Save 2FA First!" shortcut/)
       expect(b.steps).toEqual(['Home', 'hold 130, 220', 'Home'])
     }
+  })
+
+  it('says why it failed, also when it cannot go Home after it', async () => {
+    const b = bench('android', screen(ICON), screen())
+    const device = b.ctx.device()
+    const { pressKey } = device
+    device.pressKey = async params => {
+      if (b.steps.length > 1) throw new Error('no answer')
+      return await pressKey(params)
+    }
+    await expect(
+      openShortcut(b.ctx, SAVE_2FA_SHORTCUT, 'phone', b.clock)
+    ).rejects.toThrow(/offers no /)
+    expect(b.logs).toEqual(['cleanup failed: no answer'])
   })
 })
 

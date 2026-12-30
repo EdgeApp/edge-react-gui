@@ -3,8 +3,10 @@ import type { EdgeE2eContext } from '../core/context'
 import type { HierarchyNode } from '../core/device'
 import { hierarchyTexts } from '../core/device'
 import { CheckpointFailure } from '../core/result'
+import { cleanUp } from './cleanUp'
 import { pollUntil, type WaitClock } from './pollUntil'
-import { holdCenter, noBounds, tapCenter } from './tap'
+import { type Bounds, nodesWhere, screenOf } from './readHierarchy'
+import { holdCenter, tapCenter } from './tap'
 
 /**
  * A shared phone's own home screen. These rigs act only on points inside
@@ -28,21 +30,14 @@ const PAGE_MS = 45000
 
 const LOOK_MS = 1000
 
-type Bounds = NonNullable<HierarchyNode['bounds']>
-
-const nodesOf = (node: HierarchyNode): HierarchyNode[] => [
-  node,
-  ...(node.children ?? []).flatMap(nodesOf)
-]
-
 /** The bounds of the element with this whole label, wholly on the screen. */
 function boundsOf(
   tree: HierarchyNode,
   screen: { width: number; height: number },
   isIt: (label: string) => boolean
 ): Bounds | undefined {
-  return nodesOf(tree).find(({ text, bounds }) => {
-    if (text == null || !isIt(text) || bounds == null) return false
+  const [found] = nodesWhere(tree, ({ text, bounds }) => {
+    if (text == null || !isIt(text)) return false
     const { x, y, width, height } = bounds
     return (
       width > 0 &&
@@ -52,7 +47,8 @@ function boundsOf(
       x + width <= screen.width &&
       y + height <= screen.height
     )
-  })?.bounds
+  })
+  return found?.bounds
 }
 
 /**
@@ -71,10 +67,13 @@ async function findIcon(ctx: EdgeE2eContext, role?: string): Promise<Bounds> {
   const device = ctx.device(role)
   const name = edgeAppName(ctx.app(role))
   const isIphone = ctx.platform(role) === 'ios'
-  await device.pressKey({ key: 'Home' })
-  await device.waitForAnimationToEnd({})
-  const screen = await device.screenSize()
-  if (screen == null) throw noBounds("the phone's screen")
+  // From an app, an iPhone goes back to the page of its home screen that was
+  // last open, and from there to its first one, where the search has to start:
+  for (let presses = isIphone ? 2 : 1; presses > 0; --presses) {
+    await device.pressKey({ key: 'Home' })
+    await device.waitForAnimationToEnd({})
+  }
+  const screen = await screenOf(device)
   for (let seen = 1; ; ++seen) {
     const icon = boundsOf(
       await device.hierarchy(),
@@ -109,8 +108,7 @@ export async function openShortcut(
   const device = ctx.device(role)
   const isIphone = ctx.platform(role) === 'ios'
   const icon = await findIcon(ctx, role)
-  const screen = await device.screenSize()
-  if (screen == null) throw noBounds("the phone's screen")
+  const screen = await screenOf(device)
   await holdCenter(device, { bounds: icon }, HOLD_MS)
   try {
     const row = await pollUntil(
@@ -132,7 +130,12 @@ export async function openShortcut(
     )
     await tapCenter(device, { bounds: row })
   } catch (error: unknown) {
-    await device.pressKey({ key: 'Home' })
+    // A Home press that fails too must not hide why:
+    await cleanUp(ctx, false, [
+      async () => {
+        await device.pressKey({ key: 'Home' })
+      }
+    ])
     throw error
   }
 }
