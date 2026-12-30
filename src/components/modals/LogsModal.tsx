@@ -142,6 +142,7 @@ export const LogsModal: React.FC<Props> = props => {
         autoCorrect
         autoFocus={false}
         placeholder={lstrings.settings_modal_send_logs_label}
+        testID="logsModal.messageInput"
         maxLength={1000}
         onChangeText={setUserMessage}
         returnKeyType="done"

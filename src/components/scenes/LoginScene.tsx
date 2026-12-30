@@ -221,7 +221,7 @@ export const LoginScene: React.FC<Props> = props => {
   return loggedIn ? (
     <LoadingScene />
   ) : (
-    <View style={styles.container} testID="edge: login-scene">
+    <View style={styles.container} testID="login.scene">
       <DotsBackground />
       <LoginScreen
         accountOptions={accountOptions}

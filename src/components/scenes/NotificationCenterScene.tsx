@@ -176,7 +176,7 @@ export const NotificationCenterScene: React.FC<Props> = props => {
       <>
         <SectionHeader leftTitle={lstrings.notifications_recent} />
         <View style={styles.divider} />
-        {recentNotifKeys.map(key => {
+        {recentNotifKeys.map((key, index) => {
           const completeNotif = (key: string) => async () => {
             // For promo cards, we need to directly update the notification info
             // since they don't follow the same condition-based state management
@@ -224,6 +224,7 @@ export const NotificationCenterScene: React.FC<Props> = props => {
             return (
               <NotificationCenterRow
                 key={key}
+                testID={`notificationCenter.notificationCard.${String(index)}`}
                 date={date}
                 type="info"
                 title={lstrings.notif_tokens_detected_title}
@@ -291,6 +292,7 @@ export const NotificationCenterScene: React.FC<Props> = props => {
             return (
               <NotificationCenterRow
                 key={key}
+                testID={`notificationCenter.notificationCard.${String(index)}`}
                 date={date}
                 type="info"
                 title={title}

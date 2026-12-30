@@ -57,7 +57,10 @@ export const WalletListSortable: React.FC<Props> = props => {
   const renderItem = useHandler(item => {
     return (
       <ReorderableListItem>
-        <WalletListSortableRow wallet={currencyWallets[item.item]} />
+        <WalletListSortableRow
+          wallet={currencyWallets[item.item]}
+          testID={`walletList.sortRow.${String(item.index)}`}
+        />
       </ReorderableListItem>
     )
   })

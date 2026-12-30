@@ -1,5 +1,10 @@
 import * as React from 'react'
-import { ActivityIndicator, type TextStyle, View } from 'react-native'
+import {
+  type AccessibilityState,
+  ActivityIndicator,
+  type TextStyle,
+  View
+} from 'react-native'
 import Animated, {
   useAnimatedStyle,
   withDelay,
@@ -13,6 +18,9 @@ import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { UnscaledText } from '../text/UnscaledText'
 
 interface Props {
+  // Exposes on/off or selected state to tests and screen readers:
+  accessibilityState?: AccessibilityState
+
   children?: React.ReactNode
 
   // Show with a dim style when set. Defaults to false:
@@ -31,6 +39,9 @@ interface Props {
   // If the callback returns a promise, the row will disable itself
   // and show a spinner until the promise resolves.
   onPress?: () => void | Promise<void>
+
+  // Lets tests and agents target the row:
+  testID?: string
 }
 
 const ACTIVITY_INDICATOR_FADE_IN_DURATION = 500
@@ -42,12 +53,14 @@ const ACTIVITY_INDICATOR_FADE_IN_DELAY = 100
  */
 const SettingsRowComponent: React.FC<Props> = props => {
   const {
+    accessibilityState,
     children,
     disabled = false,
     dangerous = false,
     label = '',
     right,
-    onPress
+    onPress,
+    testID
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -57,9 +70,11 @@ const SettingsRowComponent: React.FC<Props> = props => {
   return (
     <EdgeTouchableOpacity
       accessible={false}
+      accessibilityState={accessibilityState}
       style={styles.row}
       onPress={handlePress}
       hitSlop={theme.rem(0.5)}
+      testID={testID}
     >
       {children}
       <UnscaledText

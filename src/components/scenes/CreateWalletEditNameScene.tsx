@@ -491,11 +491,13 @@ const CreateWalletEditNameComponent: React.FC<Props> = props => {
           <ButtonsView
             primary={{
               label: lstrings.title_create_wallets,
-              onPress: handleCreate
+              onPress: handleCreate,
+              testID: 'createWalletEditName.createButton'
             }}
             secondary={{
               label: lstrings.create_wallet_imports_title,
-              onPress: handleImport
+              onPress: handleImport,
+              testID: 'createWalletEditName.importButton'
             }}
           />
         )}

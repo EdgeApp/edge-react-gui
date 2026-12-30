@@ -73,7 +73,10 @@ export const RampBankRoutingDetailsScene: React.FC<Props> = props => {
                   {amountToSendText}
                 </EdgeText>
               </View>
-              <EdgeTouchableOpacity onPress={handleCopyAmount}>
+              <EdgeTouchableOpacity
+                onPress={handleCopyAmount}
+                testID="rampBankRoutingDetails.copyAmountButton"
+              >
                 <CopyIcon style={styles.copyIcon} size={theme.rem(1)} />
               </EdgeTouchableOpacity>
             </View>

@@ -20,13 +20,16 @@ interface Props {
   // If the callback returns a promise, the row will disable itself
   // and show a spinner until the promise resolves.
   onPress?: () => void | Promise<void>
+
+  // Lets tests and agents target the row:
+  testID?: string
 }
 
 /**
  * A settings row with a switch component on the right side.
  */
 const SettingsSwitchRowComponent: React.FC<Props> = props => {
-  const { children, disabled, label, value, onPress } = props
+  const { children, disabled, label, value, onPress, testID } = props
   const theme = useTheme()
 
   const style = {
@@ -45,15 +48,18 @@ const SettingsSwitchRowComponent: React.FC<Props> = props => {
         }}
         value={value}
         onValueChange={onPress}
+        testID={testID == null ? undefined : `${testID}.toggle`}
       />
     </View>
   )
   return (
     <SettingsRow
+      accessibilityState={{ checked: value, disabled: disabled === true }}
       disabled={disabled}
       label={label}
       right={right}
       onPress={onPress}
+      testID={testID}
     >
       {children}
     </SettingsRow>

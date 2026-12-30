@@ -383,7 +383,7 @@ exports[`CurrencySettings should render 1`] = `
               accessibilityState={
                 {
                   "busy": undefined,
-                  "checked": undefined,
+                  "checked": true,
                   "disabled": false,
                   "expanded": undefined,
                   "selected": undefined,
@@ -602,7 +602,7 @@ exports[`CurrencySettings should render 1`] = `
               accessibilityState={
                 {
                   "busy": undefined,
-                  "checked": undefined,
+                  "checked": false,
                   "disabled": false,
                   "expanded": undefined,
                   "selected": undefined,
@@ -821,7 +821,7 @@ exports[`CurrencySettings should render 1`] = `
               accessibilityState={
                 {
                   "busy": undefined,
-                  "checked": undefined,
+                  "checked": false,
                   "disabled": false,
                   "expanded": undefined,
                   "selected": undefined,
@@ -1395,7 +1395,7 @@ exports[`CurrencySettings shows only the custom servers section for Zcash 1`] = 
               accessibilityState={
                 {
                   "busy": undefined,
-                  "checked": undefined,
+                  "checked": false,
                   "disabled": false,
                   "expanded": undefined,
                   "selected": undefined,

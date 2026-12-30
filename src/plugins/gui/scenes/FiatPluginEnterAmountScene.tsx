@@ -271,6 +271,7 @@ export const FiatPluginEnterAmountScene = React.memo((props: Props) => {
                   autoCapitalize="none"
                   keyboardType="decimal-pad"
                   placeholder={label2}
+                  testID="fiatPluginEnterAmount.cryptoAmountInput"
                   onChangeText={handleChangeText2}
                   onSubmitEditing={handleSubmit}
                   returnKeyType="none"
@@ -290,6 +291,7 @@ export const FiatPluginEnterAmountScene = React.memo((props: Props) => {
                   autoCapitalize="none"
                   keyboardType="decimal-pad"
                   placeholder={label1}
+                  testID="fiatPluginEnterAmount.fiatAmountInput"
                   onChangeText={handleChangeText1}
                   onSubmitEditing={handleSubmit}
                   returnKeyType="none"
@@ -322,6 +324,7 @@ export const FiatPluginEnterAmountScene = React.memo((props: Props) => {
                   autoCapitalize="none"
                   keyboardType="decimal-pad"
                   placeholder={label1}
+                  testID="fiatPluginEnterAmount.fiatAmountInput"
                   onChangeText={handleChangeText1}
                   returnKeyType="none"
                   showSpinner={spinner1}
@@ -340,6 +343,7 @@ export const FiatPluginEnterAmountScene = React.memo((props: Props) => {
                   autoCapitalize="none"
                   keyboardType="decimal-pad"
                   placeholder={label2}
+                  testID="fiatPluginEnterAmount.cryptoAmountInput"
                   onChangeText={handleChangeText2}
                   returnKeyType="none"
                   showSpinner={spinner2}

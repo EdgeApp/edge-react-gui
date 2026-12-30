@@ -63,7 +63,7 @@ export const RecipientAssetListModal: React.FC<Props> = props => {
     return (
       <EdgeTouchableOpacity
         accessibilityRole="button"
-        testID={`radioListItem_${value}`}
+        testID={`recipientAssetListModal.assetRow.${value}`}
         onPress={() => {
           bridge.resolve(value)
         }}

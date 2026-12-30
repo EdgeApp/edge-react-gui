@@ -1515,6 +1515,7 @@ const SendComponent: React.FC<Props> = props => {
             name: displayName,
             text: chainCode,
             value: candidate.pluginId,
+            testKey: candidate.pluginId,
             icon: (
               <CryptoIcon
                 pluginId={candidate.pluginId}
@@ -1843,6 +1844,7 @@ const SendComponent: React.FC<Props> = props => {
           exchangeDenomination={cryptoExchangeDenomination}
           displayDenomination={cryptoDisplayDenomination}
           lockInputs={lockTilesMap.amount ?? false}
+          testID={`send.editAmountButton.${String(index)}`}
           // TODO: Handle press
           onPress={handleFlipInputModal(index, spendTarget)}
         />
@@ -2552,6 +2554,7 @@ const SendComponent: React.FC<Props> = props => {
     return (
       <EdgeRow
         rightButtonType="editable"
+        testID="send.editRecipientAssetButton"
         title={lstrings.stealth_recipient_receives}
         onPress={handlePickRecipientAsset}
       >
@@ -2583,6 +2586,7 @@ const SendComponent: React.FC<Props> = props => {
     return (
       <EdgeRow
         rightButtonType="editable"
+        testID="send.editDestinationTagButton"
         title={lstrings.memo_destination_tag_title}
         onPress={handleEditDestinationTag}
       >

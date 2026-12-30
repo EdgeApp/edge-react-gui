@@ -180,6 +180,7 @@ export const CategoryModal: React.FC<Props> = props => {
         returnKeyType="done"
         autoCapitalize="words"
         placeholder={lstrings.sub_category_label}
+        testID="categoryModal.subcategoryInput"
         onChangeText={setSubcategory}
         onSubmitEditing={handleSubmit}
         value={subcategory}

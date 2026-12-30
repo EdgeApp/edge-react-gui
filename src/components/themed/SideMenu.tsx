@@ -265,6 +265,9 @@ export function SideMenuComponent(props: Props): React.ReactElement {
     handlePress?: () => void | Promise<void>
     iconName?: string // Fontello
     iconNameFontAwesome?: string
+    // Stable route or action key for the row's test id.
+    // Never derive this from the translated title:
+    testKey?: string
     title: string
   }> = [
     {
@@ -273,6 +276,7 @@ export function SideMenuComponent(props: Props): React.ReactElement {
         navigation.dispatch(DrawerActions.closeDrawer())
       },
       iconName: 'notifications',
+      testKey: 'notifications',
       title: lstrings.settings_notifications
     },
     {
@@ -281,6 +285,7 @@ export function SideMenuComponent(props: Props): React.ReactElement {
         navigation.dispatch(DrawerActions.closeDrawer())
       },
       iconName: 'control-panel-fio-names',
+      testKey: 'fioNames',
       title: lstrings.drawer_fio_names
     },
     {
@@ -289,6 +294,7 @@ export function SideMenuComponent(props: Props): React.ReactElement {
         navigation.dispatch(DrawerActions.closeDrawer())
       },
       iconName: 'control-panel-fio',
+      testKey: 'fioRequests',
       title: lstrings.drawer_fio_requests
     },
     {
@@ -300,6 +306,7 @@ export function SideMenuComponent(props: Props): React.ReactElement {
         navigation.dispatch(DrawerActions.closeDrawer())
       },
       iconName: 'control-panel-wallet-connect',
+      testKey: 'walletConnect',
       title: lstrings.wc_walletconnect_title
     },
     {
@@ -307,6 +314,7 @@ export function SideMenuComponent(props: Props): React.ReactElement {
         handleScanQr()
       },
       iconName: 'control-panel-scan-qr',
+      testKey: 'scanQr',
       title: lstrings.drawer_scan_qr_send
     },
     {
@@ -314,6 +322,7 @@ export function SideMenuComponent(props: Props): React.ReactElement {
         handleMarketsPress()
       },
       iconName: 'chart',
+      testKey: 'markets',
       title: lstrings.title_markets
     },
     // Only show gift card menu option if Phaze API key is configured
@@ -325,6 +334,7 @@ export function SideMenuComponent(props: Props): React.ReactElement {
               await dispatch(navigateToGiftCards(navigationBase))
             },
             iconNameFontAwesome: 'gift',
+            testKey: 'giftCards',
             title: lstrings.gift_card_branded
           }
         ]
@@ -334,6 +344,7 @@ export function SideMenuComponent(props: Props): React.ReactElement {
           {
             handlePress: handleBorrow,
             iconName: 'control-panel-borrow',
+            testKey: 'borrow',
             title: lstrings.drawer_borrow_dollars
           }
         ]
@@ -341,6 +352,7 @@ export function SideMenuComponent(props: Props): React.ReactElement {
     {
       handlePress: handleShareApp,
       iconName: 'control-panel-share',
+      testKey: 'shareApp',
       title: lstrings.string_share + ' ' + config.appName
     },
     {
@@ -349,6 +361,7 @@ export function SideMenuComponent(props: Props): React.ReactElement {
         navigation.dispatch(DrawerActions.closeDrawer())
       },
       iconName: 'control-panel-settings',
+      testKey: 'settings',
       title: lstrings.settings_title
     },
     {
@@ -356,6 +369,7 @@ export function SideMenuComponent(props: Props): React.ReactElement {
         await dispatch(logoutRequest(navigationBase))
       },
       iconName: 'control-panel-logout',
+      testKey: 'logout',
       title: lstrings.settings_button_logout
     },
     // Dummy row that goes under the transparent close button
@@ -391,6 +405,7 @@ export function SideMenuComponent(props: Props): React.ReactElement {
         navigation.dispatch(DrawerActions.closeDrawer())
       },
       iconNameFontAwesome: 'credit-card',
+      testKey: 'rewardsCard',
       title: sprintf(lstrings.rewards_card_call_to_action, defaultFiat)
     })
   }
@@ -505,6 +520,11 @@ export function SideMenuComponent(props: Props): React.ReactElement {
               onPress={rowData.handlePress}
               key={rowData.title}
               style={styles.rowContainer}
+              testID={
+                rowData.testKey == null
+                  ? undefined
+                  : `sideMenu.${rowData.testKey}Row`
+              }
             >
               <View style={styles.leftIconContainer}>
                 {rowData.iconName === 'notifications' ? (

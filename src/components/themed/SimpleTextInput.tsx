@@ -28,6 +28,16 @@ import {
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { UnscaledText } from '../text/UnscaledText'
 
+/**
+ * Builds the test ID for a sub-part of the input, such as `.textInput` or
+ * `.clearIcon`. Returns undefined when the caller gave no `testID`, so we
+ * never emit ids like `undefined.textInput`.
+ */
+const getSubTestId = (
+  testID: string | undefined,
+  part: string
+): string | undefined => (testID == null ? undefined : `${testID}.${part}`)
+
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput)
 
 export type SimpleTextInputReturnKeyType =
@@ -360,7 +370,7 @@ export const SimpleTextInput = React.forwardRef<
           <TouchableOpacity
             accessible
             hitSlop={theme.rem(0.75)}
-            testID={`${testID}.doneButton`}
+            testID={getSubTestId(testID, 'doneButton')}
             onPress={handleCancelPress}
           >
             <Animated.View style={[styles.iconContainer, backIconStyle]}>
@@ -381,7 +391,7 @@ export const SimpleTextInput = React.forwardRef<
             placeholderTextColor={placeholderTextColor}
             selectionColor={theme.textInputSelectionColor}
             style={[styles.textInput, textInputStyle]}
-            testID={`${testID}.textInput`}
+            testID={getSubTestId(testID, 'textInput')}
             textAlignVertical="top"
             // Callbacks:
             onBlur={handleBlur}
@@ -399,7 +409,7 @@ export const SimpleTextInput = React.forwardRef<
           <TouchableOpacity
             accessible
             hitSlop={theme.rem(1)}
-            testID={`${testID}.clearIcon`}
+            testID={getSubTestId(testID, 'clearIcon')}
             onPress={handleClearPress}
           >
             <Animated.View style={[styles.iconContainer, clearIconStyle]}>
@@ -412,7 +422,7 @@ export const SimpleTextInput = React.forwardRef<
         <TouchableOpacity
           accessible
           onPress={handleCancelPress}
-          testID={`${testID}.cancelButton`}
+          testID={getSubTestId(testID, 'cancelButton')}
           style={styles.cancelButton}
         >
           <UnscaledText

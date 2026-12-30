@@ -103,6 +103,7 @@ export const WalletRestoreScene: React.FC<Props> = props => {
             bottomRem={0.5}
             returnKeyType="search"
             placeholder={lstrings.search_wallets}
+            testID="walletRestore.searchInput"
             onChangeText={setSearchText}
             onClear={handleSearchClear}
             value={searchText}

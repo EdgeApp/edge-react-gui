@@ -483,6 +483,7 @@ exports[`TransactionDetailsScene should render 1`] = `
                       "width": "100%",
                     }
                   }
+                  testID="transactionDetails.editPayeeButton"
                 >
                   <Text
                     adjustsFontSizeToFit={true}
@@ -913,6 +914,7 @@ exports[`TransactionDetailsScene should render 1`] = `
                         "width": "100%",
                       }
                     }
+                    testID="transactionDetails.editFiatAmountButton"
                   >
                     <Text
                       adjustsFontSizeToFit={true}
@@ -1563,6 +1565,7 @@ exports[`TransactionDetailsScene should render 1`] = `
                         "width": "100%",
                       }
                     }
+                    testID="transactionDetails.editCategoryButton"
                   >
                     <Text
                       adjustsFontSizeToFit={true}
@@ -1753,6 +1756,7 @@ exports[`TransactionDetailsScene should render 1`] = `
                         "width": "100%",
                       }
                     }
+                    testID="transactionDetails.editNotesButton"
                   >
                     <Text
                       adjustsFontSizeToFit={true}
@@ -3490,6 +3494,7 @@ exports[`TransactionDetailsScene should render with negative nativeAmount and fi
                       "width": "100%",
                     }
                   }
+                  testID="transactionDetails.editPayeeButton"
                 >
                   <Text
                     adjustsFontSizeToFit={true}
@@ -3920,6 +3925,7 @@ exports[`TransactionDetailsScene should render with negative nativeAmount and fi
                         "width": "100%",
                       }
                     }
+                    testID="transactionDetails.editFiatAmountButton"
                   >
                     <Text
                       adjustsFontSizeToFit={true}
@@ -4570,6 +4576,7 @@ exports[`TransactionDetailsScene should render with negative nativeAmount and fi
                         "width": "100%",
                       }
                     }
+                    testID="transactionDetails.editCategoryButton"
                   >
                     <Text
                       adjustsFontSizeToFit={true}
@@ -4760,6 +4767,7 @@ exports[`TransactionDetailsScene should render with negative nativeAmount and fi
                         "width": "100%",
                       }
                     }
+                    testID="transactionDetails.editNotesButton"
                   >
                     <Text
                       adjustsFontSizeToFit={true}

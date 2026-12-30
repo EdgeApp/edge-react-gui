@@ -315,6 +315,7 @@ const WalletDetailsComponent: React.FC<Props> = (props: Props) => {
     sceneWrapperInfo => {
       return (
         <SearchFooter
+          testID="walletDetails.searchFooter"
           name="TransactionListScene-SearchFooter"
           placeholder={lstrings.transaction_list_search}
           isSearching={isSearching}

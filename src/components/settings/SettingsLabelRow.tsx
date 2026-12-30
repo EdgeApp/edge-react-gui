@@ -20,13 +20,16 @@ interface Props {
   // If the callback returns a promise, the row will disable itself
   // and show a spinner until the promise resolves.
   onPress?: () => void | Promise<void>
+
+  // Lets tests and agents target the row:
+  testID?: string
 }
 
 /**
  * A settings row with a smaller text on the right side.
  */
 export const SettingsLabelRowComponent: React.FC<Props> = props => {
-  const { children, disabled, label, right, onPress } = props
+  const { children, disabled, label, right, onPress, testID } = props
   const theme = useTheme()
   const style = {
     color: disabled === true ? theme.deactivatedText : theme.textLink,
@@ -35,13 +38,21 @@ export const SettingsLabelRowComponent: React.FC<Props> = props => {
     marginHorizontal: theme.rem(0.5)
   }
 
-  const rightText = <UnscaledText style={style}>{right}</UnscaledText>
+  const rightText = (
+    <UnscaledText
+      style={style}
+      testID={testID == null ? undefined : `${testID}.valueText`}
+    >
+      {right}
+    </UnscaledText>
+  )
   return (
     <SettingsRow
       disabled={disabled}
       label={label}
       right={rightText}
       onPress={onPress}
+      testID={testID}
     >
       {children}
     </SettingsRow>

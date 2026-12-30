@@ -462,6 +462,7 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
                 },
               ]
             }
+            testID="createWalletImport.keyInput"
           >
             <View
               collapsable={false}
@@ -736,7 +737,7 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
                     },
                   ]
                 }
-                testID="undefined.textInput"
+                testID="createWalletImport.keyInput.textInput"
                 textAlignVertical="top"
               />
             </View>
@@ -777,7 +778,7 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
                   "paddingVertical": 28,
                 }
               }
-              testID="undefined.clearIcon"
+              testID="createWalletImport.keyInput.clearIcon"
             >
               <View
                 collapsable={false}
@@ -936,6 +937,7 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
                   "position": "relative",
                 }
               }
+              testID="createWalletImport.nextButton"
             >
               <ExpoLinearGradient
                 colors={

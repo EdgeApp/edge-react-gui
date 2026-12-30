@@ -32,12 +32,15 @@ interface Props {
 
   // eslint-disable-next-line react/no-unused-prop-types
   disabled?: boolean
+
+  // Forwarded to the pressable view, for UI test automation:
+  testID?: string
 }
 
 type RadioButtonProps = Props & { value: boolean; right?: boolean }
 
 export const ButtonBox: React.FC<Props> = props => {
-  const { children, marginRem, paddingRem, onPress } = props
+  const { children, marginRem, paddingRem, onPress, testID } = props
   const theme = useTheme()
   const margin = sidesToMargin(mapSides(fixSides(marginRem, 0), theme.rem))
   const padding = sidesToPadding(mapSides(fixSides(paddingRem, 0.5), theme.rem))
@@ -54,6 +57,7 @@ export const ButtonBox: React.FC<Props> = props => {
       accessible={false}
       onPress={handlePress}
       style={[margin, padding]}
+      testID={testID}
     >
       {children}
     </EdgeTouchableOpacity>
@@ -61,7 +65,8 @@ export const ButtonBox: React.FC<Props> = props => {
 }
 
 export const Radio: React.FC<RadioButtonProps> = props => {
-  const { children, marginRem, paddingRem, value, right, onPress } = props
+  const { children, marginRem, paddingRem, value, right, onPress, testID } =
+    props
   const theme = useTheme()
   const styles = getStyles(theme)
   const margin = sidesToMargin(mapSides(fixSides(marginRem, 0), theme.rem))
@@ -72,6 +77,7 @@ export const Radio: React.FC<RadioButtonProps> = props => {
       <EdgeTouchableOpacity
         activeOpacity={theme.underlayOpacity}
         onPress={onPress}
+        testID={testID}
       >
         <View style={[styles.radio, right === true && styles.radioRight]}>
           <RadioIcon value={value} />

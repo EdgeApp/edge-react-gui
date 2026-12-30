@@ -818,6 +818,7 @@ export const GiftCardPurchaseScene: React.FC<Props> = props => {
                 value={amountText}
                 onChangeText={handleAmountChange}
                 onBlur={handleAmountBlur}
+                testID="giftCardPurchase.amountInput"
                 keyboardType="decimal-pad"
                 returnKeyType="done"
                 placeholder={`${minVal} ${brand.currency} - ${maxVal} ${brand.currency}`}

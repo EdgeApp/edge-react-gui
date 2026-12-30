@@ -292,7 +292,8 @@ export const SettingsScene: React.FC<Props> = props => {
     const items = (['light', 'dark', 'system'] as ThemeMode[]).map(mode => ({
       icon: null,
       name: themeModeLabels[mode],
-      value: mode
+      value: mode,
+      testKey: mode
     }))
 
     // Rows carry the mode as their value, so the modal matches `selected`
@@ -578,12 +579,14 @@ export const SettingsScene: React.FC<Props> = props => {
               />
             }
             label={`${lstrings.settings_account_title_cap}: ${displayUsername}`}
+            testID="settings.accountHeader"
           />
           {isLightAccount ? (
             <EdgeCard>
               <SettingsTappableRow
                 label={lstrings.backup_account}
                 onPress={handleUpgrade}
+                testID="settings.backupAccountRow"
               />
             </EdgeCard>
           ) : (
@@ -596,47 +599,56 @@ export const SettingsScene: React.FC<Props> = props => {
                     : lstrings.settings_button_lock_settings
                 }
                 onPress={handleLockUnlock}
+                testID="settings.lockUnlockRow"
               />
               <SettingsTappableRow
                 disabled={isLocked}
                 label={lstrings.settings_button_change_password}
                 onPress={handleChangePassword}
+                testID="settings.changePasswordRow"
               />
               <SettingsTappableRow
                 disabled={isLocked}
                 label={lstrings.settings_button_pin}
                 onPress={handleChangePin}
+                testID="settings.changePinRow"
               />
               <SettingsTappableRow
                 disabled={isLocked}
                 label={lstrings.settings_button_change_username}
                 onPress={handleChangeUsername}
+                testID="settings.changeUsernameRow"
               />
               <SettingsTappableRow
                 disabled={isLocked}
                 label={lstrings.settings_button_setup_two_factor}
                 onPress={handleChangeOtp}
+                testID="settings.twoFactorRow"
               />
               <SettingsTappableRow
                 disabled={isLocked}
                 label={lstrings.settings_button_password_recovery}
                 onPress={handleChangeRecovery}
+                testID="settings.passwordRecoveryRow"
               />
               <SettingsTappableRow
                 disabled={isLocked}
                 label={lstrings.spending_limits}
                 onPress={handleSpendingLimits}
+                testID="settings.spendingLimitsRow"
               />
               <SettingsTappableRow
                 disabled={isLocked}
                 label={lstrings.title_duress_mode}
                 onPress={handleDuressMode}
+                testID="settings.duressModeRow"
               />
               <SettingsTappableRow
                 disabled={isLocked}
                 dangerous
                 label={lstrings.delete_account_title}
                 onPress={handleDeleteAccount}
+                testID="settings.deleteAccountRow"
               />
             </EdgeCard>
           )}
@@ -652,6 +664,7 @@ export const SettingsScene: React.FC<Props> = props => {
               />
             }
             label={lstrings.settings_options_title_cap}
+            testID="settings.optionsHeader"
           />
           <EdgeCard sections>
             {supportedPluginIds.length > 0 ? (
@@ -660,23 +673,27 @@ export const SettingsScene: React.FC<Props> = props => {
                 onPress={() => {
                   navigation.push('privacySettings')
                 }}
+                testID="settings.privacyRow"
               />
             ) : null}
             {config.disableSwaps !== true ? (
               <SettingsTappableRow
                 label={lstrings.settings_exchange_settings}
                 onPress={handleExchangeSettings}
+                testID="settings.swapSettingsRow"
               />
             ) : null}
             <SettingsLabelRow
               right={autoLogoutRightText}
               label={lstrings.settings_title_auto_logoff}
               onPress={handleSetAutoLogoutTime}
+              testID="settings.autoLogoffRow"
             />
             <SettingsLabelRow
               right={removeIsoPrefix(defaultFiat)}
               label={lstrings.settings_title_currency}
               onPress={handleDefaultFiat}
+              testID="settings.defaultFiatRow"
             />
 
             {!isLightAccount ? (
@@ -685,6 +702,7 @@ export const SettingsScene: React.FC<Props> = props => {
                 label={lstrings.settings_title_pin_login}
                 value={pinLoginEnabled}
                 onPress={handleTogglePinLoginEnabled}
+                testID="settings.pinLoginRow"
               />
             ) : null}
             {supportsTouchId && !isLightAccount && biometricState != null ? (
@@ -693,6 +711,7 @@ export const SettingsScene: React.FC<Props> = props => {
                 label={touchIdText}
                 value={biometricState.isTouchEnabled}
                 onPress={handleUpdateTouchId}
+                testID="settings.biometricLoginRow"
               />
             ) : null}
 
@@ -700,26 +719,31 @@ export const SettingsScene: React.FC<Props> = props => {
               label={lstrings.settings_button_contacts_access_permission}
               value={localContactPermissionOn ?? false}
               onPress={handleToggleContactsPermission}
+              testID="settings.contactsAccessRow"
             />
             <SettingsSwitchRow
               key="spamFilter"
               label={lstrings.settings_hide_spam_transactions}
               value={spamFilterOn}
               onPress={handleToggleSpamFilter}
+              testID="settings.hideSpamTransactionsRow"
             />
             <SettingsTappableRow
               label={lstrings.settings_notifications}
               onPress={handleNotificationSettings}
+              testID="settings.notificationsRow"
             />
             <SettingsTappableRow
               label={lstrings.settings_asset_settings}
               onPress={() => {
                 navigation.push('assetSettings')
               }}
+              testID="settings.assetSettingsRow"
             />
             <SettingsTappableRow
               label={lstrings.title_promotion_settings}
               onPress={handlePromotionSettings}
+              testID="settings.promotionsRow"
             />
 
             <SettingsSwitchRow
@@ -727,6 +751,7 @@ export const SettingsScene: React.FC<Props> = props => {
               label={lstrings.button_disable_animations}
               value={disableAnim}
               onPress={handleToggleDisableAnimations}
+              testID="settings.disableAnimationsRow"
             />
             <SettingsTappableRow
               label={lstrings.restore_wallets_modal_title}
@@ -734,6 +759,7 @@ export const SettingsScene: React.FC<Props> = props => {
                 hasRestoreWallets ? handleShowRestoreWalletsModal : undefined
               }
               disabled={!hasRestoreWallets}
+              testID="settings.restoreWalletsRow"
             />
             <SettingsTappableRow
               label={lstrings.migrate_wallets_title}
@@ -745,16 +771,19 @@ export const SettingsScene: React.FC<Props> = props => {
                   : undefined
               }
               disabled={!hasMigrateWallets}
+              testID="settings.migrateWalletsRow"
             />
             <SettingsTappableRow
               label={lstrings.title_terms_of_service}
               onPress={handleTermsOfService}
+              testID="settings.termsOfServiceRow"
             />
             <SettingsSwitchRow
               key="verboseLogging"
               label={lstrings.settings_verbose_logging}
               value={defaultLogLevel === 'info'}
               onPress={handleToggleVerboseLogging}
+              testID="settings.verboseLoggingRow"
             />
           </EdgeCard>
         </>
@@ -765,6 +794,7 @@ export const SettingsScene: React.FC<Props> = props => {
               label={lstrings.settings_developer_mode}
               value={developerModeOn}
               onPress={handleToggleDeveloperMode}
+              testID="settings.developerModeRow"
             />
 
             {developerModeOn && (
@@ -773,6 +803,7 @@ export const SettingsScene: React.FC<Props> = props => {
                 label={lstrings.settings_developer_options_force_la}
                 value={forceLightAccountCreate}
                 onPress={handleToggleForceLightAccountCreate}
+                testID="settings.forceLightAccountRow"
               />
             )}
             {developerModeOn && (
@@ -781,6 +812,7 @@ export const SettingsScene: React.FC<Props> = props => {
                 label={lstrings.settings_developer_options_sliders_as_buttons}
                 value={slidersAsButtons}
                 onPress={handleToggleSlidersAsButtons}
+                testID="settings.slidersAsButtonsRow"
               />
             )}
             {developerModeOn && (
@@ -794,6 +826,7 @@ export const SettingsScene: React.FC<Props> = props => {
                 }
                 label={lstrings.settings_theme}
                 onPress={handleSelectTheme}
+                testID="settings.themeRow"
               />
             )}
             {developerModeOn && (
@@ -802,12 +835,14 @@ export const SettingsScene: React.FC<Props> = props => {
                 onPress={() => {
                   navigation.navigate('giftCardAccountInfo', {})
                 }}
+                testID="settings.giftCardAccountInfoRow"
               />
             )}
             {developerModeOn && (
               <SettingsTappableRow
                 label={lstrings.settings_debug_title}
                 onPress={handleOpenDebugSettings}
+                testID="settings.debugRow"
               />
             )}
           </EdgeCard>

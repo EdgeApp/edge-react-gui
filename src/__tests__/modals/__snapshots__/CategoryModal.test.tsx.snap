@@ -648,6 +648,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
             },
           ]
         }
+        testID="categoryModal.subcategoryInput"
       >
         <View
           collapsable={false}
@@ -919,7 +920,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
                 },
               ]
             }
-            testID="undefined.textInput"
+            testID="categoryModal.subcategoryInput.textInput"
             textAlignVertical="top"
           />
         </View>
@@ -960,7 +961,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
               "paddingVertical": 28,
             }
           }
-          testID="undefined.clearIcon"
+          testID="categoryModal.subcategoryInput.clearIcon"
         >
           <View
             collapsable={false}
@@ -2374,6 +2375,7 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
             },
           ]
         }
+        testID="categoryModal.subcategoryInput"
       >
         <View
           collapsable={false}
@@ -2645,7 +2647,7 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
                 },
               ]
             }
-            testID="undefined.textInput"
+            testID="categoryModal.subcategoryInput.textInput"
             textAlignVertical="top"
           />
         </View>
@@ -2686,7 +2688,7 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
               "paddingVertical": 28,
             }
           }
-          testID="undefined.clearIcon"
+          testID="categoryModal.subcategoryInput.clearIcon"
         >
           <View
             collapsable={false}

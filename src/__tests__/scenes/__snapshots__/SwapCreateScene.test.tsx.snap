@@ -395,6 +395,7 @@ exports[`SwapCreateScene should render with loading props 1`] = `
                     "position": "relative",
                   }
                 }
+                testID="swapCreate.selectFromWalletButton"
               >
                 <ExpoLinearGradient
                   colors={
@@ -554,6 +555,7 @@ exports[`SwapCreateScene should render with loading props 1`] = `
                     "paddingTop": 0,
                   }
                 }
+                testID="swapCreate.flipButton"
               >
                 <Text
                   adjustsFontSizeToFit={true}
@@ -698,6 +700,7 @@ exports[`SwapCreateScene should render with loading props 1`] = `
                     "position": "relative",
                   }
                 }
+                testID="swapCreate.selectToWalletButton"
               >
                 <ExpoLinearGradient
                   colors={
@@ -903,6 +906,7 @@ exports[`SwapCreateScene should render with loading props 1`] = `
                       "padding": 11,
                     }
                   }
+                  testID="swapCreate.stealthSwapRow"
                 >
                   <Text
                     allowFontScaling={false}
@@ -1022,6 +1026,7 @@ exports[`SwapCreateScene should render with loading props 1`] = `
                               },
                             ]
                           }
+                          testID="swapCreate.stealthSwapRow.toggle"
                           tintColor="#888888"
                           value={false}
                         />

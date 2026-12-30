@@ -389,7 +389,8 @@ export const GettingStartedScene: React.FC<Props> = props => {
                     layout="column"
                     primary={{
                       label: lstrings.account_get_started,
-                      onPress: handleProgressButtonPress
+                      onPress: handleProgressButtonPress,
+                      testID: 'gettingStarted.getStartedButton'
                     }}
                   />
                 </Animated.View>
@@ -398,7 +399,8 @@ export const GettingStartedScene: React.FC<Props> = props => {
                     layout="column"
                     primary={{
                       label: lstrings.string_next_capitalized,
-                      onPress: handleProgressButtonPress
+                      onPress: handleProgressButtonPress,
+                      testID: 'gettingStarted.nextButton'
                     }}
                   />
                 </Animated.View>
@@ -407,6 +409,7 @@ export const GettingStartedScene: React.FC<Props> = props => {
             <EdgeTouchableOpacity
               style={styles.tertiaryTouchable}
               onPress={handlePressSignIn}
+              testID="gettingStarted.signInButton"
             >
               <EdgeText style={styles.tertiaryText} numberOfLines={0}>
                 {lstrings.getting_started_already_have_an_account}

@@ -89,6 +89,7 @@ exports[`TransactionListTop should render (with ENABLE_VISA_PROGRAM) 1`] = `
             "paddingVertical": 6,
           }
         }
+        testID="walletDetails.walletPickerButton"
       >
         <View
           style={
@@ -365,6 +366,7 @@ exports[`TransactionListTop should render (with ENABLE_VISA_PROGRAM) 1`] = `
           "opacity": 1,
         }
       }
+      testID="walletDetails.balanceVisibilityButton"
     >
       <View
         style={
@@ -508,6 +510,7 @@ exports[`TransactionListTop should render (with ENABLE_VISA_PROGRAM) 1`] = `
           "paddingHorizontal": 22,
         }
       }
+      testID="walletDetails.requestButton"
     >
       <View
         style={
@@ -618,6 +621,7 @@ exports[`TransactionListTop should render (with ENABLE_VISA_PROGRAM) 1`] = `
           "paddingHorizontal": 22,
         }
       }
+      testID="walletDetails.sendButton"
     >
       <View
         style={
@@ -728,6 +732,7 @@ exports[`TransactionListTop should render (with ENABLE_VISA_PROGRAM) 1`] = `
           "paddingHorizontal": 22,
         }
       }
+      testID="walletDetails.tradeButton"
     >
       <View
         style={
@@ -1024,6 +1029,7 @@ exports[`TransactionListTop should render 1`] = `
             "paddingVertical": 6,
           }
         }
+        testID="walletDetails.walletPickerButton"
       >
         <View
           style={
@@ -1300,6 +1306,7 @@ exports[`TransactionListTop should render 1`] = `
           "opacity": 1,
         }
       }
+      testID="walletDetails.balanceVisibilityButton"
     >
       <View
         style={
@@ -1443,6 +1450,7 @@ exports[`TransactionListTop should render 1`] = `
           "paddingHorizontal": 22,
         }
       }
+      testID="walletDetails.requestButton"
     >
       <View
         style={
@@ -1553,6 +1561,7 @@ exports[`TransactionListTop should render 1`] = `
           "paddingHorizontal": 22,
         }
       }
+      testID="walletDetails.sendButton"
     >
       <View
         style={
@@ -1663,6 +1672,7 @@ exports[`TransactionListTop should render 1`] = `
           "paddingHorizontal": 22,
         }
       }
+      testID="walletDetails.tradeButton"
     >
       <View
         style={

@@ -22,7 +22,7 @@ env:
     times: ${output.ASSET_NAMES.length}
     commands:
       - tapOn:
-          id: "undefined.clearIcon"
+          id: "createWalletSelectCrypto.searchInput.clearIcon"
       - inputText: ${output.ASSET_NAMES[output.index]}
       - tapOn:
           text: ${".*" + output.ASSET_NAMES[output.index]}

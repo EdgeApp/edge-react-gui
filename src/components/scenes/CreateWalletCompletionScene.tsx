@@ -343,7 +343,8 @@ const CreateWalletCompletionComponent: React.FC<Props> = props => {
             primary={{
               label: lstrings.string_next_capitalized,
               disabled: !done,
-              onPress: handleNext
+              onPress: handleNext,
+              testID: 'createWalletCompletion.nextButton'
             }}
             secondary={
               importText == null

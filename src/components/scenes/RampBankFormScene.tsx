@@ -177,6 +177,7 @@ export const RampBankFormScene: React.FC<Props> = props => {
           value={accountName}
           onChangeText={setAccountName}
           placeholder={lstrings.ramp_account_nickname_placeholder}
+          testID="rampBankForm.accountNameInput"
           returnKeyType="next"
           autoCapitalize="words"
           aroundRem={0.5}
@@ -192,6 +193,7 @@ export const RampBankFormScene: React.FC<Props> = props => {
             value={ownerFirstName}
             onChangeText={setOwnerFirstName}
             placeholder={lstrings.form_field_title_first_name}
+            testID="rampBankForm.ownerFirstNameInput"
             returnKeyType="next"
             autoCapitalize="words"
             aroundRem={0.5}
@@ -204,6 +206,7 @@ export const RampBankFormScene: React.FC<Props> = props => {
             value={ownerLastName}
             onChangeText={setOwnerLastName}
             placeholder={lstrings.form_field_title_last_name}
+            testID="rampBankForm.ownerLastNameInput"
             returnKeyType="next"
             autoCapitalize="words"
             aroundRem={0.5}
@@ -217,6 +220,7 @@ export const RampBankFormScene: React.FC<Props> = props => {
           value={bankName}
           onChangeText={setBankName}
           placeholder={lstrings.ramp_bank_name_placeholder}
+          testID="rampBankForm.bankNameInput"
           returnKeyType="next"
           autoCapitalize="words"
           aroundRem={0.5}
@@ -229,6 +233,7 @@ export const RampBankFormScene: React.FC<Props> = props => {
           value={accountNumber}
           onChangeText={handleAccountNumberChange}
           placeholder={lstrings.ramp_account_number_placeholder}
+          testID="rampBankForm.accountNumberInput"
           keyboardType="number-pad"
           returnKeyType="next"
           maxLength={countryCode === 'US' ? 17 : undefined}
@@ -244,6 +249,7 @@ export const RampBankFormScene: React.FC<Props> = props => {
           value={routingNumber}
           onChangeText={handleRoutingNumberChange}
           placeholder={lstrings.ramp_routing_number_placeholder}
+          testID="rampBankForm.routingNumberInput"
           keyboardType="number-pad"
           returnKeyType="done"
           maxLength={countryCode === 'US' ? 9 : undefined}

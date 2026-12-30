@@ -262,7 +262,10 @@ export const LoanDashboardScene: React.FC<Props> = props => {
     <SceneWrapper>
       <SceneHeader
         tertiary={
-          <EdgeTouchableOpacity onPress={handleInfoIconPress}>
+          <EdgeTouchableOpacity
+            onPress={handleInfoIconPress}
+            testID="loanDashboard.infoButton"
+          >
             <Ionicon
               name="information-circle-outline"
               size={theme.rem(1.25)}

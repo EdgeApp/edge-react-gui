@@ -112,6 +112,7 @@ export const CreateWalletAccountSetupScene = withWallet((props: Props) => {
         autoFocus
         error={errorMessage}
         placeholder={lstrings.create_wallet_account_handle}
+        testID="createWalletAccountSetup.handleInput"
         maxLength={12}
         returnKeyType="next"
         value={text}

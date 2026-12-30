@@ -548,7 +548,6 @@ exports[`DefaultFiatSettingComponent should render with loading props 1`] = `
                   "opacity": 1,
                 }
               }
-              testID="undefined.doneButton"
             >
               <View
                 collapsable={false}
@@ -692,7 +691,6 @@ exports[`DefaultFiatSettingComponent should render with loading props 1`] = `
                 ]
               }
               submitBehavior="submit"
-              testID="undefined.textInput"
               textAlignVertical="top"
             />
             <View
@@ -729,7 +727,6 @@ exports[`DefaultFiatSettingComponent should render with loading props 1`] = `
                   "opacity": 1,
                 }
               }
-              testID="undefined.clearIcon"
             >
               <View
                 collapsable={false}

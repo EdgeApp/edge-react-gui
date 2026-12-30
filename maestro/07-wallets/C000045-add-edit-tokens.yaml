@@ -81,7 +81,7 @@ tags:
           commands:
             # Clear text input on retries
             - tapOn:
-                id: "undefined.clearIcon"
+                id: "editToken.networkLocationInput.contractAddress.clearIcon"
                 index: 0
                 optional: true
             - tapOn:
@@ -102,7 +102,7 @@ tags:
             - tapOn: OK
             # Enter new contract address - details for $MOG token
             - tapOn:
-                id: "undefined.clearIcon"
+                id: "editToken.networkLocationInput.contractAddress.clearIcon"
                 index: 0
             - tapOn:
                 text: "Contract Address"

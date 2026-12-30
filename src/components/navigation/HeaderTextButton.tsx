@@ -14,6 +14,11 @@ interface Props {
   type: 'exit' | 'help'
 }
 
+const testIds = {
+  exit: 'header.exitButton',
+  help: 'header.helpButton'
+}
+
 const title = {
   exit: lstrings.string_exit,
   help: lstrings.string_help
@@ -35,7 +40,11 @@ export const HeaderTextButton: React.FC<Props> = props => {
   })
 
   return (
-    <NavigationButton paddingRem={[0, 1]} onPress={handlePress}>
+    <NavigationButton
+      paddingRem={[0, 1]}
+      onPress={handlePress}
+      testID={testIds[type]}
+    >
       <EdgeText>{title[type]}</EdgeText>
     </NavigationButton>
   )

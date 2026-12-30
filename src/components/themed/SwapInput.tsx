@@ -61,6 +61,9 @@ export interface Props {
   onNext?: () => void
   onSelectWallet: () => Promise<void>
   walletPillTestID?: string
+
+  // Forwarded to the flip input, which adds `.flipButton` and `.clearButton`:
+  testID?: string
 }
 
 const forceFieldMap: { crypto: FieldNum; fiat: FieldNum } = {
@@ -81,6 +84,7 @@ const SwapInputComponent = React.forwardRef<SwapInputCardInputRef, Props>(
       wallet,
       walletPlaceholderText,
       walletPillTestID,
+      testID,
       // Events:
       onAmountChanged,
       onSelectWallet,
@@ -332,6 +336,7 @@ const SwapInputComponent = React.forwardRef<SwapInputCardInputRef, Props>(
           renderFooter={renderFooter}
           renderHeader={renderHeader}
           startAmounts={[initialDisplayAmount, initialFiatAmount]}
+          testID={testID}
           // Events:
           onBlur={onBlur}
           onFocus={onFocus}

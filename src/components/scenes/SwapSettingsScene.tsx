@@ -182,10 +182,12 @@ export class SwapSettings extends React.Component<Props, State> {
       )
       .map(pluginId => ({
         name: swapConfigs[pluginId].swapInfo.displayName,
+        testKey: `exchange.${pluginId}`,
         icon: getSwapPluginIconUri(pluginId, theme)
       }))
 
     const preferCheapest = {
+      testKey: 'preference.cheapest',
       name: lstrings.swap_preferred_cheapest,
       icon: (
         <AntDesignIcon
@@ -198,6 +200,7 @@ export class SwapSettings extends React.Component<Props, State> {
     }
 
     const preferDex = {
+      testKey: 'preference.dex',
       name: lstrings.swap_preferred_dex,
       icon: (
         <Feather
@@ -210,6 +213,7 @@ export class SwapSettings extends React.Component<Props, State> {
     }
 
     const preferCex = {
+      testKey: 'preference.cex',
       name: lstrings.swap_preferred_cex,
       icon: (
         <MaterialCommunityIcons

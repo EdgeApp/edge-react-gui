@@ -1099,6 +1099,7 @@ export const RampCreateScene: React.FC<Props> = (props: Props) => {
           </DropdownInputButton>
 
           <FilledTextInput
+            testID="rampCreate.fiatAmountInput"
             value={displayFiatAmount}
             onChangeText={handleFiatChangeText}
             placeholder={sprintf(
@@ -1146,6 +1147,7 @@ export const RampCreateScene: React.FC<Props> = (props: Props) => {
               </DropdownInputButton>
 
               <FilledTextInput
+                testID="rampCreate.cryptoAmountInput"
                 value={displayCryptoAmount}
                 onChangeText={handleCryptoChangeText}
                 placeholder={cryptoAmountPlaceholder}

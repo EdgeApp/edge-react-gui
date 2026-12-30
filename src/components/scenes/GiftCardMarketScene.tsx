@@ -472,6 +472,7 @@ export const GiftCardMarketScene: React.FC<Props> = props => {
     sceneWrapperInfo => {
       return (
         <SearchFooter
+          testID="giftCardMarket.searchFooter"
           name="GiftCardMarketScene-SearchFooter"
           placeholder={lstrings.search_gift_cards}
           isSearching={isSearching}
@@ -585,6 +586,7 @@ export const GiftCardMarketScene: React.FC<Props> = props => {
                     { marginRight: insetStyle.paddingRight + theme.rem(0.5) }
                   ]}
                   onPress={handleToggleViewMode}
+                  testID="giftCardMarket.viewToggleButton"
                 >
                   <LinearGradient
                     style={styles.viewToggleGradient}

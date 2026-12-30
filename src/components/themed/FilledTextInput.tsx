@@ -49,6 +49,16 @@ import { UnscaledText } from '../text/UnscaledText'
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput)
 const isAndroid = Platform.OS === 'android'
 
+/**
+ * Builds the test ID for a sub-part of the input, such as `.textInput` or
+ * `.clearIcon`. Returns undefined when the caller gave no `testID`, so we
+ * never emit ids like `undefined.textInput`.
+ */
+const getSubTestId = (
+  testID: string | undefined,
+  part: string
+): string | undefined => (testID == null ? undefined : `${testID}.${part}`)
+
 export type FilledTextInputReturnKeyType =
   | 'done'
   | 'go'
@@ -508,7 +518,7 @@ export const FilledTextInput = React.forwardRef<
               focusAnimation={focusAnimation}
               multiline={multiline}
               selectionColor={theme.textInputSelectionColor}
-              testID={`${testID}.textInput`}
+              testID={getSubTestId(testID, 'textInput')}
               textAlignVertical="top"
               textsizeRem={textsizeRem}
               scale={scale}
@@ -533,7 +543,7 @@ export const FilledTextInput = React.forwardRef<
           {secureTextEntry ? (
             <TouchContainer
               extendTappable="leftOnly"
-              testID={`${testID}.eyeIcon`}
+              testID={getSubTestId(testID, 'eyeIcon')}
               onPress={handleHidePassword}
             >
               <IconContainer>
@@ -550,7 +560,7 @@ export const FilledTextInput = React.forwardRef<
             extendTappable={secureTextEntry ? 'rightOnly' : 'full'}
             accessible
             onPress={handleClearPress}
-            testID={`${testID}.clearIcon`}
+            testID={getSubTestId(testID, 'clearIcon')}
           >
             <SideContainer scale={rightIconSize}>
               <CloseIconAnimated color={iconColor} size={rightIconSize} />

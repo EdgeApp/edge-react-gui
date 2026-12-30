@@ -137,7 +137,11 @@ export const GiftCardDetailsCard: React.FC<Props> = ({ action }) => {
         </View>
 
         {/* Right column: card-level copy button */}
-        <EdgeTouchableOpacity style={styles.copyColumn} onPress={handleCopyAll}>
+        <EdgeTouchableOpacity
+          style={styles.copyColumn}
+          onPress={handleCopyAll}
+          testID="giftCardDetailsCard.copyButton"
+        >
           <CopyIcon size={theme.rem(1)} color={theme.iconTappable} />
         </EdgeTouchableOpacity>
       </View>

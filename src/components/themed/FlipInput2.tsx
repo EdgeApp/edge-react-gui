@@ -75,6 +75,11 @@ export interface Props {
   onBlur?: () => void
   onFocus?: () => void
   onNext?: () => void
+
+  // Identifies the whole input. The showing text field gets
+  // `${testID}.textInput`, and the buttons `.flipButton` and `.clearButton`.
+  // A scene that renders two flip inputs must pass a distinct id to each:
+  testID?: string
 }
 
 const FLIP_DURATION = 300
@@ -108,7 +113,8 @@ export const FlipInput2 = React.forwardRef<FlipInputRef, Props>(
       // Events:
       onBlur,
       onFocus,
-      onNext
+      onNext,
+      testID = 'flipInput'
     } = props
     const animatedValue = useSharedValue<number>(forceFieldNum)
 
@@ -217,6 +223,11 @@ export const FlipInput2 = React.forwardRef<FlipInputRef, Props>(
             returnKeyType={returnKeyType}
             autoFocus={primaryField === fieldNum && keyboardVisible}
             ref={inputRefs[fieldNum]}
+            // Only the showing side carries the id, so it is never on
+            // two inputs at once:
+            testID={
+              primaryField === fieldNum ? `${testID}.textInput` : undefined
+            }
             onSubmitEditing={onNext}
             onFocus={handleBottomFocus}
             onBlur={handleBottomBlur}
@@ -285,11 +296,16 @@ export const FlipInput2 = React.forwardRef<FlipInputRef, Props>(
       <ContainerView
         disableAnimation={disableAnimation}
         focusAnimation={focusAnimation}
+        testID={testID}
       >
         {renderHeader != null ? renderHeader() : null}
 
         <InputContainerView>
-          <ButtonBox onPress={onToggleFlipInput} paddingRem={[1, 0.5, 1, 1]}>
+          <ButtonBox
+            onPress={onToggleFlipInput}
+            paddingRem={[1, 0.5, 1, 1]}
+            testID={`${testID}.flipButton`}
+          >
             {renderIcon != null ? (
               renderIcon()
             ) : (
@@ -325,7 +341,11 @@ export const FlipInput2 = React.forwardRef<FlipInputRef, Props>(
             </InputTextView>
           </AmountFieldContainerTouchable>
           <SideContainer scale={clearIconScale}>
-            <EdgeTouchableOpacity accessible onPress={handleClearPress}>
+            <EdgeTouchableOpacity
+              accessible
+              onPress={handleClearPress}
+              testID={`${testID}.clearButton`}
+            >
               <CloseIconAnimated color={clearIconColor} size={clearIconSize} />
             </EdgeTouchableOpacity>
           </SideContainer>

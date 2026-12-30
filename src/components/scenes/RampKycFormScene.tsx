@@ -383,6 +383,7 @@ export const RampKycFormScene = React.memo((props: Props) => {
           <EdgeTouchableOpacity
             style={styles.calendarButton}
             onPress={handleDobPress}
+            testID="rampKycForm.dateOfBirthButton"
           >
             <IonIcon
               name="calendar-outline"

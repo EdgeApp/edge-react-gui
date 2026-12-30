@@ -274,6 +274,7 @@ const EditTokenSceneComponent: React.FC<Props> = props => {
           return (
             <FilledTextInput
               key={item.key}
+              testID={`editToken.networkLocationInput.${item.key}`}
               aroundRem={0.5}
               autoCapitalize="none"
               autoCorrect={false}
@@ -317,6 +318,7 @@ const EditTokenSceneComponent: React.FC<Props> = props => {
           autoCorrect={false}
           autoFocus={false}
           placeholder={lstrings.addtoken_currency_code_input_text}
+          testID="editToken.currencyCodeInput"
           value={currencyCode}
           onChangeText={setCurrencyCode}
         />
@@ -326,6 +328,7 @@ const EditTokenSceneComponent: React.FC<Props> = props => {
           autoCorrect={false}
           autoFocus={false}
           placeholder={lstrings.addtoken_name_input_text}
+          testID="editToken.displayNameInput"
           value={displayName}
           onChangeText={setDisplayName}
         />
@@ -335,6 +338,7 @@ const EditTokenSceneComponent: React.FC<Props> = props => {
           autoFocus={false}
           keyboardType="numeric"
           placeholder={lstrings.addtoken_denomination_input_text}
+          testID="editToken.decimalPlacesInput"
           value={decimalPlaces}
           onChangeText={setDecimalPlaces}
         />

@@ -552,7 +552,10 @@ export const LoanManageSceneComponent: React.FC<Props> = props => {
       onSliderComplete={handleSliderComplete}
       sliderDisabled={actionProgram == null}
       headerTertiary={
-        <EdgeTouchableOpacity onPress={handleInfoIconPress}>
+        <EdgeTouchableOpacity
+          onPress={handleInfoIconPress}
+          testID="loanManage.infoButton"
+        >
           <Ionicon
             name="information-circle-outline"
             size={theme.rem(1.25)}

@@ -148,7 +148,7 @@ env:
           commands:
             - tapOn: Search Wallets
             - tapOn:
-                id: "undefined.clearIcon"
+                id: "createWalletSelectCrypto.searchInput.clearIcon"
             - inputText: ${output.filteredWallets[output.newIndex]}
             - tapOn:
                 text: ${".*" + output.filteredWallets[output.newIndex]}

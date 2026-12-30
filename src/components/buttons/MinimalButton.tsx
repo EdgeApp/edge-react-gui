@@ -26,13 +26,23 @@ interface Props {
   // If the callback returns a promise, the button will disable itself
   // and show a spinner until the promise resolves.
   onPress?: () => void | Promise<void>
+
+  // Forwarded to the pressable view, for UI test automation:
+  testID?: string
 }
 
 /**
  * A toggle-able button in 'minimalist' style
  */
 const MinimalButtonComponent: React.FC<Props> = props => {
-  const { highlighted, disabled = false, label, marginRem, onPress } = props
+  const {
+    highlighted,
+    disabled = false,
+    label,
+    marginRem,
+    onPress,
+    testID
+  } = props
 
   const [pending, handlePress] = usePendingPress(onPress)
 
@@ -54,6 +64,7 @@ const MinimalButtonComponent: React.FC<Props> = props => {
     <EdgeTouchableOpacity
       disabled={disabled || pending}
       style={memoizedStyle}
+      testID={testID}
       onPress={handlePress}
     >
       {pending ? null : (

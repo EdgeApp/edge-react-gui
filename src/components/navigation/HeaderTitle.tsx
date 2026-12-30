@@ -9,5 +9,5 @@ interface Props {
 export const HeaderTitle: React.FC<Props> = props => {
   const { title } = props
 
-  return <EdgeText>{title}</EdgeText>
+  return <EdgeText testID="header.titleText">{title}</EdgeText>
 }

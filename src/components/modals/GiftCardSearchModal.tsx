@@ -158,6 +158,7 @@ export function GiftCardSearchModal(props: Props): React.ReactElement {
         autoCapitalize="none"
         returnKeyType="search"
         placeholder={lstrings.search_gift_cards}
+        testID="giftCardSearchModal.searchInput"
         onChangeText={setQuery}
         value={query}
       />

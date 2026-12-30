@@ -436,6 +436,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                 },
               ]
             }
+            testID="createWalletSelectCrypto.searchInput"
           >
             <View
               collapsable={false}
@@ -550,7 +551,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                   "opacity": 1,
                 }
               }
-              testID="undefined.doneButton"
+              testID="createWalletSelectCrypto.searchInput.doneButton"
             >
               <View
                 collapsable={false}
@@ -693,7 +694,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                 ]
               }
               submitBehavior="submit"
-              testID="undefined.textInput"
+              testID="createWalletSelectCrypto.searchInput.textInput"
               textAlignVertical="top"
             />
             <View
@@ -730,7 +731,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                   "opacity": 1,
                 }
               }
-              testID="undefined.clearIcon"
+              testID="createWalletSelectCrypto.searchInput.clearIcon"
             >
               <View
                 collapsable={false}
@@ -2198,6 +2199,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                         "position": "relative",
                       }
                     }
+                    testID="createWalletSelectCrypto.addCustomTokenButton"
                   >
                     <ExpoLinearGradient
                       colors={

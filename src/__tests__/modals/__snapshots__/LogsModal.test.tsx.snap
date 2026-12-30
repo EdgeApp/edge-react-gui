@@ -562,6 +562,7 @@ exports[`LogsModal should render with a logs modal 1`] = `
                 },
               ]
             }
+            testID="logsModal.messageInput"
           >
             <View
               collapsable={false}
@@ -833,7 +834,7 @@ exports[`LogsModal should render with a logs modal 1`] = `
                     },
                   ]
                 }
-                testID="undefined.textInput"
+                testID="logsModal.messageInput.textInput"
                 textAlignVertical="top"
               />
             </View>
@@ -874,7 +875,7 @@ exports[`LogsModal should render with a logs modal 1`] = `
                   "paddingVertical": 28,
                 }
               }
-              testID="undefined.clearIcon"
+              testID="logsModal.messageInput.clearIcon"
             >
               <View
                 collapsable={false}

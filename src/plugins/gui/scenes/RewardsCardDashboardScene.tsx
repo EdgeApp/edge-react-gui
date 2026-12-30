@@ -78,7 +78,10 @@ export const RewardsCardDashboardScene: React.FC<Props> = props => {
         <SceneHeader
           title={lstrings.rewards_card_dashboard_title}
           tertiary={
-            <EdgeTouchableOpacity onPress={handleHelpPress}>
+            <EdgeTouchableOpacity
+              onPress={handleHelpPress}
+              testID="rewardsCardDashboard.helpButton"
+            >
               <Ionicon
                 name="help-circle-outline"
                 size={theme.rem(1.5)}
@@ -91,10 +94,11 @@ export const RewardsCardDashboardScene: React.FC<Props> = props => {
         />
         <DividerLine marginRem={[0, 1]} />
         <CardList bottomSpace={bottomFloatHeight}>
-          {items.map(item => {
+          {items.map((item, index) => {
             return (
               <RewardsCard
                 key={item.id}
+                testID={`rewardsCardDashboard.rewardsCard.${String(index)}`}
                 item={item}
                 onLongPress={() => {
                   onCardLongPress(item)
@@ -140,6 +144,10 @@ export interface RewardsCardProps {
   onQuestionPress?: () => void
   onRemovePress?: () => void
   shouldStack?: boolean
+
+  // Prefix for the ids of the remove and help buttons. A list of cards
+  // must pass a distinct id to each:
+  testID?: string
 }
 
 export const RewardsCard: React.FC<RewardsCardProps> = props => {
@@ -149,7 +157,8 @@ export const RewardsCard: React.FC<RewardsCardProps> = props => {
     onPress,
     onQuestionPress,
     onRemovePress,
-    shouldStack = false
+    shouldStack = false,
+    testID = 'rewardsCard'
   } = props
   const theme = useTheme()
   const purchaseAmount =
@@ -164,6 +173,7 @@ export const RewardsCard: React.FC<RewardsCardProps> = props => {
         onLongPress={onLongPress}
         // Disable opacity effect if no onPress handler
         activeOpacity={onPress == null ? 1 : undefined}
+        testID={testID}
       >
         <CardInner shouldStack={shouldStack}>
           <CardHeader>
@@ -177,7 +187,10 @@ export const RewardsCard: React.FC<RewardsCardProps> = props => {
               )}
             </Space>
             {onRemovePress == null ? null : (
-              <EdgeTouchableOpacity onPress={onRemovePress}>
+              <EdgeTouchableOpacity
+                onPress={onRemovePress}
+                testID={`${testID}.removeButton`}
+              >
                 <Ionicon
                   name="remove-circle-outline"
                   size={theme.rem(1.5)}
@@ -186,7 +199,10 @@ export const RewardsCard: React.FC<RewardsCardProps> = props => {
               </EdgeTouchableOpacity>
             )}
             {onQuestionPress == null ? null : (
-              <EdgeTouchableOpacity onPress={onQuestionPress}>
+              <EdgeTouchableOpacity
+                onPress={onQuestionPress}
+                testID={`${testID}.helpButton`}
+              >
                 <Ionicon
                   name="help-circle-outline"
                   size={theme.rem(1.5)}

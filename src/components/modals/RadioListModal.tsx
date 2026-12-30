@@ -25,6 +25,8 @@ interface Item {
    * same row.
    */
   value?: string
+  /** Stable automation key, independent of the localized selection value. */
+  testKey?: string
 }
 
 interface Props {
@@ -42,7 +44,7 @@ export const RadioListModal: React.FC<Props> = props => {
   const styles = getStyles(theme)
 
   const renderRow = useHandler((item: Item) => {
-    const { name, icon, text, value = name } = item
+    const { name, icon, text, testKey, value = name } = item
 
     const isSelected = selected === value
     const radio = isSelected
@@ -70,7 +72,9 @@ export const RadioListModal: React.FC<Props> = props => {
 
     return (
       <EdgeTouchableOpacity
-        testID={`radioListItem_${value}`}
+        testID={
+          testKey == null ? undefined : `radioListModal.optionRow.${testKey}`
+        }
         onPress={() => {
           bridge.resolve(value)
         }}

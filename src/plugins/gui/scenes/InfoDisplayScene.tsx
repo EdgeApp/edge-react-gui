@@ -112,6 +112,7 @@ export const InfoDisplayScene = React.memo((props: Props) => {
   const renderCopyButton = (value: string): React.ReactElement => {
     return (
       <EdgeTouchableOpacity
+        testID="infoDisplay.copyButton"
         onPress={() => {
           handleCopyPress(value)
         }}

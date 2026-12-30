@@ -9,6 +9,9 @@ interface Props {
 
   // Insert a text node after the other children when set:
   label?: string
+
+  // Lets tests and agents target the row:
+  testID?: string
 }
 
 /**
@@ -16,12 +19,12 @@ interface Props {
  * TODO: SettingsScene needs UI4 design.
  */
 export const SettingsHeaderRow: React.FC<Props> = (props: Props) => {
-  const { icon, label } = props
+  const { icon, label, testID } = props
   const theme = useTheme()
   const styles = getStyles(theme)
 
   return (
-    <View style={styles.row}>
+    <View style={styles.row} testID={testID}>
       {icon != null ? <View style={styles.padding}>{icon}</View> : undefined}
       <EdgeText style={styles.text}>{label}</EdgeText>
     </View>

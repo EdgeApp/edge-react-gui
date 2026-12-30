@@ -355,6 +355,7 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
               type="secondary"
               label={lstrings.add_custom_token}
               onPress={handleAddCustomTokenPress}
+              testID="createWalletSelectCrypto.addCustomTokenButton"
               marginRem={0.5}
             />
           </EdgeAnim>
@@ -442,6 +443,7 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
             withTopMargin
           />
           <SimpleTextInput
+            testID="createWalletSelectCrypto.searchInput"
             verticalRem={0.5}
             horizontalRem={1}
             autoCorrect={false}

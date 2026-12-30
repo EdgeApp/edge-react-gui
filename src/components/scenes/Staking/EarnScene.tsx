@@ -459,6 +459,7 @@ export const EarnScene = (props: Props): React.ReactElement => {
     sceneWrapperInfo => {
       return (
         <SearchFooter
+          testID="earn.searchFooter"
           name="EarnScene-SearchFooter"
           placeholder={lstrings.earn_search}
           isSearching={isSearching}

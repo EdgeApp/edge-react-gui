@@ -78,6 +78,7 @@ export const OtpVerificationModal: React.FC<Props> = props => {
         keyboardType="number-pad"
         maxLength={6}
         placeholder={inputLabel}
+        testID="otpVerificationModal.codeInput"
         returnKeyType="done"
         value={code}
         onChangeText={handleChangeText}
