@@ -914,8 +914,8 @@ The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
 used), `setupFailed` (`{ phase, role, device }`
 when setup broke, and not when a signal ended it: `cli`, `build`, `stack`, `stopApp`, `restore`, `lease`, `installApp`,
-`clearState`, `stackLink`, `launch`, `handoff` or `network` (the proof that the
-phone can be shaped)), `accepted` and
+`clearState`, `stackLink`, `launch`, `handoff`, `network` (the proof that the
+phone can be shaped) or `browser` (its attach)), `accepted` and
 `acceptInterrupted` (step 10), `networkUnchecked` (an iPhone's network was cut,
 and nothing checked afterwards that the phone is still on it, so look at the
 phone, also after a run that passed), and `masonOutage`. When
@@ -1043,6 +1043,8 @@ slashes turned into `_` (`platform_stack_servers-prices`), and so is
 scenario, with every secret hidden:
 
 - `lane`, `id`, `surface`, `with`, `startedAt` and `minutes`, elapsed;
+- `note`, the lane's own from `lanes.json`, when it has one: what whoever judges
+  the lane has to know, such as the open issue that fails it;
 - `label`, its phone's lease label, which no other run has;
 - `status` and `exitCode`, only once the lane has ended. The status is the
   worst of its scenarios', of what stopped the lane, and of the
