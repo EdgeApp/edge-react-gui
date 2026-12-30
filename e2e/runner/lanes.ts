@@ -18,7 +18,9 @@
 //      before the lane has a phone does, so a phone is waited for once, and
 //      so does one whose own code will not stop, since it shares the stack.
 //      So does one that did not pass and whose phone's lease has ended: its
-//      app, still signed in, can then no longer be stopped;
+//      app, still signed in, can then no longer be stopped. So does one that
+//      leaves a phone whose network may still be shaped, or an iPhone it cut
+//      and did not prove to be back;
 //   6. after scenarios on secret worlds, stop the app, and once the phone is
 //      released look whether the worlds' accounts sent anything
 //      (checkUnspent), while the stack is still up. A spend, or an account
@@ -55,10 +57,10 @@ import type { WorldFiles } from '../stack/world'
 import {
   type AppsContext,
   clearApp,
-  hideKeys,
   keyMayShow,
   putPhoneBack,
-  stopApp
+  stopApp,
+  stopAppWithin
 } from './apps'
 import { describeNeed } from './capabilities'
 import { parseWiths } from './compositions/compositions'
@@ -122,10 +124,12 @@ export const MAX_KEPT_STACKS = 4
  * How long an interrupted `lanes run` goes on, for its lanes to end and for
  * their phones and stacks to be let go. A lane first removes its scenario's
  * images, which takes up to TAKE_OVER_MS, CLEAN_MS and twice LEAVE_MS
- * (photos.ts), 150 seconds, and stops an app that shows a key, in HIDE_KEYS_MS
- * (apps.ts), 30 more. At least 40 are left for the phone and the stack.
+ * (photos.ts), 150 seconds. Then it clears a shape its scenario left on the
+ * phone's network, in TAKE_OVER_MS and twice RESTORE_MS (network.ts), 70 more,
+ * and stops an app that shows a key, in HIDE_KEYS_MS (apps.ts), 30. At least 50
+ * are left for the phone and the stack.
  */
-export const INTERRUPTED_WAIT_MS = 4 * 60_000
+export const INTERRUPTED_WAIT_MS = 5 * 60_000
 
 /** A Ctrl-C, a plain `kill`, and a terminal that closes. */
 const INTERRUPTS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
@@ -157,6 +161,8 @@ export interface LaneResult {
   /** `kept` is true only when the lane has ended and left its stack up. */
   stack?: { id: string; name: string; kept: boolean; expiresAt?: string }
   phone?: { id: string; class: string; os?: string }
+  /** What is not known of an iPhone whose network was cut when a signal ended the lane. */
+  networkUnchecked?: string
   startedAt: string
   /** Elapsed, to a tenth, as each scenario's are. */
   minutes: number
@@ -462,7 +468,8 @@ export async function runLane(
   const laneDir = resolve(options.runDir ?? join(config.runsDir, runId))
   const phone: LanePhone = {
     label: leaseLabel(runId),
-    noCaptures: scenarios.some(({ needs }) => needsNoCaptures(needs))
+    noCaptures: scenarios.some(({ needs }) => needsNoCaptures(needs)),
+    shapesNetwork: scenarios.some(({ needs }) => needs.network === true)
   }
   const laneAccount: LaneAccount = {}
   const result: LaneResult = {
@@ -502,10 +509,11 @@ export async function runLane(
     now: deps.now,
     say,
     doing:
-      "removing the scenario's images, if it added any, and a key from the screen",
+      "removing the scenario's images, if it added any, a shape of the phone's network and a key from the screen",
     cleanUp: async () => {
       state.ending = true
       await phone.photoLibrary?.end()
+      await phone.network?.end()
       await hideShownKey()
     },
     beforeExit: () => {
@@ -513,12 +521,18 @@ export async function runLane(
       // is written, and the lane's own end is never reached.
       const whys = [
         phone.photoLibrary?.fault(),
+        phone.network?.fault(),
         keyFault(),
         findRunKeys(laneDir, say)
       ].flatMap(why => why ?? [])
-      if (whys.length === 0) return
-      say(whys.join('; '))
+      const unchecked = phone.network?.unchecked()
+      if (whys.length === 0 && unchecked == null) return
+      if (whys.length > 0) say(whys.join('; '))
       for (const why of whys) addReason(why)
+      if (unchecked != null) {
+        say(unchecked)
+        result.networkUnchecked = unchecked
+      }
       write()
     },
     relayed: true
@@ -564,8 +578,13 @@ export async function runLane(
     if (watch == null || app == null || endKeyScenario == null || state.lost)
       return
     endKeyScenario()
-    if (await hideKeys(appsCtx(watch.client), app, deps.hideKeysMs))
-      phone.endKeyScenario = undefined
+    const isStopped = await stopAppWithin(
+      appsCtx(watch.client),
+      app,
+      'that shows a key',
+      deps.hideKeysMs
+    )
+    if (isStopped) phone.endKeyScenario = undefined
   }
   const keyFault = (): string | undefined =>
     phone.app == null || phone.endKeyScenario == null
@@ -600,7 +619,8 @@ export async function runLane(
       await client.list(),
       [role],
       excludedSet(config.excludeDevices),
-      client.name
+      client.name,
+      { shapesNetwork: phone.shapesNetwork }
     )
 
     // 3. The CLI and the app, answered to every scenario from memory:
@@ -625,8 +645,13 @@ export async function runLane(
         return await devices.attach(...args)
       },
       attachDevice: async opts => {
-        // The removal of a scenario's images goes on as the lane ends:
-        if (phone.photoLibrary?.isEnding() !== true) goOn()
+        // The removal of a scenario's images, and of a shape it left on the
+        // phone's network, goes on as the lane ends:
+        if (
+          phone.photoLibrary?.isEnding() !== true &&
+          phone.network?.isEnding() !== true
+        )
+          goOn()
         return await devices.attachDevice(opts)
       }
     }
@@ -735,7 +760,10 @@ export async function runLane(
         }
       // Without a phone there is nothing to run the rest on, and waiting again
       // would cost as long. A scenario still running, or an app on a phone
-      // that is no longer the lane's, could change the stack under the next:
+      // that is no longer the lane's, could change the stack under the next. On
+      // a phone whose network may still be shaped, or an iPhone that was cut
+      // and may not be back on its Wi-Fi, the next one's app would fail for the
+      // bench's fault:
       const reason =
         held == null
           ? answer.reason ?? 'the lane has no phone'
@@ -743,11 +771,17 @@ export async function runLane(
           ? `${held.device.id} lost the lane's lease during ${id}`
           : phone.stuck === true
           ? `${id} did not stop running: ${String(answer.reason)}`
-          : undefined
+          : phone.networkFault == null
+          ? undefined
+          : `after ${id}, ${phone.networkFault}`
       if (reason == null) continue
       result.reason = reason
       for (const left of result.scenarios.slice(index + 1)) {
-        left.status = state.lost ? 'harness-error' : answer.status
+        // The scenario before a phone without a network may have passed:
+        left.status =
+          state.lost || phone.networkFault != null
+            ? 'harness-error'
+            : answer.status
         left.reason = `not run: ${reason}`
       }
       break
@@ -1194,24 +1228,34 @@ export async function runLanes(
    * such a phone would wait as long. While others of them run, their phones
    * are the only places left. With none running, the phones are listed once
    * more, and when none is free those lanes are not run.
+   *
+   * A lane that shapes its phone's network also waits in vain beside free
+   * phones that Mason cannot shape, which says nothing of the class's others.
    */
-  const afterNoPhone = async ({ role }: LanePlan): Promise<void> => {
+  const afterNoPhone = async ({ role, scenarios }: LanePlan): Promise<void> => {
     const phone = describeNeed(role)
+    const freeNow = async (): Promise<number | undefined> => {
+      try {
+        const again = await endCall(
+          containment,
+          'lanes run',
+          async () => await client.list()
+        )
+        return candidates(again, role, { excluded }).length
+      } catch (error) {
+        say(`could not list the phones again: ${errorMessage(error)}`)
+      }
+    }
+    if (
+      scenarios.some(({ needs }) => needs.network === true) &&
+      ((await freeNow()) ?? 0) > 0
+    )
+      return
     const others = runningOn(phone).length - 1
     limits.set(phone, Math.max(1, others))
     if (others > 0) return
-    let free: number
-    try {
-      const again = await endCall(
-        containment,
-        'lanes run',
-        async () => await client.list()
-      )
-      free = candidates(again, role, { excluded }).length
-    } catch (error) {
-      say(`could not list the phones again: ${errorMessage(error)}`)
-      return
-    }
+    const free = await freeNow()
+    if (free == null) return
     say(`${free} free ${phone} on ${client.name}`)
     if (free > 0) {
       limits.set(phone, free)

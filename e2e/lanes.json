@@ -256,6 +256,14 @@
       "scenarios": ["navigation/home/shortcuts#everyTile"]
     },
     {
+      "id": "LANE27",
+      "name": "platform-network",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["platform/network/offline#loginAndRecover"]
+    },
+    {
       "id": "LANE34",
       "name": "components-textInputs",
       "world": "fixture",

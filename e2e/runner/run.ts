@@ -65,13 +65,13 @@ import type { WorldFiles } from '../stack/world'
 import {
   type AppPhase,
   clearApp,
-  hideKeys,
   installBuild,
   type InstalledApp,
   keyMayShow,
   localBuild,
   pointAtStack,
-  stopApp
+  stopApp,
+  stopAppWithin
 } from './apps'
 import {
   capabilitiesOf,
@@ -131,13 +131,18 @@ import {
   splitMatches,
   type Timers
 } from './mesh'
+import { makePhoneNetwork, type PhoneNetwork } from './network'
 import {
   findRunKeys,
   makeOneRunKeys,
   makeOneRunSeed,
   type OneRunKeys
 } from './oneRun'
-import { makePhotoLibrary, type PhotoLibrary, type PhotoPhone } from './photos'
+import {
+  makePhotoLibrary,
+  type PhotoLibrary,
+  type ScenarioPhone
+} from './photos'
 import { hide } from './redact'
 import type { WorldStore } from './secretWorlds'
 import { NEVER_INTERRUPTED, onInterrupt, type RunSignals } from './signals'
@@ -154,6 +159,7 @@ export type SetupPhase =
   | 'stopApp'
   | 'restore'
   | 'lease'
+  | 'network'
   | AppPhase
   | 'handoff'
 
@@ -186,12 +192,22 @@ export interface LanePhone {
    */
   stuck?: boolean
   /**
+   * Set after a scenario that may have left the phone without a network, and
+   * says why: it may still be shaped, or it is an iPhone that was cut and not
+   * proved to be back. The next one's app would fail for it.
+   */
+  networkFault?: string
+  /**
    * One of the lane's scenarios needs no captures: none is made as a scenario
    * is set up either, since the one before may have left its screen up.
    */
   noCaptures?: boolean
+  /** One of the lane's scenarios shapes the phone's network. */
+  shapesNetwork?: boolean
   /** The images of the scenario that runs now, for a signal to the lane. */
   photoLibrary?: PhotoLibrary
+  /** The phones' networks, of the scenario that runs now, for the same. */
+  network?: PhoneNetwork
   /**
    * Set from the start of a scenario that shows a key or a seed until its app
    * is stopped, since the phone may show it all that time. It has every later
@@ -314,6 +330,8 @@ export interface RunnerRecord {
   accepted?: string[]
   /** Why accepting goldens stopped early: the signal that ended the run. */
   acceptInterrupted?: string
+  /** What is not known of an iPhone whose network was cut (network.ts). */
+  networkUnchecked?: string
   /** App kind → the app id the run used (appIdsOf: --app, the settings' apps, else the build's bundle id). */
   apps?: Partial<Record<AppKind, string>>
   runDir: string
@@ -500,15 +518,20 @@ export function failedOnlyOnGoldens(result: any): boolean {
 /**
  * The device pre-check, before any build or stack: a role with no physical
  * match at all, whose every match is excluded, or none of whose others has a
- * model that models.json names, blocks now. A match that is only busy does
- * not: procurement waits for it.
+ * model that models.json names, blocks now. So does one whose phone's network
+ * is to be shaped, when Mason can shape none of them. A match that is only busy
+ * does not, nor one that Mason gives a reason for not shaping now, such as a
+ * missing Wi-Fi address: procurement waits for it.
  */
 export function checkListed(
   listing: ListedDevice[],
   roles: NormalizedNeeds['surfaces'][number]['roles'],
   excluded: Set<string>,
   target: string,
-  onRole: (role: string) => void = () => undefined
+  {
+    onRole = () => undefined,
+    shapesNetwork = false
+  }: { onRole?: (role: string) => void; shapesNetwork?: boolean } = {}
 ): void {
   for (const role of roles) {
     onRole(role.role)
@@ -524,6 +547,20 @@ export function checkListed(
       )
     const { usable, unnamed } = splitMatches(listing, need, { excluded })
     if (usable.length === 0) throw noModelName(unnamed)
+    if (
+      shapesNetwork &&
+      !usable.some(
+        ({ trafficShaping, trafficShapingReason }) =>
+          trafficShaping === true || trafficShapingReason != null
+      )
+    )
+      throw new Blocked(
+        `no ${describeNeed(
+          need
+        )} on ${target} whose network Mason can shape (listed: ${usable
+          .map(({ id }) => id)
+          .join(', ')})`
+      )
   }
 }
 
@@ -649,6 +686,7 @@ export async function runTest(
   let watch: MasonWatch | undefined
   let label: string | undefined
   let photoLibrary: PhotoLibrary | undefined
+  let network: PhoneNetwork | undefined
   const partial: Record<string, unknown> = {}
   // Every step starts through this, so none starts after a signal:
   const stopIfInterrupted = (): void => {
@@ -694,6 +732,7 @@ export async function runTest(
     await procuring?.catch(() => undefined)
     // The scenario's images, while the phones are still this run's:
     await photoLibrary?.end()
+    await network?.end()
     const devices = watch?.client
     if (phone == null && devices != null) {
       // The app holds a secret world's sign-in, its login stash and PIN key
@@ -725,20 +764,30 @@ export async function runTest(
             status = 'harness-error'
             reason = reason == null ? why : `${why}; ${reason}`
           }
-      // What still shows a key or a seed is named by `finish`:
-      if (showing.length > 0 && watch != null) {
-        const { client: devices } = watch.takeOver()
+      // The app that may show a key or a seed, which `finish` names if it goes
+      // on. And on a stack that outlives the run every app, still signed in: it
+      // would go on syncing with the stack, where the next run counts the app's
+      // requests or restores a world. One that only syncs changes no result:
+      const stopping = options.stack == null ? showing : installed
+      if (stopping.length > 0 && watch != null) {
         const ctx = {
-          devices,
+          devices: watch.takeOver().client,
           buildsDir: config.buildsDir,
           download: deps.download,
           say,
           sleep: deps.sleep
         }
-        const stopped = await Promise.all(
-          showing.map(async app => await hideKeys(ctx, app, deps.hideKeysMs))
+        const stopped = new Set<string>()
+        await Promise.all(
+          stopping.map(async app => {
+            const { deviceId } = app
+            const isShowing = showing.some(shown => shown.deviceId === deviceId)
+            const why = isShowing ? 'that shows a key' : 'on a kept stack'
+            if (await stopAppWithin(ctx, app, why, deps.hideKeysMs))
+              stopped.add(deviceId)
+          })
         )
-        showing = showing.filter((_app, i) => !stopped[i])
+        showing = showing.filter(({ deviceId }) => !stopped.has(deviceId))
       }
       for (const device of [...held].reverse())
         await releaseHeld(devices, device, say)
@@ -797,9 +846,14 @@ export async function runTest(
       if (uncleared != null) reason = `${uncleared}; ${reason}`
       delete runner.setupFailed
     }
-    // An image that may still be in a shared phone's library, or a key on its
-    // screen, whatever else ended the run, a second signal meanwhile too:
-    for (const why of [photoLibrary?.fault(), ...showing.map(keyMayShow)]) {
+    // An image that may still be in a shared phone's library, a network that may
+    // still be shaped, or a key on its screen makes the run a harness error,
+    // whatever else ended it, a second signal meanwhile too:
+    for (const why of [
+      photoLibrary?.fault(),
+      network?.fault(),
+      ...showing.map(keyMayShow)
+    ]) {
       if (why == null) continue
       status = 'harness-error'
       if (reason == null) reason = why
@@ -814,6 +868,11 @@ export async function runTest(
             accepted.length === 0 ? 'none' : accepted.join(', ')
           }`
         )
+    }
+    const unchecked = network?.unchecked()
+    if (unchecked != null) {
+      if (runner.networkUnchecked == null) say(unchecked)
+      runner.networkUnchecked = unchecked
     }
     if (reason != null) reason = hide(reason)
     if (runDir !== '') {
@@ -977,8 +1036,11 @@ export async function runTest(
         )
     }
     const excluded = excludedSet(config.excludeDevices, options.excludeDevices)
-    checkListed(listing, surface.roles, excluded, devices.name, role => {
-      setPhase('lease', role)
+    checkListed(listing, surface.roles, excluded, devices.name, {
+      onRole: role => {
+        setPhase('lease', role)
+      },
+      shapesNetwork: needs.network === true
     })
     phase = undefined
     // A stack taken with --stack is read now, before any build: a scenario
@@ -1122,6 +1184,8 @@ export async function runTest(
             role: role.role,
             excluded,
             taken,
+            shapesNetwork:
+              needs.network === true || phone?.shapesNetwork === true,
             timers: deps.timers,
             say,
             wait: {
@@ -1258,10 +1322,10 @@ export async function runTest(
       })
       phase = undefined
     }
+    const phones: Record<string, ScenarioPhone> = {}
+    for (const { role, device } of leased)
+      phones[role] = { id: device.device.id, platform, appId }
     if (needs.photos === true) {
-      const phones: Record<string, PhotoPhone> = {}
-      for (const { role, device } of leased)
-        phones[role] = { id: device.device.id, platform, appId }
       const { takeOver } = watch
       photoLibrary = makePhotoLibrary({
         runDir,
@@ -1273,6 +1337,22 @@ export async function runTest(
         timers: deps.timers
       })
       if (phone != null) phone.photoLibrary = photoLibrary
+    }
+    if (needs.network === true) {
+      const { takeOver } = watch
+      network = makePhoneNetwork({
+        phones,
+        noCaptures,
+        takeOver,
+        say,
+        timers: deps.timers
+      })
+      if (phone != null) phone.network = network
+      for (const { role, device } of leased) {
+        setPhase('network', role, device.device.id)
+        await network.prove(devices, role)
+      }
+      phase = undefined
     }
     stopIfInterrupted()
     if (needs.showsKeys === true) {
@@ -1340,6 +1420,7 @@ export async function runTest(
               ])
             ),
             photoLibrary,
+            network,
             hide: hideValues
           },
           { log: say }
@@ -1366,6 +1447,7 @@ export async function runTest(
       if (phone != null) watch.ended = true
       // Whatever ended the scenario, its images go before anything else does:
       await photoLibrary?.end()
+      await network?.end()
       // Before the containment goes: closing waits for the scenario's call
       // in flight, which resumes the scenario, so a stray error it throws
       // then is still contained.
@@ -1451,7 +1533,11 @@ export async function runTest(
     interrupt.off()
   }
 
-  if (phone != null) phone.photoLibrary = undefined
+  if (phone != null) {
+    phone.photoLibrary = undefined
+    phone.network = undefined
+    phone.networkFault = network?.fault() ?? network?.unchecked()
+  }
   return finish()
 }
 

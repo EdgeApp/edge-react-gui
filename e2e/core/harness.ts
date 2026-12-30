@@ -41,6 +41,7 @@ import {
 } from './e2eSpec'
 import { osFitsClass } from './goldens'
 import { makeRecordScreen, makeStreamScreen } from './media'
+import type { PhoneNetworkMaker } from './network'
 import {
   BlockedError,
   CheckpointFailure,
@@ -87,6 +88,8 @@ export interface Live {
   standingKeys?: StandingKeys
   /** What puts images in the phones' libraries; given when the spec declares `photos: true`. */
   photoLibrary?: PhotoLibraryMaker
+  /** What shapes the phones' networks; given when the spec declares `network: true`. */
+  network?: PhoneNetworkMaker
   /**
    * World → its accounts, for each secret world. They are in memory only, so
    * no `accounts.json` holds them.
@@ -166,6 +169,8 @@ export interface NormalizedNeeds {
   cli: boolean
   /** The scenarios call `ctx.photoLibrary`. */
   photos: boolean
+  /** The scenarios call `ctx.network`. */
+  network: boolean
   /** The scenarios show a private key or a seed. */
   showsKeys: boolean
   stack: 'isolated'
@@ -193,6 +198,7 @@ export function normalizedNeeds(spec: EdgeE2eSpec): NormalizedNeeds {
     secrets: [...(spec.secrets ?? [])],
     cli: spec.cli === true,
     photos: spec.photos === true,
+    network: spec.network === true,
     showsKeys: spec.showsKeys === true,
     stack: spec.stack,
     stackOptions: { ...(spec.stackOptions ?? {}) },
@@ -467,6 +473,8 @@ export async function runScenario(
       standingKeys: live.standingKeys,
       photos: spec.photos === true,
       showsKeys: spec.showsKeys === true,
+      network: spec.network === true ? live.network : undefined,
+      sleep: opts.sleep,
       photoLibrary:
         photoLibrary == null
           ? undefined

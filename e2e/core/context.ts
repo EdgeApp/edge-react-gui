@@ -18,6 +18,11 @@ import {
   SURFACE_PLATFORM
 } from './e2eSpec'
 import type { Region } from './imageMask'
+import {
+  makeScenarioNetwork,
+  type PhoneNetworkMaker,
+  type ScenarioNetwork
+} from './network'
 import { BlockedError, HarnessError } from './result'
 
 /** A selector the screen must show, or must not with `absent: true`. */
@@ -63,6 +68,22 @@ export interface CheckpointOptions {
    */
   systemScreen?: boolean
   expect?: Expectation[]
+  /**
+   * The one error the screen must show: an alert dropdown whose message holds
+   * this text. Its own "Report Error" button is then forgiven, and nothing
+   * else is: no dropdown with this message, one with another message, or any
+   * other error text fails the checkpoint. The dropdown stays up until it is
+   * closed (`closeErrorDropdown`, rigs/links.ts), so close it before the next
+   * checkpoint.
+   */
+  expectError?: string
+  /**
+   * An error that may show, for a dropdown the phone raises in its own time, so
+   * that no look before the checkpoint can rule it out. One whose message holds
+   * this text is judged as `expectError`'s is; with no dropdown up, the
+   * checkpoint is as strict as any.
+   */
+  allowError?: string
   /**
    * `false` takes no screenshot and saves none: every other layer still
    * runs, from the hierarchy. For a screen that shows what no run file may
@@ -259,6 +280,13 @@ export interface EdgeE2eContext {
       role?: string
     ) => Promise<Record<string, LibraryImage>>
   }
+  /**
+   * The network of a phone, which a scenario may cut, slow and restore. The
+   * spec declares `network: true`. Restore it in a `finally`; the runner puts
+   * back what is left. A scenario that cuts an iPhone ends with
+   * `proveReached`.
+   */
+  network: (role?: string) => ScenarioNetwork
   stack: {
     name: string
     hosts: StackHandle['hosts']
@@ -326,6 +354,10 @@ export interface ContextParts {
   showsKeys?: boolean
   /** The runner's keeper of the photo libraries. */
   photoLibrary?: PhotoLibraryMaker
+  /** The runner's hold on the phones' networks, when the spec declares `network: true`. */
+  network?: PhoneNetworkMaker
+  /** The pause between two looks (tests pass a fake). */
+  sleep?: (ms: number) => Promise<void>
   checkpoint: EdgeE2eContext['checkpoint']
   recordScreen: EdgeE2eContext['recordScreen']
   streamScreen: EdgeE2eContext['streamScreen']
@@ -449,6 +481,21 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       add: async (name, text, role) =>
         (await addImages({ [name]: text }, role))[name],
       addAll: addImages
+    },
+    network(role) {
+      if (parts.network == null) {
+        throw new HarnessError("ctx.network needs the spec's network: true")
+      }
+      const { name, device } = pick(role)
+      return makeScenarioNetwork({
+        role: name,
+        device,
+        platform: platform(name),
+        maker: parts.network,
+        control: parts.stack.control,
+        hosts: parts.stack.hosts,
+        sleep: parts.sleep
+      })
     },
     stack: parts.stack,
     composition: parts.composition ?? {},

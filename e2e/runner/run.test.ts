@@ -235,6 +235,10 @@ describe('run', () => {
         'POST attach',
         'POST commands/tapOn',
         'POST commands/assertVisible',
+        // The stack goes on, so the app on it is stopped:
+        'POST detach',
+        'POST attach',
+        'POST commands/killApp',
         'DELETE leases/lease-1@lab'
       ]
     )
@@ -1906,6 +1910,176 @@ export default {
     })
   })
 
+  describe("with a phone's network", () => {
+    const CUT =
+      "await ctx.network.shape('phone', ctx.device('phone'), { lossPct: 100 })"
+    /** A run whose scenario does `then`, by the shape commands Mason was sent. */
+    const networkBench = async (
+      then: string,
+      extra = 'network: true,'
+    ): Promise<
+      Awaited<ReturnType<typeof bench>> & {
+        shapes: () => string[]
+      }
+    > => {
+      const b = await bench(spec(`async ctx => { ${then} }`, extra))
+      const shapes = (): string[] =>
+        b.fake.devices.commands
+          .map(({ name }) => name)
+          .filter((command: string) => command.endsWith('TrafficShape'))
+      return { ...b, shapes }
+    }
+    const PROOF = ['setTrafficShape', 'resetTrafficShape']
+
+    it('proves that it can be shaped before the scenario, and only for a spec that declares it', async () => {
+      const b = await networkBench("return 'passed'")
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'passed', answer.reason)
+      assert.deepEqual(b.shapes(), PROOF)
+
+      const other = await networkBench("return 'passed'", '')
+      await runTest(other.deps, options(other.testFile, { stack: 'p07' }))
+      assert.deepEqual(other.shapes(), [])
+    })
+
+    it("blocks with Mason's reason on a phone it cannot shape", async () => {
+      const b = await networkBench("throw new Error('it ran')")
+      b.fake.devices.fail = ({ path }) =>
+        path.endsWith('/commands/setTrafficShape')
+          ? {
+              status: 422,
+              code: 'COMMAND_FAILED',
+              message: 'not on a shaped network'
+            }
+          : undefined
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'blocked')
+      assert.match(
+        answer.reason ?? '',
+        /cannot shape .*not on a shaped network/
+      )
+      assert.deepEqual(result(answer.runDir).runner.setupFailed, {
+        phase: 'network',
+        role: 'phone',
+        device: IOS
+      })
+      assert.equal(b.fake.devices.leases.size, 0)
+    })
+
+    it('blocks before the build when no phone can be shaped, and waits for one that only lacks its address', async () => {
+      const b = await networkBench("return 'passed'")
+      const [phone] = b.fake.devices.phones
+      phone.trafficShaping = false
+      const { trafficShapingReason } = phone
+      phone.trafficShapingReason = undefined
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'blocked')
+      assert.match(
+        answer.reason ?? '',
+        /^no ios-phone on \S+ whose network Mason can shape \(listed: phone-1@lab\)$/
+      )
+      assert.ok(!b.deps.events.includes('build'))
+
+      phone.trafficShapingReason = trafficShapingReason
+      const waited = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.match(
+        waited.reason ?? '',
+        /no free ios-phone .*whose network Mason cannot shape \(no Wi-Fi IPv4 address\)/
+      )
+      assert.ok(b.deps.events.includes('build'))
+    })
+
+    it('restores it however the scenario ends, before the phone is released', async () => {
+      const cases: Array<[string, string]> = [
+        [`${CUT}; return 'passed'`, 'passed'],
+        [
+          `${CUT}; throw Object.assign(new Error('no screen'), { status: 'failed' })`,
+          'failed'
+        ]
+      ]
+      for (const [then, status] of cases) {
+        const b = await networkBench(then)
+        const answer = await runTest(
+          b.deps,
+          options(b.testFile, { stack: 'p07' })
+        )
+        assert.equal(answer.status, status, b.deps.lines.join('\n'))
+        assert.deepEqual(b.shapes(), [...PROOF, ...PROOF])
+        const at = (text: string): number =>
+          b.deps.lines.findIndex(line => line.includes(text))
+        assert.ok(at('the shape it was left with is cleared') !== -1)
+        assert.ok(
+          at('the shape it was left with is cleared') <
+            at('released phone-1@lab')
+        )
+        // An iPhone that was cut, whose place nothing proved:
+        assert.match(
+          result(answer.runDir).runner.networkUnchecked,
+          /phone was cut/
+        )
+      }
+    })
+
+    it('restores it on a signal while the scenario still taps, then releases', async () => {
+      const signals = fakeSignals()
+      ;(globalThis as any).edgeE2eSignals = signals
+      const b = await networkBench(
+        `${CUT}; globalThis.edgeE2eSignals.send('SIGTERM');
+        for (;;) await ctx.device('phone').tapOn({ text: 'mine' })`
+      )
+      b.deps.signals = signals
+      const atExit = signals.exited.then(() => [
+        b.fake.devices.leases.size,
+        b.shapes().length
+      ])
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.deepEqual(await atExit, [0, 4])
+      assert.equal(answer.reason, 'interrupted by SIGTERM')
+      assert.match(
+        result(answer.runDir).runner.networkUnchecked,
+        /phone was cut/
+      )
+    })
+
+    it('is a harness error that names the role when it cannot be restored', async () => {
+      const b = await networkBench(`${CUT}; return 'passed'`)
+      let sets = 0
+      b.fake.devices.fail = ({ method, path }) => {
+        if (path.endsWith('/commands/setTrafficShape')) sets += 1
+        if (sets < 2) return undefined
+        return path.endsWith('/commands/resetTrafficShape') ||
+          path.endsWith('/detach') ||
+          (method === 'DELETE' && path.endsWith('/session'))
+          ? { status: 422, code: 'COMMAND_FAILED', message: 'no answer' }
+          : undefined
+      }
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'harness-error', b.deps.lines.join('\n'))
+      assert.match(
+        answer.reason ?? '',
+        /the network of phone may still be shaped/
+      )
+    })
+  })
+
   it('has Mason keep no picture of a key, however the scenario ends', async () => {
     const tap = "await ctx.device('phone').tapOn({ text: 'Next' })"
     const cases: Array<[string, string, RegExp]> = [
@@ -1941,10 +2115,11 @@ export default {
           options(b.testFile, { stack: 'p07' })
         )
         assert.match(answer.reason ?? '', reason, how)
-        // Without the flag Mason's default holds, a capture of every failure:
+        // Without the flag Mason's default holds, a capture of every failure,
+        // until the runner itself stops the app on a stack that goes on:
         assert.deepEqual(
           [...kept],
-          [showsKeys ? 'none true' : 'undefined undefined'],
+          showsKeys ? ['none true'] : ['undefined undefined', 'none true'],
           how
         )
       }
@@ -2058,6 +2233,42 @@ export default {
           )
           assert.equal((answer.reason ?? '').includes(MAY_SHOW), !isHidden, how)
         }
+      }
+    })
+
+    it('stops the app once on a kept stack, where one that shows no key may go on', async () => {
+      const shows = await keyBench("return 'passed'")
+      const passed = await runTest(
+        shows.deps,
+        options(shows.testFile, { stack: 'p07' })
+      )
+      assert.equal(passed.status, 'passed', passed.reason)
+      assert.deepEqual(since(shows.events), ['kill none', 'release'])
+
+      for (const [showsKeys, status, why] of [
+        [false, 'passed', 'on a kept stack'],
+        [true, 'harness-error', 'that shows a key']
+      ] as const) {
+        const b = await keyBench("return 'passed'", showsKeys)
+        const { fail } = b.fake.devices
+        b.fake.devices.fail = request => {
+          const answer = fail?.(request)
+          return request.path.endsWith('/commands/killApp') &&
+            b.events.includes('key shows')
+            ? { status: 422, code: 'COMMAND_FAILED', message: 'it runs on' }
+            : answer
+        }
+        const answer = await runTest(
+          b.deps,
+          options(b.testFile, { stack: 'p07' })
+        )
+        assert.equal(answer.status, status, answer.reason)
+        assert.equal(b.events.at(-1), 'release')
+        const said = b.deps.lines.filter(line =>
+          line.includes('could not stop the app')
+        )
+        assert.equal(said.length, 1)
+        assert.match(said[0], new RegExp(`${why}: .*it runs on`))
       }
     })
 
