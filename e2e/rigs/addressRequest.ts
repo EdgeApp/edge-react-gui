@@ -4,6 +4,7 @@ import {
   unservedUrlOf
 } from '../core/appLinks'
 import type { EdgeE2eContext } from '../core/context'
+import { hierarchyTexts } from '../core/device'
 import { CheckpointFailure } from '../core/result'
 import { type AccessLine, accessLines } from '../core/serverChecks'
 import { openAppLink } from './links'
@@ -63,10 +64,24 @@ export async function openAddressRequest(
     [how]: unservedUrlOf(hosts.info, path)
   })
   await openAppLink(ctx, link, CONFIRM_REQUEST, role, clock)
-  // The link may bring the app back from the phone's browser. A tap on a modal
-  // that still slides in is lost:
+  // The link may bring the app back from the phone's browser, whose page has the
+  // last request's addresses in its URL. Mason would picture that for a step
+  // that failed, so the modal is looked for in the hierarchy:
   const device = ctx.device(role)
-  await device.assertVisible({ text: CONFIRM_REQUEST, timeout: OPEN_MS })
+  await pollUntil(
+    async () => hierarchyTexts(await device.hierarchy()),
+    texts => texts.find(text => text.includes(CONFIRM_REQUEST)),
+    {
+      timeoutMs: OPEN_MS,
+      intervalMs: LOOK_MS,
+      failure: () =>
+        `The app did not ask "${CONFIRM_REQUEST}" within ${
+          OPEN_MS / 1000
+        } s of the link`,
+      clock
+    }
+  )
+  // A tap on a modal that still slides in is lost:
   await device.waitForAnimationToEnd({})
   return { path, since }
 }
@@ -126,7 +141,7 @@ export async function waitForRequest(
 
 /**
  * Checks that the page was asked for with the wallets' own addresses and no
- * other, each under its asset's code. No address is ever logged or quoted.
+ * other, each under its asset's code. A failure quotes no address.
  */
 export function requireAddresses(
   { uri }: AccessLine,

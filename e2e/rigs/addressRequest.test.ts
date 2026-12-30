@@ -2,8 +2,11 @@ import { describe, expect, it } from '@jest/globals'
 
 import { addressRequestLinkOf } from '../core/appLinks'
 import type { EdgeE2eContext } from '../core/context'
+import { CheckpointFailure } from '../core/result'
 import type { AccessLine } from '../core/serverChecks'
 import { makeFakeClock } from '../test/fakeClock'
+import { fakeServerLog } from '../test/fakeControl'
+import { commandFailure } from '../test/fakeDevice'
 import { LOG_HOSTS } from '../test/fakeWebLog'
 import {
   CONFIRM_REQUEST,
@@ -30,6 +33,10 @@ interface Bench {
   webLog: string[]
   /** The apps in front, one for each look; the last one stays. */
   fronts: Array<string | undefined>
+  /** What the phone shows. */
+  texts: string[]
+  /** The ids no tap finds. */
+  missing: string[]
   clock: ReturnType<typeof makeFakeClock>['clock']
 }
 
@@ -38,15 +45,17 @@ function bench(): Bench {
   const taps: string[] = []
   const webLog: string[] = ['{}']
   const fronts: Bench['fronts'] = ['edge']
+  const texts = [CONFIRM_REQUEST]
+  const missing: string[] = []
   const device = {
     openLink: async ({ link }: { link: string }) => {
       links.push(link)
     },
-    hierarchy: async () => ({ children: [{ text: CONFIRM_REQUEST }] }),
+    hierarchy: async () => ({ children: texts.map(text => ({ text })) }),
     tapOn: async ({ text, id }: { text?: string; id?: string }) => {
       taps.push(String(id ?? text))
+      if (id != null && missing.includes(id)) throw commandFailure('not found')
     },
-    assertVisible: async () => {},
     waitForAnimationToEnd: async () => {},
     foregroundApp: async () => (fronts.length > 1 ? fronts.shift() : fronts[0])
   }
@@ -56,15 +65,19 @@ function bench(): Bench {
     app: () => 'edge',
     stack: {
       hosts: LOG_HOSTS,
-      control: {
-        serverLog: async (_unit: string, since: number | 'end') => ({
-          to: webLog.length,
-          text: webLog.slice(since === 'end' ? webLog.length : since).join('\n')
-        })
-      }
+      control: { serverLog: fakeServerLog(() => webLog.join('\n')) }
     }
   } as unknown as EdgeE2eContext
-  return { ctx, links, taps, webLog, fronts, clock: makeFakeClock().clock }
+  return {
+    ctx,
+    links,
+    taps,
+    webLog,
+    fronts,
+    texts,
+    missing,
+    clock: makeFakeClock().clock
+  }
 }
 
 const asked = (method: string, uri: string): string =>
@@ -76,11 +89,24 @@ describe('openAddressRequest', () => {
     const first = await openAddressRequest(b.ctx, 'redir', REQUEST, 'phone')
     const second = await openAddressRequest(b.ctx, 'post', REQUEST, 'phone')
     expect(first.path).not.toBe(second.path)
-    expect(first.since).toBe(1)
+    expect(first.since).toBe('{}'.length)
     const page = new URL(first.path, LOG_HOSTS.info).href
     expect(b.links[0]).toBe(addressRequestLinkOf({ ...REQUEST, redir: page }))
     expect(b.links[1]).toContain('&post=')
     expect(b.links[1]).not.toContain('redir=')
+  })
+
+  it("is the app's failure without its modal, by no step that Mason would picture", async () => {
+    const b = bench()
+    b.texts.splice(0)
+    await expect(
+      openAddressRequest(b.ctx, 'redir', REQUEST, 'phone', b.clock)
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        'The app did not ask "Confirm request?" within 30 s of the link'
+      )
+    )
+    // The fake phone has no `assertVisible`, so none was sent.
   })
 })
 
@@ -93,6 +119,13 @@ describe('giveAddresses', () => {
       'walletPickerRow.Paid Bitcoin.BTC',
       'walletPickerRow.Paid Ether.ETH'
     ])
+  })
+
+  it('finds a wallet by its name below the search when its row has no id', async () => {
+    const b = bench()
+    b.missing.push('walletPickerRow.Paid Bitcoin.BTC')
+    await giveAddresses(b.ctx, WALLETS.slice(0, 1), 'phone')
+    expect(b.taps.at(-1)).toBe('Paid Bitcoin')
   })
 })
 
@@ -107,6 +140,21 @@ describe('waitForRequest', () => {
     await expect(requireNoRequest(b.ctx, request)).rejects.toThrow(
       /asked for 1 times/
     )
+  })
+
+  it('counts no request from before the link was opened', async () => {
+    const b = bench()
+    b.webLog.push(asked('GET', '/page?old=1'))
+    const since = b.webLog.join('\n').length
+    await requireNoRequest(b.ctx, { path: '/page', since })
+    b.webLog.push(asked('GET', '/page?new=1'))
+    const line = await waitForRequest(
+      b.ctx,
+      { path: '/page', since },
+      'GET',
+      b.clock
+    )
+    expect(line.uri).toBe('/page?new=1')
   })
 
   it('fails on another method, and when none comes', async () => {
