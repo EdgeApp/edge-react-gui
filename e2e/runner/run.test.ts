@@ -1964,6 +1964,11 @@ export default {
         answer.reason ?? '',
         /cannot shape .*not on a shaped network/
       )
+      assert.deepEqual(result(answer.runDir).runner.setupFailed, {
+        phase: 'network',
+        role: 'phone',
+        device: IOS
+      })
       assert.equal(b.fake.devices.leases.size, 0)
     })
 
@@ -1985,9 +1990,9 @@ export default {
         assert.deepEqual(b.shapes(), [...PROOF, ...PROOF])
         const at = (text: string): number =>
           b.deps.lines.findIndex(line => line.includes(text))
-        assert.ok(at('the shape the scenario left is cleared') !== -1)
+        assert.ok(at('the shape it was left with is cleared') !== -1)
         assert.ok(
-          at('the shape the scenario left is cleared') <
+          at('the shape it was left with is cleared') <
             at('released phone-1@lab')
         )
         // An iPhone that was cut, whose place nothing proved:
@@ -2016,6 +2021,10 @@ export default {
       )
       assert.deepEqual(await atExit, [0, 4])
       assert.equal(answer.reason, 'interrupted by SIGTERM')
+      assert.match(
+        result(answer.runDir).runner.networkUnchecked,
+        /phone was cut/
+      )
     })
 
     it('is a harness error that names the role when it cannot be restored', async () => {

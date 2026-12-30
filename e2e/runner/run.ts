@@ -155,6 +155,7 @@ export type SetupPhase =
   | 'stopApp'
   | 'restore'
   | 'lease'
+  | 'network'
   | AppPhase
   | 'handoff'
 
@@ -825,9 +826,9 @@ export async function runTest(
       if (uncleared != null) reason = `${uncleared}; ${reason}`
       delete runner.setupFailed
     }
-    // An image that may still be in a shared phone's library, or a key on its
-    // screen, whatever else ended the run, a second signal meanwhile too:
-    // So does a phone whose network may still be shaped:
+    // An image that may still be in a shared phone's library, a network that may
+    // still be shaped, or a key on its screen makes the run a harness error,
+    // whatever else ended it, a second signal meanwhile too:
     for (const why of [
       photoLibrary?.fault(),
       network?.fault(),
@@ -1326,8 +1327,11 @@ export async function runTest(
         timers: deps.timers
       })
       if (phone != null) phone.network = network
-      stopIfInterrupted()
-      await network.prove(devices)
+      for (const { role, device } of leased) {
+        setPhase('network', role, device.device.id)
+        await network.prove(devices, role)
+      }
+      phase = undefined
     }
     stopIfInterrupted()
     if (needs.showsKeys === true) {

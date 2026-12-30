@@ -7,11 +7,18 @@ import { commandFailure } from '../test/fakeDevice'
 import type { DevicesClient } from './devices'
 import { Blocked } from './errors'
 import { makePhoneNetwork, type PhoneNetwork, RESTORE_MS } from './network'
+import { TAKE_OVER_MS } from './photos'
 
 const CUT = { lossPct: 100 }
 
 /** A command that ran and failed, as Mason answers it. */
 const refused = commandFailure
+
+/** What Mason answers for a phone whose host has no conditioner. */
+const NO_SHAPER = Object.assign(
+  new Error('no traffic shaper is configured for phone-id on this host'),
+  { name: 'MasonError', code: 'UNSUPPORTED' }
+)
 
 interface Bench {
   network: PhoneNetwork
@@ -21,6 +28,8 @@ interface Bench {
   /** The calls that fail, by name, with what they throw. */
   broken: Record<string, unknown>
   client: DevicesClient
+  /** When the scenario's calls in flight have ended. */
+  idle: { current: Promise<void> }
 }
 
 function bench(
@@ -30,6 +39,7 @@ function bench(
   const events: string[] = []
   const lines: string[] = []
   const broken: Record<string, unknown> = {}
+  const idle = { current: Promise.resolve() }
   const did = async (event: string, name: string): Promise<void> => {
     events.push(event)
     if (name in broken) throw broken[name]
@@ -68,18 +78,27 @@ function bench(
     noCaptures: false,
     takeOver: () => {
       events.push('take over')
-      return { client, idle: Promise.resolve() }
+      return { client, idle: idle.current }
     },
     say: line => lines.push(line),
     timers
   })
-  return { network, device: deviceOf('own'), events, lines, broken, client }
+  return {
+    network,
+    device: deviceOf('own'),
+    events,
+    lines,
+    broken,
+    client,
+    idle
+  }
 }
 
 describe('prove', () => {
   it('shapes each phone by 1 ms and clears it', async () => {
     const b = bench({ phone: 'ios', other: 'android' })
-    await b.network.prove(b.client)
+    await b.network.prove(b.client, 'phone')
+    await b.network.prove(b.client, 'other')
     assert.deepEqual(b.events, [
       'phone-id attach',
       'phone-id set {"latencyMs":1}',
@@ -94,18 +113,48 @@ describe('prove', () => {
   it("blocks with Mason's reason when a phone cannot be shaped", async () => {
     const b = bench()
     b.broken.set = refused('409: not on a shaped network')
-    await assert.rejects(b.network.prove(b.client), (error: unknown) => {
+    await assert.rejects(
+      b.network.prove(b.client, 'phone'),
+      (error: unknown) => {
+        assert.ok(error instanceof Blocked)
+        assert.match(error.message, /phone, phone-id: 409: not on a shaped/)
+        return true
+      }
+    )
+    // It was never shaped, so nothing makes the blocked run a harness error:
+    assert.equal(b.network.fault(), undefined)
+  })
+
+  it('blocks on a phone whose host has no conditioner', async () => {
+    const b = bench()
+    b.broken.set = NO_SHAPER
+    await assert.rejects(b.network.prove(b.client, 'phone'), (error: Error) => {
       assert.ok(error instanceof Blocked)
-      assert.match(error.message, /phone, phone-id: 409: not on a shaped/)
+      assert.match(error.message, /cannot shape .*no traffic shaper/)
       return true
     })
+  })
+
+  it('leaves a shape whose reset is refused to the end, which clears it', async () => {
+    const b = bench()
+    b.broken.reset = refused('502')
+    await assert.rejects(b.network.prove(b.client, 'phone'), (error: Error) => {
+      assert.ok(error instanceof Blocked)
+      assert.match(error.message, /cannot restore the network of phone/)
+      return true
+    })
+    assert.equal(b.network.fault(), 'the network of phone may still be shaped')
+    delete b.broken.reset
+    await b.network.end()
+    assert.equal(b.events.at(-1), 'phone-id reset')
+    assert.equal(b.network.fault(), undefined)
   })
 
   it('passes on an error that is no refusal', async () => {
     const b = bench()
     const lost = new Error('connection lost')
     b.broken.set = lost
-    await assert.rejects(b.network.prove(b.client), lost)
+    await assert.rejects(b.network.prove(b.client, 'phone'), lost)
   })
 })
 
@@ -114,8 +163,22 @@ describe("a scenario's calls", () => {
     const b = bench()
     b.broken.set = refused('502')
     await assert.rejects(b.network.shape('phone', b.device, CUT), BlockedError)
+    // Mason did neither, so the phone was not cut, and has nothing to clear:
+    assert.equal(b.network.unchecked(), undefined)
+    assert.equal(b.network.fault(), undefined)
+    b.broken.set = NO_SHAPER
+    await assert.rejects(b.network.shape('phone', b.device, CUT), BlockedError)
     b.broken.reset = refused('502')
     await assert.rejects(b.network.restore('phone', b.device), HarnessError)
+  })
+
+  it('keep an earlier cut in mind when a later shape is refused', async () => {
+    const b = bench()
+    await b.network.shape('phone', b.device, CUT)
+    b.broken.set = refused('502')
+    await assert.rejects(b.network.shape('phone', b.device, CUT), BlockedError)
+    assert.match(b.network.unchecked() ?? '', /phone was cut/)
+    assert.match(b.network.fault() ?? '', /phone may still be shaped/)
   })
 
   it('pass on an error that is no refusal', async () => {
@@ -173,42 +236,129 @@ describe('end', () => {
     assert.ok(b.events.includes('phone-id reset'))
   })
 
-  it('ends the session when the phone does not clear', async () => {
+  it('waits for the calls in flight, whose shape would land after the reset', async () => {
+    const b = bench()
+    await b.network.shape('phone', b.device, CUT)
+    b.events.length = 0
+    let land = (): void => {}
+    b.idle.current = new Promise(resolve => {
+      land = resolve
+    })
+    const ended = b.network.end()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(b.events, ['take over'])
+    land()
+    await ended
+    assert.deepEqual(b.events.slice(1), [
+      'phone-id attach again',
+      'phone-id reset'
+    ])
+  })
+
+  it('ends the session when the phone does not clear, and resets it on a new one', async () => {
+    const b = bench()
+    await b.network.shape('phone', b.device, CUT)
+    b.events.length = 0
+    b.broken.reset = refused('502')
+    const { detach } = b.client
+    b.client.detach = async id => {
+      await detach(id)
+      delete b.broken.reset
+    }
+    await b.network.end()
+    assert.deepEqual(b.events, [
+      'take over',
+      'phone-id attach again',
+      'phone-id reset',
+      'phone-id detach',
+      'phone-id attach again',
+      'phone-id reset'
+    ])
+    assert.equal(b.network.fault(), undefined)
+  })
+
+  it('takes no answered detach for a reset', async () => {
     const b = bench()
     await b.network.shape('phone', b.device, CUT)
     b.broken.reset = refused('502')
     await b.network.end()
     assert.ok(b.events.includes('phone-id detach'))
-    assert.equal(b.network.fault(), undefined)
+    assert.equal(b.network.fault(), 'the network of phone may still be shaped')
+    assert.ok(!b.lines.join('\n').includes('is cleared'))
   })
 
-  it('names the role of a phone neither try clears', async () => {
+  it('resets on a new session when there was none to end', async () => {
     const b = bench()
     await b.network.shape('phone', b.device, CUT)
-    Object.assign(b.broken, { reset: refused('502'), detach: refused('gone') })
+    b.broken.detach = refused('gone')
+    const { attachDevice } = b.client
+    let attaches = 0
+    b.client.attachDevice = async opts => {
+      if (++attaches === 1) throw refused('no session')
+      return await attachDevice(opts)
+    }
     await b.network.end()
-    assert.equal(b.network.fault(), 'the network of phone may still be shaped')
-    assert.match(b.lines.join('\n'), /clearing phone-id: 502/)
+    assert.equal(b.network.fault(), undefined)
+    assert.match(b.lines.join('\n'), /clearing phone-id: no session/)
     assert.match(b.lines.join('\n'), /detaching phone-id: gone/)
   })
 
-  it('gives each try its own time', async () => {
+  /** Timers that run out at once, for the waits this says. */
+  const timersOf = (
+    isOver: (ms: number) => boolean,
+    waits: number[] = []
+  ): Parameters<typeof makePhoneNetwork>[0]['timers'] => ({
+    setTimeout: (fn, ms) => {
+      waits.push(ms)
+      if (isOver(ms)) setImmediate(fn)
+      return 0
+    },
+    clearTimeout: () => undefined
+  })
+
+  it('gives the calls in flight and each try their own time', async () => {
     const waits: number[] = []
-    const b = bench(undefined, {
-      setTimeout: (fn, ms) => {
-        waits.push(ms)
-        setImmediate(fn)
-        return 0
-      },
-      clearTimeout: () => undefined
-    })
+    const b = bench(
+      undefined,
+      timersOf(() => true, waits)
+    )
     await b.network.shape('phone', b.device, CUT)
+    b.idle.current = new Promise(() => {})
     b.client.attachDevice = async () => await new Promise(() => {})
     b.client.detach = async () => {
       await new Promise(() => {})
     }
     await b.network.end()
-    assert.deepEqual(waits, [RESTORE_MS, RESTORE_MS])
+    assert.deepEqual(waits, [TAKE_OVER_MS, RESTORE_MS, RESTORE_MS])
+    assert.match(b.network.fault() ?? '', /may still be shaped/)
+  })
+
+  it('sends nothing more for a try that is late', async () => {
+    const b = bench(
+      undefined,
+      timersOf(ms => ms === RESTORE_MS)
+    )
+    await b.network.shape('phone', b.device, CUT)
+    b.events.length = 0
+    const { attachDevice } = b.client
+    const attached: Array<() => void> = []
+    b.client.attachDevice = async opts => {
+      await new Promise<void>(resolve => {
+        attached.push(resolve)
+      })
+      return await attachDevice(opts)
+    }
+    await b.network.end()
+    assert.equal(attached.length, 2)
+    for (const answer of attached) answer()
+    await new Promise(resolve => setImmediate(resolve))
+    // Both attaches answered at last, and neither was followed by a reset:
+    assert.deepEqual(b.events, [
+      'take over',
+      'phone-id detach',
+      'phone-id attach again',
+      'phone-id attach again'
+    ])
     assert.match(b.network.fault() ?? '', /may still be shaped/)
   })
 })

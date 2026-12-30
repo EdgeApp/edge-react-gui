@@ -857,10 +857,15 @@ it; a test file of another checkout blocks. In order:
    phone's traffic through Mason's conditioner. Before the scenario starts,
    the runner sets a shape of 1 ms on each phone and clears it, and blocks
    when Mason refuses: its listing says only that a phone has a Wi-Fi
-   address, not that the conditioner shapes that network. When the scenario
-   has ended, a shape it left is cleared, or else the phone's session is
-   ended, which clears it too, each within `RESTORE_MS`, 20 seconds. A phone
-   that may still be shaped is a harness error that names its role.
+   address, not that the conditioner shapes that network. A phone that Mason
+   lists without `trafficShaping` is passed over, and said, when a phone is
+   leased. When the scenario has ended, a shape it left is reset, once its
+   calls in flight have ended or `TAKE_OVER_MS` has passed. When Mason does not
+   answer that reset, the phone's session is ended and the reset sent again on
+   a new one. Each try has `RESTORE_MS`, 20 seconds. Only an answered reset
+   counts: Mason resets a phone whose session ends too, but answers the detach
+   even when that failed. A phone that may still be shaped is a harness error
+   that names its role.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
@@ -998,7 +1003,7 @@ the phone's network is cleared, before the next one starts. An interrupted
 app that shows a key or a seed, and starts no other scenario. `lanes run`
 passes a Ctrl-C on as a SIGTERM, which a lane that is already doing so takes as
 the same interrupt; a second Ctrl-C, or a second SIGTERM, exits at once and can
-leave the images, or the key on the screen.
+leave the images, the key on the screen, or the shared phone's network cut.
 
 A stray error that comes while no scenario's own code is running, in a build,
 a bring-up or a scenario's set-up (restore, install, link) say, ends the lane
@@ -1035,6 +1040,9 @@ scenario, with every secret hidden:
 - `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended
   and left it up (a scenario failed, or it could not be taken down);
 - `phone`: `id`, `class` and `os`;
+- `networkUnchecked`, when a signal ended the lane after a scenario cut an
+  iPhone's network: nothing checked that the phone is still on it, so look at
+  the phone. A scenario that ended by itself says so in its own `result.json`;
 - `scenarios`: each one's `id`, `status`, `reason`, elapsed `minutes` and
   `runDir`. One that has not ended has no `status`: the one a lane was in when
   it died, or when a stray error ended it, can have none, as those after it

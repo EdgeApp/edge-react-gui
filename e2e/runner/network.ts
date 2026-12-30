@@ -7,8 +7,10 @@
 //     scenario starts. Mason's listing says `trafficShaping` for any phone
 //     with a Wi-Fi address; only the conditioner knows whether that address is
 //     on a network it shapes, and its refusal blocks the run.
-//   - `end` clears what a scenario that threw or was interrupted left. It
-//     never rejects, since its callers release the phones after it.
+//   - `end` clears what a scenario that threw or was interrupted left. Only a
+//     reset that Mason answered counts: Mason resets a phone whose session ends
+//     too, but answers the detach all the same when that reset fails. It never
+//     rejects, since its callers release the phones after it.
 //   - A call that Mason refuses is never the app's failure: a shape that
 //     cannot be set blocks the run, and one that cannot be cleared is a
 //     harness error.
@@ -16,18 +18,22 @@
 //     join another. A scenario that cut one proves where it is as its last step
 //     (`proveReached`, core/network.ts); `unchecked` names one that did not.
 
-import { type EdgeDevice, isCommandFailure } from '../core/device'
+import { errorMessage } from '../../src/util/errorMessage'
+import { type EdgeDevice, engineCodeOf } from '../core/device'
 import type { Platform } from '../core/e2eSpec'
 import type { NetworkShape, PhoneNetworkMaker } from '../core/network'
 import { BlockedError, HarnessError } from '../core/result'
 import type { DevicesClient } from './devices'
 import { Blocked } from './errors'
 import type { Timers } from './mesh'
+import { TAKE_OVER_MS } from './photos'
 import { hide } from './redact'
 
 /**
- * The longest each of the two tries to clear a phone's shape takes at the end.
- * `INTERRUPTED_WAIT_MS` (lanes.ts) holds it twice: raise it with this.
+ * The longest each of the two tries to clear a phone's shape takes at the end,
+ * after up to TAKE_OVER_MS (photos.ts) for the scenario's calls in flight.
+ * `INTERRUPTED_WAIT_MS` (lanes.ts) holds that and this twice: raise it with
+ * this.
  */
 export const RESTORE_MS = 20_000
 
@@ -52,9 +58,9 @@ export interface PhoneNetworkDeps {
 }
 
 export interface PhoneNetwork extends PhoneNetworkMaker {
-  /** Blocks unless the conditioner shapes every phone now. */
-  prove: (devices: Pick<DevicesClient, 'attach'>) => Promise<void>
-  /** Clears every shape the scenario left. Runs once, and never rejects. */
+  /** Blocks unless the conditioner shapes the role's phone now. */
+  prove: (devices: Pick<DevicesClient, 'attach'>, role: string) => Promise<void>
+  /** Clears every shape that is left. Runs once, and never rejects. */
   end: () => Promise<void>
   /** Whether `end` has a shape to clear, for a lane that is ending. */
   isEnding: () => boolean
@@ -64,8 +70,12 @@ export interface PhoneNetwork extends PhoneNetworkMaker {
   unchecked: () => string | undefined
 }
 
-const saidOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error)
+/**
+ * Whether Mason said no to a shape or its reset: the command failed, or the
+ * phone's host has no conditioner for it.
+ */
+const isRefusal = (error: unknown): boolean =>
+  ['COMMAND_FAILED', 'UNSUPPORTED'].includes(engineCodeOf(error) ?? '')
 
 export function makePhoneNetwork(deps: PhoneNetworkDeps): PhoneNetwork {
   const { phones, noCaptures, takeOver } = deps
@@ -107,7 +117,7 @@ export function makePhoneNetwork(deps: PhoneNetworkDeps): PhoneNetwork {
         work.then(
           () => true,
           (error: unknown) => {
-            say(`${what}: ${saidOf(error)}`)
+            say(`${what}: ${errorMessage(error)}`)
             return false
           }
         ),
@@ -118,9 +128,51 @@ export function makePhoneNetwork(deps: PhoneNetworkDeps): PhoneNetwork {
     }
   }
 
-  const clear = async (client: DevicesClient, role: string): Promise<void> => {
-    const { id, platform, appId } = phones[role]
-    const reset = async (): Promise<void> => {
+  /**
+   * Shapes a role's phone, noted before Mason is asked: an answer that is lost
+   * may still have shaped it. A refusal has not, so it leaves the notes as they
+   * were.
+   */
+  const set = async (
+    role: string,
+    device: EdgeDevice,
+    shape: NetworkShape
+  ): Promise<void> => {
+    const isCut = phones[role].platform === 'ios' && shape.lossPct === 100
+    const added = [shaped, ...(isCut ? [cut] : [])].filter(
+      roles => !roles.has(role)
+    )
+    for (const roles of added) roles.add(role)
+    try {
+      await device.setTrafficShape(shape)
+    } catch (error) {
+      if (isRefusal(error)) for (const roles of added) roles.delete(role)
+      throw error
+    }
+  }
+
+  /**
+   * Resets a phone's shape on a fresh attach, and answers whether Mason did.
+   * One that is late sends nothing more: its attach would meet the session of
+   * the try after it.
+   */
+  const reset = async (
+    client: DevicesClient,
+    { id, platform, appId }: NetworkPhone,
+    detaches: boolean
+  ): Promise<boolean> => {
+    let isLate = false
+    const goOn = (): void => {
+      if (isLate) throw new HarnessError('out of time')
+    }
+    const work = async (): Promise<void> => {
+      if (detaches) {
+        // With no session left there is nothing to end, so the attach decides:
+        await client.detach(id).catch((error: unknown) => {
+          say(`detaching ${id}: ${errorMessage(error)}`)
+        })
+        goOn()
+      }
       const handle = await client.attachDevice({
         device: id,
         platform,
@@ -128,29 +180,32 @@ export function makePhoneNetwork(deps: PhoneNetworkDeps): PhoneNetwork {
         noAppInstall: true,
         ...client.attachOptionsOf(id, platform, { noCaptures })
       })
+      goOn()
       await client.edgeDevice(handle).resetTrafficShape()
     }
+    const isReset = await within(RESTORE_MS, `clearing ${id}`, work())
+    isLate = !isReset
+    return isReset
+  }
+
+  const clear = async (client: DevicesClient, role: string): Promise<void> => {
+    const phone = phones[role]
     const isClear =
-      (await within(RESTORE_MS, `clearing ${id}`, reset())) ||
-      // Mason clears a phone's shape when its session ends:
-      (await within(RESTORE_MS, `detaching ${id}`, client.detach(id)))
+      (await reset(client, phone, false)) || (await reset(client, phone, true))
     if (!isClear) return
     shaped.delete(role)
-    say(`${id}: the shape the scenario left is cleared`)
+    say(`${phone.id}: the shape it was left with is cleared`)
   }
 
   return {
     async shape(role, device, shape) {
-      const { platform } = phoneOf(role)
-      // Noted first: an answer that is lost may still have shaped the phone.
-      shaped.add(role)
-      if (platform === 'ios' && shape.lossPct === 100) cut.add(role)
+      phoneOf(role)
       try {
-        await device.setTrafficShape(shape)
+        await set(role, device, shape)
       } catch (error) {
-        if (!isCommandFailure(error)) throw error
+        if (!isRefusal(error)) throw error
         throw new BlockedError(
-          `Mason cannot shape ${role}'s network: ${saidOf(error)}`
+          `Mason cannot shape ${role}'s network: ${errorMessage(error)}`
         )
       }
     },
@@ -159,9 +214,9 @@ export function makePhoneNetwork(deps: PhoneNetworkDeps): PhoneNetwork {
       try {
         await device.resetTrafficShape()
       } catch (error) {
-        if (!isCommandFailure(error)) throw error
+        if (!isRefusal(error)) throw error
         throw new HarnessError(
-          `Mason could not restore ${role}'s network: ${saidOf(error)}`
+          `Mason could not restore ${role}'s network: ${errorMessage(error)}`
         )
       }
       shaped.delete(role)
@@ -169,37 +224,50 @@ export function makePhoneNetwork(deps: PhoneNetworkDeps): PhoneNetwork {
     reached(role) {
       cut.delete(role)
     },
-    async prove(devices) {
-      for (const [role, { id, platform, appId }] of Object.entries(phones)) {
-        const device: EdgeDevice = await devices.attach(id, {
-          platform,
-          appId,
-          noCaptures
-        })
+    async prove(devices, role) {
+      const { id, platform, appId } = phoneOf(role)
+      const device: EdgeDevice = await devices.attach(id, {
+        platform,
+        appId,
+        noCaptures
+      })
+      const ask = async (
+        what: string,
+        send: () => Promise<unknown>
+      ): Promise<void> => {
         try {
-          await device.setTrafficShape(PROOF)
-          await device.resetTrafficShape()
+          await send()
         } catch (error) {
-          if (!isCommandFailure(error)) throw error
+          if (!isRefusal(error)) throw error
           throw new Blocked(
-            `Mason cannot shape the network of ${role}, ${id}: ${saidOf(error)}`
+            `Mason cannot ${what} the network of ${role}, ${id}: ${errorMessage(
+              error
+            )}`
           )
         }
       }
+      await ask('shape', async () => {
+        await set(role, device, PROOF)
+      })
+      // One that is refused leaves the shape to `end`:
+      await ask('restore', async () => await device.resetTrafficShape())
+      shaped.delete(role)
     },
     async end() {
       // Before the first call, which an ending lane lets through by it:
       isOver = true
       ending ??= (async () => {
         if (shaped.size === 0) return
-        const { client } = takeOver()
+        const { client, idle } = takeOver()
+        // A shape still on its way to Mason would land after the reset:
+        await within(TAKE_OVER_MS, "the scenario's calls in flight", idle)
         await Promise.all(
           [...shaped].map(async role => {
             await clear(client, role)
           })
         )
       })().catch((error: unknown) => {
-        say(`the clean-up broke: ${saidOf(error)}`)
+        say(`the clean-up broke: ${errorMessage(error)}`)
       })
       await ending
     },
