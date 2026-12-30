@@ -60,6 +60,7 @@ describe('cliWalletChanges', () => {
         '--wallet-type=wallet:bitcoin',
         '--name=Peer Wallet'
       ],
+      ['wallet-sync', '--wallet-id=id+/='],
       ['rename-wallet', '--wallet-id=id+/=', '--name=Peer Renamed'],
       ['change-wallet-states', '--wallet-id=id+/=', '--archived=true']
     ])
