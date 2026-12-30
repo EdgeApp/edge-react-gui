@@ -24,6 +24,7 @@ import {
   leaseFirstFree,
   leasesByNode,
   nodeOf,
+  procureBrowser,
   procureDevice,
   renewEvery,
   splitMatches,
@@ -940,5 +941,82 @@ describe('procuring a role', () => {
       }),
       2
     )
+  })
+})
+
+describe('procureBrowser', () => {
+  const web = (
+    id: string,
+    extra: Partial<ListedDevice> = {}
+  ): ListedDevice => ({
+    id,
+    kind: 'browser',
+    platform: 'web',
+    ready: true,
+    ...extra
+  })
+  const timers = { setTimeout: () => 1, clearTimeout: () => undefined }
+  const procure = async (
+    listings: ListedDevice[][],
+    excluded?: Set<string>
+  ): Promise<{ id: string; lines: string[] }> => {
+    let looks = 0
+    let clock = 0
+    const lines: string[] = []
+    const { device } = await procureBrowser(
+      {
+        devices: async () => listings[Math.min(looks++, listings.length - 1)],
+        lease: async ({ device: id }) =>
+          ({
+            id,
+            lease: { id: `lease-${id}`, device: id },
+            renew: async () => undefined,
+            release: async () => undefined
+          } as any)
+      },
+      {
+        ttlSec: 60,
+        holder: 'l',
+        target: TEST_MASON_HOST,
+        timers,
+        excluded,
+        say: line => lines.push(line),
+        wait: {
+          minutes: 1,
+          clock: () => clock,
+          sleep: async ms => {
+            clock += ms
+          }
+        }
+      }
+    )
+    return { id: device.id, lines }
+  }
+
+  it('takes a free plain browser, on the node with the fewest leases', async () => {
+    const devices = [
+      phone('a@lab'),
+      web('b@lab', { features: ['gpu'] }),
+      web('c@lab', { lease: { holder: 'x' } }),
+      web('d@lab', { ready: false }),
+      web('e@lab'),
+      web('f@den'),
+      web('g@den')
+    ]
+    assert.equal((await procure([devices])).id, 'f@den')
+    assert.equal((await procure([devices], excludedSet(['f@den']))).id, 'g@den')
+  })
+
+  it('waits for one, then blocks naming the target', async () => {
+    const busy = [web('a@lab', { lease: { holder: 'x' } })]
+    const { id, lines } = await procure([busy, [web('a@lab')]])
+    assert.equal(id, 'a@lab')
+    assert.deepEqual(lines, [
+      'no free browser on mason.example.test yet; waiting up to 1 min'
+    ])
+    await assert.rejects(procure([busy]), {
+      name: 'Blocked',
+      message: 'no free browser on mason.example.test'
+    })
   })
 })

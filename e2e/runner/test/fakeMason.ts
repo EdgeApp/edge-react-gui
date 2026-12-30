@@ -482,7 +482,8 @@ export const CHOOSER_ROWS = [
 
 export interface FakePhone {
   id: string
-  platform: 'ios' | 'android'
+  /** `web` is a shared browser, of the kind `browser`. */
+  platform: 'ios' | 'android' | 'web'
   kind: string
   name: string
   /** The hardware model Mason lists; none when undefined. */
@@ -623,7 +624,7 @@ export interface FakeDevices {
   screenshotPng: Buffer
   streamChunk: Buffer
   addPhone: (
-    phone: Partial<FakePhone> & { id: string; platform: 'ios' | 'android' }
+    phone: Partial<FakePhone> & Pick<FakePhone, 'id' | 'platform'>
   ) => FakePhone
 }
 

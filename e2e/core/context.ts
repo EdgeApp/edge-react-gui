@@ -1,4 +1,5 @@
 import type { WorldAccount } from '../stack/world'
+import { makeScenarioBrowser, type ScenarioBrowser } from './browser'
 import {
   callCli,
   type CliOptions,
@@ -287,6 +288,11 @@ export interface EdgeE2eContext {
    * `proveReached`.
    */
   network: (role?: string) => ScenarioNetwork
+  /**
+   * A shared browser, for a web page the app works with. The spec declares
+   * `browser: true`.
+   */
+  browser: ScenarioBrowser
   stack: {
     name: string
     hosts: StackHandle['hosts']
@@ -356,6 +362,8 @@ export interface ContextParts {
   photoLibrary?: PhotoLibraryMaker
   /** The runner's hold on the phones' networks, when the spec declares `network: true`. */
   network?: PhoneNetworkMaker
+  /** The browser the runner leased, when the spec declares `browser: true`. */
+  browser?: EdgeDevice
   /** The pause between two looks (tests pass a fake). */
   sleep?: (ms: number) => Promise<void>
   checkpoint: EdgeE2eContext['checkpoint']
@@ -496,6 +504,12 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
         hosts: parts.stack.hosts,
         sleep: parts.sleep
       })
+    },
+    get browser() {
+      if (parts.browser == null) {
+        throw new HarnessError("ctx.browser needs the spec's browser: true")
+      }
+      return makeScenarioBrowser(parts.browser)
     },
     stack: parts.stack,
     composition: parts.composition ?? {},

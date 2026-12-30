@@ -158,6 +158,8 @@ export interface LaneResult {
    */
   reason?: string
   with: Record<string, string>
+  /** The lane's own note, from `lanes.json`. */
+  note?: string
   /** `kept` is true only when the lane has ended and left its stack up. */
   stack?: { id: string; name: string; kept: boolean; expiresAt?: string }
   phone?: { id: string; class: string; os?: string }
@@ -478,6 +480,7 @@ export async function runLane(
     surface,
     label: phone.label,
     with: lane.with ?? {},
+    ...(lane.note == null ? {} : { note: lane.note }),
     startedAt: started.toISOString(),
     minutes: 0,
     scenarios: scenarios.map(({ id }) => ({ id, minutes: 0 }))
@@ -514,6 +517,7 @@ export async function runLane(
       state.ending = true
       await phone.photoLibrary?.end()
       await phone.network?.end()
+      await phone.endBrowser?.()
       await hideShownKey()
     },
     beforeExit: () => {
@@ -790,6 +794,7 @@ export async function runLane(
   try {
     write()
     say(`lane ${laneLabel(lane)} on ${surface} in ${laneDir}`)
+    if (lane.note != null) say(`note: ${lane.note}`)
     setLockRunId(runId)
     // One client for the whole lane, never one for each scenario. It holds
     // the phone's lease, which another client could neither renew nor install

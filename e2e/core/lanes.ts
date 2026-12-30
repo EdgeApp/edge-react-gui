@@ -46,6 +46,11 @@ export interface Lane {
   iosClass?: DeviceClass
   /** Module → ref: what the lane's app and stack are built with. */
   with?: Record<string, string>
+  /**
+   * What someone who judges the lane has to know, such as the open issue that
+   * fails it today. A run says it, and `lane.json` holds it.
+   */
+  note?: string
   /** `<spec id>#<scenario>`, in the order they run. */
   scenarios: string[]
 }
@@ -115,6 +120,7 @@ const FIELDS: Record<
     must: 'must map modules to refs',
     optional: true
   },
+  note: { ok: isText, must: 'must be a text', optional: true },
   scenarios: {
     ok: raw => Array.isArray(raw) && raw.every(isText),
     must: 'must list scenario ids'
