@@ -23,6 +23,7 @@
 - fixed: Stealth Send fetches no quotes while a send amount is being typed
 - fixed: Stealth Send turns on for a max amount above its minimum
 - fixed: Spending limit PIN is requested for a max send over the limit
+- fixed: Turning Stealth Send off keeps the amount entered after a max, instead of sending the whole balance
 
 ## 4.53.3 (staging)
 

@@ -212,6 +212,8 @@ interface PlainSend {
   changeAddress: (publicAddress: string) => Promise<void>
   openAmount: () => Promise<OpenAmountModal>
   isStealthOn: () => boolean
+  toggleStealth: () => Promise<void>
+  sendAmount: () => string
   hasPinRow: () => boolean
   hasError: () => boolean
   unmount: () => void
@@ -758,6 +760,16 @@ describe('SendScene2 swap quotes', () => {
       changeAddress,
       openAmount,
       isStealthOn,
+      toggleStealth: async () => {
+        await act(async () => {
+          await rendered
+            .UNSAFE_getByProps({ label: lstrings.stealth_send_toggle })
+            .props.onPress()
+        })
+        await settle(300)
+      },
+      sendAmount: () =>
+        rendered.UNSAFE_getByType(EditableAmountTile).props.nativeAmount,
       hasPinRow: () =>
         rendered
           .UNSAFE_getAllByType(EdgeRow)
@@ -881,6 +893,36 @@ describe('SendScene2 swap quotes', () => {
       await settle(300)
       expect(scene.isStealthOn()).toBe(true)
       expect(requests.length).toBe(1)
+      scene.unmount()
+    }
+  )
+
+  it.each([lstrings.stealth_you_send, lstrings.stealth_recipient_gets])(
+    'keeps an amount that replaced a max once Stealth is off: %s',
+    async title => {
+      const scene = await renderPlainSend()
+      const modal = await scene.openAmount()
+      await modal.pressMax()
+      await settleUntil(() => requests.length > 0)
+      await settle(300)
+      expect(scene.isStealthOn()).toBe(true)
+
+      await scene.pressRow(title)
+      const amount = await nextAmountModal()
+      await amount.type('1234')
+      await amount.close()
+      await settleUntil(() => requests.length > 1)
+      await settle(300)
+      expect(requests.length).toBe(2)
+
+      await scene.toggleStealth()
+      expect(scene.isStealthOn()).toBe(false)
+      expect(scene.sendAmount()).not.toBe(BTC_BALANCE)
+      expect(scene.sendAmount()).toBe(
+        title === lstrings.stealth_you_send
+          ? requests[1].nativeAmount
+          : '100000000'
+      )
       scene.unmount()
     }
   )
