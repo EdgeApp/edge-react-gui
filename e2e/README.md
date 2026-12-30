@@ -166,7 +166,9 @@ a phone signed out by `logOutToPin` of `rigs/securitySettings.ts`),
 `cliWaitForDuressLogin` (until a duress PIN set on a phone reaches the CLI),
 `cliSignInWithPin` (a PIN sign-in, which opens the duress account for
 its duress PIN), `cliReceiveAddress` (a wallet's first address, for the
-payment links `core/appLinks.ts` spells), and, for a wallet's transactions,
+payment links `core/appLinks.ts` spells), `cliPublicAddress` (the one the app
+gives out as the wallet's own, to compare with what the app gave), and, for a
+wallet's transactions,
 `cliWaitForTransactions` (until the wallet knows of a count, for up to
 `PEER_SYNC_MS`), `cliNewestTxid`, `cliSaveTxMetadata` (payee, category and
 notes as one JSON field), `cliWalletSync` (pushes and pulls the wallet's
