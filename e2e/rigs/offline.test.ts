@@ -5,6 +5,7 @@ import type { HierarchyNode } from '../core/device'
 import { expectedErrorProblems } from '../core/invariants'
 import { CheckpointFailure, HarnessError } from '../core/result'
 import { makeFakeClock } from '../test/fakeClock'
+import { fakeServerLog } from '../test/fakeControl'
 import { IPHONE_AGENT, LOG_HOSTS, logLine } from '../test/fakeWebLog'
 import {
   closeNoInternet,
@@ -12,7 +13,8 @@ import {
   PIN_NEEDS_NETWORK,
   requireSilence,
   restoreAndHear,
-  waitForPinRefusal
+  waitForPinRefusal,
+  whileCut
 } from './offline'
 
 const BANNER = `Alert! ${NO_INTERNET}`
@@ -75,17 +77,7 @@ function bench(platform: 'android' | 'ios' = 'ios'): Bench {
     stack: {
       name: 'p07',
       hosts: LOG_HOSTS,
-      control: {
-        serverLog: async (unit: string, since: number | 'end' = 0) => {
-          const from = since === 'end' ? log.length : since
-          return {
-            unit,
-            from,
-            to: log.length,
-            text: log.slice(from).join('\n')
-          }
-        }
-      }
+      control: { serverLog: fakeServerLog(() => log.join('\n')) }
     }
   } as unknown as EdgeE2eContext
   return { ctx, log, screens, taps, clock }
@@ -173,6 +165,34 @@ describe('closeNoInternet', () => {
     expect(b.taps).toEqual([])
   })
 
+  it('closes two that one look lists, and neither when one says something else', async () => {
+    const both = bench()
+    both.screens.splice(0, 1, screen(dropdown(), dropdown()), up, screen())
+    await closeNoInternet(both.ctx, 'phone')
+    expect(both.taps).toEqual(['alertDropdownClose', 'alertDropdownClose'])
+
+    const other = bench()
+    other.screens.splice(
+      0,
+      1,
+      screen(dropdown(), dropdown('Alert! Timed out')),
+      screen(dropdown('Alert! Timed out'))
+    )
+    await expect(closeNoInternet(other.ctx, 'phone')).rejects.toThrow(
+      /does not say "No Internet connection"/
+    )
+    expect(other.taps).toEqual([])
+  })
+
+  it('fails on a dropdown whose message it cannot read, tapping nothing', async () => {
+    const b = bench()
+    b.screens.splice(0, 1, screen(close))
+    await expect(closeNoInternet(b.ctx, 'phone')).rejects.toThrow(
+      /does not say "No Internet connection": no message found/
+    )
+    expect(b.taps).toEqual([])
+  })
+
   it('leaves an Android phone to the checkpoint', async () => {
     const b = bench('android')
     b.screens.splice(0, 1, up)
@@ -200,7 +220,7 @@ describe('requireSilence', () => {
       HarnessError
     )
     // Before the offset it does not count:
-    await requireSilence(b.ctx, 2, 'phone')
+    await requireSilence(b.ctx, b.log.join('\n').length, 'phone')
   })
 })
 
@@ -209,25 +229,45 @@ describe('waitForPinRefusal', () => {
     const b = bench()
     b.log.push(logLine('login'))
     b.screens.push(screen(at(PIN_NEEDS_NETWORK, 300)))
-    const since = await waitForPinRefusal(b.ctx, 0, 'phone', b.clock)
-    expect(since).toBe(1)
+    const since = await waitForPinRefusal(b.ctx, 'phone', b.clock)
+    expect(since).toBe(b.log[0].length)
     await requireSilence(b.ctx, since, 'phone')
   })
 
-  it('is a harness error when the PIN reached the server', async () => {
+  it("is the app's failure when it says nothing", async () => {
+    const b = bench()
+    await expect(
+      waitForPinRefusal(b.ctx, 'phone', b.clock)
+    ).rejects.toBeInstanceOf(CheckpointFailure)
+  })
+})
+
+describe('whileCut', () => {
+  const failed = new CheckpointFailure('no refusal')
+  const failing = async (): Promise<void> => {
+    throw failed
+  }
+
+  it('answers what its steps answer', async () => {
     const b = bench()
     b.log.push(logLine('login'))
-    b.screens.push(screen(at('My Bitcoin', 300)))
-    await expect(
-      waitForPinRefusal(b.ctx, 0, 'phone', b.clock)
-    ).rejects.toBeInstanceOf(HarnessError)
+    expect(await whileCut(b.ctx, 0, async () => 7, 'phone')).toBe(7)
   })
 
-  it("is the app's failure when nothing was sent and nothing is said", async () => {
+  it('is a harness error when a step failed on a phone that was heard', async () => {
     const b = bench()
-    await expect(
-      waitForPinRefusal(b.ctx, 0, 'phone', b.clock)
-    ).rejects.toBeInstanceOf(CheckpointFailure)
+    b.log.push(logLine('login'))
+    await expect(whileCut(b.ctx, 0, failing, 'phone')).rejects.toBeInstanceOf(
+      HarnessError
+    )
+  })
+
+  it("leaves the app's failure when nothing was heard since the cut", async () => {
+    const b = bench()
+    b.log.push(logLine('login'))
+    const cutAt = b.log[0].length
+    b.log.push(logLine('change', IPHONE_AGENT, 101))
+    await expect(whileCut(b.ctx, cutAt, failing, 'phone')).rejects.toBe(failed)
   })
 })
 

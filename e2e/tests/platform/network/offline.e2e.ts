@@ -1,14 +1,17 @@
 import { defineHarness } from '../../../core/e2eSpec'
 import { HarnessError } from '../../../core/result'
+import { cleanUp } from '../../../rigs/cleanUp'
 import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals, dismissSurvey } from '../../../rigs/modals'
 import {
   closeNoInternet,
+  NO_INTERNET,
   PIN_NEEDS_NETWORK,
   requireSilence,
   restoreAndHear,
-  waitForPinRefusal
+  waitForPinRefusal,
+  whileCut
 } from '../../../rigs/offline'
 import {
   exitPin,
@@ -76,6 +79,8 @@ export default defineHarness({
       const { pin } = user
       if (pin == null) throw new HarnessError('The world gives user no PIN')
       const network = ctx.network('phone')
+      const appId = ctx.app('phone')
+      const isIphone = ctx.platform('phone') === 'ios'
       const wallets = [{ text: BITCOIN }, { text: ETHEREUM }]
 
       // Leave Assets as the scene the next login opens:
@@ -86,43 +91,59 @@ export default defineHarness({
       await outlastSceneSave(ctx, { text: BITCOIN }, 'phone')
       await ctx.checkpoint('online', { on: 'phone', expect: wallets })
 
+      // Stopped first, so no request of it is under way at the cut:
+      await device.killApp({ appId })
+      let passed = false
       try {
         const cutAt = await network.cut()
-        await relaunchToPin(ctx, user.username, 'phone')
-        await requireNoBiometrics(ctx, 'phone')
-        await typePin(ctx, pin, 'phone')
-        const silentFrom = await waitForPinRefusal(ctx, cutAt, 'phone')
-        await ctx.checkpoint('pin-refused', {
-          on: 'phone',
-          expect: [{ text: PIN_NEEDS_NETWORK }, { text: 'Exit PIN' }]
-        })
+        await whileCut(
+          ctx,
+          cutAt,
+          async () => {
+            await relaunchToPin(ctx, user.username, 'phone')
+            await requireNoBiometrics(ctx, 'phone')
+            await typePin(ctx, pin, 'phone')
+            const silentFrom = await waitForPinRefusal(ctx, 'phone')
+            await ctx.checkpoint('pin-refused', {
+              on: 'phone',
+              expect: [{ text: PIN_NEEDS_NETWORK }, { text: 'Exit PIN' }]
+            })
 
-        await exitPin(ctx, 'phone')
-        await signInAs(ctx, user, 'phone')
-        // This is the install's second login, where an iPhone shows the
-        // survey:
-        await dismissSurvey(ctx, 'phone')
-        await closeNoInternet(ctx, 'phone')
-        await requireSilence(ctx, silentFrom, 'phone')
-        await ctx.checkpoint('signed-in-offline', {
-          on: 'phone',
-          expect: wallets
-        })
-        await requireSilence(ctx, silentFrom, 'phone')
+            await exitPin(ctx, 'phone')
+            await signInAs(ctx, user, 'phone')
+            // This is the install's second login, where an iPhone shows the
+            // survey:
+            await dismissSurvey(ctx, 'phone')
+            await requireSilence(ctx, silentFrom, 'phone')
+            await closeNoInternet(ctx, 'phone')
+            await ctx.checkpoint('signed-in-offline', {
+              on: 'phone',
+              expect: wallets,
+              // One more can come up after the look that closed them:
+              allowError: isIphone ? NO_INTERNET : undefined
+            })
+            await requireSilence(ctx, silentFrom, 'phone')
+          },
+          'phone'
+        )
         await restoreAndHear(ctx, 'phone')
+        passed = true
       } finally {
-        await network.restore()
+        await cleanUp(ctx, passed, [network.restore])
       }
 
       await relaunchToPin(ctx, user.username, 'phone')
       await typePin(ctx, pin, 'phone')
       await ctx.checkpoint('back-online', { on: 'phone', expect: wallets })
 
-      if (ctx.platform('phone') === 'ios') {
-        const appId = ctx.app('phone')
-        await network.proveReached(async () => {
-          await device.killApp({ appId })
-          await device.launchApp({ appId })
+      if (isIphone) {
+        await network.proveReached({
+          stop: async () => {
+            await device.killApp({ appId })
+          },
+          start: async () => {
+            await device.launchApp({ appId })
+          }
         })
       }
     }

@@ -78,6 +78,13 @@ export interface CheckpointOptions {
    */
   expectError?: string
   /**
+   * An error that may show, for a dropdown the phone raises in its own time, so
+   * that no look before the checkpoint can rule it out. One whose message holds
+   * this text is judged as `expectError`'s is; with no dropdown up, the
+   * checkpoint is as strict as any.
+   */
+  allowError?: string
+  /**
    * `false` takes no screenshot and saves none: every other layer still
    * runs, from the hierarchy. For a screen that shows what no run file may
    * hold, such as a standing wallet's real transaction id or address. Not

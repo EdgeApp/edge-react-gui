@@ -1,7 +1,7 @@
 import type { ControlClient, StackHandle } from './control'
 import type { EdgeDevice } from './device'
 import type { Platform } from './e2eSpec'
-import { HarnessError } from './result'
+import { BlockedError, HarnessError } from './result'
 import { stackRequests } from './serverChecks'
 
 /** A shape of Mason's `setTrafficShape`, in both directions. */
@@ -28,8 +28,9 @@ export interface PhoneNetworkMaker {
 export interface ScenarioNetwork {
   /**
    * Drops everything the phone sends and receives. Answers the end of the
-   * stack's web log once the cut holds: a request the app sent before it is
-   * logged before that offset.
+   * stack's web log once the cut holds. The log has a request when it ends, so
+   * one already under way at the cut can come after that offset. For a strict
+   * count from it, stop the app before the cut.
    */
   cut: () => Promise<number>
   /** Holds every packet back by this long, in each direction. */
@@ -39,20 +40,28 @@ export interface ScenarioNetwork {
   /**
    * The last step of a scenario that cut an iPhone, which gives up a Wi-Fi that
    * carries nothing, in its own time, and may join another, where a shape no
-   * longer reaches it. A short second cut must silence the app that
-   * `relaunch` starts, and the app must be heard again after it. Anything
-   * else is a harness error, since the phone is then not where it was.
+   * longer reaches it. A short second cut must silence the app that is started
+   * under it, and the app must be heard again after it. Anything else is a
+   * harness error, since the phone is then not where it was. The app is stopped
+   * before the cut, so that no request of it is under way.
    */
-  proveReached: (relaunch: () => Promise<void>) => Promise<void>
+  proveReached: (app: AppSwitch) => Promise<void>
 }
 
-/** How long the proof's cut listens for the app, counted from the relaunch's end. */
+/** How `proveReached` stops the app, and starts it again. */
+export interface AppSwitch {
+  stop: () => Promise<void>
+  start: () => Promise<void>
+}
+
+/** How long the proof's cut listens for the app, counted from the app's start. */
 export const PROOF_QUIET_MS = 5000
 
 /**
  * The longest the proof's cut may last and still prove something. An iPhone
  * gives a silent Wi-Fi up after anything from 12 s to more than four minutes,
- * so the cut is kept as short as a relaunch allows.
+ * so the cut is kept as short as the app's start allows. A phone may still
+ * leave in one of 12 to 30 s.
  */
 export const PROOF_CUT_MS = 30000
 
@@ -115,16 +124,23 @@ export function makeScenarioNetwork(
       await maker.shape(role, device, { latencyMs })
     },
     restore,
-    async proveReached(relaunch) {
+    async proveReached({ stop, start }) {
       if (platform !== 'ios') {
         throw new HarnessError(
           `proveReached: ${role} is not an iPhone, and only an iPhone leaves its Wi-Fi during a cut`
         )
       }
+      await stop()
       const cutAt = now()
+      let failure: { error: unknown } | undefined
       try {
-        const since = await cut()
-        await relaunch()
+        const since = await cut().catch((error: unknown) => {
+          // Mason shaped this phone before, so a refusal says that it moved:
+          throw error instanceof BlockedError
+            ? new HarnessError(`${error.message}: ${LOOK_AT_IT}`)
+            : error
+        })
+        await start()
         const quietUntil = now() + PROOF_QUIET_MS
         for (;;) {
           const heard = await heardSince(since)
@@ -136,9 +152,16 @@ export function makeScenarioNetwork(
           if (now() >= quietUntil) break
           await sleep(LOOK_MS)
         }
-      } finally {
-        await restore()
+      } catch (error) {
+        failure = { error }
       }
+      try {
+        await restore()
+      } catch (error) {
+        // The runner tries again, and says so if the phone stays shaped:
+        failure ??= { error }
+      }
+      if (failure != null) throw failure.error
       const lasted = now() - cutAt
       if (lasted > PROOF_CUT_MS) {
         throw new HarnessError(
@@ -148,8 +171,9 @@ export function makeScenarioNetwork(
         )
       }
       // The app that failed to connect may wait long before it tries again:
+      await stop()
       const since = await logEnd()
-      await relaunch()
+      await start()
       const deadline = now() + HEARD_MS
       while ((await heardSince(since)) === 0) {
         if (now() >= deadline) {

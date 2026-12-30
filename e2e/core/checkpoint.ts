@@ -36,6 +36,7 @@ import {
 } from './imageMask'
 import {
   appInFront,
+  dropdownMessages,
   errorTexts,
   expectedErrorProblems,
   pointedAt
@@ -103,14 +104,21 @@ function checkOptions(id: string, opts: CheckpointOptions): void {
   if (opts.compare === 'ai' && (opts.prompt ?? '').trim() === '') {
     throw new HarnessError(`Checkpoint ${id}: compare 'ai' needs a prompt`)
   }
-  if (opts.expectError != null) {
+  if (opts.expectError != null && opts.allowError != null) {
+    throw new HarnessError(
+      `Checkpoint ${id}: an error is expected or allowed, not both`
+    )
+  }
+  for (const name of ['expectError', 'allowError'] as const) {
+    const error = opts[name]
+    if (error == null) continue
     if (opts.systemScreen === true) {
       throw new HarnessError(
         `Checkpoint ${id}: a system screen looks for no error`
       )
     }
-    if (opts.expectError.trim() === '') {
-      throw new HarnessError(`Checkpoint ${id}: expectError names no error`)
+    if (error.trim() === '') {
+      throw new HarnessError(`Checkpoint ${id}: ${name} names no error`)
     }
   }
   // An optional step never fails, so an optional expectation proves nothing:
@@ -452,11 +460,16 @@ export function makeCheckpoint(
           : `the app is not in front (${foreground} is)`
       )
     }
-    // A system screen lists every app's notifications, and the error texts
-    // are Edge's own, so there `expect` alone pins the screen:
     if (opts.expectError != null) {
       problems.push(...expectedErrorProblems(hierarchy, opts.expectError))
+    } else if (
+      opts.allowError != null &&
+      dropdownMessages(hierarchy).length > 0
+    ) {
+      problems.push(...expectedErrorProblems(hierarchy, opts.allowError))
     } else if (opts.systemScreen !== true) {
+      // A system screen lists every app's notifications, and the error texts
+      // are Edge's own, so there `expect` alone pins the screen:
       for (const text of errorTexts(hierarchy)) {
         problems.push(`error text on screen: ${JSON.stringify(text)}`)
       }

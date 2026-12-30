@@ -1,7 +1,7 @@
 import type { EdgeE2eContext } from '../core/context'
 import { hierarchyTexts } from '../core/device'
 import { HEARD_MS } from '../core/network'
-import { CheckpointFailure, HarnessError } from '../core/result'
+import { HarnessError } from '../core/result'
 import { stackRequests } from '../core/serverChecks'
 import { closeErrorDropdown } from './links'
 import { pollUntil, type WaitClock } from './pollUntil'
@@ -41,6 +41,26 @@ export async function closeNoInternet(
 }
 
 /**
+ * Runs steps made while the phone's network is cut. When one fails, the web log
+ * is judged first, from `cutAt` on: a phone that reached the stack was not cut,
+ * and what its app then showed is no failure of the app's. Stop the app before
+ * the cut, since a request already under way is logged after it.
+ */
+export async function whileCut<T>(
+  ctx: EdgeE2eContext,
+  cutAt: number,
+  steps: () => Promise<T>,
+  role?: string
+): Promise<T> {
+  try {
+    return await steps()
+  } catch (error: unknown) {
+    await requireSilence(ctx, cutAt, role)
+    throw error
+  }
+}
+
+/**
  * Checks that the stack has heard nothing from the app since `since`, an offset
  * of its web log taken while the phone's network was cut. A phone that is cut
  * can send nothing, so a request there says that the phone was not cut, which
@@ -63,39 +83,30 @@ export async function requireSilence(
 }
 
 /**
- * After a PIN is typed with the network cut: waits for the app to refuse it,
- * and answers the web log's offset from which the app must be silent, taken
- * then. A PIN that is not refused is judged by the log first, from the cut
- * on: a phone that reached the server was not cut.
+ * After a PIN is typed with the network cut (`whileCut`): waits for the app to
+ * refuse it, and answers the web log's offset from which the app must be
+ * silent. It is taken at the refusal and not at the cut, since a request that
+ * was under way at the cut is logged after it.
  */
 export async function waitForPinRefusal(
   ctx: EdgeE2eContext,
-  cutAt: number,
   role?: string,
   clock?: WaitClock
 ): Promise<number> {
-  const { control } = ctx.stack
-  try {
-    await pollUntil(
-      async () => hierarchyTexts(await ctx.device(role).hierarchy()),
-      texts => texts.find(text => text.includes(PIN_NEEDS_NETWORK)),
-      {
-        timeoutMs: PIN_REFUSAL_MS,
-        intervalMs: LOOK_MS,
-        failure: () =>
-          `The PIN login did not say "${PIN_NEEDS_NETWORK}" within ${
-            PIN_REFUSAL_MS / 1000
-          } s, with no network`,
-        clock
-      }
-    )
-  } catch (error: unknown) {
-    if (error instanceof CheckpointFailure) {
-      await requireSilence(ctx, cutAt, role)
+  await pollUntil(
+    async () => hierarchyTexts(await ctx.device(role).hierarchy()),
+    texts => texts.find(text => text.includes(PIN_NEEDS_NETWORK)),
+    {
+      timeoutMs: PIN_REFUSAL_MS,
+      intervalMs: LOOK_MS,
+      failure: () =>
+        `The PIN login did not say "${PIN_NEEDS_NETWORK}" within ${
+          PIN_REFUSAL_MS / 1000
+        } s, with no network`,
+      clock
     }
-    throw error
-  }
-  return (await control.serverLog('caddy', 'end')).to
+  )
+  return (await ctx.stack.control.serverLog('caddy', 'end')).to
 }
 
 /**

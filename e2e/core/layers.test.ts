@@ -216,6 +216,24 @@ describe('expectError', () => {
     })
   })
 
+  it('is judged the same when it is only allowed, and not missed', async () => {
+    const allowed = { allowError: NO_NETWORK }
+    expect((await checkpoint(allowed)).status).toBe('passed')
+    fake({ screen: DROPDOWN })
+    expect((await checkpoint(allowed)).status).toBe('passed')
+    fake({ screen: ['Alert! Timed out', 'Report Error'] })
+    expect((await checkpoint(allowed)).reason).toMatch(
+      /another error dropdown: "Alert! Timed out"/
+    )
+    // With no dropdown up, nothing is forgiven:
+    fake({ screen: ['Report Error'] })
+    expect((await checkpoint(allowed)).reason).toBe(
+      'Checkpoint here: error text on screen: "Report Error"'
+    )
+    const both = await checkpoint({ ...allowed, expectError: NO_NETWORK })
+    expect(both.reason).toMatch(/expected or allowed, not both/)
+  })
+
   it('still needs the app in front', async () => {
     fake({ screen: DROPDOWN, foreground: 'com.other.app' })
     const result = await checkpoint({ expectError: NO_NETWORK })
