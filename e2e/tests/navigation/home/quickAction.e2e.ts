@@ -1,4 +1,5 @@
 import { defineHarness } from '../../../core/e2eSpec'
+import { cleanUp } from '../../../rigs/cleanUp'
 import {
   openShortcut,
   SAVE_2FA_SHORTCUT,
@@ -42,11 +43,17 @@ export default defineHarness({
     async saveTwoFactor(ctx) {
       // The app registers its shortcuts as it starts:
       await launchCleared(ctx, 'phone')
+      let passed = false
       try {
         await openShortcut(ctx, SAVE_2FA_SHORTCUT, 'phone')
         await waitForUninstallArticle(ctx, 'phone')
+        passed = true
       } finally {
-        await ctx.device('phone').pressKey({ key: 'Home' })
+        await cleanUp(ctx, passed, [
+          async () => {
+            await ctx.device('phone').pressKey({ key: 'Home' })
+          }
+        ])
       }
     }
   }
