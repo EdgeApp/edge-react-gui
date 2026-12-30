@@ -752,28 +752,38 @@ export async function cliSignInWithPin(
   )
 }
 
-/** `get-addresses`: the wallet's receive addresses, of which only the text is read. */
+/** `get-addresses`: the wallet's receive addresses, each with its type. */
 const asAddressesAnswer = asObject({
   addresses: asArray(
-    asObject({ addressType: asOptional(asString), publicAddress: asString })
+    asObject({ addressType: asString, publicAddress: asString })
   )
 })
+type WalletAddress = ReturnType<typeof asAddressesAnswer>['addresses'][number]
+
+/** The receive addresses of a wallet of the CLI's signed-in account, at least one. */
+async function cliAddresses(
+  ctx: EdgeE2eContext,
+  walletId: string
+): Promise<[WalletAddress, ...WalletAddress[]]> {
+  const { addresses } = await cliOk(
+    ctx,
+    ['get-addresses', `--wallet-id=${walletId}`],
+    asAddressesAnswer
+  )
+  const [first, ...others] = addresses
+  if (first == null)
+    throw new CheckpointFailure(
+      `edge-cli get-addresses answered no address for wallet ${walletId}`
+    )
+  return [first, ...others]
+}
 
 /** The first receive address of a wallet of the CLI's signed-in account. */
 export async function cliReceiveAddress(
   ctx: EdgeE2eContext,
   walletId: string
 ): Promise<string> {
-  const { addresses } = await cliOk(
-    ctx,
-    ['get-addresses', `--wallet-id=${walletId}`],
-    asAddressesAnswer
-  )
-  const [first] = addresses
-  if (first == null)
-    throw new CheckpointFailure(
-      `edge-cli get-addresses answered no address for wallet ${walletId}`
-    )
+  const [first] = await cliAddresses(ctx, walletId)
   return first.publicAddress
 }
 
@@ -786,19 +796,11 @@ export async function cliPublicAddress(
   ctx: EdgeE2eContext,
   walletId: string
 ): Promise<string> {
-  const { addresses } = await cliOk(
-    ctx,
-    ['get-addresses', `--wallet-id=${walletId}`],
-    asAddressesAnswer
+  const addresses = await cliAddresses(ctx, walletId)
+  const own = addresses.find(
+    ({ addressType }) => addressType === 'publicAddress'
   )
-  const own =
-    addresses.find(({ addressType }) => addressType === 'publicAddress') ??
-    addresses[0]
-  if (own == null)
-    throw new CheckpointFailure(
-      `edge-cli get-addresses answered no address for wallet ${walletId}`
-    )
-  return own.publicAddress
+  return (own ?? addresses[0]).publicAddress
 }
 
 /** `get-num-transactions`: how many transactions the wallet knows of. */
