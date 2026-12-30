@@ -3631,33 +3631,39 @@ describe('lanes run', () => {
 
   it('runs no more lanes of a class once one has waited for a phone in vain and none is free', async () => {
     const NOT_RUN = 'blocked (0 min) not run: no free ios-phone on 127.0.0.1'
-    const b = await lanesBench(['a', 'b', 'plusA', 'c', 'plusB'], lane =>
-      lane === 'a'
-        ? { status: 'blocked' }
-        : { status: 'passed', phone: 'ios-phone-plus' }
-    )
-    b.fake.devices.phones.splice(0)
-    b.fake.devices.addPhone({
-      id: 'plus-1@lab',
-      platform: 'ios',
-      capabilities: { class: 'ios-phone-plus', features: [] }
-    })
-    // Free, but not for these lanes:
-    b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
-    b.deps.config.excludeDevices = ['phone-3@lab']
-    assert.deepEqual(await b.lanes(), { status: 'blocked', exitCode: 2 })
-    assert.deepEqual(starts(b), ['a', 'plusA', 'plusB'])
-    assert.deepEqual(
-      b.lines.slice(-6).map(line => line.replace(/ \S*lane\.json$/, '')),
-      [
-        'a (LANE1): blocked (3.5 min)',
-        `b (LANE2): ${NOT_RUN}`,
-        'plusA (LANE3): passed (3.5 min)',
-        `c (LANE4): ${NOT_RUN}`,
-        'plusB (LANE5): passed (3.5 min)',
-        'lanes: blocked'
-      ]
-    )
+    // Also when that one shapes its phone's network:
+    for (const shaping of [[], ['a']]) {
+      const b = await lanesBench(
+        ['a', 'b', 'plusA', 'c', 'plusB'],
+        lane =>
+          lane === 'a'
+            ? { status: 'blocked' }
+            : { status: 'passed', phone: 'ios-phone-plus' },
+        shaping
+      )
+      b.fake.devices.phones.splice(0)
+      b.fake.devices.addPhone({
+        id: 'plus-1@lab',
+        platform: 'ios',
+        capabilities: { class: 'ios-phone-plus', features: [] }
+      })
+      // Free, but not for these lanes:
+      b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+      b.deps.config.excludeDevices = ['phone-3@lab']
+      assert.deepEqual(await b.lanes(), { status: 'blocked', exitCode: 2 })
+      assert.deepEqual(starts(b), ['a', 'plusA', 'plusB'])
+      assert.deepEqual(
+        b.lines.slice(-6).map(line => line.replace(/ \S*lane\.json$/, '')),
+        [
+          'a (LANE1): blocked (3.5 min)',
+          `b (LANE2): ${NOT_RUN}`,
+          'plusA (LANE3): passed (3.5 min)',
+          `c (LANE4): ${NOT_RUN}`,
+          'plusB (LANE5): passed (3.5 min)',
+          'lanes: blocked'
+        ]
+      )
+    }
   })
 
   it('goes on with a class after a lane that blocked, while it may still have a phone', async () => {
