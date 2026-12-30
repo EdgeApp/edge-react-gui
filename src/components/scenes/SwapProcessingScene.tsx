@@ -13,7 +13,7 @@ import { useDisplayDenom } from '../../hooks/useDisplayDenom'
 import { lstrings } from '../../locales/strings'
 import { useSelector } from '../../types/reactRedux'
 import type { NavigationBase, SwapTabSceneProps } from '../../types/routerTypes'
-import { getCurrencyCode } from '../../util/CurrencyInfoHelpers'
+import { getCurrencyCode, isEvmWallet } from '../../util/CurrencyInfoHelpers'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
 import { processSwapQuoteError } from '../../util/swapErrorDisplay'
 import { withAssetDisabledPlugins } from '../../util/swapRequestOptions'
@@ -21,7 +21,7 @@ import { ButtonsModal } from '../modals/ButtonsModal'
 import { showInsufficientFeesModal } from '../modals/InsufficientFeesModal'
 import { showPendingTxModal } from '../modals/PendingTxModal'
 import { CancellableProcessingScene } from '../progress-indicators/CancellableProcessingScene'
-import { Airship, showToast } from '../services/AirshipInstance'
+import { Airship, showDevError, showToast } from '../services/AirshipInstance'
 
 /**
  * What to do when no provider can price an exact receive amount: quote this
@@ -236,16 +236,20 @@ export const SwapProcessingScene: React.FC<Props> = (props: Props) => {
           />
         ))
         return
-      } catch (e) {
-        // Fall through to generic error handling if something goes wrong
+      } catch (err: unknown) {
+        // Fall through to the error card for the refused address:
+        showDevError(err)
       }
     }
 
-    // Check for pending transaction error first
+    // An EVM wallet with a stuck transaction offers to speed it up. Other
+    // chains raise the same error while they sync, which the error card
+    // below explains:
     if (
       error != null &&
       error instanceof Error &&
-      error.name === 'PendingFundsError'
+      error.name === 'PendingFundsError' &&
+      isEvmWallet(swapRequest.fromWallet)
     ) {
       navigation.navigate('swapTab', {
         screen: 'swapCreate',

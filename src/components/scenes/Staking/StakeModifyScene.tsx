@@ -8,6 +8,7 @@ import { sprintf } from 'sprintf-js'
 import { updateStakingPosition } from '../../../actions/scene/StakingActions'
 import { useAsyncEffect } from '../../../hooks/useAsyncEffect'
 import { useDisplayDenom } from '../../../hooks/useDisplayDenom'
+import { useSyncBlockedSpend } from '../../../hooks/useSyncBlockedSpend'
 import { useWatch } from '../../../hooks/useWatch'
 import { lstrings } from '../../../locales/strings'
 import {
@@ -34,6 +35,7 @@ import {
 import { zeroString } from '../../../util/utils'
 import { AlertCardUi4 } from '../../cards/AlertCard'
 import { EdgeCard } from '../../cards/EdgeCard'
+import { SyncBlockedCard } from '../../cards/SyncBlockedCard'
 import { WarningCard } from '../../cards/WarningCard'
 import { EdgeAnim } from '../../common/EdgeAnim'
 import { SceneWrapper } from '../../common/SceneWrapper'
@@ -96,6 +98,7 @@ const StakeModifySceneComponent: React.FC<Props> = props => {
   const nativeAssetDenomination = useDisplayDenom(wallet.currencyConfig, null)
 
   const userSettings = useWatch(wallet.currencyConfig, 'userSettings')
+  const syncBlocked = useSyncBlockedSpend(wallet)
   const isNymActive =
     asMaybe(asPrivateNetworkingSetting)(userSettings)?.networkPrivacy === 'nym'
 
@@ -767,7 +770,7 @@ const StakeModifySceneComponent: React.FC<Props> = props => {
     changeQuote?.allocations.some(quoteAllocation =>
       gt(quoteAllocation.nativeAmount, '0')
     ) ?? false
-  const isSliderDisabled = sliderLocked || !hasPositiveAllocation
+  const isSliderDisabled = sliderLocked || !hasPositiveAllocation || syncBlocked
 
   return (
     <SceneWrapper scroll>
@@ -775,11 +778,16 @@ const StakeModifySceneComponent: React.FC<Props> = props => {
         {renderChangeQuoteAmountTiles(modification)}
         {renderWarning()}
         {renderNymWarning()}
+        {syncBlocked ? <SyncBlockedCard /> : null}
         <View style={styles.footer}>
           <SafeSlider
             onSlidingComplete={handleSlideComplete}
             disabled={isSliderDisabled}
-            disabledText={lstrings.stake_disabled_slider}
+            disabledText={
+              syncBlocked
+                ? lstrings.wallet_sync_blocked_slider
+                : lstrings.stake_disabled_slider
+            }
           />
         </View>
       </SceneContainer>

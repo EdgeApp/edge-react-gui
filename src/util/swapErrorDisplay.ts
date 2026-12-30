@@ -1,6 +1,7 @@
 import { captureException } from '@sentry/react-native'
 import {
   asMaybeInsufficientFundsError,
+  asMaybePendingFundsError,
   asMaybeSwapAboveLimitError,
   asMaybeSwapBelowLimitError,
   asMaybeSwapCurrencyError,
@@ -13,6 +14,7 @@ import { sprintf } from 'sprintf-js'
 
 import { lstrings } from '../locales/strings'
 import { getCurrencyCode } from './CurrencyInfoHelpers'
+import { getPendingFundsMessage } from './pendingFundsMessage'
 import { convertNativeToDisplay, zeroString } from './utils'
 
 /** A swap failure, phrased for the user. */
@@ -74,6 +76,16 @@ export function processSwapQuoteError({
     return {
       title: lstrings.exchange_insufficient_funds_title,
       message: lstrings.exchange_pending_funds_error,
+      error
+    }
+  }
+
+  // A wallet refuses to spend funds it cannot use yet:
+  const pendingFunds = asMaybePendingFundsError(error)
+  if (pendingFunds != null) {
+    return {
+      title: lstrings.exchange_generic_error_title,
+      message: getPendingFundsMessage(pendingFunds),
       error
     }
   }

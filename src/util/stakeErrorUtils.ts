@@ -1,8 +1,12 @@
-import { asMaybeInsufficientFundsError } from 'edge-core-js'
+import {
+  asMaybeInsufficientFundsError,
+  asMaybePendingFundsError
+} from 'edge-core-js'
 import { sprintf } from 'sprintf-js'
 
 import { lstrings } from '../locales/strings'
 import type { ChangeQuoteRequest } from '../plugins/stake-plugins/types'
+import { getPendingFundsMessage } from './pendingFundsMessage'
 
 interface StakeErrorOptions {
   /** The change the user was attempting when the error was thrown. */
@@ -36,6 +40,11 @@ export const getStakeErrorMessage = (
           nativeCurrencyCode
         )
       : lstrings.exchange_insufficient_funds_title
+  }
+
+  const pendingFundsError = asMaybePendingFundsError(err)
+  if (pendingFundsError != null) {
+    return getPendingFundsMessage(pendingFundsError)
   }
 
   return err instanceof Error && err.message !== ''

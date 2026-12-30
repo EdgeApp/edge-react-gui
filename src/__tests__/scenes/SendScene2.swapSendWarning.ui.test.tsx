@@ -22,6 +22,7 @@ import {
 } from 'edge-core-js'
 import * as React from 'react'
 
+import { ErrorCard } from '../../components/cards/ErrorCard'
 import type { RecipientAssetRow } from '../../components/modals/RecipientAssetListModal'
 import { EdgeRow } from '../../components/rows/EdgeRow'
 import { SendScene2 } from '../../components/scenes/SendScene2'
@@ -49,6 +50,15 @@ jest.mock('../../actions/SettingsActions', () => ({
   }
 }))
 
+/**
+ * Stands in for the sync gate. Every test here spends from a synced wallet
+ * except the one that sets this, and the afterEach resets it.
+ */
+let mockSyncBlocked = false
+jest.mock('../../hooks/useSyncBlockedSpend', () => ({
+  useSyncBlockedSpend: () => mockSyncBlocked
+}))
+
 const EVM_ADDRESS = '0xF0825Aec2c79189C6bB1FEe9293F9478103c9B9e'
 const USDT_TOKEN_ID = 'dac17f958d2ee523a2206206994597c13d831ec7'
 
@@ -67,6 +77,12 @@ const houdiniChains = asHoudiniChains({
   }
 })
 
+/** Quote requests so far, and what each waits for before it is declined. */
+let quoteCount = 0
+let quoteGate: Promise<void> = Promise.resolve()
+/** Thrown instead of declining the pair, when a test sets it. */
+let quoteError: Error | undefined
+
 /**
  * The swap provider the sheet names. It declines every pair, so no quote
  * lands, which leaves the sheet and its decline as the only things a test
@@ -75,6 +91,9 @@ const houdiniChains = asHoudiniChains({
 const fakeHoudiniPlugin: EdgeSwapPlugin = {
   swapInfo: { pluginId: 'houdini', displayName: 'Houdini', supportEmail: '' },
   async fetchSwapQuote(request) {
+    ++quoteCount
+    await quoteGate
+    if (quoteError != null) throw quoteError
     throw new SwapCurrencyError(fakeHoudiniPlugin.swapInfo, request)
   }
 }
@@ -153,9 +172,13 @@ describe('SendScene2 swap-send sheet', () => {
 
   beforeEach(() => {
     mockSetStealthSendEnabled.mockReset()
+    mockSyncBlocked = false
     sheetCount = 0
     answerSheet = async () => false
     pickName = undefined
+    quoteCount = 0
+    quoteGate = Promise.resolve()
+    quoteError = undefined
     jest
       .spyOn(Airship, 'show')
       .mockImplementation(
@@ -178,6 +201,7 @@ describe('SendScene2 swap-send sheet', () => {
 
   afterEach(async () => {
     jest.restoreAllMocks()
+    mockSyncBlocked = false
     // No test agrees, so no acknowledgement may be on the account:
     const recorded = await account?.disklet.getText(SWAP_SEND_WARNING).then(
       () => true,
@@ -190,8 +214,13 @@ describe('SendScene2 swap-send sheet', () => {
     wallet: EdgeCurrencyWallet | undefined,
     stealthSendEnabled: boolean
   ): {
-    enterAddress: (publicAddress: string) => Promise<void>
+    enterAddress: (
+      publicAddress: string,
+      nativeAmount?: string
+    ) => Promise<void>
+    errorShown: () => boolean
     pickRecipientAsset: (name: string) => Promise<void>
+    removeAddress: () => Promise<void>
     recipientAddress: () => string
     shows: (text: string) => boolean
     stealthArmed: () => boolean
@@ -223,12 +252,18 @@ describe('SendScene2 swap-send sheet', () => {
         typeof AddressTile2
       >
     return {
-      enterAddress: async publicAddress => {
+      errorShown: () => rendered.UNSAFE_queryAllByType(ErrorCard).length > 0,
+      enterAddress: async (publicAddress, nativeAmount) => {
         await act(async () => {
           await tileProps().onChangeAddress({
-            parsedUri: { publicAddress },
+            parsedUri: { publicAddress, nativeAmount },
             addressEntryMethod: 'other'
           })
+        })
+      },
+      removeAddress: async () => {
+        await act(async () => {
+          tileProps().resetSendTransaction()
         })
       },
       pickRecipientAsset: async name => {
@@ -322,5 +357,63 @@ describe('SendScene2 swap-send sheet', () => {
     expect(mockSetStealthSendEnabled.mock.calls).toEqual([[account, false]])
     expect(sheetCount).toBe(1)
     scene.unmount()
+  })
+
+  it('drops the error of an earlier quote while the wallet syncs', async () => {
+    answerSheet = async () => true
+    const scene = renderSend(ethWallet, true)
+    await settleInAct(() => sheetCount > 0)
+    await scene.enterAddress(EVM_ADDRESS, '1000000')
+    await settleInAct(() => scene.errorShown())
+    expect(scene.errorShown()).toBe(true)
+
+    // The wallet starts over, and the user replaces the address:
+    mockSyncBlocked = true
+    await scene.enterAddress(EVM_ADDRESS)
+    await settleInAct(() => !scene.errorShown())
+    expect(scene.errorShown()).toBe(false)
+    expect(scene.shows(lstrings.wallet_sync_blocked_title)).toBe(true)
+    scene.unmount()
+    await account?.disklet.delete(SWAP_SEND_WARNING)
+  })
+
+  it('drops a quote error that arrives after the address is removed', async () => {
+    let openGate: () => void = () => {}
+    quoteGate = new Promise(resolve => {
+      openGate = resolve
+    })
+    quoteError = new Error('Provider offline')
+    answerSheet = async () => true
+    const scene = renderSend(ethWallet, true)
+    await settleInAct(() => sheetCount > 0)
+    // Enough to clear the provider's floor, so a quote is requested:
+    await scene.enterAddress(EVM_ADDRESS, '1000000000000000000')
+    await settleInAct(() => quoteCount > 0)
+    expect(quoteCount).toBe(1)
+
+    await scene.removeAddress()
+    openGate()
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    expect(scene.errorShown()).toBe(false)
+    scene.unmount()
+    await account?.disklet.delete(SWAP_SEND_WARNING)
+  })
+
+  it('shows the sync card over an agreed Stealth swap while the wallet syncs', async () => {
+    mockSyncBlocked = true
+    answerSheet = async () => true
+    const scene = renderSend(btcWallet, true)
+    await settleInAct(
+      () => sheetCount > 0 && scene.shows(lstrings.wallet_sync_blocked_title)
+    )
+
+    expect(sheetCount).toBe(1)
+    expect(scene.stealthArmed()).toBe(true)
+    expect(scene.shows(lstrings.wallet_sync_blocked_title)).toBe(true)
+    scene.unmount()
+    // The agreement is real, so clear it for the no-acknowledgement check:
+    await account?.disklet.delete(SWAP_SEND_WARNING)
   })
 })

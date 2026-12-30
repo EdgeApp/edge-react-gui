@@ -25,6 +25,7 @@ import {
   type EdgeTokenId,
   lockEdgeCorePlugins,
   makeFakeEdgeWorld,
+  PendingFundsError,
   SwapCurrencyError
 } from 'edge-core-js'
 import * as React from 'react'
@@ -54,6 +55,7 @@ import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeRootState } from '../../util/fake/fakeRootState'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
 import fakeUser from '../../util/fake/fakeUserDump.json'
+import { zecCurrencyInfo } from '../../util/fake/fakeZecInfo'
 import { asHoudiniChains, type HoudiniChains } from '../../util/houdiniChains'
 import { withStatedAsset } from '../../util/paymentUri'
 import { getStealthProviderName } from '../../util/stealthSwap'
@@ -230,13 +232,19 @@ const fakeHoudiniQuotes: {
   enabled: boolean
   /** What an approval resolves to. With none, approving throws. */
   result?: EdgeSwapResult
-} = { enabled: false }
+  /** What an approval throws, in place of the generic failure. */
+  error?: Error
+  /** What the next quote requests throw, in order. */
+  refusals: Error[]
+} = { enabled: false, refusals: [] }
 const fakeHoudiniPlugin: EdgeSwapPlugin = {
   swapInfo: { pluginId: 'houdini', displayName: 'Houdini', supportEmail: '' },
   async fetchSwapQuote(request) {
     quotedDestinations.push(
       await request.toWallet.getAddresses({ tokenId: null })
     )
+    const refusal = fakeHoudiniQuotes.refusals.shift()
+    if (refusal != null) throw refusal
     if (!fakeHoudiniQuotes.enabled) {
       throw new SwapCurrencyError(fakeHoudiniPlugin.swapInfo, request)
     }
@@ -254,36 +262,23 @@ const fakeHoudiniPlugin: EdgeSwapPlugin = {
       pluginId: fakeHoudiniPlugin.swapInfo.pluginId,
       approve: async () => {
         if (fakeHoudiniQuotes.result != null) return fakeHoudiniQuotes.result
-        throw new Error('The fake provider sends nothing')
+        throw (
+          fakeHoudiniQuotes.error ??
+          new Error('The fake provider sends nothing')
+        )
       },
       close: async () => {}
     }
   }
 }
 
-const zecCurrencyInfo: EdgeCurrencyInfo = {
-  ...btcCurrencyInfo,
-  assetDisplayName: 'Zcash',
-  chainDisplayName: 'Zcash',
-  currencyCode: 'ZEC',
-  displayName: 'Zcash',
-  pluginId: 'zcash',
-  walletType: 'wallet:zcash',
-  denominations: [{ name: 'ZEC', multiplier: '100000000', symbol: 'Z' }],
-  defaultSettings: {
-    customFeeSettings: [],
-    publicAddress: 't1Zcash111111111111111111111111111',
-    networkFee: '400',
-    parentNetworkFee: '',
-    balances: { ZEC: '10' }
-  }
-}
-
 /**
  * Zcash wallets list a unified, a shielded and a transparent address, the
  * unified one first, as the real engine does. Each wallet gets its own set,
- * so two of them are told apart.
+ * so two of them are told apart, and lists its own sync report in
+ * `zecSyncReports`.
  */
+const zecSyncReports: Array<(totalRatio: number) => void> = []
 const makeZcashPlugin = (): EdgeCurrencyPlugin => {
   const plugin = makeParsingPlugin(zecCurrencyInfo, ZCASH_ADDRESS)
   let engineCount = 0
@@ -307,7 +302,17 @@ const makeZcashPlugin = (): EdgeCurrencyPlugin => {
         }
       ]
       const getAddresses = async (): Promise<EdgeAddress[]> => addresses
-      return Object.assign(engine, { getAddresses })
+      // Report the wallet synced once it starts: Zcash holds sends while it
+      // syncs.
+      zecSyncReports.push(totalRatio => {
+        opts.callbacks.onSyncStatusChanged({ totalRatio })
+      })
+      const startEngine = engine.startEngine.bind(engine)
+      const startSynced = async (): Promise<void> => {
+        await startEngine()
+        opts.callbacks.onSyncStatusChanged({ totalRatio: 1 })
+      }
+      return Object.assign(engine, { getAddresses, startEngine: startSynced })
     }
   }
 }
@@ -412,20 +417,34 @@ beforeAll(async () => {
   xrpWallet = await account.createCurrencyWallet('wallet:ripple', {
     fiatCurrencyCode: 'iso:USD'
   })
-})
+
+  // Core applies the engines' synced reports on its own update queue:
+  const zecWallets = [zecWallet, otherZecWallet]
+  await waitFor(
+    () => {
+      for (const wallet of zecWallets) {
+        expect(wallet.syncStatus.totalRatio).toBe(1)
+      }
+    },
+    { timeout: 10000 }
+  )
+}, 30000)
 
 afterAll(async () => {
   await context?.close()
 })
 
 /**
- * Waits in act scopes, for up to four seconds, until `done` holds. A quote or
+ * Waits in act scopes, four seconds unless told, until `done` holds. A quote or
  * a wallet pick settles on its own promise chain, and only an act scope that
  * closes over it delivers it. waitFor polls outside act, so an update landing
  * between its polls never renders.
  */
-async function settleInAct(done: () => boolean): Promise<void> {
-  const deadline = Date.now() + 4000
+async function settleInAct(
+  done: () => boolean,
+  ms: number = 4000
+): Promise<void> {
+  const deadline = Date.now() + ms
   while (!done() && Date.now() < deadline) {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 20))
@@ -440,6 +459,8 @@ describe('SendScene2 recipient network', () => {
     mockShowToast.mockClear()
     fakeHoudiniQuotes.enabled = false
     fakeHoudiniQuotes.result = undefined
+    fakeHoudiniQuotes.error = undefined
+    fakeHoudiniQuotes.refusals = []
   })
 
   interface RenderedSend {
@@ -1268,6 +1289,59 @@ describe('SendScene2 recipient network', () => {
     scene.unmount()
   })
 
+  describe('from a Zcash wallet', () => {
+    /** Renders a Zcash send that pays out Bitcoin, with no amount yet. */
+    const renderZcashSwapSend = async (): Promise<RenderedSend> => {
+      fakeHoudiniQuotes.enabled = true
+      const scene = renderSend(zecWallet)
+      await scene.pickRecipientAsset('Bitcoin')
+      expect(await scene.enterCrossChainAddress(BTC_ADDRESS)).toBe(true)
+      quotedDestinations.length = 0
+      return scene
+    }
+
+    it('holds the swap quote until the wallet finishes syncing', async () => {
+      const [reportSync] = zecSyncReports
+      const scene = await renderZcashSwapSend()
+      try {
+        reportSync(0.5)
+        await settleInAct(() => scene.shows(lstrings.wallet_sync_blocked_title))
+        expect(scene.shows(lstrings.wallet_sync_blocked_title)).toBe(true)
+
+        await scene.enterSendAmount(ONE_ZEC)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 200))
+        })
+        expect(quotedDestinations).toEqual([])
+      } finally {
+        reportSync(1)
+      }
+
+      // The quote goes out on its own once the sync completes:
+      await settleInAct(scene.sliderLive)
+      expect(scene.sliderLive()).toBe(true)
+      expect(quotedDestinations).toHaveLength(1)
+      scene.unmount()
+    })
+
+    it('quotes again on its own when the wallet refuses as not yet spendable', async () => {
+      const notSpendable = lstrings.send_funds_not_spendable_error_message
+      const scene = await renderZcashSwapSend()
+      fakeHoudiniQuotes.refusals = [new PendingFundsError('')]
+      await scene.enterSendAmount(ONE_ZEC)
+      await settleInAct(() => scene.shows(notSpendable))
+      expect(scene.shows(notSpendable)).toBe(true)
+      expect(quotedDestinations).toHaveLength(1)
+
+      // No edit from the user: the scene asks the provider again by itself.
+      await settleInAct(scene.sliderLive, 8000)
+      expect(scene.sliderLive()).toBe(true)
+      expect(scene.shows(notSpendable)).toBe(false)
+      expect(quotedDestinations).toHaveLength(2)
+      scene.unmount()
+    }, 30000)
+  })
+
   describe('with a pasted Zcash address the provider quotes', () => {
     /**
      * Pastes a Zcash address on a Bitcoin send, enters an amount, and waits
@@ -1313,6 +1387,17 @@ describe('SendScene2 recipient network', () => {
     it('shows no warning for a u1 send with Stealth off', async () => {
       const scene = await renderQuotedPaste(ZCASH_UNIFIED_ADDRESS, false)
       expect(scene.shows(ZCASH_TRANSPARENT_WARNING)).toBe(false)
+      scene.unmount()
+    })
+
+    it('shows the not-spendable copy when the wallet refuses the deposit', async () => {
+      const scene = await renderQuotedPaste(ZCASH_UNIFIED_ADDRESS, false)
+      // A syncing wallet leaves the message empty to ask for the app's copy:
+      fakeHoudiniQuotes.error = new PendingFundsError('')
+      await scene.slide()
+      expect(scene.shows(lstrings.send_funds_not_spendable_error_message)).toBe(
+        true
+      )
       scene.unmount()
     })
 

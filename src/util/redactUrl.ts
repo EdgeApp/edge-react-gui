@@ -59,3 +59,17 @@ export const redactUrl = (url: string): string => {
   urlObj.set('query', query)
   return redactRawQuery(urlObj.href)
 }
+
+/** A URL inside other text, split after its `://`. */
+const URL_IN_TEXT = /([a-z][a-z0-9+.-]*:\/\/)([^\s"'<>]+)/gi
+
+/**
+ * Cut every URL in `text` down to its scheme and host, for logs. RPC URLs
+ * carry their API key in the path, the query, or the user name.
+ */
+export const redactUrlsInText = (text: string): string =>
+  text.replace(URL_IN_TEXT, (_url, scheme: string, rest: string) => {
+    const [authority] = rest.split(/[/?#]/)
+    const host = authority.slice(authority.lastIndexOf('@') + 1)
+    return scheme + host
+  })

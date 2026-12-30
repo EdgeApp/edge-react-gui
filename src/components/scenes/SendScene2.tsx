@@ -53,6 +53,8 @@ import { formatFiatString } from '../../hooks/useFiatText'
 import { useHandler } from '../../hooks/useHandler'
 import { useIconColor } from '../../hooks/useIconColor'
 import { useMount } from '../../hooks/useMount'
+import { usePendingFundsRetry } from '../../hooks/usePendingFundsRetry'
+import { useSyncBlockedSpend } from '../../hooks/useSyncBlockedSpend'
 import { useUnmount } from '../../hooks/useUnmount'
 import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
@@ -124,6 +126,8 @@ import {
   parseOwnNetworkPayment,
   peekPaymentUri
 } from '../../util/paymentUri'
+import { getPendingFundsMessage } from '../../util/pendingFundsMessage'
+import { redactUrlsInText } from '../../util/redactUrl'
 import {
   disableAssetsCover,
   getStealthDisableAssets,
@@ -146,6 +150,7 @@ import {
 import { AlertCardUi4 } from '../cards/AlertCard'
 import { EdgeCard } from '../cards/EdgeCard'
 import { ErrorCard, I18nError } from '../cards/ErrorCard'
+import { SyncBlockedCard } from '../cards/SyncBlockedCard'
 import type { AccentColors } from '../common/DotsBackground'
 import { EdgeAnim } from '../common/EdgeAnim'
 import { SceneWrapper } from '../common/SceneWrapper'
@@ -195,6 +200,15 @@ import { EditableAmountTile } from '../tiles/EditableAmountTile'
 // TODO: Check contentPadding
 
 const SCROLL_TO_END_DELAY_MS = 150
+
+/**
+ * The text of an error for the activity log, with its stack. A network error
+ * can quote an RPC URL with its API key, and users share their logs.
+ */
+const describeErrorForLog = (error: unknown): string =>
+  redactUrlsInText(
+    error instanceof Error ? error.stack ?? String(error) : String(error)
+  )
 
 // Error names an engine assigns when the node explicitly refused the
 // transaction. Nothing was accepted, so the existing copy for these can name
@@ -310,6 +324,11 @@ const SendComponent: React.FC<Props> = props => {
     new WeakMap<EdgeSpendTarget, TileFioRecipient>()
   )
   const makeSpendCounter = React.useRef<number>(0)
+  // The last makeSpend failure written to the log, so a retry or a repeated
+  // edit that fails the same way does not log it again:
+  const spendFailure = React.useRef<
+    { walletId: string; line: string; count: number } | undefined
+  >(undefined)
   const scrollViewRef = React.useRef<KeyboardAwareScrollViewRef>(null)
   const isSendingRef = React.useRef<boolean>(false)
 
@@ -388,6 +407,12 @@ const SendComponent: React.FC<Props> = props => {
 
   // -1 = no max spend, otherwise equal to the index the spendTarget that requested the max spend.
   const [maxSpendSetter, setMaxSpendSetter] = useState<number>(-1)
+  // Mirrors the state, for reads that resume after an await:
+  const maxSpendSetterRef = React.useRef<number>(-1)
+  const updateMaxSpendSetter = (value: number): void => {
+    maxSpendSetterRef.current = value
+    setMaxSpendSetter(value)
+  }
 
   // Send-to-address swap state (Stealth Send / cross-asset recipient). The
   // recipient asset defaults to the source asset (undefined); picking another
@@ -529,6 +554,13 @@ const SendComponent: React.FC<Props> = props => {
   const currencyWallets = useWatch(account, 'currencyWallets')
   const coreWallet = currencyWallets[walletId]
   const { pluginId, memoOptions = [] } = coreWallet.currencyInfo
+  // Some engines refuse every spend until their scan completes. The scene
+  // stops building one and explains why instead of surfacing their refusal:
+  const syncBlocked = useSyncBlockedSpend(coreWallet)
+  // They can still refuse for a short while after it. The plain send and the
+  // swap quote each ask again on their own timer:
+  const makeSpendRetry = usePendingFundsRetry(pluginId, 'makeSpend')
+  const swapQuoteRetry = usePendingFundsRetry(pluginId, 'swap-send quote')
 
   const userSettings = useWatch(coreWallet.currencyConfig, 'userSettings')
   const isNymActive =
@@ -1619,11 +1651,37 @@ const SendComponent: React.FC<Props> = props => {
     )
   }
 
+  /** Logs how often the last failure repeated, and forgets it. */
+  const endSpendFailure = (): void => {
+    const last = spendFailure.current
+    spendFailure.current = undefined
+    if (last == null || last.count < 2) return
+    logActivity(
+      `SendScene2 makeSpend failed ${last.count} times in all ${last.line}`
+    )
+  }
+
+  /** Logs a failed build once, and counts it while the same one repeats. */
+  const logSpendFailure = (line: string): void => {
+    const last = spendFailure.current
+    if (last != null && last.walletId === walletId && last.line === line) {
+      ++last.count
+      return
+    }
+    endSpendFailure()
+    spendFailure.current = { walletId, line, count: 1 }
+    logActivity(`SendScene2 makeSpend failed ${line}`)
+  }
+
   const handleResetSendTransaction = (spendTarget: EdgeSpendTarget) => () => {
     spendTarget.otherParams = undefined
     spendTarget.publicAddress = undefined
     spendTarget.nativeAmount = undefined
     spendTarget.memo = spendTarget.uniqueIdentifier = undefined
+    // Retire a makeSpend or swap quote still in flight, so neither can put
+    // its error on the cleared form:
+    makeSpendCounter.current++
+    swapQuoteGeneration.current++
     // Keep the locked-state card if a broadcast has been attempted. Otherwise
     // clear through the owners, not `setError` directly: a bare clear leaves
     // `swapErrorShown` believing a swap error is still on screen, and the next
@@ -1759,7 +1817,7 @@ const SendComponent: React.FC<Props> = props => {
       // the spendInfo object
       setProcessingAmountChanged(true)
       setSpendInfo({ ...spendInfo })
-      setMaxSpendSetter(-1)
+      updateMaxSpendSetter(-1)
       setFieldChanged(newField)
       needsScrollToEnd.current = true
     }
@@ -1797,7 +1855,7 @@ const SendComponent: React.FC<Props> = props => {
           hideMaxButton={isMultipleTargets}
           onAmountsChanged={handleAmountsChanged(spendTarget)}
           onMaxSet={() => {
-            setMaxSpendSetter(index)
+            updateMaxSpendSetter(index)
           }}
           onFeesChange={
             noChangeMiningFee === true ? undefined : handleFeesChange
@@ -2782,6 +2840,10 @@ const SendComponent: React.FC<Props> = props => {
       // whichever send mode the scene is in and is cleared only by replacing
       // the address.
       setAddressExpired(true)
+      // Nothing the wallet answers now can revive the request:
+      makeSpendRetry.cancel()
+      swapQuoteRetry.cancel()
+      swapErrorShown.current = false
       setError(
         new I18nError(
           lstrings.transaction_failure,
@@ -3476,26 +3538,25 @@ const SendComponent: React.FC<Props> = props => {
             })
           })
         } catch (err: unknown) {
-          console.log(err)
+          const errorText = describeErrorForLog(err)
           const errorCasted =
             err instanceof Error ? err : new Error(String(err))
           if (asMaybePendingFundsError(err) != null) {
             // The wallet refused the deposit before submitting it, the same
             // refusal the plain-send path re-arms on, so nothing was sent:
             broadcastAttemptedRef.current = false
+            logActivity(
+              `Swap-send refused before approve (${liveQuote.pluginId}): ${errorText}`
+            )
             setSwapError(
               new I18nError(
                 lstrings.transaction_failure,
-                errorCasted.message !== ''
-                  ? errorCasted.message
-                  : lstrings.send_funds_not_spendable_error_message
+                getPendingFundsMessage(errorCasted)
               )
             )
           } else {
             logActivity(
-              `Error during swap-send approve (${liveQuote.pluginId}): ${String(
-                err
-              )}`
+              `Error during swap-send approve (${liveQuote.pluginId}): ${errorText}`
             )
             // A rejection the engine names outright keeps its specific copy.
             // Anything else gets the same "status unknown" card as a failed
@@ -3769,7 +3830,7 @@ const SendComponent: React.FC<Props> = props => {
           )).catch(() => {})
         }
       } catch (err: unknown) {
-        console.log(err)
+        const errorText = describeErrorForLog(err)
         const errorCasted = err instanceof Error ? err : new Error(String(err))
         let error = err
 
@@ -3834,9 +3895,7 @@ const SendComponent: React.FC<Props> = props => {
           broadcastAttemptedRef.current = false
           error = new I18nError(
             lstrings.transaction_failure,
-            errorCasted.message !== ''
-              ? errorCasted.message
-              : lstrings.send_funds_not_spendable_error_message
+            getPendingFundsMessage(errorCasted)
           )
         }
 
@@ -3852,7 +3911,7 @@ const SendComponent: React.FC<Props> = props => {
           logActivity(
             `Error ${
               broadcastSucceeded ? 'after' : 'during'
-            } broadcastTx (txid ${txid}): ${String(err)}`
+            } broadcastTx (txid ${txid}): ${errorText}`
           )
           if (!DETERMINISTIC_REJECTIONS.has(errorCasted.name)) {
             error = new I18nError(
@@ -3879,6 +3938,7 @@ const SendComponent: React.FC<Props> = props => {
           return
         }
 
+        logActivity(`Send failed before broadcastTx: ${errorText}`)
         setError(error)
       } finally {
         isSendingRef.current = false
@@ -3912,12 +3972,15 @@ const SendComponent: React.FC<Props> = props => {
     // Retire any quote request still in flight, so its answer is closed
     // rather than stored on a scene that is gone:
     swapQuoteGeneration.current++
+    endSpendFailure()
     if (onBack != null) onBack()
   })
 
   // Calculate the transaction
   useAsyncEffect(
     async () => {
+      // Any other change replaces a scheduled retry and starts its count over:
+      const isRetry = makeSpendRetry.begin()
       // Once a broadcast has been attempted the transaction may already be on
       // the network. Re-quoting would be meaningless, and the success path
       // below clears `error`, which is the only explanation the user has for
@@ -3945,18 +4008,39 @@ const SendComponent: React.FC<Props> = props => {
         clearPlainSendError()
         return
       }
+      // A wallet still syncing on a chain that cannot spend before its scan
+      // completes gets no transaction to confirm. The effect runs again once
+      // the sync finishes, which re-arms the slider without leaving the scene:
+      if (syncBlocked) {
+        makeSpendCounter.current++
+        setEdgeTransaction(null)
+        clearPlainSendError()
+        setProcessingAmountChanged(false)
+        flipInputModalRef.current?.setError(
+          lstrings.wallet_sync_blocked_message
+        )
+        flipInputModalRef.current?.setFees({
+          feeNativeAmount: '',
+          feeTokenId: null
+        })
+        return
+      }
       pendingInsufficientFees.current = undefined
+      const localMakeSpendCounter = ++makeSpendCounter.current
       try {
-        setProcessingAmountChanged(true)
+        // A retry keeps the fee row steady instead of flashing "calculating":
+        if (!isRetry) setProcessingAmountChanged(true)
         if (spendInfo.spendTargets[0].publicAddress == null) {
           setEdgeTransaction(null)
-          setMaxSpendSetter(-1)
+          updateMaxSpendSetter(-1)
           setProcessingAmountChanged(false)
           return
         }
         if (maxSpendSetter === 0) {
           spendInfo.spendTargets[0].nativeAmount = '0' // Some currencies error without a nativeAmount
           const maxSpendable = await coreWallet.getMaxSpendable(spendInfo)
+          // The user typed an amount meanwhile, which runs this effect again:
+          if (maxSpendSetterRef.current !== 0) return
           spendInfo.spendTargets[0].nativeAmount = maxSpendable
         }
         if (spendInfo.spendTargets[0].nativeAmount == null) {
@@ -3994,14 +4078,10 @@ const SendComponent: React.FC<Props> = props => {
           }
         }
 
-        makeSpendCounter.current++
-        const localMakeSpendCounter = makeSpendCounter.current
         const edgeTx = await coreWallet.makeSpend(spendInfo)
         if (localMakeSpendCounter < makeSpendCounter.current) {
-          // This makeSpend result is out of date. Throw it away since a newer one is in flight.
-          // This is not REALLY needed since useAsyncEffect seems to serialize calls into the effect
-          // function, but if this code ever gets refactored to not use useAsyncEffect, this
-          // check MUST remain
+          // This makeSpend result is out of date: the user removed the
+          // address while it was in flight. Throw it away.
           return
         }
         setEdgeTransaction(edgeTx)
@@ -4014,9 +4094,30 @@ const SendComponent: React.FC<Props> = props => {
         // Only the plain send's own error: a swap error belongs to the quote
         // effect, and a makeSpend that succeeded says nothing about it.
         clearPlainSendError()
+        endSpendFailure()
       } catch (err: unknown) {
+        // The user removed the address this failure is about:
+        if (localMakeSpendCounter < makeSpendCounter.current) return
         let error = err
-        const insufficientFunds = asMaybeInsufficientFundsError(error)
+        const insufficientFunds = asMaybeInsufficientFundsError(err)
+        const isTxPending =
+          err instanceof Error &&
+          err.message === 'Unexpected pending transactions'
+
+        // Record why the transaction could not be built. Errors the scene
+        // already explains in full (no amount, insufficient funds, Ethereum's
+        // pending transactions) stay out of the log. A network error can quote
+        // an RPC URL with its API key, and users share their logs:
+        if (
+          insufficientFunds == null &&
+          !isTxPending &&
+          asMaybeNoAmountSpecifiedError(err) == null
+        ) {
+          const failure = redactUrlsInText(
+            err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+          )
+          logSpendFailure(`(${pluginId}): ${failure}`)
+        }
         if (insufficientFunds != null) {
           const errorCurrencyCode = getCurrencyCode(
             coreWallet,
@@ -4058,10 +4159,6 @@ const SendComponent: React.FC<Props> = props => {
           }
         }
 
-        const isTxPending =
-          error instanceof Error &&
-          error.message === 'Unexpected pending transactions'
-
         // A wallet whose balance exists but is not spendable yet reports it
         // this way, and the generic error card blames the network for it.
         // Ethereum's pending-transaction case is excluded because it has its
@@ -4072,10 +4169,12 @@ const SendComponent: React.FC<Props> = props => {
         if (pendingFundsError != null) {
           error = new I18nError(
             lstrings.transaction_failure,
-            pendingFundsError.message !== ''
-              ? pendingFundsError.message
-              : lstrings.send_funds_not_spendable_error_message
+            getPendingFundsMessage(pendingFundsError)
           )
+          // A wallet that holds sends while it syncs can still refuse for a
+          // short while after the sync completes. Build again on a timer
+          // rather than leave the refusal up until the user edits the amount:
+          if (!addressExpiredRef.current) makeSpendRetry.schedule()
         }
 
         // Only set hasPendingTx to true when pending tx error occurs;
@@ -4086,8 +4185,11 @@ const SendComponent: React.FC<Props> = props => {
         }
 
         // Omit unexpected pending transactions error from being displayed,
-        // because it is handled in real-time with a separate warning card
-        setError(isTxPending ? undefined : error)
+        // because it is handled in real-time with a separate warning card.
+        // The expiry card stays up until the address is replaced:
+        if (!addressExpiredRef.current) {
+          setError(isTxPending ? undefined : error)
+        }
 
         setEdgeTransaction(null)
 
@@ -4107,7 +4209,9 @@ const SendComponent: React.FC<Props> = props => {
       walletId,
       pinSpendingLimitsEnabled,
       pinValue,
-      swapSendActive
+      swapSendActive,
+      syncBlocked,
+      makeSpendRetry.nonce
     ],
     'SendComponent'
   )
@@ -4124,6 +4228,7 @@ const SendComponent: React.FC<Props> = props => {
       // paths that fetch let a request issued before the amount fell under the
       // floor land afterwards and re-arm the slider under it.
       const generation = ++swapQuoteGeneration.current
+      const isRetry = swapQuoteRetry.begin()
 
       // Frozen after an approve attempt, as the plain-send calculation is: a
       // re-quote would either arm a fresh order or retract the "status
@@ -4140,6 +4245,15 @@ const SendComponent: React.FC<Props> = props => {
         // minimum-amount or unroutable-pair message from a cross-asset or
         // stealth attempt stayed on screen over the plain same-asset send the
         // user just switched to.
+        clearSwapError()
+        return
+      }
+      // No order to quote while the wallet cannot spend. The quote follows
+      // once the sync finishes. An error from an earlier quote says nothing
+      // about the order that one will be for:
+      if (syncBlocked) {
+        setSwapQuote(undefined)
+        setFetchingSwapQuote(false)
         clearSwapError()
         return
       }
@@ -4217,7 +4331,8 @@ const SendComponent: React.FC<Props> = props => {
         return
       }
 
-      setFetchingSwapQuote(true)
+      // A retry keeps the refusal up instead of flashing the spinner:
+      if (!isRetry) setFetchingSwapQuote(true)
       try {
         const toMemos: EdgeMemo[] =
           destinationTag == null || destinationTag === ''
@@ -4363,6 +4478,13 @@ const SendComponent: React.FC<Props> = props => {
           } else {
             setSwapError(describeSwapError(err))
           }
+        } else if (asMaybePendingFundsError(err) != null) {
+          // The wallet refuses to spend for now, as it can for a short while
+          // after its sync completes. Quote again on a timer, as the plain
+          // send does. The first refusal already put the card up:
+          if (addressExpiredRef.current) return
+          if (!isRetry) setSwapError(describeSwapError(err))
+          swapQuoteRetry.schedule()
         } else {
           setSwapError(describeSwapError(err))
         }
@@ -4395,7 +4517,9 @@ const SendComponent: React.FC<Props> = props => {
       recipientWalletAddresses,
       swapDisablePlugins,
       swapDisableAssets,
-      swapQuoteNonce
+      swapQuoteNonce,
+      syncBlocked,
+      swapQuoteRetry.nonce
     ],
     'SendComponent:swapQuote'
   )
@@ -4491,6 +4615,13 @@ const SendComponent: React.FC<Props> = props => {
   // outside the swap-send branch above.
   if (addressExpired) {
     disableSlider = true
+  }
+
+  // Applied last to give its label priority: nothing else can be fixed
+  // until the sync is done.
+  if (syncBlocked) {
+    disableSlider = true
+    disabledText = lstrings.wallet_sync_blocked_slider
   }
 
   const accentColors: AccentColors = {
@@ -4621,6 +4752,7 @@ const SendComponent: React.FC<Props> = props => {
                 {renderAuthentication()}
               </EdgeCard>
             </EdgeAnim>
+            {syncBlocked ? <SyncBlockedCard /> : null}
             {renderPendingTransactionWarning()}
             {renderSwapSendWarning()}
             {renderZcashTransparentWarning()}
