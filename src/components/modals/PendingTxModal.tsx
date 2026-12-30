@@ -9,7 +9,6 @@ import type { AirshipBridge } from 'react-native-airship'
 import { useAsyncEffect } from '../../hooks/useAsyncEffect'
 import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
-import type { NavigationBase } from '../../types/routerTypes'
 import { isEvmWallet } from '../../util/CurrencyInfoHelpers'
 import { ButtonsView } from '../buttons/ButtonsView'
 import { Airship, showError, showToast } from '../services/AirshipInstance'
@@ -19,19 +18,18 @@ import { EdgeModal } from './EdgeModal'
 let isModalShowing = false
 
 interface PendingTxModalProps {
-  bridge: AirshipBridge<void>
+  bridge: AirshipBridge<EdgeTransaction | undefined>
   wallet: EdgeCurrencyWallet
   tokenId: EdgeTokenId
-  navigation: NavigationBase
 }
 
-const PendingTxModal = (props: PendingTxModalProps): React.ReactElement => {
-  const { bridge, wallet, navigation, tokenId } = props
+const PendingTxModal: React.FC<PendingTxModalProps> = props => {
+  const { bridge, wallet, tokenId } = props
   const [pendingTransaction, setPendingTransaction] =
     React.useState<EdgeTransaction | null>(null)
 
   const handleCancel = useHandler(() => {
-    bridge.resolve()
+    bridge.resolve(undefined)
   })
 
   // Helper function to check for pending transactions
@@ -53,28 +51,20 @@ const PendingTxModal = (props: PendingTxModalProps): React.ReactElement => {
 
       if (currentPendingTxs.length === 0) {
         // No more pending transactions, show success toast and dismiss
-        bridge.resolve()
+        bridge.resolve(undefined)
         showToast(lstrings.pending_transactions_confirmed)
         return
       }
 
-      // Still have pending transactions, navigate to the oldest one
+      // Still have pending transactions, return the oldest one
       if (pendingTransaction != null) {
-        bridge.resolve()
-        navigation.navigate('transactionDetails', {
-          edgeTransaction: pendingTransaction,
-          walletId: wallet.id
-        })
+        bridge.resolve(pendingTransaction)
       }
     } catch (error) {
       console.warn('Error checking pending transactions:', error)
       // Fallback to original behavior
       if (pendingTransaction != null) {
-        bridge.resolve()
-        navigation.navigate('transactionDetails', {
-          edgeTransaction: pendingTransaction,
-          walletId: wallet.id
-        })
+        bridge.resolve(pendingTransaction)
       }
     }
   })
@@ -124,12 +114,12 @@ const PendingTxModal = (props: PendingTxModalProps): React.ReactElement => {
  * Shows the pending transaction modal only for EVM-based wallets.
  * For non-EVM wallets, this is a no-op.
  * Uses a mutex to prevent multiple instances.
+ * Returns the transaction the user asked to see, for the caller to open.
  */
 export async function showPendingTxModal(
   wallet: EdgeCurrencyWallet,
-  tokenId: EdgeTokenId,
-  navigation: NavigationBase
-): Promise<void> {
+  tokenId: EdgeTokenId
+): Promise<EdgeTransaction | undefined> {
   // Bail if we are currently showing the modal:
   if (isModalShowing) return
 
@@ -141,13 +131,8 @@ export async function showPendingTxModal(
   isModalShowing = true
 
   try {
-    await Airship.show(bridge => (
-      <PendingTxModal
-        bridge={bridge}
-        tokenId={tokenId}
-        wallet={wallet}
-        navigation={navigation}
-      />
+    return await Airship.show<EdgeTransaction | undefined>(bridge => (
+      <PendingTxModal bridge={bridge} tokenId={tokenId} wallet={wallet} />
     ))
   } catch (error) {
     showError(error)

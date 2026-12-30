@@ -256,11 +256,16 @@ export const SwapProcessingScene: React.FC<Props> = (props: Props) => {
           toTokenId: swapRequest.toTokenId
         }
       })
-      await showPendingTxModal(
+      const pendingTransaction = await showPendingTxModal(
         swapRequest.fromWallet,
-        swapRequest.fromTokenId,
-        navigation as NavigationBase
+        swapRequest.fromTokenId
       )
+      if (pendingTransaction != null) {
+        navigation.navigate('transactionDetails', {
+          edgeTransaction: pendingTransaction,
+          walletId: swapRequest.fromWallet.id
+        })
+      }
       return
     }
 
