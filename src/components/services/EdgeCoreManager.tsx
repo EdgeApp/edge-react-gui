@@ -86,11 +86,7 @@ interface Props {}
 const nativeIo: EdgeNativeIo = detectBundler.isReactNative
   ? {
       'edge-currency-accountbased': makeAccountbasedIo(),
-      'edge-currency-plugins': makeCurrencyPluginsIo({
-        memletConfig: {
-          maxMemoryUsage: 50 * 1024 * 1024 // 50MB
-        }
-      }),
+      'edge-currency-plugins': makeCurrencyPluginsIo(),
       monero: makeMoneroIo(),
       piratechain: makePiratechainIo(),
       zano: makeZanoIo(),
