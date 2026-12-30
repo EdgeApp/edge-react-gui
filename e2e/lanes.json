@@ -264,7 +264,10 @@
       "world": "fixture",
       "funds": false,
       "push": "capture",
-      "scenarios": ["platform/network/offline#loginAndRecover"]
+      "scenarios": [
+        "platform/network/offline#loginAndRecover",
+        "navigation/home/quickAction#saveTwoFactor"
+      ]
     },
     {
       "id": "LANE28",

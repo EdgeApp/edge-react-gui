@@ -1262,6 +1262,55 @@
       "file": "e2e/tests/deeplinks/routing/all.e2e.ts"
     },
     {
+      "id": "navigation/home/quickAction#saveTwoFactor",
+      "title": "Holding the app’s icon offers \"Save 2FA First!\", which opens the support article on uninstalling",
+      "kind": "e2e",
+      "covers": [
+        "src/components/services/QuickActionsManager.tsx",
+        "src/theme/edgeConfig.ts",
+        "e2e/rigs/homeScreen.ts"
+      ],
+      "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "spec": "navigation/home/quickAction",
+      "file": "e2e/tests/navigation/home/quickAction.e2e.ts"
+    },
+    {
       "id": "navigation/home/shortcuts#everyTile",
       "title": "Every Home tile",
       "kind": "e2e",
