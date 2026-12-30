@@ -34,7 +34,7 @@ describe('makeScenarioBrowser', () => {
     const { calls, device } = fake()
     const browser = makeScenarioBrowser(device)
     await browser.open(PAGE)
-    expect(await browser.run('return 1')).toBe(KEY)
+    expect(await browser.run('return 1', 'count')).toBe(KEY)
     await browser.tapOn({ placeholder: 'Search' })
     await browser.inputText('WalletConnect')
     await browser.screenshot('page')
@@ -57,7 +57,7 @@ describe('makeScenarioBrowser', () => {
         },
         'open dapp.example.test'
       ],
-      [async () => await browser.run(KEY), 'run a script in the page'],
+      [async () => await browser.run(KEY, 'copy the link'), 'copy the link'],
       [
         async () => {
           await browser.tapOn({ text: 'All' })
@@ -96,7 +96,7 @@ describe('makeScenarioBrowser', () => {
       ]
     ]
     for (const [step, what] of steps) {
-      const error: unknown = await step().catch((e: unknown) => e)
+      const error: unknown = await step().catch((error: unknown) => error)
       expect(error).toBeInstanceOf(BlockedError)
       expect((error as Error).message).toBe(`The browser could not ${what}`)
     }
@@ -105,6 +105,6 @@ describe('makeScenarioBrowser', () => {
   it("passes on any error that is not the page's", async () => {
     const lost = masonError('LEASE_EXPIRED', 'over')
     const browser = makeScenarioBrowser(fake(lost).device)
-    await expect(browser.run('return 1')).rejects.toBe(lost)
+    await expect(browser.run('return 1', 'count')).rejects.toBe(lost)
   })
 })
