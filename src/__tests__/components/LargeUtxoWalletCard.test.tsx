@@ -32,7 +32,7 @@ const renderCard = (
 
 describe('LargeUtxoWalletCard', () => {
   afterEach(() => {
-    resetLocalAccountSettingsCache()
+    resetLocalAccountSettingsCache(undefined)
   })
 
   it('should render', () => {

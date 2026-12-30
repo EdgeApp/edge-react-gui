@@ -110,7 +110,7 @@ jest.mock('react-native-in-app-review', () => ({
 describe('RequestReviewActions', () => {
   beforeEach(async () => {
     // Reset the module-level cache to avoid data persistence between tests
-    resetLocalAccountSettingsCache()
+    resetLocalAccountSettingsCache(undefined)
     // Create a fresh disklet for each test to avoid data persistence between tests
     mockDisklet = makeMemoryDisklet()
     mockAccount = {

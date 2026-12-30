@@ -54,7 +54,7 @@ describe('toggleAccountBalanceVisibility', () => {
 
     // Logging out while saves are queued must not load this account's
     // settings back into the cache for the next account:
-    resetLocalAccountSettingsCache()
+    resetLocalAccountSettingsCache(undefined)
     const readsAtLogout = reads
     writes[0].release()
     await first

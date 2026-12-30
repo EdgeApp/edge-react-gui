@@ -135,7 +135,9 @@ describe('change-local-settings', () => {
       const result = await run(
         makeFakeDiskletAccount({
           local: '{"spamFilterOn":',
-          onLocalWrite: (path, text) => written.push([path, text]),
+          onLocalWrite: (path, text) => {
+            written.push([path, text])
+          },
           onLocalDelete: path => deleted.push(path)
         }),
         warnings,
