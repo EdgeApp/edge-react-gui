@@ -1284,6 +1284,7 @@ exports[`Request should render with loaded props 1`] = `
                   },
                 ]
               }
+              testID="flipInput"
             >
               <View
                 style={
@@ -1589,6 +1590,7 @@ exports[`Request should render with loaded props 1`] = `
                               },
                             ]
                           }
+                          testID="flipInput.textInput"
                           value=""
                         />
                       </View>
