@@ -14,6 +14,8 @@ import {
   typeSignIn,
   USERNAME_INPUT
 } from './login'
+import { outlast } from './outlast'
+import type { WaitClock } from './pollUntil'
 import { noBounds, notInHierarchy, tapCenter, tapFirm } from './tap'
 import { waitGone } from './waitGone'
 
@@ -67,21 +69,16 @@ export const SCENE_SAVE_MS = 5000
 
 /**
  * Keeps the app open until the tab just tapped is saved as the one the next
- * login opens; killed before then, the app loses it. It looks at the scene
- * again and again, so it also fails when `shown` goes away.
+ * login opens; killed before then, the app loses it. It fails when `shown`
+ * goes away.
  */
 export async function outlastSceneSave(
   ctx: EdgeE2eContext,
   shown: ElementSelector,
   role?: string,
-  now: () => number = Date.now
+  clock?: WaitClock
 ): Promise<void> {
-  const deadline = now() + SCENE_SAVE_MS
-  do {
-    await ctx
-      .device(role)
-      .assertVisible({ timeout: ELEMENT_TIMEOUT_MS, ...shown })
-  } while (now() < deadline)
+  await outlast(ctx, shown, SCENE_SAVE_MS, role, clock)
 }
 
 /** What the PIN login screen offers on a phone with an enrolled face or finger. */
