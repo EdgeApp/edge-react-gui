@@ -4,7 +4,10 @@ import type { AirshipBridge } from 'react-native-airship'
 import { check } from 'react-native-permissions'
 import { sprintf } from 'sprintf-js'
 
-import { writeContactsPermissionShown } from '../../actions/LocalSettingsActions'
+import {
+  hasCachedLocalSettings,
+  writeContactsPermissionShown
+} from '../../actions/LocalSettingsActions'
 import { Fontello } from '../../assets/vector'
 import { lstrings } from '../../locales/strings'
 import { permissionNames } from '../../reducers/PermissionsReducer'
@@ -29,6 +32,7 @@ export function markContactsPermissionShown(): ThunkAction<Promise<void>> {
   return async (dispatch, getState) => {
     const { account } = getState().core
     await writeContactsPermissionShown(account, true)
+    if (!hasCachedLocalSettings(account)) return
     dispatch({
       type: 'UI/SETTINGS/SET_CONTACTS_PERMISSION_SHOWN',
       data: { contactsPermissionShown: true }
