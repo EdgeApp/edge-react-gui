@@ -1,4 +1,5 @@
 import type { EdgeE2eContext } from '../../../core/context'
+import { ELEMENT_TIMEOUT_MS } from '../../../core/device'
 import { defineHarness } from '../../../core/e2eSpec'
 import {
   CONFIRM_REQUEST,
@@ -39,9 +40,9 @@ const PLAIN: Asked = {
 
 /**
  * Two assets whose codes other chains have too, as their own coins'. The app
- * offers those chains' wallets instead, or none: edge-react-gui issue 6424. The
- * scenario stays strict, in a lane of its own whose note says so, until that
- * is fixed.
+ * offers those chains' wallets instead, or none (`SHARED_CODES_ISSUE` in
+ * core/appLinks.ts). The scenario stays strict, in a lane of its own whose note
+ * says so, until that is fixed.
  */
 const SHARED: Asked = {
   codes: 'BTC-ETH_ETH',
@@ -74,6 +75,10 @@ async function signInWithWallets(
  * requests name a page of the stack that nothing serves, so the stack's web
  * log shows whether the addresses were given, and which ones. The log holds
  * no bodies, so of a `post` only that it was sent is checked, not what.
+ *
+ * No address is pictured, or quoted in a failure. The run's own `cli.log` and
+ * the stack's web log have them: they are those of an empty account made for
+ * the run.
  */
 export default defineHarness({
   id: 'deeplinks/requestAddress/link',
@@ -118,6 +123,7 @@ export default defineHarness({
       )
       await ctx.checkpoint('confirm-request', {
         on: 'phone',
+        screenshot: false,
         expect: [
           { text: CONFIRM_REQUEST },
           { text: `${PAYER} is requesting a payment address for LTC and DOGE` }
@@ -131,16 +137,27 @@ export default defineHarness({
       const posted = await openAddressRequest(ctx, 'post', request, 'phone')
       await giveAddresses(ctx, wallets, 'phone')
       await waitForRequest(ctx, posted, 'POST')
+      // The log has the request before the app has its answer:
+      await device.assertVisible({
+        text: POST_REFUSED,
+        timeout: ELEMENT_TIMEOUT_MS
+      })
       await ctx.checkpoint('post-refused', {
         on: 'phone',
+        screenshot: false,
         expectError: POST_REFUSED
       })
       await closeErrorDropdown(ctx, POST_REFUSED, 'phone')
 
       const declined = await openAddressRequest(ctx, 'redir', request, 'phone')
       await tapFirm(device, { text: '^No$' })
+      await device.assertVisible({
+        text: NO_WALLETS_SELECTED,
+        timeout: ELEMENT_TIMEOUT_MS
+      })
       await ctx.checkpoint('declined', {
         on: 'phone',
+        screenshot: false,
         expect: [
           { text: NO_WALLETS_SELECTED },
           { text: CONFIRM_REQUEST, absent: true }
