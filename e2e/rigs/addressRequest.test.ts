@@ -7,7 +7,7 @@ import type { AccessLine } from '../core/serverChecks'
 import { makeFakeClock } from '../test/fakeClock'
 import { fakeServerLog } from '../test/fakeControl'
 import { commandFailure } from '../test/fakeDevice'
-import { LOG_HOSTS } from '../test/fakeWebLog'
+import { LOG_HOSTS, logLine } from '../test/fakeWebLog'
 import {
   CONFIRM_REQUEST,
   giveAddresses,
@@ -81,7 +81,7 @@ function bench(): Bench {
 }
 
 const asked = (method: string, uri: string): string =>
-  JSON.stringify({ request: { host: 'info', method, uri, headers: {} } })
+  logLine('info', 'okhttp/4.12.0', 200, { method, uri })
 
 describe('openAddressRequest', () => {
   it("opens a link whose page is this request's own, on the stack", async () => {
