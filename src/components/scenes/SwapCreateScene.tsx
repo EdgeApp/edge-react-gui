@@ -115,6 +115,14 @@ interface StealthSwapSide {
   wallet: EdgeCurrencyWallet | undefined
 }
 
+/** The wallets and tokens on both sides of the swap. */
+interface SwapPair {
+  fromWalletId: string | undefined
+  fromTokenId: EdgeTokenId
+  toWalletId: string | undefined
+  toTokenId: EdgeTokenId
+}
+
 export const SwapCreateScene: React.FC<Props> = props => {
   const { navigation, route } = props
   const {
@@ -151,6 +159,14 @@ export const SwapCreateScene: React.FC<Props> = props => {
 
   const fromInputRef = React.useRef<SwapInputCardInputRef>(null)
   const toInputRef = React.useRef<SwapInputCardInputRef>(null)
+
+  // The pair the entered amount was last converted for:
+  const convertedPairRef = React.useRef<SwapPair>({
+    fromWalletId,
+    fromTokenId,
+    toWalletId,
+    toTokenId
+  })
 
   const swapRequestOptions = useSwapRequestOptions()
 
@@ -256,6 +272,60 @@ export const SwapCreateScene: React.FC<Props> = props => {
     setStealthOverride(stealthParam)
     navigation.setParams({ stealth: undefined })
   }, [navigation, stealthParam])
+
+  // The wallet pickers and callers such as deep links change the pair through
+  // the route params, and the amount inputs keep their state when that happens.
+  // Convert the entered amount again if the asset it is for changed, or it
+  // would show the old asset's crypto amount under the new asset's name.
+  const convertForNewPair = useHandler(() => {
+    const last = convertedPairRef.current
+    convertedPairRef.current = {
+      fromWalletId,
+      fromTokenId,
+      toWalletId,
+      toTokenId
+    }
+    if (zeroString(inputNativeAmount) && zeroString(inputFiatAmount)) return
+
+    if (inputNativeAmountFor === 'from') {
+      if (
+        last.fromWalletId !== fromWalletId ||
+        last.fromTokenId !== fromTokenId
+      ) {
+        fromInputRef.current?.triggerConvertValue()
+      }
+    } else if (last.toWalletId !== toWalletId || last.toTokenId !== toTokenId) {
+      toInputRef.current?.triggerConvertValue()
+    }
+  })
+  React.useEffect(convertForNewPair, [
+    convertForNewPair,
+    fromTokenId,
+    fromWalletId,
+    toTokenId,
+    toWalletId
+  ])
+
+  // A fiat amount converts to zero while its asset has no exchange rate, as a
+  // new wallet's asset does until the next rate update. Convert it again once
+  // the rate arrives, or Next would stay hidden until the user edits it.
+  const inputWallet = inputNativeAmountFor === 'from' ? fromWallet : toWallet
+  const inputTokenId = inputNativeAmountFor === 'from' ? fromTokenId : toTokenId
+  const inputHasRate =
+    inputWallet != null &&
+    getExchangeRate(
+      exchangeRates,
+      inputWallet.currencyInfo.pluginId,
+      inputTokenId,
+      defaultIsoFiat
+    ) !== 0
+  const convertForNewRate = useHandler(() => {
+    if (!inputHasRate) return
+    if (!zeroString(inputNativeAmount) || zeroString(inputFiatAmount)) return
+    const inputRef = inputNativeAmountFor === 'from' ? fromInputRef : toInputRef
+    inputRef.current?.triggerConvertValue()
+  })
+  React.useEffect(convertForNewRate, [convertForNewRate, inputHasRate])
 
   // The visit ends when the user switches tabs, and the saved choice is back
   // the next time they open Swap.
@@ -524,12 +594,18 @@ export const SwapCreateScene: React.FC<Props> = props => {
   //
 
   const handleFlipWalletPress = useHandler(() => {
-    // Flip params:
-    navigation.setParams({
+    const flippedPair: SwapPair = {
       fromWalletId: toWalletId,
       fromTokenId: toTokenId,
       toWalletId: fromWalletId,
-      toTokenId: fromTokenId,
+      toTokenId: fromTokenId
+    }
+    // The amount moves with its asset below, so it needs no conversion:
+    convertedPairRef.current = flippedPair
+
+    // Flip params:
+    navigation.setParams({
+      ...flippedPair,
       // Update the error state:
       ...getNewErrorInfo('asset')
     })
@@ -570,15 +646,6 @@ export const SwapCreateScene: React.FC<Props> = props => {
         // Update the error state:
         ...getNewErrorInfo('asset')
       })
-
-      // Make sure to update the values if the wallet change is for the input
-      // field that has a native amount:
-      if (direction === 'from' && inputNativeAmountFor === 'from') {
-        fromInputRef.current?.triggerConvertValue()
-      }
-      if (direction === 'to' && inputNativeAmountFor === 'to') {
-        toInputRef.current?.triggerConvertValue()
-      }
     }
   )
 
