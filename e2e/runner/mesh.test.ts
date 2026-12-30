@@ -18,6 +18,7 @@ import { type LeaseHandle, type MasonView, MasonWatch } from './masonOutage'
 import {
   allMatchesExcluded,
   candidates,
+  checkBrowserListed,
   excludedSet,
   isExcluded,
   leaseDevice,
@@ -1018,5 +1019,64 @@ describe('procureBrowser', () => {
       name: 'Blocked',
       message: 'no free browser on mason.example.test'
     })
+  })
+
+  it('ends its wait when its signal is aborted, asking no more', async () => {
+    const stop = new AbortController()
+    let asked = 0
+    await assert.rejects(
+      procureBrowser(
+        {
+          devices: async () => {
+            asked += 1
+            return []
+          },
+          lease: async () => {
+            throw new Error('nothing to lease')
+          }
+        },
+        {
+          target: 'x',
+          ttlSec: 60,
+          holder: 'h',
+          signal: stop.signal,
+          wait: {
+            minutes: 1,
+            clock: () => 0,
+            sleep: async () => {
+              stop.abort(new Error('stopped'))
+              await new Promise(() => {})
+            }
+          }
+        }
+      ),
+      /^Error: stopped$/
+    )
+    assert.equal(asked, 1)
+  })
+
+  it('is checked for in the listing, where one that is only busy will do', () => {
+    const none = excludedSet()
+    const busy = web('a@lab', { lease: { holder: 'x' } })
+    checkBrowserListed([phone('p@lab'), busy], none, 'here')
+    assert.throws(
+      () => {
+        checkBrowserListed(
+          [phone('p@lab'), web('g@lab', { features: ['gpu'] })],
+          none,
+          'here'
+        )
+      },
+      { name: 'Blocked', message: 'no browser on here' }
+    )
+    assert.throws(
+      () => {
+        checkBrowserListed([busy], excludedSet(['a@lab']), 'here')
+      },
+      {
+        name: 'Blocked',
+        message: 'no browser that is not excluded on here (excluded: a@lab)'
+      }
+    )
   })
 })
