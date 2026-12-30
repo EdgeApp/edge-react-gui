@@ -262,6 +262,23 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["platform/network/offline#loginAndRecover"]
+    },
+    {
+      "id": "LANE28",
+      "name": "walletconnect-session",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["walletconnect/session/evm#connectSignDisconnect"]
+    },
+    {
+      "id": "LANE29",
+      "name": "walletconnect-first-pairing",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "note": "Fails until https://github.com/EdgeApp/edge-react-gui/issues/6422 is fixed: the first WalletConnect pairing times out once the app has been open about 10 seconds.",
+      "scenarios": ["walletconnect/session/firstPairing#afterIdle"]
     }
   ]
 }
