@@ -40,9 +40,8 @@ const PLAIN: Asked = {
 
 /**
  * Two assets whose codes other chains have too, as their own coins'. The app
- * offers those chains' wallets instead, or none (`SHARED_CODES_ISSUE` in
- * core/appLinks.ts). The scenario stays strict, in a lane of its own whose note
- * says so, until that is fixed.
+ * offers those chains' wallets instead, or none. The scenario stays strict, in a
+ * lane of its own whose note names the issue, until that is fixed.
  */
 const SHARED: Asked = {
   codes: 'BTC-ETH_ETH',
