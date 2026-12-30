@@ -218,7 +218,10 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": ["accounts/security/otp#enableAndLogin"]
+      "scenarios": [
+        "accounts/security/otp#enableAndLogin",
+        "accounts/security/otpSync#enabledElsewhere"
+      ]
     },
     {
       "id": "LANE23",
