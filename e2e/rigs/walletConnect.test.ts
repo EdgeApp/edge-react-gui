@@ -9,7 +9,7 @@ import { CheckpointFailure, HarnessError } from '../core/result'
 import { makeFakeClock } from '../test/fakeClock'
 import { fakeServerLog } from '../test/fakeControl'
 import { commandFailure } from '../test/fakeDevice'
-import { LOG_HOSTS } from '../test/fakeWebLog'
+import { LOG_HOSTS, logLine } from '../test/fakeWebLog'
 import { newPairingLink } from './dapp'
 import { launchCleared } from './launch'
 import { outlast } from './outlast'
@@ -89,6 +89,9 @@ function bench(...screens: HierarchyNode[]): Bench {
       calls.push(`tap ${id ?? text}`)
       if (id != null && id === missing.id) throw commandFailure('not found')
     },
+    killApp: async () => {
+      calls.push('kill')
+    },
     swipe: async ({ start, end }: { start: string; end: string }) => {
       calls.push(`swipe ${start} to ${end}`)
     },
@@ -101,6 +104,7 @@ function bench(...screens: HierarchyNode[]): Bench {
   const ctx = {
     device: () => device,
     platform: () => 'ios',
+    app: () => 'edge',
     log: (line: string) => logs.push(line),
     secret: () => 'the-id',
     stack: {
@@ -296,19 +300,10 @@ describe('withProjectId', () => {
 })
 
 describe('launchOnServedKeys', () => {
-  const asked = (over: { headers?: object; status?: number } = {}): string =>
-    JSON.stringify({
-      request: {
-        host: new URL(LOG_HOSTS.info).hostname,
-        method: 'GET',
-        uri: '/v1/infoRollup/edge?os=ios',
-        headers: {
-          'User-Agent': ['CFNetwork/1'],
-          'X-Timestamp': ['1'],
-          ...over.headers
-        }
-      },
-      status: over.status ?? 200
+  const asked = ({ isSigned = true, status = 200 } = {}): string =>
+    logLine('info', undefined, status, {
+      uri: '/v1/infoRollup/edge?os=ios',
+      headers: isSigned ? { 'X-Timestamp': ['1'] } : {}
     })
 
   it('launches again once the app has its keys, and not on an earlier request', async () => {
@@ -319,9 +314,20 @@ describe('launchOnServedKeys', () => {
     })
     await launchOnServedKeys(b.ctx, 'phone', b.clock)
     expect(launches).toHaveBeenCalledTimes(2)
-    expect(b.calls.every(call => call === 'see Hi')).toBe(true)
     // For 5 s, a look and its pause taking 2:
-    expect(b.calls).toHaveLength(3)
+    expect(b.calls).toEqual(['kill', ...Array(3).fill('see Hi')])
+  })
+
+  it('takes no request of the app that was open before for the launch’s', async () => {
+    const b = bench(screen())
+    Object.assign(b.ctx.device('phone'), {
+      killApp: async () => {
+        b.webLog.push(asked())
+      }
+    })
+    await expect(launchOnServedKeys(b.ctx, 'phone', b.clock)).rejects.toThrow(
+      /did not get its keys from the stack/
+    )
   })
 
   it('fails when the app never gets its keys', async () => {
@@ -331,7 +337,7 @@ describe('launchOnServedKeys', () => {
       b.webLog.push(
         // Refused, and the unsigned request that follows, which has no keys:
         asked({ status: 401 }),
-        asked({ headers: { 'X-Timestamp': undefined } })
+        asked({ isSigned: false })
       )
     })
     await expect(launchOnServedKeys(b.ctx, 'phone', b.clock)).rejects.toThrow(

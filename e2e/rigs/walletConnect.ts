@@ -15,7 +15,7 @@ import { CheckpointFailure, HarnessError } from '../core/result'
 import { accessLines, appRequests } from '../core/serverChecks'
 import { newPairingLink } from './dapp'
 import { launchCleared, WELCOME_TEXT } from './launch'
-import { closeErrorDropdown, openAppLink } from './links'
+import { closeErrorDropdown, openAppLink, WC_SETTLE_MS } from './links'
 import { outlast } from './outlast'
 import { pollUntil, type WaitClock } from './pollUntil'
 import { screenOf } from './readHierarchy'
@@ -31,9 +31,6 @@ const KEYS_DOC = 'edge'
 
 /** What the app says when no proposal comes (`initSession`'s 20 s). */
 const PAIRING_TIMEOUT = 'Timeout of 20000ms exceeded'
-
-/** The app gives a pairing 20 s, plus 5 for the picker or the error to show. */
-export const PICKER_MS = 25000
 
 /**
  * How much longer an error of the first link is waited for: an app that took
@@ -188,7 +185,9 @@ export async function withProjectId(
 /**
  * Launches the app so that it runs on the keys the stack serves now. The app
  * starts on the keys it saved, and saves those it is served for its next
- * launch, so it takes one launch to fetch them and one to use them.
+ * launch, so it takes one launch to fetch them and one to use them. The app the
+ * runner left open is stopped first, since its own request for them would pass
+ * for the first launch's.
  */
 export async function launchOnServedKeys(
   ctx: EdgeE2eContext,
@@ -196,6 +195,7 @@ export async function launchOnServedKeys(
   clock: WaitClock = {}
 ): Promise<void> {
   const { control, hosts } = ctx.stack
+  await ctx.device(role).killApp({ appId: ctx.app(role) })
   const { to: since } = await control.serverLog('caddy', 'end')
   await launchCleared(ctx, role)
   await pollUntil(
@@ -304,7 +304,7 @@ async function pairOnce(
   return await awaitPicker(
     ctx.device(role),
     walletName,
-    opened + PICKER_MS - now(),
+    opened + WC_SETTLE_MS - now(),
     clock
   )
 }
@@ -323,7 +323,7 @@ export async function pairFirstTime(
   if (missed == null) return
   throw new CheckpointFailure(
     `The first WalletConnect pairing brought no wallet picker within ${
-      PICKER_MS / 1000
+      WC_SETTLE_MS / 1000
     } s: ${whyNoPicker(missed)}`
   )
 }
@@ -375,13 +375,16 @@ export async function pickWallet(
   ])
 }
 
-/** The rows a request to move money would have, and a message has not. */
+/** The rows of a transaction, each of which the sheet leaves out at zero. */
 export const MONEY_ROWS = ['Amount', 'Network Fee', 'Max Total']
 
 /**
  * Confirms the request on the app's "Smart Contract Call" sheet, which also
  * shows a message to sign, by its slider. A request with an amount or a fee is
- * a transaction, which no scenario here ever confirms.
+ * a transaction, which no scenario here ever confirms. One without them may
+ * still move money, as a signed token permit does. So this is for accounts
+ * without funds only, and the lint (`SPEND_RIG`, core/lint.ts) keeps this rig
+ * out of specs on secret worlds.
  */
 export async function confirmMessage(
   ctx: EdgeE2eContext,
