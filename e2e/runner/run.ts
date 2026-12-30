@@ -138,7 +138,11 @@ import {
   makeOneRunSeed,
   type OneRunKeys
 } from './oneRun'
-import { makePhotoLibrary, type PhotoLibrary, type PhotoPhone } from './photos'
+import {
+  makePhotoLibrary,
+  type PhotoLibrary,
+  type ScenarioPhone
+} from './photos'
 import { hide } from './redact'
 import type { WorldStore } from './secretWorlds'
 import { NEVER_INTERRUPTED, onInterrupt, type RunSignals } from './signals'
@@ -1289,10 +1293,10 @@ export async function runTest(
       })
       phase = undefined
     }
+    const phones: Record<string, ScenarioPhone> = {}
+    for (const { role, device } of leased)
+      phones[role] = { id: device.device.id, platform, appId }
     if (needs.photos === true) {
-      const phones: Record<string, PhotoPhone> = {}
-      for (const { role, device } of leased)
-        phones[role] = { id: device.device.id, platform, appId }
       const { takeOver } = watch
       photoLibrary = makePhotoLibrary({
         runDir,
@@ -1308,12 +1312,7 @@ export async function runTest(
     if (needs.network === true) {
       const { takeOver } = watch
       network = makePhoneNetwork({
-        phones: Object.fromEntries(
-          leased.map(({ role, device }) => [
-            role,
-            { id: device.device.id, platform, appId }
-          ])
-        ),
+        phones,
         noCaptures,
         takeOver,
         say,

@@ -592,7 +592,7 @@ async function removeOnAndroid(removal: Removal): Promise<Outcome> {
 // The library:
 
 /** A scenario's phone, by its role. */
-export interface PhotoPhone {
+export interface ScenarioPhone {
   id: string
   platform: Platform
   /** The app the scenario runs, which the attach names. */
@@ -603,7 +603,7 @@ export interface PhotoLibraryDeps {
   runDir: string
   runId: string
   say: (line: string) => void
-  phones: Record<string, PhotoPhone>
+  phones: Record<string, ScenarioPhone>
   /**
    * Takes the phones over from the scenario (`MasonWatch.takeOver`): answers
    * the client the removal goes through, and when the scenario's calls in
@@ -821,7 +821,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
    */
   const attach = async (
     client: DevicesClient,
-    { id, platform, appId }: PhotoPhone,
+    { id, platform, appId }: ScenarioPhone,
     /** Throws once there is no time for another try. */
     mayGoOn: () => void
   ): Promise<EdgeDevice> => {
@@ -853,7 +853,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
    */
   const leave = async (
     client: DevicesClient,
-    phone: PhotoPhone,
+    phone: ScenarioPhone,
     device: EdgeDevice | undefined
   ): Promise<void> => {
     const tries: Array<() => Promise<unknown>> = [
@@ -890,7 +890,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
   /** Removes one phone's images and settles each of them. Never rejects. */
   const clean = async (
     client: DevicesClient,
-    phone: PhotoPhone,
+    phone: ScenarioPhone,
     own: Image[]
   ): Promise<void> => {
     let isOver = false

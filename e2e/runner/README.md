@@ -859,8 +859,9 @@ it; a test file of another checkout blocks. In order:
    when Mason refuses: its listing says only that a phone has a Wi-Fi
    address, not that the conditioner shapes that network. A phone that Mason
    lists without `trafficShaping` is passed over, and said, when a phone is
-   leased. When the scenario has ended, a shape it left is reset, once its
-   calls in flight have ended or `TAKE_OVER_MS` has passed. When Mason does not
+   leased. When the scenario has ended, a shape it left is reset, once
+   the calls in flight have ended or `TAKE_OVER_MS` has passed. A shape that
+   Mason failed is reset too, since it may still hold. When Mason does not
    answer that reset, the phone's session is ended and the reset sent again on
    a new one. Each try has `RESTORE_MS`, 20 seconds. Only an answered reset
    counts: Mason resets a phone whose session ends too, but answers the detach
