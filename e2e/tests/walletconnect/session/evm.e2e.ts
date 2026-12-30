@@ -23,7 +23,7 @@ import {
 
 const WALLET = 'Dapp Wallet'
 
-/** The WalletConnect scene's button, and its list of sessions. */
+/** The WalletConnect scene's button. */
 const NEW_CONNECTION = 'New Connection'
 
 /**

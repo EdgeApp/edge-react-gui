@@ -15,6 +15,7 @@ import {
   USERNAME_INPUT
 } from './login'
 import { outlast } from './outlast'
+import type { WaitClock } from './pollUntil'
 import { noBounds, notInHierarchy, tapCenter, tapFirm } from './tap'
 import { waitGone } from './waitGone'
 
@@ -75,9 +76,9 @@ export async function outlastSceneSave(
   ctx: EdgeE2eContext,
   shown: ElementSelector,
   role?: string,
-  now: () => number = Date.now
+  clock?: WaitClock
 ): Promise<void> {
-  await outlast(ctx, shown, SCENE_SAVE_MS, role, now)
+  await outlast(ctx, shown, SCENE_SAVE_MS, role, clock)
 }
 
 /** What the PIN login screen offers on a phone with an enrolled face or finger. */

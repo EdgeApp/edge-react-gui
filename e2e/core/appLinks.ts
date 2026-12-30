@@ -53,6 +53,17 @@ const WC_PAIRING = wcPairingUri(
   'eee1c883447af86b36108b04acec06bb1675244b51ab76a136c5ca8496ea3d96'
 )
 
+/** The issue the first pairing fails on, once the app has been open a while. */
+export const FIRST_PAIRING_ISSUE =
+  'https://github.com/EdgeApp/edge-react-gui/issues/6422'
+
+/**
+ * The issue a request for a Bitcoin or an Ether address fails on: the app
+ * offers the wallets of other chains that use the code too, or none.
+ */
+export const SHARED_CODES_ISSUE =
+  'https://github.com/EdgeApp/edge-react-gui/issues/6424'
+
 /** The host of the dapp the WalletConnect scenarios pair with, as the app lists it. */
 export const DAPP_HOST = 'playground.thirdweb.com'
 
