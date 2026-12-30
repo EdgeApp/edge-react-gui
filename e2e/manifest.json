@@ -889,6 +889,56 @@
       "file": "e2e/tests/accounts/security/otp.e2e.ts"
     },
     {
+      "id": "accounts/security/otpSync#enabledElsewhere",
+      "title": "2FA turned on by another device reaches a signed-in phone, which then signs in by password without being asked for a code",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/OtpSettingsScene.tsx",
+        "src/components/scenes/OtpRepairScene.tsx",
+        "src/components/services/EdgeContextCallbackManager.tsx",
+        "src/actions/AccountActions.tsx",
+        "src/cli/engine/routes/otp.ts",
+        "e2e/rigs/twoFactor.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "accounts/security/otpSync",
+      "file": "e2e/tests/accounts/security/otpSync.e2e.ts"
+    },
+    {
       "id": "components/textInputs/launch#opens",
       "title": "A launch link opens the text fields by themselves, and the next launch is the normal app",
       "kind": "integration",
