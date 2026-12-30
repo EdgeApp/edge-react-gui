@@ -112,7 +112,10 @@ export interface EdgeE2eSpec {
   /** The worlds the runner restores before the scenario. */
   fixtures?: string[]
   apps: AppKind[]
-  /** Third-party keys the test reads with `ctx.secret`; none today. */
+  /**
+   * Third-party keys the test reads with `ctx.secret`, such as the WalletConnect
+   * project id; without one the run is blocked.
+   */
   secrets?: string[]
   /**
    * The scenarios run this checkout's own CLI against their stack, through
