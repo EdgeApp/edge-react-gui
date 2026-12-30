@@ -853,11 +853,22 @@ it; a test file of another checkout blocks. In order:
    may still show its pictures. The removal itself never throws, so the
    phones are released and the stack goes down whatever fails in it. Nothing
    ever clears a phone's library.
+   For a spec with `network: true`, `ctx.network` (`network.ts`) shapes the
+   phone's traffic through Mason's conditioner. Before the scenario starts,
+   the runner sets a shape of 1 ms on each phone and clears it, and blocks
+   when Mason refuses: its listing says only that a phone has a Wi-Fi
+   address, not that the conditioner shapes that network. When the scenario
+   has ended, a shape it left is cleared, or else the phone's session is
+   ended, which clears it too, each within `RESTORE_MS`, 20 seconds. A phone
+   that may still be shaped is a harness error that names its role.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
 10. Every lease is released, in reverse order, and a stack the run brought
-    up is taken down, whatever happened. After a scenario on a secret world,
+    up is taken down, whatever happened. On a stack it was given with
+    `--stack`, which goes on, a run first stops its app, within
+    `HIDE_KEYS_MS`: left signed in, it would go on syncing with the stack of
+    the next run. An app that does not stop is said, and changes no result. After a scenario on a secret world,
     the app is cleared first (`clearState`, or an uninstall when that fails),
     so the phone's next holder finds no sign-in; when both fail, the run is
     a harness error. A SIGINT (Ctrl-C), a SIGTERM (a
@@ -981,8 +992,9 @@ After a scenario that ended as a harness error, whose own cleanup a stray error
 or an outage may have cut off, the lane puts the phone back itself: the
 notifications away, the home screen up, and no recording left running.
 
-Images a scenario added to the photo library are removed before the next one
-starts. An interrupted `lane run` removes them before it exits, then stops an
+Images a scenario added to the photo library are removed, and a shape it left on
+the phone's network is cleared, before the next one starts. An interrupted
+`lane run` does both before it exits, then stops an
 app that shows a key or a seed, and starts no other scenario. `lanes run`
 passes a Ctrl-C on as a SIGTERM, which a lane that is already doing so takes as
 the same interrupt; a second Ctrl-C, or a second SIGTERM, exits at once and can

@@ -35,6 +35,7 @@ import {
   worstStatus
 } from './lanes'
 import { loadSpec } from './load'
+import { RESTORE_MS } from './network'
 import { CLEAN_MS, LEAVE_MS, TAKE_OVER_MS } from './photos'
 import { forgetAll, remember, rememberRunKey } from './redact'
 import { EVM_SETTLE_MS } from './secretWorlds'
@@ -243,6 +244,53 @@ function occupy(b: Bench, id = 'lease-9@lab', label = 'someone'): void {
   b.fake.devices.phones[0].lease = id
 }
 
+describe("lane run with a phone's network", () => {
+  const CUT =
+    "await ctx.network.shape('phone', ctx.device('phone'), { lossPct: 100 })"
+  const shapes = (b: Bench): string[] =>
+    b.fake.devices.commands
+      .map(({ name }) => name)
+      .filter((command: string) => command.endsWith('TrafficShape'))
+  const SET_AND_RESET = ['setTrafficShape', 'resetTrafficShape']
+
+  it('restores it before the next scenario, which may declare no network', async () => {
+    const other = 'cat/other'
+    const b = await bench({
+      lane: { scenarios: [`${SPEC}#one`, `${other}#two`] },
+      specs: {
+        [SPEC]: specOf(
+          SPEC,
+          { one: `async ctx => { ${CUT}; return 'passed' }` },
+          'network: true,'
+        ),
+        [other]: specOf(other, { two: PASS })
+      }
+    })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.deepEqual(shapes(b), [...SET_AND_RESET, ...SET_AND_RESET])
+  })
+
+  it('restores it on a signal, though the ending lane attaches no phone else', async () => {
+    const b = await bench({
+      scenarios: {
+        one: `async ctx => { ${CUT}; globalThis.edgeE2eSignals.send('SIGTERM'); for (;;) await ctx.device('phone').tapOn({ text: 'mine' }) }`,
+        two: PASS
+      },
+      extra: 'network: true,'
+    })
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    ;(globalThis as any).edgeE2eSignals = signals
+    const atExit = signals.exited.then(() => shapes(b))
+    const answer = await b.lane()
+    assert.deepEqual(await atExit, [...SET_AND_RESET, ...SET_AND_RESET])
+    assert.deepEqual(signals.exits, [143])
+    assert.match(laneJson(answer).networkUnchecked ?? '', /phone was cut/)
+    assert.equal(laneJson(answer).scenarios[1].runDir, undefined)
+  })
+})
+
 describe('lane run with images in the photo library', () => {
   const ELEVEN = JSON.stringify(
     Object.fromEntries('abcdefghijk'.split('').map(name => [name, name]))
@@ -393,7 +441,9 @@ describe('lane run with images in the photo library', () => {
     assert.deepEqual(waits, [TAKE_OVER_MS, CLEAN_MS, LEAVE_MS, LEAVE_MS])
     assert.deepEqual(states(laneDir), Array(11).fill('left'))
     const longest = waits.reduce((sum, ms) => sum + ms, 0)
-    assert.ok(longest + HIDE_KEYS_MS + 40_000 <= INTERRUPTED_WAIT_MS)
+    assert.ok(
+      longest + 2 * RESTORE_MS + HIDE_KEYS_MS + 40_000 <= INTERRUPTED_WAIT_MS
+    )
   })
 
   it('is forgotten once its scenario ended, so an ending lane attaches no phone for the next', async () => {

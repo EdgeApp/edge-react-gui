@@ -157,7 +157,8 @@ describe('the real harness', () => {
       fake.devices.seen.filter(
         row => row.method === method && path.test(row.path)
       ).length
-    assert.equal(sent('POST', /\/attach$/), 2)
+    // The setup's, the scenario's, and the one that stops the app:
+    assert.equal(sent('POST', /\/attach$/), 3)
     assert.equal(sent('POST', /^leases$/), 1)
     assert.equal(sent('DELETE', /^leases\//), 1)
     assert.equal(sent('POST', /\/renew$/), 0)

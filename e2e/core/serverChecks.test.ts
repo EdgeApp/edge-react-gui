@@ -8,7 +8,8 @@ import {
   EXCHANGE_INFO,
   poll,
   pollPushDevice,
-  requireAsked
+  requireAsked,
+  stackRequests
 } from './serverChecks'
 
 const INFO = 'https://info.p07.edgetest.co'
@@ -66,6 +67,55 @@ describe('accessLines', () => {
         userAgent: ''
       }
     ])
+  })
+})
+
+describe('stackRequests', () => {
+  const HOSTS = {
+    login: 'https://login.p07.edgetest.co',
+    info: INFO,
+    sync: 'https://sync.p07.edgetest.co'
+  }
+
+  const ANDROID = 'okhttp/4.12.0'
+  const hostsOf = (text: string, platform: 'android' | 'ios'): string[] =>
+    stackRequests(text, HOSTS, platform).map(({ host }) => host.split('.')[0])
+
+  it("answers the app's requests to login, info and sync alone", () => {
+    const text = [
+      line('login.p07.edgetest.co', 'POST', '/api/v2/login', APP),
+      line('sync.p07.edgetest.co', 'GET', '/api/v2/store/x', APP),
+      line('info.p07.edgetest.co', 'GET', '/v1/a', APP),
+      line('info.p07.edgetest.co', 'GET', '/v1/a', 'node-fetch'),
+      line('rates.p07.edgetest.co', 'POST', '/v3/rates', APP),
+      // A dead socket, which Caddy logs minutes after the phone was cut:
+      line('change.p07.edgetest.co', 'GET', '/', APP)
+    ].join('\n')
+    expect(hostsOf(text, 'ios')).toEqual(['login', 'sync', 'info'])
+    expect(hostsOf('', 'ios')).toEqual([])
+  })
+
+  it("counts the phone's own kind of client, native or web view, and no scanner", () => {
+    const text = [
+      line('login.p07.edgetest.co', 'GET', '/', 'Mozilla/5.0 (Windows NT 10)'),
+      line('login.p07.edgetest.co', 'GET', '/', 'Mozilla/5.0 (X11; Linux)'),
+      line('login.p07.edgetest.co', 'GET', '/'),
+      line('info.p07.edgetest.co', 'GET', '/v1/a', ANDROID),
+      line(
+        'sync.p07.edgetest.co',
+        'GET',
+        '/api/v2/store/x',
+        'Mozilla/5.0 (Linux; Android 17; Pixel 6 Pro; wv)'
+      ),
+      line(
+        'login.p07.edgetest.co',
+        'POST',
+        '/api/v2/login',
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)'
+      )
+    ].join('\n')
+    expect(hostsOf(text, 'android')).toEqual(['info', 'sync'])
+    expect(hostsOf(text, 'ios')).toEqual(['login'])
   })
 })
 

@@ -610,7 +610,7 @@ describe('settleWalletConnect', () => {
     )
     await expect(failing).rejects.toThrow(
       new CheckpointFailure(
-        `Another error dropdown is up once WalletConnect's has closed: ${second}`
+        `Another error dropdown is up once the one WalletConnect left has closed: ${second}`
       )
     )
     await expect(failing).rejects.toBeInstanceOf(CheckpointFailure)
