@@ -270,6 +270,7 @@ describe('readLanes', () => {
       [{ with: ['a=b'] }, 'things LANE1: with must map modules to refs'],
       [{ with: { a: '' } }, 'things LANE1: with must map modules to refs'],
       [{ note: '' }, 'things LANE1: note must be a text'],
+      [{ note: 1 }, 'things LANE1: note must be a text'],
       [{ scenarios: 'one' }, 'things LANE1: scenarios must list scenario ids'],
       [{ scenarios: [1] }, 'things LANE1: scenarios must list scenario ids'],
       [{ iosclass: 'ios-phone' }, 'things LANE1: has no field iosclass']
