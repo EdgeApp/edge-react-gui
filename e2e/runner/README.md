@@ -870,7 +870,8 @@ it; a test file of another checkout blocks. In order:
    even when that failed. A phone that may still be shaped is a harness error
    that names its role.
    For a spec with `browser: true`, the runner also leases a free browser
-   without a GPU, waiting for one as for a phone, and attaches it with no
+   without a GPU, waiting for one as for a phone (a target that lists none it
+   may take blocks before the build), and attaches it with no
    captures for `ctx.browser`. It is the scenario's own, in a lane too, and
    is released when the scenario ends.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
@@ -1010,9 +1011,9 @@ notifications away, the home screen up, and no recording left running.
 Images a scenario added to the photo library are removed, and a shape it left on
 the phone's network is cleared, and its browser is released, before the next one
 starts. When the phone may still be shaped after that, the lane stops, and its
-other scenarios are not run. An interrupted `lane run` does all of that before it
-exits, then stops an
-app that shows a key or a seed, and starts no other scenario. `lanes run`
+other scenarios are not run. An interrupted `lane run` removes the images and
+clears the shape before it exits, then stops an app that shows a key or a seed
+and lets the browser go, and starts no other scenario. `lanes run`
 passes a Ctrl-C on as a SIGTERM, which a lane that is already doing so takes as
 the same interrupt; a second Ctrl-C, or a second SIGTERM, exits at once and can
 leave the images, the key on the screen, or the shared phone's network cut.
@@ -1151,8 +1152,8 @@ its own stack and phone:
 
 Ctrl-C (or SIGTERM, or the SIGHUP of a terminal that closes) starts no more
 lanes and ends those that run, which first remove a scenario's images, restore
-its phone's network and stop an app that shows a key or a seed. For up to five
-minutes
+its phone's network, stop an app that shows a key or a seed and let its browser
+go. For up to five minutes
 (`INTERRUPTED_WAIT_MS`) the command waits for them and then lets go of each
 one's phone and stack, as for any lane whose process ended early (below), even
 when the Ctrl-C also ended the `tee` its output goes to. Those lanes count as

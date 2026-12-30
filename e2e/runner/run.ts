@@ -130,6 +130,7 @@ import type { Loaded } from './load'
 import { MasonWatch, outageOf, spanOf } from './masonOutage'
 import {
   allMatchesExcluded,
+  checkBrowserListed,
   excludedSet,
   type Held,
   isPhysical,
@@ -730,15 +731,13 @@ export async function runTest(
   let showing: InstalledApp[] = []
 
   let browserEnd: Promise<void> | undefined
-  /** Detaches the scenario's browser and lets it go, once. */
+  /** Lets the scenario's browser go, once, which ends its session too. */
   const endBrowser = async (): Promise<void> => {
     browserEnd ??= (async () => {
       // One still being leased when a signal ends a lane is let go too:
       await procuring?.catch(() => undefined)
       const devices = watch?.client
       if (browser == null || devices == null) return
-      // The release alone would do, so a detach that fails changes nothing:
-      await devices.detach(browser.device.id).catch(() => undefined)
       await releaseHeld(devices, browser, say)
     })()
     await browserEnd
@@ -1068,6 +1067,10 @@ export async function runTest(
       },
       shapesNetwork: needs.network === true
     })
+    if (needs.browser === true) {
+      setPhase('lease', 'browser')
+      checkBrowserListed(listing, excluded, devices.name)
+    }
     phase = undefined
     // A stack taken with --stack is read now, before any build: a scenario
     // on a stack of the other push mode would wait for a push the stack
@@ -1352,26 +1355,6 @@ export async function runTest(
     const problem = harness.handoffProblem(spec, scenario, handoff)
     if (problem != null) throw new Blocked(problem)
     phase = undefined
-    // The CLI's session, before the scenario's containment: a session that
-    // cannot be set up (its home, the bundle's copy or cli.log) is a setup
-    // failure, reported where it happened.
-    let cliSession: CliSession | undefined
-    let oneRunKeys: OneRunKeys | undefined
-    if (edgeCli != null) {
-      setPhase('cli')
-      // Each session signs with the stack's own cli pair:
-      if (stackKeys == null) throw new Blocked(noStackKeys(stack.name))
-      const { open } = edgeCli
-      const session = { stackName: stack.name, runDir, key: stackKeys.cli }
-      cliSession = open(session)
-      oneRunKeys = makeOneRunKeys({
-        cli: cliSession,
-        open: () => open({ ...session, answers: false }),
-        runId,
-        now: deps.clock
-      })
-      phase = undefined
-    }
     const phones: Record<string, ScenarioPhone> = {}
     for (const { role, device } of leased)
       phones[role] = { id: device.device.id, platform, appId }
@@ -1416,6 +1399,27 @@ export async function runTest(
           ...NO_CAPTURES
         })
       )
+      phase = undefined
+    }
+    // The CLI's session, before the scenario's containment: a session that
+    // cannot be set up (its home, the bundle's copy or cli.log) is a setup
+    // failure, reported where it happened. It is the last step that opens
+    // anything, since only the code below closes it.
+    let cliSession: CliSession | undefined
+    let oneRunKeys: OneRunKeys | undefined
+    if (edgeCli != null) {
+      setPhase('cli')
+      // Each session signs with the stack's own cli pair:
+      if (stackKeys == null) throw new Blocked(noStackKeys(stack.name))
+      const { open } = edgeCli
+      const session = { stackName: stack.name, runDir, key: stackKeys.cli }
+      cliSession = open(session)
+      oneRunKeys = makeOneRunKeys({
+        cli: cliSession,
+        open: () => open({ ...session, answers: false }),
+        runId,
+        now: deps.clock
+      })
       phase = undefined
     }
     stopIfInterrupted()
