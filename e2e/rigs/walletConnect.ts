@@ -1,10 +1,16 @@
-import { walletConnectLinkOf } from '../core/appLinks'
+import { asArray, asObject, asOptional, asString, asUnknown } from 'cleaners'
+
+import { errorMessage } from '../../src/util/errorMessage'
+import { FIRST_PAIRING_ISSUE, walletConnectLinkOf } from '../core/appLinks'
 import type { EdgeE2eContext } from '../core/context'
 import {
+  type EdgeDevice,
   ELEMENT_TIMEOUT_MS,
   findInHierarchy,
-  hierarchyTexts
+  hierarchyTexts,
+  isCommandFailure
 } from '../core/device'
+import { dropdownMessages } from '../core/invariants'
 import { CheckpointFailure, HarnessError } from '../core/result'
 import { accessLines, appRequests } from '../core/serverChecks'
 import { newPairingLink } from './dapp'
@@ -12,6 +18,8 @@ import { launchCleared, WELCOME_TEXT } from './launch'
 import { closeErrorDropdown, openAppLink } from './links'
 import { outlast } from './outlast'
 import { pollUntil, type WaitClock } from './pollUntil'
+import { screenOf } from './readHierarchy'
+import { readUntil } from './readUntil'
 import { noBounds, notInHierarchy, tapFirm, tapOneOf } from './tap'
 
 /** The secret of the testing project that holds the app's WalletConnect project id. */
@@ -21,16 +29,22 @@ export const PROJECT_ID_SECRET = 'WALLETCONNECT_PROJECT_ID'
 const KEYS_DB = 'info_keys'
 const KEYS_DOC = 'edge'
 
-/** The issue the first pairing fails on, once the app has been open a while. */
-export const FIRST_PAIRING_ISSUE = 'edge-react-gui issue 6422'
-
 /** What the app says when no proposal comes (`initSession`'s 20 s). */
 const PAIRING_TIMEOUT = 'Timeout of 20000ms exceeded'
 
 /** The app gives a pairing 20 s, plus 5 for the picker or the error to show. */
 export const PICKER_MS = 25000
 
-/** The request the app fetches its keys with, signed or not. */
+/**
+ * How much longer an error of the first link is waited for: an app that took
+ * the link late starts its 20 s late.
+ */
+const LATE_ERROR_MS = 10000
+
+/**
+ * The request the app fetches its keys with, which it signs. When that fails it
+ * asks for the same path unsigned, which brings the public settings and no keys.
+ */
 const KEYS_PATH = '/v1/infoRollup/edge'
 
 /** How long a launch may take to ask for its keys: it first asks to be attested. */
@@ -53,29 +67,36 @@ const SLIDE_MS = 1200
 
 const SLIDER = 'confirmSliderThumb'
 
-interface KeysDoc {
-  _id: string
-  layers?: Array<{ keys?: Record<string, unknown> }>
-  [field: string]: unknown
-}
+/** The document, whose other fields go back as they were read. */
+const asKeysDoc = asObject({
+  _id: asString,
+  layers: asArray(
+    asObject({ keys: asOptional(asObject(asUnknown), () => ({})) }).withRest
+  )
+}).withRest
+type KeysDoc = ReturnType<typeof asKeysDoc>
 
 /** A fresh read of the app's keys. */
-async function readKeys(
-  ctx: EdgeE2eContext
-): Promise<KeysDoc & Required<Pick<KeysDoc, 'layers'>>> {
-  const docs = (await ctx.stack.control.find(KEYS_DB, {
-    _id: KEYS_DOC
-  })) as KeysDoc[]
+async function readKeys(ctx: EdgeE2eContext): Promise<KeysDoc> {
+  const docs = await ctx.stack.control.find(KEYS_DB, { _id: KEYS_DOC })
   const doc = docs.find(({ _id }) => _id === KEYS_DOC)
-  if (doc?.layers == null)
+  if (doc == null)
     throw new HarnessError(`The stack has no ${KEYS_DB} for the app`)
-  return { ...doc, layers: doc.layers }
+  try {
+    return asKeysDoc(doc)
+  } catch (error: unknown) {
+    throw new HarnessError(
+      `The stack's ${KEYS_DB} for the app has an unexpected shape: ${errorMessage(
+        error
+      )}`
+    )
+  }
 }
 
 /** Changes the keys in every layer of what `readKeys` answered. */
 async function editKeys(
   ctx: EdgeE2eContext,
-  doc: Awaited<ReturnType<typeof readKeys>>,
+  doc: KeysDoc,
   edit: (keys: Record<string, unknown>) => Record<string, unknown>
 ): Promise<void> {
   const layers = doc.layers.map(layer => ({
@@ -108,14 +129,13 @@ async function removeProjectId(
         await readKeys(ctx),
         ({ [PROJECT_ID_SECRET]: _id, ...keys }) => keys
       )
-      if (tries > 1)
-        ctx.log(`took ${PROJECT_ID_SECRET} out of the stack's keys`)
+      ctx.log(`took ${PROJECT_ID_SECRET} out of the stack's keys`)
       return
     } catch (error: unknown) {
-      if (now() >= deadline) return messageOf(error)
+      if (now() >= deadline) return errorMessage(error)
       if (tries === 1)
         ctx.log(
-          `could not take ${PROJECT_ID_SECRET} out of the stack's keys, trying again: ${messageOf(
+          `could not take ${PROJECT_ID_SECRET} out of the stack's keys, trying again: ${errorMessage(
             error
           )}`
         )
@@ -124,14 +144,13 @@ async function removeProjectId(
   }
 }
 
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error)
-
 /**
  * Runs `fn` with the app's WalletConnect project id among the keys the stack
  * serves, which has none by itself, and takes it out again, however `fn` ends:
  * a stack may go on for other runs, and the id is a secret. When it cannot, the
  * run is a harness error that says the id is still there, and how `fn` ended.
+ * A run that a signal or a stray error ends exits without waiting for this, so
+ * the log says beforehand what to do about it.
  */
 export async function withProjectId(
   ctx: EdgeE2eContext,
@@ -141,6 +160,9 @@ export async function withProjectId(
   const projectId = ctx.secret(PROJECT_ID_SECRET)
   const doc = await readKeys(ctx)
   let failure: { error: unknown } | undefined
+  ctx.log(
+    `putting ${PROJECT_ID_SECRET} among the stack's keys (${KEYS_DB}); if this run ends without saying that it took it out, take it out by hand, unless the stack is down`
+  )
   try {
     // A write whose answer is lost may have landed, so it is undone too:
     await editKeys(ctx, doc, keys => ({
@@ -157,7 +179,7 @@ export async function withProjectId(
       `${PROJECT_ID_SECRET} is still in the stack's ${KEYS_DB}, and must be taken out by hand: ${kept}${
         failure == null
           ? ''
-          : `. The scenario had failed: ${messageOf(failure.error)}`
+          : `. The scenario had failed: ${errorMessage(failure.error)}`
       }`
     )
   if (failure != null) throw failure.error
@@ -173,7 +195,6 @@ export async function launchOnServedKeys(
   role?: string,
   clock: WaitClock = {}
 ): Promise<void> {
-  const { now = Date.now } = clock
   const { control, hosts } = ctx.stack
   const { to: since } = await control.serverLog('caddy', 'end')
   await launchCleared(ctx, role)
@@ -184,63 +205,108 @@ export async function launchOnServedKeys(
         hosts.info,
         'GET',
         KEYS_PATH
-      ),
+      ).filter(({ isSigned, status }) => isSigned === true && status === 200),
     asked => asked[0],
     {
       timeoutMs: KEYS_MS,
       intervalMs: LOOK_MS,
       failure: () =>
-        `The app did not ask the stack for its keys within ${
+        `The app did not get its keys from the stack, by a signed request, within ${
           KEYS_MS / 1000
         } s of its launch`,
       clock
     }
   )
   // Killed before they are on its disk, the app would lose them:
-  await outlast(ctx, { text: WELCOME_TEXT }, KEYS_SAVE_MS, role, now)
+  await outlast(ctx, { text: WELCOME_TEXT }, KEYS_SAVE_MS, role, clock)
   await launchCleared(ctx, role)
 }
 
+/** What the phone showed in place of the wallet picker. */
+interface NoPicker {
+  /** The app's own time limit for a proposal ran out: `FIRST_PAIRING_ISSUE`. */
+  isTimeout: boolean
+  /** The messages of the error dropdowns up. */
+  said: string[]
+}
+
 /**
- * Gets a link from the dapp and opens it on the phone. Answers whether the app
- * came to its wallet picker, which it does once the dapp's proposal is there.
+ * Waits for the wallet picker, which the app comes to once the dapp's proposal
+ * is there. Answers undefined then, else what showed at the timeout's error or
+ * at the end.
+ */
+async function awaitPicker(
+  device: EdgeDevice,
+  walletName: string,
+  waitMs: number,
+  clock: WaitClock
+): Promise<NoPicker | undefined> {
+  const picker = { id: `walletPickerRow.${walletName}.ETH` }
+  let last: NoPicker = { isTimeout: false, said: [] }
+  const seen = await readUntil(
+    device,
+    waitMs,
+    tree => {
+      const texts = hierarchyTexts(tree)
+      // The wallet's name alone proves nothing: the scene the link is opened
+      // from may list it too.
+      if (
+        findInHierarchy(tree, picker) != null ||
+        texts.some(text => text.includes(PICKER_TITLE))
+      )
+        return 'picker'
+      last = {
+        isTimeout: texts.some(text => text.includes(PAIRING_TIMEOUT)),
+        said: dropdownMessages(tree)
+      }
+      return last.isTimeout ? 'timeout' : undefined
+    },
+    LOOK_MS,
+    clock
+  )
+  return seen === 'picker' ? undefined : last
+}
+
+/** Why there was no picker, for a failure or a log line. */
+const whyNoPicker = ({ isTimeout, said }: NoPicker): string =>
+  isTimeout
+    ? `the app gave up with "${PAIRING_TIMEOUT}" (${FIRST_PAIRING_ISSUE})`
+    : said.length > 0
+    ? `the app shows ${said.join(' | ')}`
+    : 'the app shows no error'
+
+/**
+ * Gets a link from the dapp, opens it on the phone, and waits for the picker
+ * (`awaitPicker`).
  */
 async function pairOnce(
   ctx: EdgeE2eContext,
   walletName: string,
   role: string | undefined,
   clock: WaitClock
-): Promise<boolean> {
-  const {
-    now = Date.now,
-    sleep = async (ms: number) => {
-      await new Promise(resolve => setTimeout(resolve, ms))
-    }
-  } = clock
+): Promise<NoPicker | undefined> {
+  const { now = Date.now } = clock
   const link = await newPairingLink(ctx, clock)
-  const opened = await openAppLink(
-    ctx,
-    walletConnectLinkOf(link),
-    PICKER_TITLE,
-    role,
+  let opened: number
+  try {
+    opened = await openAppLink(
+      ctx,
+      walletConnectLinkOf(link),
+      PICKER_TITLE,
+      role,
+      clock
+    )
+  } catch (error: unknown) {
+    if (!isCommandFailure(error)) throw error
+    // Mason quotes the link it could not open, which holds the pairing's key:
+    throw new CheckpointFailure('The phone did not open the pairing link')
+  }
+  return await awaitPicker(
+    ctx.device(role),
+    walletName,
+    opened + PICKER_MS - now(),
     clock
   )
-  const deadline = opened + PICKER_MS
-  const picker = { id: `walletPickerRow.${walletName}.ETH` }
-  for (;;) {
-    const tree = await ctx.device(role).hierarchy()
-    const texts = hierarchyTexts(tree)
-    // The wallet's name alone proves nothing: the scene the link is opened from
-    // may list it too.
-    if (
-      findInHierarchy(tree, picker) != null ||
-      texts.some(text => text.includes(PICKER_TITLE))
-    )
-      return true
-    if (texts.some(text => text.includes(PAIRING_TIMEOUT))) return false
-    if (now() >= deadline) return false
-    await sleep(LOOK_MS)
-  }
 }
 
 /**
@@ -253,11 +319,12 @@ export async function pairFirstTime(
   role?: string,
   clock: WaitClock = {}
 ): Promise<void> {
-  if (await pairOnce(ctx, walletName, role, clock)) return
+  const missed = await pairOnce(ctx, walletName, role, clock)
+  if (missed == null) return
   throw new CheckpointFailure(
     `The first WalletConnect pairing brought no wallet picker within ${
       PICKER_MS / 1000
-    } s (${FIRST_PAIRING_ISSUE})`
+    } s: ${whyNoPicker(missed)}`
   )
 }
 
@@ -273,12 +340,25 @@ export async function pairWithRetry(
   role?: string,
   clock: WaitClock = {}
 ): Promise<void> {
-  if (await pairOnce(ctx, walletName, role, clock)) return
-  ctx.log(`the first pairing failed (${FIRST_PAIRING_ISSUE}); a second link`)
+  let missed = await pairOnce(ctx, walletName, role, clock)
+  // The first link's error stays up until it is closed, and would be taken for
+  // the second's:
+  if (missed?.said.length === 0 && !missed.isTimeout)
+    missed = await awaitPicker(
+      ctx.device(role),
+      walletName,
+      LATE_ERROR_MS,
+      clock
+    )
+  if (missed == null) return
+  ctx.log(`the first pairing failed: ${whyNoPicker(missed)}; a second link`)
   await closeErrorDropdown(ctx, PAIRING_TIMEOUT, role)
-  if (await pairOnce(ctx, walletName, role, clock)) return
+  const again = await pairOnce(ctx, walletName, role, clock)
+  if (again == null) return
   throw new CheckpointFailure(
-    'The second WalletConnect pairing brought no wallet picker either'
+    `The second WalletConnect pairing brought no wallet picker either: ${whyNoPicker(
+      again
+    )}`
   )
 }
 
@@ -323,8 +403,8 @@ export async function confirmMessage(
     )
   const thumb = findInHierarchy(tree, { id: SLIDER })
   if (thumb == null) throw notInHierarchy('confirming slider')
-  const screen = await device.screenSize()
-  if (thumb.bounds == null || screen == null) throw noBounds('the slider')
+  if (thumb.bounds == null) throw noBounds('the slider')
+  const screen = await screenOf(device)
   const { x, y, width, height } = thumb.bounds
   const percent = (part: number, all: number): number =>
     Math.round((part / all) * 100)
