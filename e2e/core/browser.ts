@@ -16,8 +16,12 @@ export type BrowserSelector = ElementSelector & { placeholder?: string }
  */
 export interface ScenarioBrowser {
   open: (url: string) => Promise<void>
-  /** Runs a script in the page, as a function's body, and answers what it returns. */
-  run: (script: string) => Promise<unknown>
+  /**
+   * Runs a script in the page, as a function's body, and answers what it
+   * returns. `what` names the step for a failure, as in "could not <what>", and
+   * holds nothing of the page's.
+   */
+  run: (script: string, what: string) => Promise<unknown>
   tapOn: (selector: BrowserSelector) => Promise<void>
   inputText: (text: string) => Promise<void>
   /** Saves the page as `<runDir>/<name>.png`. */
@@ -40,9 +44,9 @@ export function makeScenarioBrowser(device: EdgeDevice): ScenarioBrowser {
         async () => await device.openLink({ link: url })
       )
     },
-    async run(script) {
+    async run(script, what) {
       const { data } = await step(
-        'run a script in the page',
+        what,
         async () => await device.command('evalBrowserScript', { script })
       )
       return data

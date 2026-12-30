@@ -563,7 +563,7 @@ phone that is cut, and the app's recovery. `tests/platform/network/offline.e2e.t
 spec declares `browser: true`. The runner leases a free one without a GPU for
 each scenario, also in a lane, and lets it go when the scenario ends.
 
-- It has `open(url)`, `run(script)` (a function's body, which answers what it returns), `tapOn`, `inputText` and `screenshot(name)`, which writes in the run directory.
+- It has `open(url)`, `run(script, what)` (a function's body, which answers what it returns, and the step's name, which a failure says), `tapOn`, `inputText` and `screenshot(name)`, which writes in the run directory.
 - **A page is a third party's,** so a step it does not take blocks the run. Only what the app did wrong fails a scenario.
 - **Nothing of the page is logged or captured,** since a pairing link holds a key: neither a script nor its answer, and no picture of a failed step.
 - The browser is shared, so clear the site's storage before you use it, as `newPairingLink` does.
