@@ -9,15 +9,11 @@ import {
   jest
 } from '@jest/globals'
 import { act, render } from '@testing-library/react-native'
-import { asDate, asObject, asOptional, asString, asUnknown } from 'cleaners'
 import {
-  addEdgeCorePlugins,
   type EdgeAccount,
   type EdgeContext,
   type EdgeCurrencyWallet,
   type EdgeSwapPlugin,
-  lockEdgeCorePlugins,
-  makeFakeEdgeWorld,
   SwapCurrencyError
 } from 'edge-core-js'
 import * as React from 'react'
@@ -35,7 +31,8 @@ import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeRootState } from '../../util/fake/fakeRootState'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
-import fakeUser from '../../util/fake/fakeUserDump.json'
+import { loginFakeUser } from '../../util/fake/loginFakeUser'
+import { settleInAct } from '../../util/fake/settleInAct'
 import { asHoudiniChains } from '../../util/houdiniChains'
 
 jest.useRealTimers()
@@ -79,39 +76,19 @@ const fakeHoudiniPlugin: EdgeSwapPlugin = {
   }
 }
 
-const asUserDump = asObject({
-  loginKey: asString,
-  data: asObject({
-    username: asString,
-    lastLogin: asOptional(asDate),
-    loginId: asString,
-    loginKey: asString,
-    repos: asObject(asObject(asUnknown)),
-    server: asUnknown
-  })
-})
-
 let context: EdgeContext | undefined
 let account: EdgeAccount | undefined
 let btcWallet: EdgeCurrencyWallet | undefined
 let ethWallet: EdgeCurrencyWallet | undefined
 
 beforeAll(async () => {
-  const dump = asUserDump(fakeUser)
-  addEdgeCorePlugins({
+  const login = await loginFakeUser({
     bitcoin: makeFakePlugin(btcCurrencyInfo),
     ethereum: makeFakePlugin(ethCurrencyInfo),
     houdini: fakeHoudiniPlugin
   })
-  lockEdgeCorePlugins()
-
-  const world = await makeFakeEdgeWorld([dump.data], {})
-  context = await world.makeEdgeContext({
-    apiKey: '',
-    appId: '',
-    plugins: { bitcoin: true, ethereum: true, houdini: true }
-  })
-  account = await context.loginWithKey('bob', dump.loginKey)
+  context = login.context
+  account = login.account
   const btcInfo = account.getFirstWalletInfo('wallet:bitcoin')
   const ethInfo = account.getFirstWalletInfo('wallet:ethereum')
   if (btcInfo == null || ethInfo == null) {
@@ -124,20 +101,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await context?.close()
 })
-
-/**
- * Waits in act scopes, for up to four seconds, until `done` holds. The
- * sheet's answer settles on its own promise chain, and only an act scope that
- * closes over it delivers the decline.
- */
-async function settleInAct(done: () => boolean): Promise<void> {
-  const deadline = Date.now() + 4000
-  while (!done() && Date.now() < deadline) {
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 20))
-    })
-  }
-}
 
 describe('SendScene2 swap-send sheet', () => {
   /**

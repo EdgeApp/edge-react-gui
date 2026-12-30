@@ -8,9 +8,7 @@ import {
   jest
 } from '@jest/globals'
 import { act, render, waitFor } from '@testing-library/react-native'
-import { asDate, asObject, asOptional, asString, asUnknown } from 'cleaners'
 import {
-  addEdgeCorePlugins,
   type EdgeAccount,
   type EdgeAddress,
   type EdgeContext,
@@ -23,8 +21,9 @@ import {
   type EdgeSwapPlugin,
   type EdgeSwapResult,
   type EdgeTokenId,
-  lockEdgeCorePlugins,
-  makeFakeEdgeWorld,
+  InsufficientFundsError,
+  NetworkError,
+  SpendToSelfError,
   SwapCurrencyError
 } from 'edge-core-js'
 import * as React from 'react'
@@ -39,9 +38,11 @@ import {
 } from '../../components/scenes/SendScene2'
 import type * as AirshipInstance from '../../components/services/AirshipInstance'
 import { Airship, showToast } from '../../components/services/AirshipInstance'
+import { UnscaledTextInput } from '../../components/text/UnscaledTextInput'
 import { SafeSlider } from '../../components/themed/SafeSlider'
 import { StealthInfoText } from '../../components/themed/StealthInfoText'
 import { AddressTile2 } from '../../components/tiles/AddressTile2'
+import { CountdownTile } from '../../components/tiles/CountdownTile'
 import { lstrings } from '../../locales/strings'
 import { avaxCurrencyInfo } from '../../util/fake/fakeAvaxInfo'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
@@ -53,7 +54,8 @@ import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeRootState } from '../../util/fake/fakeRootState'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
-import fakeUser from '../../util/fake/fakeUserDump.json'
+import { loginFakeUser } from '../../util/fake/loginFakeUser'
+import { settleInAct } from '../../util/fake/settleInAct'
 import { asHoudiniChains, type HoudiniChains } from '../../util/houdiniChains'
 import { withStatedAsset } from '../../util/paymentUri'
 import { getStealthProviderName } from '../../util/stealthSwap'
@@ -141,6 +143,33 @@ const ZCASH_UNIFIED_ADDRESS =
   'u1pg2aaph7jp8rpf6yhsza25722sg5fcn3vaca6ze27hqjw7jvvhhuxkpcg0ge9xh6drsgdkda8qjq5chpehkcpxf87rnjryjqwymdheptpvnljqqrjqzjwkc2ma6hcq666kgwfytxwac8eyex6ndgr6ezte66706e3vaqrd25dzvzkc69kw0jgywtd0cmq52q5lkw6uh7hyvzjse8ksx'
 const ZCASH_TRANSPARENT_ADDRESS = 't1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs'
 
+/** The wallets, by plugin id, whose makeSpend has no node connection. */
+const unreachableWallets = new Set<string>()
+
+/** The address every fake bitcoin wallet receives on. */
+const BTC_OWN_ADDRESS = '32HtSR38USjuD4iaTbEhD566m5DGon7tuD'
+
+/** The wallets, by plugin id, whose makeSpend finds no funds. */
+const emptyWallets = new Set<string>()
+
+/** The plugin id of each makeSpend call, in order. */
+const spendCalls: string[] = []
+
+/** What an answer waits for, when a test holds it. */
+const holds: { quote?: Promise<void>; spend?: Promise<void> } = {}
+
+/** Holds back quotes or makeSpend answers. Returns the release function. */
+const hold = (key: keyof typeof holds): (() => void) => {
+  let release = (): void => {}
+  holds[key] = new Promise(resolve => {
+    release = () => {
+      holds[key] = undefined
+      resolve()
+    }
+  })
+  return release
+}
+
 /**
  * A fake plugin whose parser accepts one address format, bare or inside a
  * payment code, and reads the code's `amount` or EIP-681 `value` in whole
@@ -163,6 +192,34 @@ const makeParsingPlugin = (
   const { makeCurrencyTools } = plugin
   return {
     ...plugin,
+    async makeCurrencyEngine(walletInfo, opts) {
+      const engine = await plugin.makeCurrencyEngine(walletInfo, opts)
+      const { makeSpend } = engine
+      return Object.assign(engine, {
+        makeSpend: async (...args: Parameters<typeof makeSpend>) => {
+          const [{ skipChecks, spendTargets }] = args
+          const { pluginId } = currencyInfo
+          // Engines refuse a send to themselves before asking the network:
+          if (
+            skipChecks !== true &&
+            spendTargets.some(
+              ({ publicAddress }) => publicAddress === BTC_OWN_ADDRESS
+            )
+          ) {
+            throw new SpendToSelfError()
+          }
+          spendCalls.push(pluginId)
+          await holds.spend
+          if (unreachableWallets.has(pluginId)) {
+            throw new NetworkError('No node answers')
+          }
+          if (emptyWallets.has(pluginId)) {
+            throw new InsufficientFundsError({ tokenId: null })
+          }
+          return await makeSpend.apply(engine, args)
+        }
+      })
+    },
     async makeCurrencyTools() {
       const tools = await makeCurrencyTools()
       const parseUri = async (
@@ -228,8 +285,12 @@ const ftmCurrencyInfo: EdgeCurrencyInfo = {
 const quotedDestinations: EdgeAddress[][] = []
 const fakeHoudiniQuotes: {
   enabled: boolean
+  /** What every quote fails with, in place of declining the pair. */
+  error?: Error
   /** What an approval resolves to. With none, approving throws. */
   result?: EdgeSwapResult
+  /** What an approval fails with, in place of the plain error. */
+  approveError?: Error
 } = { enabled: false }
 const fakeHoudiniPlugin: EdgeSwapPlugin = {
   swapInfo: { pluginId: 'houdini', displayName: 'Houdini', supportEmail: '' },
@@ -237,6 +298,8 @@ const fakeHoudiniPlugin: EdgeSwapPlugin = {
     quotedDestinations.push(
       await request.toWallet.getAddresses({ tokenId: null })
     )
+    await holds.quote
+    if (fakeHoudiniQuotes.error != null) throw fakeHoudiniQuotes.error
     if (!fakeHoudiniQuotes.enabled) {
       throw new SwapCurrencyError(fakeHoudiniPlugin.swapInfo, request)
     }
@@ -254,7 +317,10 @@ const fakeHoudiniPlugin: EdgeSwapPlugin = {
       pluginId: fakeHoudiniPlugin.swapInfo.pluginId,
       approve: async () => {
         if (fakeHoudiniQuotes.result != null) return fakeHoudiniQuotes.result
-        throw new Error('The fake provider sends nothing')
+        throw (
+          fakeHoudiniQuotes.approveError ??
+          new Error('The fake provider sends nothing')
+        )
       },
       close: async () => {}
     }
@@ -335,18 +401,6 @@ const xrpCurrencyInfo: EdgeCurrencyInfo = {
   memoOptions: [{ type: 'number', memoName: 'destination tag' }]
 }
 
-const asUserDump = asObject({
-  loginKey: asString,
-  data: asObject({
-    username: asString,
-    lastLogin: asOptional(asDate),
-    loginId: asString,
-    loginKey: asString,
-    repos: asObject(asObject(asUnknown)),
-    server: asUnknown
-  })
-})
-
 let context: EdgeContext | undefined
 let account: EdgeAccount | undefined
 
@@ -363,9 +417,7 @@ let otherZecWallet: EdgeCurrencyWallet | undefined
 let xrpWallet: EdgeCurrencyWallet | undefined
 
 beforeAll(async () => {
-  const dump = asUserDump(fakeUser)
-
-  addEdgeCorePlugins({
+  const login = await loginFakeUser({
     bitcoin: makeParsingPlugin(btcCurrencyInfo, /^bc1[a-z0-9]{39}$/),
     ethereum: makeParsingPlugin(ethCurrencyInfo, /^0x[0-9A-Fa-f]{40}$/),
     avalanche: makeParsingPlugin(avaxCurrencyInfo, /^0x[0-9A-Fa-f]{40}$/),
@@ -377,23 +429,8 @@ beforeAll(async () => {
     ),
     houdini: fakeHoudiniPlugin
   })
-  lockEdgeCorePlugins()
-
-  const world = await makeFakeEdgeWorld([dump.data], {})
-  context = await world.makeEdgeContext({
-    apiKey: '',
-    appId: '',
-    plugins: {
-      bitcoin: true,
-      ethereum: true,
-      avalanche: true,
-      fantom: true,
-      zcash: true,
-      ripple: true,
-      houdini: true
-    }
-  })
-  account = await context.loginWithKey('bob', dump.loginKey)
+  context = login.context
+  account = login.account
   const btcInfo = account.getFirstWalletInfo('wallet:bitcoin')
   if (btcInfo == null) throw new Error('Unable to get wallet info')
   btcWallet = await account.waitForCurrencyWallet(btcInfo.id)
@@ -419,18 +456,19 @@ afterAll(async () => {
 })
 
 /**
- * Waits in act scopes, for up to four seconds, until `done` holds. A quote or
- * a wallet pick settles on its own promise chain, and only an act scope that
- * closes over it delivers it. waitFor polls outside act, so an update landing
- * between its polls never renders.
+ * The core's account is frozen, so the given calls are swapped in on a
+ * stand-in that forwards everything else. What the bridge attaches to the
+ * stand-in itself stays its own.
  */
-async function settleInAct(done: () => boolean): Promise<void> {
-  const deadline = Date.now() + 4000
-  while (!done() && Date.now() < deadline) {
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 20))
-    })
-  }
+const withAccountMethods = (methods: Partial<EdgeAccount>): EdgeAccount => {
+  const coreAccount = account
+  if (coreAccount == null) throw new Error('No account')
+  return new Proxy<EdgeAccount>({} as unknown as EdgeAccount, {
+    get: (target, key) => {
+      const source = [methods, target].find(own => Object.hasOwn(own, key))
+      return Reflect.get(source ?? coreAccount, key)
+    }
+  })
 }
 
 describe('SendScene2 recipient network', () => {
@@ -439,7 +477,13 @@ describe('SendScene2 recipient network', () => {
   beforeEach(() => {
     mockShowToast.mockClear()
     fakeHoudiniQuotes.enabled = false
+    fakeHoudiniQuotes.error = undefined
     fakeHoudiniQuotes.result = undefined
+    fakeHoudiniQuotes.approveError = undefined
+    unreachableWallets.clear()
+    emptyWallets.clear()
+    holds.quote = undefined
+    holds.spend = undefined
   })
 
   interface RenderedSend {
@@ -448,7 +492,16 @@ describe('SendScene2 recipient network', () => {
      * Hands text to the scene's reader for the picked network, as the tile
      * does on a cross-chain send. Resolves whether the reader accepted it.
      */
-    enterCrossChainAddress: (text: string) => Promise<boolean>
+    enterCrossChainAddress: (
+      text: string,
+      expireDate?: Date
+    ) => Promise<boolean>
+    /** Types the PIN a send over the spending limit asks for. */
+    enterPin: (pin: string) => Promise<void>
+    /** Ends the payment request's countdown, inside an act scope already. */
+    endCountdown: () => void
+    /** Ends the payment request's countdown. */
+    expire: () => Promise<void>
     /** Types an amount into the send's amount modal, plain or swap. */
     enterAmount: (nativeAmount: string) => Promise<void>
     /** Hands the scene a payment code the sending wallet's parser accepted. */
@@ -492,8 +545,8 @@ describe('SendScene2 recipient network', () => {
     shows: (text: string) => boolean
     /** Whether the slider is shown and ready to slide. */
     sliderLive: () => boolean
-    /** Completes a slide on the live slider. */
-    slide: () => Promise<void>
+    /** Completes a slide on the live slider, with `midSlide` under way. */
+    slide: (midSlide?: () => void) => Promise<void>
     /** The notes under the Stealth Send toggle, top to bottom. */
     stealthNotes: () => string[]
     /** Taps the Stealth Send toggle. */
@@ -512,6 +565,8 @@ describe('SendScene2 recipient network', () => {
         source: Array<{ pluginId: string }>
         destination: Array<{ pluginId: string }>
       }
+      /** The fiat amount from which a send asks for the PIN. */
+      pinLimit?: number
       sceneAccount?: EdgeAccount
       /** Extra scene params, as a partner send passes them. */
       sceneParams?: Partial<SendScene2Params>
@@ -521,6 +576,7 @@ describe('SendScene2 recipient network', () => {
     const {
       chains = houdiniChains,
       houdiniBans,
+      pinLimit,
       sceneAccount = account,
       sceneParams = {}
     } = opts
@@ -529,6 +585,16 @@ describe('SendScene2 recipient network', () => {
       core: { account: sceneAccount },
       ui: {
         ...fakeRootState.ui,
+        ...(pinLimit == null
+          ? {}
+          : {
+              settings: {
+                ...fakeRootState.ui?.settings,
+                spendingLimits: {
+                  transaction: { isEnabled: true, amount: pinLimit }
+                }
+              }
+            }),
         houdiniChains: chains,
         ...(houdiniBans == null
           ? {}
@@ -568,7 +634,22 @@ describe('SendScene2 recipient network', () => {
       if (row == null) throw new Error('No "Recipient gets" row')
       return row.props
     }
+    const endCountdown = (): void => {
+      rendered.UNSAFE_getByType(CountdownTile).props.onDone()
+    }
     return {
+      endCountdown,
+      enterPin: async pin => {
+        const input = rendered.UNSAFE_getByType(UnscaledTextInput)
+        await act(async () => {
+          input.props.onChangeText(pin)
+        })
+      },
+      expire: async () => {
+        await act(async () => {
+          endCountdown()
+        })
+      },
       enterUnparsedAddress: async text => {
         let result: boolean | string = false
         await act(async () => {
@@ -577,7 +658,7 @@ describe('SendScene2 recipient network', () => {
         })
         return result
       },
-      enterCrossChainAddress: async text => {
+      enterCrossChainAddress: async (text, expireDate) => {
         const { parseCrossChainAddress, onChangeAddress } = tileProps()
         if (parseCrossChainAddress == null) {
           throw new Error('No cross-chain reader')
@@ -586,7 +667,7 @@ describe('SendScene2 recipient network', () => {
         if (payment == null) return false
         await act(async () => {
           await onChangeAddress({
-            parsedUri: { publicAddress: payment.publicAddress },
+            parsedUri: { publicAddress: payment.publicAddress, expireDate },
             addressEntryMethod: 'other',
             crossChainNativeAmount: payment.nativeAmount,
             crossChainMemo: payment.memo
@@ -757,13 +838,15 @@ describe('SendScene2 recipient network', () => {
         rendered
           .UNSAFE_queryAllByType(SafeSlider)
           .some(slider => slider.props.disabled !== true),
-      slide: async () => {
+      slide: async midSlide => {
         const slider = rendered
           .UNSAFE_queryAllByType(SafeSlider)
           .find(candidate => candidate.props.disabled !== true)
         if (slider == null) throw new Error('No live slider')
         await act(async () => {
-          await slider.props.onSlidingComplete(() => {})
+          const sliding = slider.props.onSlidingComplete(() => {})
+          midSlide?.()
+          await sliding
         })
       },
       stealthNotes: () =>
@@ -1251,6 +1334,289 @@ describe('SendScene2 recipient network', () => {
     expect(scene.shows(lstrings.exchange_generic_error_title)).toBe(true)
     expect(scene.shows(ZCASH_TRANSPARENT_WARNING)).toBe(false)
     scene.unmount()
+  })
+
+  describe('when a quote cannot reach the network', () => {
+    const unreachable = sprintf(
+      lstrings.send_network_unreachable_1s,
+      btcCurrencyInfo.chainDisplayName
+    )
+
+    const expired = lstrings.send_address_expired_error_message
+
+    /** Asks for a Stealth quote on a request that expires later. */
+    const enterExpiringRequest = async (scene: RenderedSend): Promise<void> => {
+      await scene.pickRecipientAsset('Zcash')
+      await scene.enterCrossChainAddress(
+        ZCASH_TRANSPARENT_ADDRESS,
+        new Date(Date.now() + 3600000)
+      )
+      await scene.toggleStealth()
+      await scene.enterSendAmount(ONE_BTC)
+    }
+
+    /**
+     * Shows the unreachable card on a Stealth send. `runRetry` runs the
+     * latest 30 second timer now, or resolves false with none waiting.
+     */
+    const renderUnreachable = async (): Promise<{
+      scene: RenderedSend
+      runRetry: () => Promise<boolean>
+      restore: () => void
+    }> => {
+      fakeHoudiniQuotes.error = new NetworkError('No node answers')
+      const setTimeoutSpy = jest.spyOn(global, 'setTimeout')
+      let retriesRun = 0
+      const waiting = (): Array<() => void> =>
+        setTimeoutSpy.mock.calls
+          .filter(([, ms]) => ms === 30000)
+          .slice(retriesRun)
+          .map(([callback]) => callback as () => void)
+      const scene = renderBitcoinSend()
+      await enterExpiringRequest(scene)
+      await settleInAct(() => scene.shows(unreachable))
+      return {
+        scene,
+        runRetry: async () => {
+          await settleInAct(() => waiting().length > 0, 1000)
+          const callback = waiting().at(-1)
+          if (callback == null) return false
+          retriesRun += waiting().length
+          await act(async () => {
+            callback()
+          })
+          return true
+        },
+        restore: () => {
+          setTimeoutSpy.mockRestore()
+          scene.unmount()
+        }
+      }
+    }
+
+    it('names the network and re-quotes once it is back', async () => {
+      const { scene, runRetry, restore } = await renderUnreachable()
+      expect(scene.shows(unreachable)).toBe(true)
+      expect(scene.shows(lstrings.exchange_generic_error_title)).toBe(false)
+
+      fakeHoudiniQuotes.error = undefined
+      fakeHoudiniQuotes.enabled = true
+      expect(await runRetry()).toBe(true)
+      await settleInAct(() => !scene.shows(unreachable))
+      expect(scene.shows(unreachable)).toBe(false)
+      restore()
+    })
+
+    it('stops re-quoting by itself after three attempts', async () => {
+      const { scene, runRetry, restore } = await renderUnreachable()
+      for (let i = 0; i < 3; ++i) {
+        const quoted = quotedDestinations.length
+        expect(await runRetry()).toBe(true)
+        await settleInAct(() => quotedDestinations.length > quoted)
+        expect(quotedDestinations.length).toBe(quoted + 1)
+      }
+      expect(await runRetry()).toBe(false)
+      expect(scene.shows(unreachable)).toBe(true)
+      restore()
+    })
+
+    it('opens no order while the wallet itself stays unreachable', async () => {
+      unreachableWallets.add('bitcoin')
+      const { runRetry, restore } = await renderUnreachable()
+      const quoted = quotedDestinations.length
+      // More checks than the limit on quotes, which they do not use up:
+      for (let i = 0; i < 5; ++i) expect(await runRetry()).toBe(true)
+      expect(quotedDestinations.length).toBe(quoted)
+      restore()
+    })
+
+    it('counts a wallet with too little money as reachable', async () => {
+      const { runRetry, restore } = await renderUnreachable()
+      emptyWallets.add('bitcoin')
+      const quoted = quotedDestinations.length
+      expect(await runRetry()).toBe(true)
+      await settleInAct(() => quotedDestinations.length > quoted)
+      expect(quotedDestinations.length).toBe(quoted + 1)
+      restore()
+    })
+
+    it('retries again after the user asks for another quote', async () => {
+      const { scene, runRetry, restore } = await renderUnreachable()
+      for (let i = 0; i < 3; ++i) {
+        const quoted = quotedDestinations.length
+        expect(await runRetry()).toBe(true)
+        await settleInAct(() => quotedDestinations.length > quoted)
+      }
+      expect(await runRetry()).toBe(false)
+
+      await scene.enterSendAmount(TWO_BTC)
+      const quoted = quotedDestinations.length
+      expect(await runRetry()).toBe(true)
+      await settleInAct(() => quotedDestinations.length > quoted)
+      expect(quotedDestinations.length).toBe(quoted + 1)
+      restore()
+    })
+
+    it('drops a check the user has overtaken with another amount', async () => {
+      const { scene, runRetry, restore } = await renderUnreachable()
+      const release = hold('spend')
+      const asked = spendCalls.length
+      expect(await runRetry()).toBe(true)
+      await settleInAct(() => spendCalls.length > asked)
+      expect(spendCalls.length).toBe(asked + 1)
+
+      const quoted = quotedDestinations.length
+      await scene.enterSendAmount(TWO_BTC)
+      await settleInAct(() => quotedDestinations.length > quoted)
+      release()
+      await settleInAct(() => quotedDestinations.length > quoted + 1, 500)
+      expect(quotedDestinations.length).toBe(quoted + 1)
+      restore()
+    })
+
+    it('asks nobody once the request expires', async () => {
+      const { scene, runRetry, restore } = await renderUnreachable()
+      await scene.expire()
+      const asked = spendCalls.length
+      const quoted = quotedDestinations.length
+      expect(await runRetry()).toBe(true)
+      await settleInAct(() => spendCalls.length > asked, 500)
+      expect(spendCalls.length).toBe(asked)
+      expect(quotedDestinations.length).toBe(quoted)
+      expect(scene.shows(expired)).toBe(true)
+      restore()
+    })
+
+    it('opens no order when the request expires during the check', async () => {
+      const { scene, runRetry, restore } = await renderUnreachable()
+      const release = hold('spend')
+      const asked = spendCalls.length
+      expect(await runRetry()).toBe(true)
+      await settleInAct(() => spendCalls.length > asked)
+      await scene.expire()
+
+      const quoted = quotedDestinations.length
+      release()
+      await settleInAct(() => quotedDestinations.length > quoted, 500)
+      expect(quotedDestinations.length).toBe(quoted)
+      expect(scene.shows(expired)).toBe(true)
+      restore()
+    })
+
+    it('keeps the expiry card when the quote fails after it', async () => {
+      fakeHoudiniQuotes.error = new NetworkError('No node answers')
+      const release = hold('quote')
+      const scene = renderBitcoinSend()
+      const quoted = quotedDestinations.length
+      await enterExpiringRequest(scene)
+      await settleInAct(() => quotedDestinations.length > quoted)
+      await scene.expire()
+      release()
+      await settleInAct(() => scene.shows(unreachable), 500)
+      expect(scene.shows(unreachable)).toBe(false)
+      expect(scene.shows(expired)).toBe(true)
+      scene.unmount()
+    })
+
+    it('keeps the expiry card when Stealth goes off after it', async () => {
+      fakeHoudiniQuotes.error = new NetworkError('No node answers')
+      const scene = renderBitcoinSend()
+      await scene.enterOwnWalletAddress(
+        {
+          publicAddress: BTC_ADDRESS,
+          expireDate: new Date(Date.now() + 3600000)
+        },
+        []
+      )
+      await scene.toggleStealth()
+      await scene.enterSendAmount(ONE_BTC)
+      await settleInAct(() => scene.shows(unreachable))
+      expect(scene.shows(unreachable)).toBe(true)
+
+      await scene.expire()
+      await scene.toggleStealth()
+      expect(scene.stealthArmed()).toBe(false)
+      expect(scene.shows(expired)).toBe(true)
+      scene.unmount()
+    })
+
+    it('keeps the quote error when the plain send fails after it', async () => {
+      fakeHoudiniQuotes.error = new Error('The provider is down')
+      unreachableWallets.add('bitcoin')
+      const release = hold('spend')
+      const scene = renderBitcoinSend()
+      await scene.enterParsedAddress(BTC_ADDRESS)
+      const asked = spendCalls.length
+      await scene.enterAmount(ONE_BTC)
+      await settleInAct(() => spendCalls.length > asked)
+      await scene.toggleStealth()
+      await settleInAct(() => scene.errorCards() > 0)
+      expect(scene.errorCards()).toBe(1)
+
+      release()
+      await settleInAct(() => scene.shows(unreachable), 500)
+      expect(scene.shows(unreachable)).toBe(false)
+      expect(scene.errorCards()).toBe(1)
+      scene.unmount()
+    })
+
+    it('drops a quote failure for an address the user removed', async () => {
+      fakeHoudiniQuotes.error = new NetworkError('No node answers')
+      const release = hold('quote')
+      const scene = renderBitcoinSend()
+      const quoted = quotedDestinations.length
+      await enterExpiringRequest(scene)
+      await settleInAct(() => quotedDestinations.length > quoted)
+      // The failure lands before the scene has rendered the removal:
+      await act(async () => {
+        release()
+        scene.tileProps().resetSendTransaction()
+      })
+      await settleInAct(() => scene.errorCards() > 0, 500)
+      expect(scene.errorCards()).toBe(0)
+      scene.unmount()
+    })
+
+    it('says the send may have gone out when an approval fails', async () => {
+      fakeHoudiniQuotes.enabled = true
+      fakeHoudiniQuotes.approveError = new NetworkError('No node answers')
+      let acceptPin = (_isValid: boolean): void => {}
+      const checkPin = jest.fn<EdgeAccount['checkPin']>(
+        async () =>
+          await new Promise(resolve => {
+            acceptPin = resolve
+          })
+      )
+      const scene = renderSend(btcWallet, null, {
+        pinLimit: 1,
+        sceneAccount: withAccountMethods({ checkPin })
+      })
+      await enterExpiringRequest(scene)
+      await scene.enterPin('1234')
+      await settleInAct(scene.sliderLive)
+
+      // The countdown ends while the PIN is checked:
+      await scene.slide(() => {
+        scene.endCountdown()
+        acceptPin(true)
+      })
+      expect(checkPin).toHaveBeenCalledWith('1234')
+
+      expect(scene.shows(lstrings.send_broadcast_failure_title)).toBe(true)
+      expect(
+        scene.shows(
+          sprintf(
+            lstrings.send_broadcast_failure_message_s,
+            sprintf(
+              lstrings.send_network_lost_1s,
+              btcCurrencyInfo.chainDisplayName
+            )
+          )
+        )
+      ).toBe(true)
+      expect(scene.shows(expired)).toBe(false)
+      scene.unmount()
+    })
   })
 
   it('shows no transparent payout warning for a pasted t1', async () => {
@@ -1796,27 +2162,6 @@ describe('SendScene2 recipient network', () => {
       scene.unmount()
     })
 
-    /**
-     * The core's account is frozen, so the quote call is swapped in on a
-     * stand-in that forwards everything else. What the bridge attaches to the
-     * stand-in itself stays its own.
-     */
-    const withFetchSwapQuotes = (
-      fetchSwapQuotes: EdgeAccount['fetchSwapQuotes']
-    ): EdgeAccount => {
-      const coreAccount = account
-      if (coreAccount == null) throw new Error('No account')
-      return new Proxy<EdgeAccount>({} as unknown as EdgeAccount, {
-        get: (target, key) =>
-          key === 'fetchSwapQuotes'
-            ? fetchSwapQuotes
-            : Reflect.get(
-                Object.hasOwn(target, key) ? target : coreAccount,
-                key
-              )
-      })
-    }
-
     it('refuses a source whose private route to itself came back unavailable', async () => {
       const fetchSwapQuotes = jest
         .fn<EdgeAccount['fetchSwapQuotes']>()
@@ -1825,7 +2170,7 @@ describe('SendScene2 recipient network', () => {
             name: 'SwapCurrencyError'
           })
         )
-      const sceneAccount = withFetchSwapQuotes(fetchSwapQuotes)
+      const sceneAccount = withAccountMethods({ fetchSwapQuotes })
       const scene = renderSend(ethWallet, null, { sceneAccount })
 
       // A same-asset Stealth Send whose quote finds no private route turns
@@ -1881,7 +2226,7 @@ describe('SendScene2 recipient network', () => {
               )
             : await new Promise(() => {})
         )
-      const sceneAccount = withFetchSwapQuotes(fetchSwapQuotes)
+      const sceneAccount = withAccountMethods({ fetchSwapQuotes })
       const scene = renderSend(btcWallet, null, { sceneAccount })
       await scene.toggleStealth()
       await scene.enterParsedAddress(BTC_ADDRESS)
