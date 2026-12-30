@@ -2207,6 +2207,42 @@ export default {
       }
     })
 
+    it('stops the app once on a kept stack, where one that shows no key may go on', async () => {
+      const shows = await keyBench("return 'passed'")
+      const passed = await runTest(
+        shows.deps,
+        options(shows.testFile, { stack: 'p07' })
+      )
+      assert.equal(passed.status, 'passed', passed.reason)
+      assert.deepEqual(since(shows.events), ['kill none', 'release'])
+
+      for (const [showsKeys, status, why] of [
+        [false, 'passed', 'on a kept stack'],
+        [true, 'harness-error', 'that shows a key']
+      ] as const) {
+        const b = await keyBench("return 'passed'", showsKeys)
+        const { fail } = b.fake.devices
+        b.fake.devices.fail = request => {
+          const answer = fail?.(request)
+          return request.path.endsWith('/commands/killApp') &&
+            b.events.includes('key shows')
+            ? { status: 422, code: 'COMMAND_FAILED', message: 'it runs on' }
+            : answer
+        }
+        const answer = await runTest(
+          b.deps,
+          options(b.testFile, { stack: 'p07' })
+        )
+        assert.equal(answer.status, status, answer.reason)
+        assert.equal(b.events.at(-1), 'release')
+        const said = b.deps.lines.filter(line =>
+          line.includes('could not stop the app')
+        )
+        assert.equal(said.length, 1)
+        assert.match(said[0], new RegExp(`${why}: .*it runs on`))
+      }
+    })
+
     it('is a harness error that still releases and takes the stack down when the app does not stop', async () => {
       for (const how of ['fails', 'hangs']) {
         const b = await keyBench("return 'passed'")

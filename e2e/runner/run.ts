@@ -65,13 +65,13 @@ import type { WorldFiles } from '../stack/world'
 import {
   type AppPhase,
   clearApp,
-  hideKeys,
   installBuild,
   type InstalledApp,
   keyMayShow,
   localBuild,
   pointAtStack,
-  stopApp
+  stopApp,
+  stopAppWithin
 } from './apps'
 import {
   capabilitiesOf,
@@ -733,41 +733,30 @@ export async function runTest(
             status = 'harness-error'
             reason = reason == null ? why : `${why}; ${reason}`
           }
-      const showed = showing
-      // What still shows a key or a seed is named by `finish`:
-      if (showing.length > 0 && watch != null) {
-        const { client: devices } = watch.takeOver()
+      // The app that may show a key or a seed, which `finish` names if it goes
+      // on. And on a stack that outlives the run every app, still signed in: it
+      // would go on syncing with the stack, where the next run counts the app's
+      // requests or restores a world. One that only syncs changes no result:
+      const stopping = options.stack == null ? showing : installed
+      if (stopping.length > 0 && watch != null) {
         const ctx = {
-          devices,
+          devices: watch.takeOver().client,
           buildsDir: config.buildsDir,
           download: deps.download,
           say,
           sleep: deps.sleep
         }
-        const stopped = await Promise.all(
-          showing.map(async app => await hideKeys(ctx, app, deps.hideKeysMs))
-        )
-        showing = showing.filter((_app, i) => !stopped[i])
-      }
-      // The app, still signed in, would go on syncing with a stack that
-      // outlives the run, where the next run counts the app's requests or
-      // restores a world. A phone that does not answer changes no result:
-      const running = installed.filter(app => !showed.includes(app))
-      if (options.stack != null && running.length > 0 && watch != null) {
-        const { client: devices } = watch.takeOver()
-        const ctx = {
-          devices,
-          buildsDir: config.buildsDir,
-          download: deps.download,
-          say,
-          sleep: deps.sleep
-        }
+        const stopped = new Set<string>()
         await Promise.all(
-          running.map(
-            async app =>
-              await hideKeys(ctx, app, deps.hideKeysMs, 'on a kept stack')
-          )
+          stopping.map(async app => {
+            const { deviceId } = app
+            const isShowing = showing.some(shown => shown.deviceId === deviceId)
+            const why = isShowing ? 'that shows a key' : 'on a kept stack'
+            if (await stopAppWithin(ctx, app, why, deps.hideKeysMs))
+              stopped.add(deviceId)
+          })
         )
+        showing = showing.filter(({ deviceId }) => !stopped.has(deviceId))
       }
       for (const device of [...held].reverse())
         await releaseHeld(devices, device, say)

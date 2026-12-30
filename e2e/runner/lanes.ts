@@ -55,10 +55,10 @@ import type { WorldFiles } from '../stack/world'
 import {
   type AppsContext,
   clearApp,
-  hideKeys,
   keyMayShow,
   putPhoneBack,
-  stopApp
+  stopApp,
+  stopAppWithin
 } from './apps'
 import { describeNeed } from './capabilities'
 import { parseWiths } from './compositions/compositions'
@@ -575,8 +575,13 @@ export async function runLane(
     if (watch == null || app == null || endKeyScenario == null || state.lost)
       return
     endKeyScenario()
-    if (await hideKeys(appsCtx(watch.client), app, deps.hideKeysMs))
-      phone.endKeyScenario = undefined
+    const isStopped = await stopAppWithin(
+      appsCtx(watch.client),
+      app,
+      'that shows a key',
+      deps.hideKeysMs
+    )
+    if (isStopped) phone.endKeyScenario = undefined
   }
   const keyFault = (): string | undefined =>
     phone.app == null || phone.endKeyScenario == null

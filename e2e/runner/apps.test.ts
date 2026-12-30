@@ -19,7 +19,6 @@ import {
   chooserRow,
   chooserTitle,
   chooserTree,
-  hideKeys,
   installBuild,
   localBuild,
   otherEdgeApp,
@@ -30,7 +29,8 @@ import {
   STACK_LINK_TRIES,
   STACK_REFUSED,
   STACK_SET,
-  stopApp
+  stopApp,
+  stopAppWithin
 } from './apps'
 import { type DevicesClient, devicesClient } from './devices'
 import { HarnessFault } from './errors'
@@ -890,7 +890,11 @@ describe('apps', () => {
         return await devices.attach(...args)
       }
       const away = { ...ctx, devices: { ...devices, attach } }
-      assert.equal(await hideKeys(away, app), isStopped, error.message)
+      assert.equal(
+        await stopAppWithin(away, app, 'that shows a key'),
+        isStopped,
+        error.message
+      )
       assert.equal(asked, attaches, error.message)
     }
   })
@@ -916,7 +920,10 @@ describe('apps', () => {
     const attaches = (): number =>
       fake.devices.seen.filter(({ path }) => path.endsWith('/attach')).length
     const before = attaches()
-    assert.equal(await hideKeys({ ...ctx, sleep }, app, 20), false)
+    assert.equal(
+      await stopAppWithin({ ...ctx, sleep }, app, 'that shows a key', 20),
+      false
+    )
     assert.equal(attaches() - before, 1)
     wake()
     await new Promise(resolve => setTimeout(resolve, 20))

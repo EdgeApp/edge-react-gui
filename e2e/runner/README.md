@@ -829,7 +829,7 @@ it; a test file of another checkout blocks. In order:
    the screen. In a lane with such a scenario, or one with `photos: true`, the
    setup of every scenario captures nothing too, since the app of the one
    before may still be up. Once the scenario has ended, and before the phone
-   is let go, a run and a lane stop its app (`hideKeys` in `apps.ts`), within
+   is let go, a run and a lane stop its app (`stopAppWithin` in `apps.ts`), within
    `HIDE_KEYS_MS`, 30 seconds, also on a signal. The scenario's calls are
    refused first, and an attach that Mason does not answer is sent up to
    three times. An app that does not stop is a harness error that names the
