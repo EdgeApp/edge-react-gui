@@ -1,6 +1,8 @@
 import { describe, expect, it, jest } from '@jest/globals'
 
+import en from '../../../../src/locales/en_US'
 import type { CheckpointOptions, EdgeE2eContext } from '../../../core/context'
+import { outlast } from '../../../rigs/outlast'
 import { FRESH_ACCOUNT } from '../../../test/fakePeer'
 import spec from './ecashWarning.e2e'
 
@@ -19,8 +21,16 @@ jest.mock('../../../rigs/walletMenu', () => ({
 }))
 
 /** A phone whose step with this text fails, if one is given. */
-function bench(failsAt?: string): { ctx: EdgeE2eContext; steps: string[] } {
+function bench(failsAt?: string): {
+  ctx: EdgeE2eContext
+  steps: string[]
+  expects: Record<string, CheckpointOptions['expect']>
+} {
   const steps: string[] = []
+  const expects: Record<string, CheckpointOptions['expect']> = {}
+  jest.mocked(outlast).mockImplementation(async (_ctx, { text }, ms) => {
+    steps.push(`stays ${ms} ms: ${text}`)
+  })
   const step =
     (what: string) =>
     async ({ text, id }: { text?: string; id?: string }) => {
@@ -37,6 +47,7 @@ function bench(failsAt?: string): { ctx: EdgeE2eContext; steps: string[] } {
   }
   const ctx = {
     device: () => device,
+    log: () => {},
     network: () => ({
       delay: async (ms: number) => {
         steps.push(`delay ${ms}`)
@@ -48,14 +59,16 @@ function bench(failsAt?: string): { ctx: EdgeE2eContext; steps: string[] } {
     freshAccount: async () => FRESH_ACCOUNT,
     checkpoint: async (name: string, options: CheckpointOptions) => {
       steps.push(`checkpoint ${name}`)
+      expects[name] = options.expect
     }
   } as unknown as EdgeE2eContext
-  return { ctx, steps }
+  return { ctx, steps, expects }
 }
 
 describe('wallets/split/ecashWarning', () => {
   it('splits under the delay, and looks for the card before and after it', async () => {
-    const { ctx, steps } = bench()
+    const { ctx, steps, expects } = bench()
+    const card = en.ecash_split_pending_title
     await spec.scenarios.cardWhilePending(ctx)
     expect(steps).toEqual([
       'tap eCash',
@@ -66,10 +79,13 @@ describe('wallets/split/ecashWarning', () => {
       'tap ^Split Wallet$',
       'see Search Wallets',
       'checkpoint split-pending',
+      `stays 10000 ms: ${card}`,
       'restore',
-      'gone within 60000 ms: eCash Split Pending',
+      `gone within 60000 ms: ${card}`,
       'checkpoint split-synced'
     ])
+    expect(expects['split-pending']).toEqual([{ text: card }])
+    expect(expects['split-synced']).toContainEqual({ text: card, absent: true })
   })
 
   it('restores the network when the split fails', async () => {
