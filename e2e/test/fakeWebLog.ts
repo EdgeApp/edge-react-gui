@@ -9,17 +9,18 @@ export const LOG_HOSTS = {
 /** The user agent of the app's own requests on an iPhone. */
 export const IPHONE_AGENT = 'Edge/4.53 CFNetwork/1568 Darwin/24.0.0'
 
-/** One request to a stack's server, as Caddy logs it. */
+/** One request to a stack's server, as Caddy logs it: `GET /` unless given. */
 export const logLine = (
   server: string,
   agent = IPHONE_AGENT,
-  status = 200
+  status = 200,
+  { method = 'GET', uri = '/' }: { method?: string; uri?: string } = {}
 ): string =>
   JSON.stringify({
     request: {
       host: `${server}.p07.example.test`,
-      method: 'GET',
-      uri: '/',
+      method,
+      uri,
       headers: { 'User-Agent': [agent] }
     },
     status
