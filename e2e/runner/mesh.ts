@@ -433,6 +433,27 @@ const isPlainBrowser = (device: ListedDevice): boolean =>
   device.features?.includes('gpu') !== true
 
 /**
+ * The browser's pre-check, before any build, stack or lease: a target that
+ * lists no plain browser, or only excluded ones, blocks now. One that is only
+ * busy does not: procurement waits for it.
+ */
+export function checkBrowserListed(
+  listing: ListedDevice[],
+  excluded: Set<string>,
+  target: string
+): void {
+  const browsers = listing.filter(isPlainBrowser)
+  if (browsers.length === 0) throw new Blocked(`no browser on ${target}`)
+  if (browsers.every(device => isExcluded(device, excluded)))
+    throw new Blocked(
+      `no browser that is not excluded on ${target} (excluded: ${browsers
+        .map(({ id }) => id)
+        .sort(byCodeUnit)
+        .join(', ')})`
+    )
+}
+
+/**
  * A shared browser for a scenario with `browser: true`: the best free plain
  * one, waited for as a phone is, then `no free browser on <target>`.
  */
