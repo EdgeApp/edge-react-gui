@@ -131,6 +131,7 @@ import {
   splitMatches,
   type Timers
 } from './mesh'
+import { makePhoneNetwork, type PhoneNetwork } from './network'
 import {
   findRunKeys,
   makeOneRunKeys,
@@ -192,6 +193,8 @@ export interface LanePhone {
   noCaptures?: boolean
   /** The images of the scenario that runs now, for a signal to the lane. */
   photoLibrary?: PhotoLibrary
+  /** The phones' networks, of the scenario that runs now, for the same. */
+  network?: PhoneNetwork
   /**
    * Set from the start of a scenario that shows a key or a seed until its app
    * is stopped, since the phone may show it all that time. It has every later
@@ -314,6 +317,8 @@ export interface RunnerRecord {
   accepted?: string[]
   /** Why accepting goldens stopped early: the signal that ended the run. */
   acceptInterrupted?: string
+  /** What is not known of an iPhone whose network was cut (network.ts). */
+  networkUnchecked?: string
   /** App kind → the app id the run used (appIdsOf: --app, the settings' apps, else the build's bundle id). */
   apps?: Partial<Record<AppKind, string>>
   runDir: string
@@ -649,6 +654,7 @@ export async function runTest(
   let watch: MasonWatch | undefined
   let label: string | undefined
   let photoLibrary: PhotoLibrary | undefined
+  let network: PhoneNetwork | undefined
   const partial: Record<string, unknown> = {}
   // Every step starts through this, so none starts after a signal:
   const stopIfInterrupted = (): void => {
@@ -694,6 +700,7 @@ export async function runTest(
     await procuring?.catch(() => undefined)
     // The scenario's images, while the phones are still this run's:
     await photoLibrary?.end()
+    await network?.end()
     const devices = watch?.client
     if (phone == null && devices != null) {
       // The app holds a secret world's sign-in, its login stash and PIN key
@@ -725,6 +732,7 @@ export async function runTest(
             status = 'harness-error'
             reason = reason == null ? why : `${why}; ${reason}`
           }
+      const showed = showing
       // What still shows a key or a seed is named by `finish`:
       if (showing.length > 0 && watch != null) {
         const { client: devices } = watch.takeOver()
@@ -739,6 +747,26 @@ export async function runTest(
           showing.map(async app => await hideKeys(ctx, app, deps.hideKeysMs))
         )
         showing = showing.filter((_app, i) => !stopped[i])
+      }
+      // The app, still signed in, would go on syncing with a stack that
+      // outlives the run, where the next run counts the app's requests or
+      // restores a world. A phone that does not answer changes no result:
+      const running = installed.filter(app => !showed.includes(app))
+      if (options.stack != null && running.length > 0 && watch != null) {
+        const { client: devices } = watch.takeOver()
+        const ctx = {
+          devices,
+          buildsDir: config.buildsDir,
+          download: deps.download,
+          say,
+          sleep: deps.sleep
+        }
+        await Promise.all(
+          running.map(
+            async app =>
+              await hideKeys(ctx, app, deps.hideKeysMs, 'on a kept stack')
+          )
+        )
       }
       for (const device of [...held].reverse())
         await releaseHeld(devices, device, say)
@@ -799,7 +827,12 @@ export async function runTest(
     }
     // An image that may still be in a shared phone's library, or a key on its
     // screen, whatever else ended the run, a second signal meanwhile too:
-    for (const why of [photoLibrary?.fault(), ...showing.map(keyMayShow)]) {
+    // So does a phone whose network may still be shaped:
+    for (const why of [
+      photoLibrary?.fault(),
+      network?.fault(),
+      ...showing.map(keyMayShow)
+    ]) {
       if (why == null) continue
       status = 'harness-error'
       if (reason == null) reason = why
@@ -814,6 +847,11 @@ export async function runTest(
             accepted.length === 0 ? 'none' : accepted.join(', ')
           }`
         )
+    }
+    const unchecked = network?.unchecked()
+    if (unchecked != null) {
+      if (runner.networkUnchecked == null) say(unchecked)
+      runner.networkUnchecked = unchecked
     }
     if (reason != null) reason = hide(reason)
     if (runDir !== '') {
@@ -1273,6 +1311,24 @@ export async function runTest(
       })
       if (phone != null) phone.photoLibrary = photoLibrary
     }
+    if (needs.network === true) {
+      const { takeOver } = watch
+      network = makePhoneNetwork({
+        phones: Object.fromEntries(
+          leased.map(({ role, device }) => [
+            role,
+            { id: device.device.id, platform, appId }
+          ])
+        ),
+        noCaptures,
+        takeOver,
+        say,
+        timers: deps.timers
+      })
+      if (phone != null) phone.network = network
+      stopIfInterrupted()
+      await network.prove(devices)
+    }
     stopIfInterrupted()
     if (needs.showsKeys === true) {
       const { takeOver } = watch
@@ -1339,6 +1395,7 @@ export async function runTest(
               ])
             ),
             photoLibrary,
+            network,
             hide: hideValues
           },
           { log: say }
@@ -1365,6 +1422,7 @@ export async function runTest(
       if (phone != null) watch.ended = true
       // Whatever ended the scenario, its images go before anything else does:
       await photoLibrary?.end()
+      await network?.end()
       // Before the containment goes: closing waits for the scenario's call
       // in flight, which resumes the scenario, so a stray error it throws
       // then is still contained.
@@ -1450,7 +1508,10 @@ export async function runTest(
     interrupt.off()
   }
 
-  if (phone != null) phone.photoLibrary = undefined
+  if (phone != null) {
+    phone.photoLibrary = undefined
+    phone.network = undefined
+  }
   return finish()
 }
 

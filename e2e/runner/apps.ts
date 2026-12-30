@@ -520,11 +520,15 @@ export const HIDE_KEYS_ATTACHES = 3
  * The client may be the one that sends nothing again, and its connection may
  * have closed since the scenario's last call, so an attach that does not get
  * through (`mayAttachAgain`) is sent again. An attach is safe twice.
+ *
+ * A run on a kept stack stops its app the same way, whatever it shows:
+ * `which` says in a failure's line why the app had to stop.
  */
 export async function hideKeys(
   ctx: AppsContext,
   app: InstalledApp,
-  ms: number = HIDE_KEYS_MS
+  ms: number = HIDE_KEYS_MS,
+  which = 'that shows a key'
 ): Promise<boolean> {
   const sleep =
     ctx.sleep ??
@@ -557,9 +561,7 @@ export async function hideKeys(
     return true
   } catch (error) {
     ctx.say(
-      `${app.deviceId}: could not stop the app that shows a key: ${messageOf(
-        error
-      )}`
+      `${app.deviceId}: could not stop the app ${which}: ${messageOf(error)}`
     )
     return false
   }

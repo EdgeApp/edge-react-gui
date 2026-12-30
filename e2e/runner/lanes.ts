@@ -123,9 +123,11 @@ export const MAX_KEPT_STACKS = 4
  * their phones and stacks to be let go. A lane first removes its scenario's
  * images, which takes up to TAKE_OVER_MS, CLEAN_MS and twice LEAVE_MS
  * (photos.ts), 150 seconds, and stops an app that shows a key, in HIDE_KEYS_MS
- * (apps.ts), 30 more. At least 40 are left for the phone and the stack.
+ * (apps.ts), 30 more. Between the two it clears a shape its scenario left on
+ * the phone's network, in RESTORE_MS twice (network.ts), 40. At least 40 are
+ * left for the phone and the stack.
  */
-export const INTERRUPTED_WAIT_MS = 4 * 60_000
+export const INTERRUPTED_WAIT_MS = 5 * 60_000
 
 /** A Ctrl-C, a plain `kill`, and a terminal that closes. */
 const INTERRUPTS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
@@ -157,6 +159,8 @@ export interface LaneResult {
   /** `kept` is true only when the lane has ended and left its stack up. */
   stack?: { id: string; name: string; kept: boolean; expiresAt?: string }
   phone?: { id: string; class: string; os?: string }
+  /** What is not known of an iPhone whose network was cut when a signal ended the lane. */
+  networkUnchecked?: string
   startedAt: string
   /** Elapsed, to a tenth, as each scenario's are. */
   minutes: number
@@ -502,10 +506,11 @@ export async function runLane(
     now: deps.now,
     say,
     doing:
-      "removing the scenario's images, if it added any, and a key from the screen",
+      "removing the scenario's images, if it added any, a shape of the phone's network and a key from the screen",
     cleanUp: async () => {
       state.ending = true
       await phone.photoLibrary?.end()
+      await phone.network?.end()
       await hideShownKey()
     },
     beforeExit: () => {
@@ -513,12 +518,18 @@ export async function runLane(
       // is written, and the lane's own end is never reached.
       const whys = [
         phone.photoLibrary?.fault(),
+        phone.network?.fault(),
         keyFault(),
         findRunKeys(laneDir, say)
       ].flatMap(why => why ?? [])
-      if (whys.length === 0) return
-      say(whys.join('; '))
+      const unchecked = phone.network?.unchecked()
+      if (whys.length === 0 && unchecked == null) return
+      if (whys.length > 0) say(whys.join('; '))
       for (const why of whys) addReason(why)
+      if (unchecked != null) {
+        say(unchecked)
+        result.networkUnchecked = unchecked
+      }
       write()
     },
     relayed: true
@@ -625,8 +636,13 @@ export async function runLane(
         return await devices.attach(...args)
       },
       attachDevice: async opts => {
-        // The removal of a scenario's images goes on as the lane ends:
-        if (phone.photoLibrary?.isEnding() !== true) goOn()
+        // The removal of a scenario's images, and of a shape it left on the
+        // phone's network, goes on as the lane ends:
+        if (
+          phone.photoLibrary?.isEnding() !== true &&
+          phone.network?.isEnding() !== true
+        )
+          goOn()
         return await devices.attachDevice(opts)
       }
     }

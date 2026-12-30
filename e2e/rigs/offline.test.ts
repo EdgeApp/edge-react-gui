@@ -1,0 +1,254 @@
+import { describe, expect, it } from '@jest/globals'
+
+import type { EdgeE2eContext } from '../core/context'
+import type { HierarchyNode } from '../core/device'
+import { expectedErrorProblems } from '../core/invariants'
+import { CheckpointFailure, HarnessError } from '../core/result'
+import { makeFakeClock } from '../test/fakeClock'
+import { IPHONE_AGENT, LOG_HOSTS, logLine } from '../test/fakeWebLog'
+import {
+  closeNoInternet,
+  NO_INTERNET,
+  PIN_NEEDS_NETWORK,
+  requireSilence,
+  restoreAndHear,
+  waitForPinRefusal
+} from './offline'
+
+const BANNER = `Alert! ${NO_INTERNET}`
+const PINK = { x: 0, y: 0, width: 393, height: 165 }
+
+const at = (
+  text: string,
+  y: number,
+  over: Partial<HierarchyNode> = {}
+): HierarchyNode => ({
+  text,
+  bounds: { x: 150, y, width: 120, height: 34 },
+  ...over
+})
+
+/** A screen of 393 by 852 with these on it. */
+const screen = (...children: HierarchyNode[]): HierarchyNode => ({
+  bounds: { x: 0, y: 0, width: 393, height: 852 },
+  children
+})
+const close: HierarchyNode = {
+  id: 'alertDropdownClose',
+  bounds: { x: 360, y: 80, width: 20, height: 20 }
+}
+const dropdown = (message = BANNER): HierarchyNode => ({
+  bounds: PINK,
+  children: [at(message, 80), close, at('Report Error', 110)]
+})
+
+interface Bench {
+  ctx: EdgeE2eContext
+  log: string[]
+  /** The screens the phone shows, one for each look; the last one stays. */
+  screens: HierarchyNode[]
+  taps: string[]
+  clock: ReturnType<typeof makeFakeClock>['clock']
+}
+
+function bench(platform: 'android' | 'ios' = 'ios'): Bench {
+  const log: string[] = []
+  const screens: HierarchyNode[] = [screen()]
+  const taps: string[] = []
+  const { clock } = makeFakeClock()
+  const device = {
+    hierarchy: async () => (screens.length > 1 ? screens.shift() : screens[0]),
+    tapOn: async ({ id, text }: { id?: string; text?: string }) => {
+      taps.push(String(id ?? text))
+    },
+    waitForAnimationToEnd: async () => {}
+  }
+  const ctx = {
+    device: () => device,
+    platform: () => platform,
+    log: () => {},
+    network: () => ({
+      restore: async () => {
+        taps.push('restore')
+      }
+    }),
+    stack: {
+      name: 'p07',
+      hosts: LOG_HOSTS,
+      control: {
+        serverLog: async (unit: string, since: number | 'end' = 0) => {
+          const from = since === 'end' ? log.length : since
+          return {
+            unit,
+            from,
+            to: log.length,
+            text: log.slice(from).join('\n')
+          }
+        }
+      }
+    }
+  } as unknown as EdgeE2eContext
+  return { ctx, log, screens, taps, clock }
+}
+
+describe('expectedErrorProblems', () => {
+  it('accepts the one dropdown that says it', () => {
+    expect(expectedErrorProblems(screen(dropdown()), NO_INTERNET)).toEqual([])
+  })
+
+  it("accepts Android's button, listed on its row and its label", () => {
+    const tree = screen(
+      at(BANNER, 80),
+      at('Report Error', 110, {
+        children: [
+          at('Report Error', 114, {
+            bounds: { x: 160, y: 114, width: 100, height: 26 }
+          })
+        ]
+      })
+    )
+    expect(expectedErrorProblems(tree, NO_INTERNET)).toEqual([])
+  })
+
+  it("reads an iPhone's joined label", () => {
+    const tree = screen(dropdown(`, ${BANNER}`))
+    expect(expectedErrorProblems(tree, NO_INTERNET)).toEqual([])
+  })
+
+  it('names what is missing, another message and any other error', () => {
+    expect(expectedErrorProblems(screen(), NO_INTERNET)).toEqual([
+      `no error dropdown says "${NO_INTERNET}"`
+    ])
+    expect(
+      expectedErrorProblems(screen(dropdown('Alert! Timed out')), NO_INTERNET)
+    ).toEqual([
+      `no error dropdown says "${NO_INTERNET}"`,
+      'another error dropdown: "Alert! Timed out"'
+    ])
+    expect(
+      expectedErrorProblems(
+        screen(dropdown(), at('Error: no route', 400)),
+        NO_INTERNET
+      )
+    ).toEqual(['error text on screen: "Error: no route"'])
+  })
+
+  it('refuses a second button elsewhere on the screen', () => {
+    expect(
+      expectedErrorProblems(
+        screen(dropdown(), at('Report Error', 600)),
+        NO_INTERNET
+      )
+    ).toEqual(['2 "Report Error" buttons on screen'])
+  })
+})
+
+describe('closeNoInternet', () => {
+  const up = screen(dropdown())
+
+  it('does nothing when none shows', async () => {
+    const b = bench()
+    await closeNoInternet(b.ctx, 'phone')
+    expect(b.taps).toEqual([])
+  })
+
+  it('closes one, and two that lie on each other', async () => {
+    const one = bench()
+    one.screens.splice(0, 1, up, screen())
+    await closeNoInternet(one.ctx, 'phone')
+    expect(one.taps).toEqual(['alertDropdownClose'])
+
+    const two = bench()
+    two.screens.splice(0, 1, up, up, screen())
+    await closeNoInternet(two.ctx, 'phone')
+    expect(two.taps).toEqual(['alertDropdownClose', 'alertDropdownClose'])
+  })
+
+  it('fails on any other error, and closes nothing', async () => {
+    const b = bench()
+    b.screens.splice(0, 1, screen(dropdown('Alert! Timed out')))
+    await expect(closeNoInternet(b.ctx, 'phone')).rejects.toThrow(
+      `An error dropdown is up that does not say "${NO_INTERNET}": Alert! Timed out`
+    )
+    expect(b.taps).toEqual([])
+  })
+
+  it('leaves an Android phone to the checkpoint', async () => {
+    const b = bench('android')
+    b.screens.splice(0, 1, up)
+    await closeNoInternet(b.ctx, 'phone')
+    expect(b.taps).toEqual([])
+  })
+})
+
+describe('requireSilence', () => {
+  it("passes over the change server's late line, Node, scanners and other phones", async () => {
+    const b = bench()
+    b.log.push(
+      logLine('change', IPHONE_AGENT, 101),
+      logLine('login', 'node-fetch'),
+      logLine('sync', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'),
+      logLine('sync', 'okhttp/4.12.0')
+    )
+    await requireSilence(b.ctx, 0, 'phone')
+  })
+
+  it('is a harness error when the app was heard since the offset', async () => {
+    const b = bench()
+    b.log.push(logLine('sync'), logLine('login'))
+    await expect(requireSilence(b.ctx, 0, 'phone')).rejects.toThrow(
+      HarnessError
+    )
+    // Before the offset it does not count:
+    await requireSilence(b.ctx, 2, 'phone')
+  })
+})
+
+describe('waitForPinRefusal', () => {
+  it('answers the log’s end at the refusal, past a late request', async () => {
+    const b = bench()
+    b.log.push(logLine('login'))
+    b.screens.push(screen(at(PIN_NEEDS_NETWORK, 300)))
+    const since = await waitForPinRefusal(b.ctx, 0, 'phone', b.clock)
+    expect(since).toBe(1)
+    await requireSilence(b.ctx, since, 'phone')
+  })
+
+  it('is a harness error when the PIN reached the server', async () => {
+    const b = bench()
+    b.log.push(logLine('login'))
+    b.screens.push(screen(at('My Bitcoin', 300)))
+    await expect(
+      waitForPinRefusal(b.ctx, 0, 'phone', b.clock)
+    ).rejects.toBeInstanceOf(HarnessError)
+  })
+
+  it("is the app's failure when nothing was sent and nothing is said", async () => {
+    const b = bench()
+    await expect(
+      waitForPinRefusal(b.ctx, 0, 'phone', b.clock)
+    ).rejects.toBeInstanceOf(CheckpointFailure)
+  })
+})
+
+describe('restoreAndHear', () => {
+  it('restores, then waits for the app itself', async () => {
+    const b = bench()
+    b.log.push(logLine('login'))
+    const { sleep } = b.clock
+    b.clock.sleep = async ms => {
+      await sleep(ms)
+      b.log.push(logLine('change', IPHONE_AGENT, 101), logLine('sync'))
+    }
+    await restoreAndHear(b.ctx, 'phone', b.clock)
+    expect(b.taps).toEqual(['restore'])
+  })
+
+  it("is the app's failure when it stays silent", async () => {
+    const b = bench()
+    b.log.push(logLine('login'))
+    await expect(
+      restoreAndHear(b.ctx, 'phone', b.clock)
+    ).rejects.toBeInstanceOf(CheckpointFailure)
+  })
+})

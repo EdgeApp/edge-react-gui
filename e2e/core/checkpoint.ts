@@ -34,7 +34,12 @@ import {
   type Region,
   statusBarBox
 } from './imageMask'
-import { appInFront, errorTexts, pointedAt } from './invariants'
+import {
+  appInFront,
+  errorTexts,
+  expectedErrorProblems,
+  pointedAt
+} from './invariants'
 import {
   type AiRecord,
   BlockedError,
@@ -97,6 +102,16 @@ function checkOptions(id: string, opts: CheckpointOptions): void {
   }
   if (opts.compare === 'ai' && (opts.prompt ?? '').trim() === '') {
     throw new HarnessError(`Checkpoint ${id}: compare 'ai' needs a prompt`)
+  }
+  if (opts.expectError != null) {
+    if (opts.systemScreen === true) {
+      throw new HarnessError(
+        `Checkpoint ${id}: a system screen looks for no error`
+      )
+    }
+    if (opts.expectError.trim() === '') {
+      throw new HarnessError(`Checkpoint ${id}: expectError names no error`)
+    }
   }
   // An optional step never fails, so an optional expectation proves nothing:
   if ((opts.expect ?? []).some(entry => entry.optional === true)) {
@@ -439,7 +454,9 @@ export function makeCheckpoint(
     }
     // A system screen lists every app's notifications, and the error texts
     // are Edge's own, so there `expect` alone pins the screen:
-    if (opts.systemScreen !== true) {
+    if (opts.expectError != null) {
+      problems.push(...expectedErrorProblems(hierarchy, opts.expectError))
+    } else if (opts.systemScreen !== true) {
       for (const text of errorTexts(hierarchy)) {
         problems.push(`error text on screen: ${JSON.stringify(text)}`)
       }
