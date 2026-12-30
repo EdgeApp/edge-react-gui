@@ -525,11 +525,17 @@ describe('lane run with a browser', () => {
         }
       }
     }
-    const atExit = signals.exited.then(() => isHeld(b))
+    // The process goes no further than its exit, so by then Mason has granted
+    // the lease and it is released:
+    const atExit = signals.exited.then(() => ({
+      held: isHeld(b),
+      released: b.deps.lines.some(line =>
+        line.startsWith(`released ${BROWSER}`)
+      )
+    }))
     await b.lane()
-    assert.equal(await atExit, false)
+    assert.deepEqual(await atExit, { held: false, released: true })
     assert.deepEqual(signals.exits, [143])
-    assert.ok(b.deps.lines.some(line => line.startsWith(`released ${BROWSER}`)))
   })
 
   it('holds up an interrupted lane no longer than its limit', async () => {
