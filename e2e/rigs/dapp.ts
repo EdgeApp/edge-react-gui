@@ -138,14 +138,15 @@ const NOTE_SIGN_IN = `const send = window.fetch
       return await send(...given)
     note.end = 'unanswered'
     const answer = await send(...given)
-    note.end = answer.status >= 500 ? 'server error' : 'answered'
+    note.end = answer.ok ? 'answered' : 'server error'
     return answer
   }
   return 'done'`
 
 /**
  * How the sign-in ended, in a word. The server answers a signature it refuses
- * like one it takes, but only the latter gets a new token, in a cookie.
+ * with success, like one it takes, but only the latter gets a new token, in a
+ * cookie. So any other answer (a rate limit, say) is no word on the signature.
  */
 const SIGN_IN_END = `const note = window.e2eSignIn
   if (note?.end !== 'answered') return note?.end ?? 'not sent'
@@ -201,7 +202,11 @@ export async function requireSignedIn(
       throw new BlockedError(
         'The dapp took the signature, but its page shows no sign-in token'
       )
-    throw new CheckpointFailure('The dapp did not take the signature')
+    if (end === 'refused')
+      throw new CheckpointFailure('The dapp refused the signature')
+    throw new CheckpointFailure(
+      `The dapp got no signature from the phone within ${PAGE_MS / 1000} s`
+    )
   }
   if (subject.toLowerCase() !== address.toLowerCase())
     throw new CheckpointFailure(

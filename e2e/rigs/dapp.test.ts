@@ -201,7 +201,9 @@ describe('requireSignedIn', () => {
     await expect(
       requireSignedIn(none.ctx, ADDRESS, none.clock)
     ).rejects.toThrow(
-      new CheckpointFailure('The dapp did not take the signature')
+      new CheckpointFailure(
+        'The dapp got no signature from the phone within 30 s'
+      )
     )
     cell(tokenFor({ sub: '0x02' }))
     const other = bench()
@@ -216,7 +218,11 @@ describe('requireSignedIn', () => {
 })
 
 describe('a sign-in without a token to read', () => {
-  const REFUSED = [CheckpointFailure, 'The dapp did not take the signature']
+  const NOT_SENT = [
+    CheckpointFailure,
+    'The dapp got no signature from the phone within 30 s'
+  ]
+  const REFUSED = [CheckpointFailure, 'The dapp refused the signature']
   const SERVER = [BlockedError, "The dapp's server failed at the sign-in"]
   const NO_TOKEN = [
     BlockedError,
@@ -229,7 +235,7 @@ describe('a sign-in without a token to read', () => {
   /** The error of `requireSignedIn` after a press that sends these requests. */
   const errorAfter = async (
     bodies: unknown[],
-    server: () => Promise<{ status: number }>
+    server: () => Promise<{ ok: boolean }>
   ): Promise<unknown[]> => {
     const b = bench()
     const window = page.window as any
@@ -253,13 +259,13 @@ describe('a sign-in without a token to read', () => {
   }
   const answers = (status: number, cookie?: string) => async () => {
     if (cookie != null) (page.document as any).cookie = `theme=dark; ${cookie}`
-    return { status }
+    return { ok: status >= 200 && status < 300 }
   }
 
   it("is the app's failure when the phone never answered, or its signature was refused", async () => {
     // Other requests of the page's, which may fail, say nothing of it:
     expect(await errorAfter([undefined, '["0x01"]'], answers(500))).toEqual(
-      REFUSED
+      NOT_SENT
     )
     buttons = []
     expect(await errorAfter([SIGNED], answers(200))).toEqual(REFUSED)
@@ -270,7 +276,8 @@ describe('a sign-in without a token to read', () => {
       throw new Error('offline')
     }
     const silent = async (): Promise<never> => await new Promise(() => {})
-    for (const server of [answers(500), away, silent]) {
+    const refusals = [403, 404, 429, 500].map(status => answers(status))
+    for (const server of [...refusals, away, silent]) {
       buttons = []
       expect(await errorAfter([SIGNED], server)).toEqual(SERVER)
     }
