@@ -19,9 +19,9 @@ const IDLE_MS = 20000
 
 /**
  * The first WalletConnect pairing of an app that has been open for a while,
- * with one link. It fails today, in the app or in the WalletConnect library:
- * edge-react-gui issue 6422. The scenario stays strict, in a lane of its own
- * whose note says so, until that is fixed.
+ * with one link. It fails today, in the app or in the WalletConnect library
+ * (`FIRST_PAIRING_ISSUE` in core/appLinks.ts). The scenario stays strict, in a
+ * lane of its own whose note says so, until that is fixed.
  */
 export default defineHarness({
   id: 'walletconnect/session/firstPairing',
