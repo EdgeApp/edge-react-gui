@@ -2,8 +2,6 @@ import type { EdgeCurrencyWallet } from 'edge-core-js'
 import * as React from 'react'
 import { InteractionManager, View } from 'react-native'
 import FastImage from 'react-native-fast-image'
-import Feather from 'react-native-vector-icons/Feather'
-import Ionicons from 'react-native-vector-icons/Ionicons'
 import { sprintf } from 'sprintf-js'
 
 import {
@@ -41,7 +39,7 @@ import { useDispatch, useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
 import type { EdgeAsset } from '../../types/types'
 import { CryptoAmount } from '../../util/CryptoAmount'
-import { getTokenId } from '../../util/CurrencyInfoHelpers'
+import { getTokenId, isKeysOnlyPlugin } from '../../util/CurrencyInfoHelpers'
 import { fetchRates } from '../../util/network'
 import { getBestApyText, isStakingSupported } from '../../util/stakeUtils'
 import { getUkCompliantString } from '../../util/ukComplianceUtils'
@@ -55,6 +53,7 @@ import { FillLoader } from '../progress-indicators/FillLoader'
 import { Airship, showError, showToast } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { EdgeText } from '../themed/EdgeText'
+import { VectorIcon } from '../themed/VectorIcon'
 
 type CoinRankingDataValueType =
   | string
@@ -192,13 +191,19 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
   // calls
   const currencyCode = coinRankingCurrencyCode?.toUpperCase() ?? ''
 
-  /** Loosely Equivalent EdgeAssets for the CoinGecko coin on this scene */
+  /**
+   * Loosely equivalent EdgeAssets for the CoinGecko coin on this scene. Leaves
+   * out keys-only chains, so no button here creates or picks such a wallet.
+   */
   const matchingEdgeAssets = React.useMemo<EdgeAsset[]>(() => {
     if (coinRankingData == null) return []
 
     const out = []
+    const pluginIds = Object.keys(account.currencyConfig).filter(
+      pluginId => !isKeysOnlyPlugin(pluginId)
+    )
     // Search for mainnet coins:
-    for (const pluginId of Object.keys(account.currencyConfig)) {
+    for (const pluginId of pluginIds) {
       const config = account.currencyConfig[pluginId]
       if (
         config.currencyInfo.currencyCode.toLowerCase() ===
@@ -207,7 +212,7 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
         out.push({ tokenId: null, pluginId })
     }
     // Search for tokens:
-    for (const pluginId of Object.keys(account.currencyConfig)) {
+    for (const pluginId of pluginIds) {
       const config = account.currencyConfig[pluginId]
       for (const tokenId of Object.keys(config.allTokens)) {
         const token = config.allTokens[tokenId]
@@ -585,6 +590,8 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
     let sourceWallet
     let sourceTokenId = null
     for (const wallet of Object.values(currencyWallets)) {
+      // A keys-only wallet only has the balance from its last sync:
+      if (isKeysOnlyPlugin(wallet.currencyInfo.pluginId)) continue
       // Get the highest CryptoAmount from the balanceMap and record the
       // tokenId:
       for (const balanceTokenId of wallet.balanceMap.keys()) {
@@ -701,7 +708,8 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
               }
               onPress={handleStakePress}
             >
-              <Feather
+              <VectorIcon
+                font="Feather"
                 name="percent"
                 size={theme.rem(2)}
                 color={theme.primaryText}
@@ -709,7 +717,8 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
             </IconButton>
           )}
           <IconButton label={lstrings.swap} onPress={handleSwapPress}>
-            <Ionicons
+            <VectorIcon
+              font="Ionicons"
               name="swap-horizontal"
               size={theme.rem(2)}
               color={theme.primaryText}

@@ -26,11 +26,14 @@ import {
 import * as React from 'react'
 import { sprintf } from 'sprintf-js'
 
+import { SwapVerticalIcon } from '../../components/icons/ThemedIcons'
 import type { SwapConfirmationParams } from '../../components/scenes/SwapConfirmationScene'
 import { SwapCreateScene } from '../../components/scenes/SwapCreateScene'
 import type { SwapProcessingParams } from '../../components/scenes/SwapProcessingScene'
 import { Airship, showToast } from '../../components/services/AirshipInstance'
 import { SwapInput } from '../../components/themed/SwapInput'
+import { ButtonBox } from '../../components/themed/ThemedButtons'
+import { CONFIG } from '../../config'
 import { lstrings } from '../../locales/strings'
 import type { EdgeAsset } from '../../types/types'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
@@ -226,6 +229,104 @@ describe('SwapCreateScene', () => {
     expect(mockSetStealthSwapEnabled).toHaveBeenCalledTimes(1)
     expect(mockSetStealthSwapEnabled.mock.calls[0][1]).toBe(true)
     rendered.unmount()
+  })
+
+  it('does not receive into a keys-only wallet', () => {
+    if (btcWallet == null || ethWallet == null) throw new Error('No wallets')
+    // The Trade button and the flip button both set this param themselves:
+    CONFIG.KEYS_ONLY_PLUGINS = { ethereum: true }
+    try {
+      const rendered = render(
+        <FakeProviders initialState={{ ...servedState, core: { account } }}>
+          <SwapCreateScene
+            {...fakeSwapTabSceneProps('swapCreate', {
+              fromWalletId: btcWallet.id,
+              fromTokenId: null,
+              toWalletId: ethWallet.id,
+              toTokenId: null
+            })}
+          />
+        </FakeProviders>
+      )
+
+      expect(rendered.getByText(lstrings.select_recv_wallet)).toBeTruthy()
+      expect(rendered.getAllByTestId('swapFromWalletPill')).toHaveLength(1)
+      expect(rendered.queryByTestId('swapToWalletPill')).toBeNull()
+      rendered.unmount()
+    } finally {
+      CONFIG.KEYS_ONLY_PLUGINS = {}
+    }
+  })
+
+  it('forgets the amount when a keys-only source is flipped', async () => {
+    if (btcWallet == null || ethWallet == null) throw new Error('No wallets')
+    const btcId = btcWallet.id
+    const ethId = ethWallet.id
+    CONFIG.KEYS_ONLY_PLUGINS = { ethereum: true }
+    const navigate = jest
+      .spyOn(fakeNavigation, 'navigate')
+      .mockImplementation(() => undefined)
+    // The fake navigation ignores setParams, so each step passes its params:
+    const scene = (
+      fromWalletId: string,
+      toWalletId: string
+    ): React.ReactElement => (
+      <FakeProviders initialState={{ ...servedState, core: { account } }}>
+        <SwapCreateScene
+          {...fakeSwapTabSceneProps('swapCreate', {
+            fromWalletId,
+            fromTokenId: null,
+            toWalletId,
+            toTokenId: null
+          })}
+        />
+      </FakeProviders>
+    )
+    try {
+      const rendered = render(scene(ethId, btcId))
+      // Each amount input has a flip button of its own, so skip those:
+      const inputButtons = rendered
+        .UNSAFE_getAllByType(SwapInput)
+        .flatMap(input => input.findAllByType(ButtonBox))
+      const flipButton = rendered
+        .UNSAFE_getAllByType(ButtonBox)
+        .find(
+          node =>
+            !inputButtons.includes(node) &&
+            node.findAllByType(SwapVerticalIcon).length > 0
+        )
+      if (flipButton == null) throw new Error('No flip button')
+      act(() => {
+        rendered.UNSAFE_getAllByType(SwapInput)[0].props.onAmountChanged({
+          exchangeAmount: '1',
+          fiatAmount: '1',
+          nativeAmount: '1000000000000000000',
+          fieldChanged: 'crypto'
+        })
+      })
+      await act(async () => {
+        flipButton.props.onPress()
+        // Let the scene's own zero-delay timeout run:
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      rendered.rerender(scene(btcId, ethId))
+      // The user picks another receiving wallet:
+      rendered.rerender(scene(btcId, btcId))
+
+      for (const next of rendered.queryAllByText(
+        lstrings.string_next_capitalized
+      )) {
+        fireEvent.press(next)
+      }
+      expect(navigate).not.toHaveBeenCalledWith(
+        'swapProcessing',
+        expect.anything()
+      )
+      rendered.unmount()
+    } finally {
+      CONFIG.KEYS_ONLY_PLUGINS = {}
+      navigate.mockRestore()
+    }
   })
 
   it('offers the Stealth Swap toggle before any wallet is picked', () => {
