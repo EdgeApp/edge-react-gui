@@ -384,10 +384,12 @@ export function lintGoldens(
 
 /**
  * The rigs that send, by how the name of their file, or of a folder it is in,
- * starts. A new rig that can spend takes one of these, so that this lint sees
+ * starts. `walletConnect` confirms what a dapp asks for, which a look for an
+ * amount or a fee cannot show to be harmless: a signed token permit has
+ * neither. A new rig that can spend takes one of these, so that this lint sees
  * it.
  */
-const SPEND_RIG = /^(?:swap|send|stake|sweep)/i
+const SPEND_RIG = /^(?:swap|send|stake|sweep|walletConnect)/i
 
 /** `core/cliCalls.ts` holds it, beside the commands `ctx.cli` refuses. */
 export { SPEND_COMMANDS }
