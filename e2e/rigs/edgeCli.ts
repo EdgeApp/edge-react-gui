@@ -381,7 +381,11 @@ export async function cliWaitForWalletName(
 const asCreatedWallet = asObject({ walletId: asString })
 
 export interface CliWalletChanges {
-  /** Makes a wallet of a type such as `wallet:bitcoin`; answers its id. */
+  /**
+   * Makes a wallet of a type such as `wallet:bitcoin`, and answers its id once
+   * its name is on the server. By itself the CLI sends the name up to a minute
+   * later, and a phone that signs in before that lists the wallet without it.
+   */
   create: (walletType: string, name: string) => Promise<string>
   rename: (walletId: string, name: string) => Promise<void>
   archive: (walletId: string) => Promise<void>
@@ -400,6 +404,7 @@ export function cliWalletChanges(ctx: EdgeE2eContext): CliWalletChanges {
         ],
         asCreatedWallet
       )
+      await cliOk(ctx, ['wallet-sync', `--wallet-id=${walletId}`], asObject({}))
       return walletId
     },
     async rename(walletId, name) {
