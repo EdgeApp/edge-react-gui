@@ -581,8 +581,11 @@ The app's WalletConnect project id comes from its build (`keys.json`), and a
 stack's keys need none. Edge plans to move such keys out of the build to the
 info server (`docs/CONFIG_KEYS_ARCHITECTURE.md`,
 `scripts/splitBakedAndServerKeys.js`). Once a build lacks the id, the stack's
-own keys (`info_keys`) must hold `WALLETCONNECT_PROJECT_ID`. Until they do, these
-scenarios end blocked, with the reason that the app has no WalletConnect client.
+own keys (`info_keys`) must hold `WALLETCONNECT_PROJECT_ID`. The info server
+caches them for five minutes, and the app uses the keys it fetched at its last
+launch, so the id must be there before that server starts. Until it is, these
+scenarios fail with the reason that the app has no WalletConnect client. While
+the builds hold the id, that reason points at the app itself.
 
 ## The control server
 

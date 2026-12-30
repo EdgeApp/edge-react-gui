@@ -8,7 +8,7 @@ import {
   isCommandFailure
 } from '../core/device'
 import { dropdownMessages, errorTexts } from '../core/invariants'
-import { BlockedError, CheckpointFailure, HarnessError } from '../core/result'
+import { CheckpointFailure, HarnessError } from '../core/result'
 import { newPairingLink } from './dapp'
 import { closeErrorDropdown, openAppLink, WC_SETTLE_MS } from './links'
 import type { WaitClock } from './pollUntil'
@@ -26,8 +26,8 @@ const PAIRING_TIMEOUT = 'Timeout of 20000ms exceeded'
 export const NO_CLIENT = 'WalletConnect disconnected'
 
 /**
- * How much longer an error of a link is waited for: an app that took the link
- * late starts its 20 s late.
+ * How much longer the picker or an error is waited for when a link has brought
+ * neither: an app that took the link late starts its 20 s late.
  */
 const LATE_ERROR_MS = 10000
 
@@ -45,8 +45,10 @@ const SLIDER = 'confirmSliderThumb'
 interface NoPicker {
   /** The app's own time limit for a proposal ran out: `FIRST_PAIRING_ISSUE`. */
   isTimeout: boolean
-  /** The messages of the error dropdowns up, or any other error texts. */
+  /** The messages of the error dropdowns up. */
   said: string[]
+  /** Other error texts. */
+  others: string[]
   /** The scene says that the app has no WalletConnect client: `NO_CLIENT`. */
   hasNoClient: boolean
 }
@@ -66,6 +68,7 @@ async function awaitPicker(
   let last: NoPicker = {
     isTimeout: false,
     said: [],
+    others: [],
     hasNoClient: false
   }
   const seen = await readUntil(
@@ -80,10 +83,10 @@ async function awaitPicker(
         texts.some(text => text.includes(PICKER_TITLE))
       )
         return 'picker'
-      const messages = dropdownMessages(tree)
       last = {
         isTimeout: texts.some(text => text.includes(PAIRING_TIMEOUT)),
-        said: messages.length > 0 ? messages : errorTexts(tree),
+        said: dropdownMessages(tree),
+        others: errorTexts(tree),
         hasNoClient: texts.some(text => text.includes(NO_CLIENT))
       }
       return last.isTimeout ? 'timeout' : undefined
@@ -95,18 +98,22 @@ async function awaitPicker(
 }
 
 /** Why there was no picker, for a failure or a log line. */
-const whyNoPicker = ({ isTimeout, said }: NoPicker): string =>
-  isTimeout
-    ? `the app gave up with "${PAIRING_TIMEOUT}" (${FIRST_PAIRING_ISSUE})`
-    : said.length > 0
-    ? `the app shows ${said.join(' | ')}`
+function whyNoPicker({ isTimeout, said, others }: NoPicker): string {
+  if (isTimeout)
+    return `the app gave up with "${PAIRING_TIMEOUT}" (${FIRST_PAIRING_ISSUE})`
+  const shown = said.length > 0 ? said : others
+  return shown.length > 0
+    ? `the app shows ${shown.join(' | ')}`
     : 'the app shows no error'
+}
 
 /**
  * Gets a link from the dapp, opens it on the phone, and waits for the picker
- * (`awaitPicker`), and for a late error when nothing shows by then. An app that
- * still shows no error, and says it has no WalletConnect client, blocks. The
- * scene can say so for a while after the client is there, so not before that.
+ * (`awaitPicker`), and longer when neither it nor an error shows by then. An app
+ * that still shows no error, and says it has no WalletConnect client, fails with
+ * that as the reason. The scene can say so for a while after the client is
+ * there, so not before that. It is no blocked run: the builds hold a project id,
+ * so the app's own service is the likelier cause.
  */
 async function pairOnce(
   ctx: EdgeE2eContext,
@@ -135,18 +142,22 @@ async function pairOnce(
     missed != null && !missed.isTimeout && missed.said.length === 0
   const settleMs = opened + WC_SETTLE_MS - now()
   let missed = await awaitPicker(device, walletName, settleMs, clock)
-  if (isQuiet(missed))
+  if (isQuiet(missed)) {
     missed = await awaitPicker(device, walletName, LATE_ERROR_MS, clock)
-  if (isQuiet(missed) && missed.hasNoClient)
-    throw new BlockedError(
-      "The app has no WalletConnect client: its build and the stack's keys hold no WalletConnect project id, or the client could not start"
+    if (missed == null)
+      ctx.log(`the wallet picker came later than ${WC_SETTLE_MS / 1000} s`)
+  }
+  if (isQuiet(missed) && missed.others.length === 0 && missed.hasNoClient)
+    throw new CheckpointFailure(
+      "The app has no WalletConnect client: it could not start one, or its build and the stack's keys hold no WalletConnect project id"
     )
   return missed
 }
 
 /**
  * Pairs the phone with the dapp, up to the wallet picker, by one link and no
- * more: the first pairing has to work.
+ * more: the first pairing has to work. The app gives up 20 s after it took the
+ * link, so a picker that comes within 35 s of the link in all is taken.
  */
 export async function pairFirstTime(
   ctx: EdgeE2eContext,

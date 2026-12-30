@@ -4,7 +4,7 @@ import en from '../../src/locales/en_US'
 import { FIRST_PAIRING_ISSUE, walletConnectLinkOf } from '../core/appLinks'
 import type { EdgeE2eContext } from '../core/context'
 import type { HierarchyNode } from '../core/device'
-import { BlockedError, CheckpointFailure } from '../core/result'
+import { CheckpointFailure } from '../core/result'
 import { makeFakeClock } from '../test/fakeClock'
 import { commandFailure } from '../test/fakeDevice'
 import { newPairingLink } from './dapp'
@@ -172,7 +172,7 @@ describe('pairing', () => {
     )
   })
 
-  it('blocks on an app that has no client, which never says an error', async () => {
+  it('fails an app that has no client, which never says an error, with that reason', async () => {
     for (const pair of [pairFirstTime, pairWithRetry]) {
       links.mockClear()
       const b = bench(noClient())
@@ -180,8 +180,9 @@ describe('pairing', () => {
       const error: unknown = await pair(b.ctx, WALLET, 'phone', b.clock).catch(
         (error: unknown) => error
       )
-      expect(error).toBeInstanceOf(BlockedError)
+      expect(error).toBeInstanceOf(CheckpointFailure)
       expect(String(error)).toMatch(/no WalletConnect client: .* project id/)
+      expect(String(error)).not.toContain(FIRST_PAIRING_ISSUE)
       // Not before a late error had its time too:
       expect(b.clock.now() - began).toBeGreaterThanOrEqual(35000)
       expect(links).toHaveBeenCalledTimes(1)
@@ -197,18 +198,31 @@ describe('pairing', () => {
   })
 
   it('goes by what shows after the late wait, not before', async () => {
-    const after = async (shown: HierarchyNode): Promise<unknown> => {
+    const logs: string[] = []
+    const after = async (
+      shown: HierarchyNode,
+      before = noClient()
+    ): Promise<unknown> => {
       const b = bench()
+      b.ctx.log = line => {
+        logs.push(line)
+      }
       const began = b.clock.now()
       b.ctx.device().hierarchy = async () => {
         await b.clock.sleep(1000)
-        return b.clock.now() - began > 30000 ? shown : noClient()
+        return b.clock.now() - began > 30000 ? shown : before
       }
       return await pairFirstTime(b.ctx, WALLET, 'phone', b.clock).catch(
         (error: unknown) => error
       )
     }
     expect(await after(PICKER)).toBeUndefined()
+    // Another error text ends no wait, as no dropdown would be there to close:
+    expect(await after(PICKER, screen(text('Oops! No relay')))).toBeUndefined()
+    expect(logs).toEqual([
+      'the wallet picker came later than 25 s',
+      'the wallet picker came later than 25 s'
+    ])
     for (const shown of [noClient(...(TIMED_OUT.children ?? [])), screen()])
       expect(await after(shown)).toBeInstanceOf(CheckpointFailure)
   })
