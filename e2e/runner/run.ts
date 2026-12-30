@@ -57,6 +57,7 @@ import { join } from 'node:path'
 
 import { errorMessage } from '../../src/util/errorMessage'
 import { NPM_PIN } from '../core/composition'
+import type { EdgeDevice } from '../core/device'
 import type { EdgeE2eSpec } from '../core/e2eSpec'
 import { lintSecretSpends, lintStandingSpends } from '../core/lint'
 import type { GoldenRecord } from '../core/result'
@@ -84,7 +85,12 @@ import type { Platform } from './compositions/build/mason'
 import { setLockRunId } from './compositions/dirLock'
 import type { RunnerConfig } from './config'
 import { Containment, settles } from './contain'
-import type { DevicesClient, Lease, ListedDevice } from './devices'
+import {
+  type DevicesClient,
+  type Lease,
+  type ListedDevice,
+  NO_CAPTURES
+} from './devices'
 import type { CliSession, EdgeCli } from './edgeCli'
 import {
   Blocked,
@@ -127,6 +133,7 @@ import {
   excludedSet,
   type Held,
   isPhysical,
+  procureBrowser,
   procureDevice,
   splitMatches,
   type Timers
@@ -160,6 +167,7 @@ export type SetupPhase =
   | 'restore'
   | 'lease'
   | 'network'
+  | 'browser'
   | AppPhase
   | 'handoff'
 
@@ -207,6 +215,8 @@ export interface LanePhone {
   photoLibrary?: PhotoLibrary
   /** The phones' networks, of the scenario that runs now, for the same. */
   network?: PhoneNetwork
+  /** Lets the browser of the scenario that runs now go, for the same. */
+  endBrowser?: () => Promise<void>
   /**
    * Set from the start of a scenario that shows a key or a seed until its app
    * is stopped, since the phone may show it all that time. It has every later
@@ -686,6 +696,8 @@ export async function runTest(
   let label: string | undefined
   let photoLibrary: PhotoLibrary | undefined
   let network: PhoneNetwork | undefined
+  // The browser of the scenario, which is never the lane's:
+  let browser: Held | undefined
   const partial: Record<string, unknown> = {}
   // Every step starts through this, so none starts after a signal:
   const stopIfInterrupted = (): void => {
@@ -717,6 +729,20 @@ export async function runTest(
   // The app on each of those that may show the scenario's key or seed:
   let showing: InstalledApp[] = []
 
+  let browserEnd: Promise<void> | undefined
+  /** Detaches the scenario's browser and lets it go, once. */
+  const endBrowser = async (): Promise<void> => {
+    browserEnd ??= (async () => {
+      // One still being leased when a signal ends a lane is let go too:
+      await procuring?.catch(() => undefined)
+      const devices = watch?.client
+      if (browser == null || devices == null) return
+      // The release alone would do, so a detach that fails changes nothing:
+      await devices.detach(browser.device.id).catch(() => undefined)
+      await releaseHeld(devices, browser, say)
+    })()
+    await browserEnd
+  }
   // Step 11, the releases and the stack, which the run's `finally` runs,
   // and which a signal (signals.ts) runs too:
   // without it the phones would stay leased for leaseSeconds, and a stack
@@ -733,6 +759,7 @@ export async function runTest(
     await photoLibrary?.end()
     await network?.end()
     const devices = watch?.client
+    await endBrowser()
     if (phone == null && devices != null) {
       // The app holds a secret world's sign-in, its login stash and PIN key
       // with it, which the phone's next holder would find. A lane clears its
@@ -1239,6 +1266,31 @@ export async function runTest(
       leased.push({ role: role.role, device })
     }
 
+    if (needs.browser === true) {
+      setPhase('lease', 'browser')
+      const leasing = procureBrowser(mason, {
+        target: devices.name,
+        ttlSec: config.leaseSeconds,
+        holder: label,
+        excluded,
+        timers: deps.timers,
+        say,
+        wait: {
+          minutes: config.deviceWaitMinutes,
+          sleep: deps.sleep,
+          clock: deps.clock
+        },
+        signal: interrupt.signal
+      }).then(got => {
+        browser = got
+        return got
+      })
+      if (phone != null) phone.endBrowser = endBrowser
+      procuring = leasing
+      const { device, handle } = await leasing
+      say(`browser: leased ${device.id} (lease ${handle.lease.id}, "${label}")`)
+    }
+
     // The leased devices' pinned goldens, now their model and OS are known:
     stopIfInterrupted()
     phase = undefined
@@ -1352,6 +1404,20 @@ export async function runTest(
       }
       phase = undefined
     }
+    let page: EdgeDevice | undefined
+    if (browser != null) {
+      stopIfInterrupted()
+      setPhase('browser', 'browser', browser.device.id)
+      // A page may show a key, such as a pairing link's, so nothing is captured:
+      page = watch.edgeDevice(
+        await devices.attachDevice({
+          device: browser.device.id,
+          platform: 'web',
+          ...NO_CAPTURES
+        })
+      )
+      phase = undefined
+    }
     stopIfInterrupted()
     if (needs.showsKeys === true) {
       const { takeOver } = watch
@@ -1419,6 +1485,7 @@ export async function runTest(
             ),
             photoLibrary,
             network,
+            browser: page,
             hide: hideValues
           },
           { log: say }
@@ -1535,6 +1602,7 @@ export async function runTest(
     phone.photoLibrary = undefined
     phone.network = undefined
     phone.networkFault = network?.fault()
+    phone.endBrowser = undefined
   }
   return finish()
 }

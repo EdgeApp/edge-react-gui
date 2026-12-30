@@ -928,7 +928,7 @@ describe('validate', () => {
     expect(problemsOf({ world: 'fresh', funds: true, cli: true })).toEqual([])
   })
 
-  it.each(['photos', 'network', 'showsKeys'])(
+  it.each(['photos', 'network', 'browser', 'showsKeys'])(
     'checks that %s is a boolean',
     flag => {
       const file = writeTree()
