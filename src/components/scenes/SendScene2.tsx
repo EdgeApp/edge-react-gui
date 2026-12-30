@@ -1,4 +1,4 @@
-import { abs, add, div, gte, lt, lte, mul, sub, toFixed } from 'biggystring'
+import { abs, add, div, gt, gte, lt, lte, mul, sub, toFixed } from 'biggystring'
 import { asMaybe } from 'cleaners'
 import {
   asMaybeInsufficientFundsError,
@@ -293,7 +293,6 @@ const ALLOW_MULTIPLE_TARGETS = true
  */
 const MULTI_OUT_DIFF_PERCENT = '0.005'
 const PIN_MAX_LENGTH = 4
-const INFINITY_STRING = '999999999999999999999999999999999999999'
 
 const SendComponent: React.FC<Props> = props => {
   const { route, navigation } = props
@@ -550,6 +549,11 @@ const SendComponent: React.FC<Props> = props => {
       }
     }
   })
+  // The live spend, for the Max calculation to check when it resumes.
+  const spendInfoRef = React.useRef<EdgeSpendInfo>(spendInfo)
+  spendInfoRef.current = spendInfo
+  // Renders the scene after Max writes its amount into `spendInfo` in place.
+  const [, setMaxAmountRevision] = useState<number>(0)
 
   const [tokenId, setTokenId] = useState<EdgeTokenId>(
     spendInfo.tokenId ?? tokenIdProp
@@ -734,20 +738,24 @@ const SendComponent: React.FC<Props> = props => {
   // Derived during render rather than written from the makeSpend effect: that
   // effect runs AFTER the render that already holds a live quote, so a flag it
   // wrote would lag a frame behind an armed slider. Computing it here makes the
-  // gate and the amount it judges come from the same render.
-  const spendingLimitExceeded = React.useMemo<boolean>(() => {
+  // gate and the amount it judges come from the same render. It is not a memo,
+  // because Max writes its amount into the existing `spendInfo`, which a
+  // dependency list cannot see.
+  const isSpendingLimitExceeded = (): boolean => {
     if (!pinSpendingLimitsEnabled) return false
-    const rate =
-      getExchangeRate(
-        exchangeRates,
-        coreWallet.currencyInfo.pluginId,
-        tokenId,
-        defaultIsoFiat
-      ) ?? INFINITY_STRING
+    const rate = getExchangeRate(
+      exchangeRates,
+      coreWallet.currencyInfo.pluginId,
+      tokenId,
+      defaultIsoFiat
+    )
     const totalNativeAmount = spendInfo.spendTargets.reduce(
       (prev, target) => add(target.nativeAmount ?? '0', prev),
       '0'
     )
+    // A rate of 0 means the rate is missing or has not loaded. The amount
+    // cannot be shown to be under the limit, so it needs the PIN:
+    if (rate === 0) return gt(totalNativeAmount, '0')
     const totalExchangeAmount = div(
       totalNativeAmount,
       cryptoExchangeDenomination.multiplier,
@@ -755,16 +763,8 @@ const SendComponent: React.FC<Props> = props => {
     )
     const fiatAmount = mul(totalExchangeAmount, rate)
     return gte(fiatAmount, pinSpendingLimitsAmount.toFixed(DECIMAL_PRECISION))
-  }, [
-    coreWallet.currencyInfo.pluginId,
-    cryptoExchangeDenomination.multiplier,
-    defaultIsoFiat,
-    exchangeRates,
-    pinSpendingLimitsAmount,
-    pinSpendingLimitsEnabled,
-    spendInfo,
-    tokenId
-  ])
+  }
+  const spendingLimitExceeded = isSpendingLimitExceeded()
 
   // A raw swap failure renders as ErrorCard's catch-all "unexpected error"
   // card, which tells the user nothing they can act on. Map it to the same
@@ -3955,9 +3955,37 @@ const SendComponent: React.FC<Props> = props => {
           return
         }
         if (maxSpendSetter === 0) {
-          spendInfo.spendTargets[0].nativeAmount = '0' // Some currencies error without a nativeAmount
-          const maxSpendable = await coreWallet.getMaxSpendable(spendInfo)
-          spendInfo.spendTargets[0].nativeAmount = maxSpendable
+          const [firstTarget, ...otherTargets] = spendInfo.spendTargets
+          const previousAmount = firstTarget.nativeAmount
+          // An edit made during the await changes the send and queues its own
+          // run of this effect, so this run must not write over it:
+          const isCurrent = (): boolean =>
+            spendInfoRef.current === spendInfo &&
+            firstTarget.nativeAmount === previousAmount
+          // Writing in place does not render, and the spending limit has to
+          // judge the new amount before the transaction is built:
+          const setMaxAmount = (nativeAmount: string): void => {
+            firstTarget.nativeAmount = nativeAmount
+            setMaxAmountRevision(revision => revision + 1)
+          }
+
+          let maxSpendable: string
+          try {
+            maxSpendable = await coreWallet.getMaxSpendable({
+              ...spendInfo,
+              // Some currencies error without a nativeAmount:
+              spendTargets: [
+                { ...firstTarget, nativeAmount: '0' },
+                ...otherTargets
+              ]
+            })
+          } catch (error: unknown) {
+            if (!isCurrent()) return
+            setMaxAmount('0')
+            throw error
+          }
+          if (!isCurrent()) return
+          setMaxAmount(maxSpendable)
         }
         if (spendInfo.spendTargets[0].nativeAmount == null) {
           flipInputModalRef.current?.setFees({

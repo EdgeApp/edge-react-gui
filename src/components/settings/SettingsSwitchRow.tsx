@@ -13,6 +13,9 @@ interface Props {
   // Insert a text label after the other children when set:
   label?: string
 
+  // Identifies the switch to UI tests:
+  testID?: string
+
   // Whether the switch component is active or not:
   value: boolean
 
@@ -26,7 +29,7 @@ interface Props {
  * A settings row with a switch component on the right side.
  */
 const SettingsSwitchRowComponent: React.FC<Props> = props => {
-  const { children, disabled, label, value, onPress } = props
+  const { children, disabled, label, testID, value, onPress } = props
   const theme = useTheme()
 
   const style = {
@@ -39,6 +42,7 @@ const SettingsSwitchRowComponent: React.FC<Props> = props => {
       <Switch
         disabled={disabled}
         ios_backgroundColor={theme.toggleButtonOff}
+        testID={testID}
         trackColor={{
           false: theme.toggleButtonOff,
           true: theme.toggleButton
