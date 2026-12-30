@@ -28,6 +28,7 @@ import {
   NOT_SUCCESS_TOAST_HIDE_MS
 } from '../../gui/providers/common'
 import type { RampPluginConfig, RampQuoteRequest } from '../rampPluginTypes'
+import { normalizeFiatCode } from '../utils/createExternalRampPlugin'
 import { makeSellPaymentRedirect } from '../utils/sellPaymentRedirect'
 import { fetchDfx } from './dfxApi'
 import { fetchDfxSellFiatAmount } from './dfxQuote'
@@ -168,7 +169,7 @@ export async function openDfxSell(params: DfxSellParams): Promise<void> {
       ? request.amountQuery.exchangeAmount
       : '0'
   // DFX's name for the fiat, as makeDfxRequestQuery writes it:
-  const dfxFiat = fiatCurrencyCode.replace(/^iso:/i, '').toUpperCase()
+  const dfxFiat = normalizeFiatCode(fiatCurrencyCode)
 
   let widgetClosed = false
   let inPayment = false

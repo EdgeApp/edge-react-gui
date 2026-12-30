@@ -60,8 +60,13 @@ export interface DirectionSupportData {
     readonly pluginId: string
     readonly tokenId: EdgeTokenId
   }>
-  /** The settlement range supported by the plugin */
-  readonly settlementRange: SettlementRange
+  /**
+   * The settlement range the plugin's quotes show, or a function that picks
+   * one for each request.
+   */
+  readonly settlementRange:
+    | SettlementRange
+    | ((request: RampQuoteRequest) => SettlementRange)
   /** The deep path from within the GuiPlugin's defined `baseUri`. */
   readonly deepPath: string
   /** A set of query parameters to pass to a plugin. */
@@ -172,6 +177,11 @@ export function createExternalRampPlugin(
         validateRampQuoteRequest(pluginId, request, paymentType)
       )
 
+      const settlementRange =
+        typeof support.settlementRange === 'function'
+          ? support.settlementRange(request)
+          : support.settlementRange
+
       return allowedTypes.map(
         (paymentType): RampQuote => ({
           pluginId,
@@ -185,7 +195,7 @@ export function createExternalRampPlugin(
           direction: request.direction,
           regionCode: request.regionCode,
           paymentType,
-          settlementRange: support.settlementRange,
+          settlementRange,
           specialQuoteRateMessage: lstrings.tap_to_view_quote_amount_and_rate,
           approveQuote: async () => {
             // Launch!
@@ -249,7 +259,8 @@ function supportsFiat(
   return fiatCodes.some(code => normalizeFiatCode(code) === normalized)
 }
 
-function normalizeFiatCode(currencyCode: string): string {
+/** Upper-cases a fiat code and drops its `iso:` prefix, such as `EUR`. */
+export function normalizeFiatCode(currencyCode: string): string {
   return currencyCode.toUpperCase().replace(/^ISO:/, '')
 }
 
