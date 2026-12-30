@@ -86,9 +86,20 @@ export function redactUrl(url: string): string {
   // fourth segment; a future two-segment command with no positional loses
   // the tail of its own name to this and keeps enough to correlate, which is
   // the safe direction for a rule about credentials.
-  if (parts[1] === 'admin' && parts.length > 3) {
-    const last = parts.length - 1
-    if (parts[last] !== '') parts[last] = redactSessionId(parts[last])
+  //
+  // Two account routes take a `lobbyId` the same way, and a `pendingId` is
+  // all it takes to collect the session of a QR login once it is approved.
+  const last = parts.length - 1
+  const endsInSecret =
+    (parts[1] === 'admin' && last > 2) ||
+    (parts[1] === 'account' &&
+      last > 3 &&
+      ['fetch-lobby', 'approve-login-request'].includes(parts[3])) ||
+    (parts[1] === 'pending-edge-login' &&
+      last > 1 &&
+      parts[last] !== 'cancel-request')
+  if (endsInSecret && parts[last] !== '') {
+    parts[last] = redactSessionId(parts[last])
   }
   const safePath = parts.join('/')
   if (query == null) return safePath

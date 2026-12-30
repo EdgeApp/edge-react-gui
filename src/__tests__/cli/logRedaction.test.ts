@@ -43,8 +43,23 @@ describe('redactUrl', () => {
     expect(redactUrl(`/account/${ID}/sign-tx/tx_abc`)).not.toContain(ID)
   })
 
+  it.each([
+    `/account/${ID}/fetch-lobby/`,
+    `/account/${ID}/approve-login-request/`,
+    '/pending-edge-login/',
+    '/pending-edge-login/cancel-request/'
+  ])('truncates the id that ends %s', prefix => {
+    const secret = 'lobby_0123456789abcdef'
+    const out = redactUrl(prefix + secret)
+    expect(out).toBe(
+      prefix.replace(ID, redactSessionId(ID)) + redactSessionId(secret)
+    )
+  })
+
   it('leaves a path with no session alone', () => {
     for (const path of [
+      '/pending-edge-login',
+      '/pending-edge-login/cancel-request',
       '/engine/status',
       '/engine/sessions',
       '/rates/query',
