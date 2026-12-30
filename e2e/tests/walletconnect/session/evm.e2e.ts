@@ -7,18 +7,16 @@ import {
   requireSignedIn
 } from '../../../rigs/dapp'
 import { cliReceiveAddress, cliWalletChanges } from '../../../rigs/edgeCli'
+import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { tapFirm } from '../../../rigs/tap'
 import {
   confirmMessage,
   disconnectDapp,
-  launchOnServedKeys,
   MONEY_ROWS,
   pairWithRetry,
-  pickWallet,
-  PROJECT_ID_SECRET,
-  withProjectId
+  pickWallet
 } from '../../../rigs/walletConnect'
 
 const WALLET = 'Dapp Wallet'
@@ -64,7 +62,6 @@ export default defineHarness({
   world: 'fresh',
   cli: true,
   browser: true,
-  secrets: [PROJECT_ID_SECRET],
   apps: ['edge-ios', 'edge-android'],
   minutes: 10,
   scenarios: {
@@ -77,49 +74,47 @@ export default defineHarness({
       )
       const address = await cliReceiveAddress(ctx, walletId)
 
-      await withProjectId(ctx, async () => {
-        await launchOnServedKeys(ctx, 'phone')
-        await signInWithPassword(ctx, account, 'phone')
-        await dismissModals(ctx, 'phone')
+      await launchCleared(ctx, 'phone')
+      await signInWithPassword(ctx, account, 'phone')
+      await dismissModals(ctx, 'phone')
 
-        await pairWithRetry(ctx, WALLET, 'phone')
-        await pickWallet(ctx, WALLET, 'phone')
-        await ctx.checkpoint('confirm-connection', {
-          on: 'phone',
-          expect: [
-            { text: 'Confirm Connection' },
-            { text: DAPP_NAME },
-            { text: WALLET }
-          ]
-        })
-        await tapFirm(device, { text: '^Connect$' })
-        await ctx.checkpoint('connected', {
-          on: 'phone',
-          expect: [
-            { text: NEW_CONNECTION },
-            { text: DAPP_HOST },
-            { text: WALLET }
-          ]
-        })
+      await pairWithRetry(ctx, WALLET, 'phone')
+      await pickWallet(ctx, WALLET, 'phone')
+      await ctx.checkpoint('confirm-connection', {
+        on: 'phone',
+        expect: [
+          { text: 'Confirm Connection' },
+          { text: DAPP_NAME },
+          { text: WALLET }
+        ]
+      })
+      await tapFirm(device, { text: '^Connect$' })
+      await ctx.checkpoint('connected', {
+        on: 'phone',
+        expect: [
+          { text: NEW_CONNECTION },
+          { text: DAPP_HOST },
+          { text: WALLET }
+        ]
+      })
 
-        await askForSignature(ctx)
-        await ctx.checkpoint('sign-request', {
-          on: 'phone',
-          expect: [
-            { text: 'Smart Contract Call' },
-            { text: DAPP_NAME },
-            ...MONEY_ROWS.map(text => ({ text: `^${text}$`, absent: true }))
-          ]
-        })
-        await confirmMessage(ctx, 'phone')
-        await requireSignedIn(ctx, address)
+      await askForSignature(ctx)
+      await ctx.checkpoint('sign-request', {
+        on: 'phone',
+        expect: [
+          { text: 'Smart Contract Call' },
+          { text: DAPP_NAME },
+          ...MONEY_ROWS.map(text => ({ text: `^${text}$`, absent: true }))
+        ]
+      })
+      await confirmMessage(ctx, 'phone')
+      await requireSignedIn(ctx, address)
 
-        await disconnectDapp(ctx, DAPP_NAME, 'phone')
-        await requireDisconnected(ctx)
-        await ctx.checkpoint('disconnected', {
-          on: 'phone',
-          expect: [{ text: NEW_CONNECTION }, { text: DAPP_HOST, absent: true }]
-        })
+      await disconnectDapp(ctx, DAPP_NAME, 'phone')
+      await requireDisconnected(ctx)
+      await ctx.checkpoint('disconnected', {
+        on: 'phone',
+        expect: [{ text: NEW_CONNECTION }, { text: DAPP_HOST, absent: true }]
       })
     }
   }

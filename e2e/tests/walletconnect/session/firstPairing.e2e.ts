@@ -1,16 +1,11 @@
 import { defineHarness } from '../../../core/e2eSpec'
 import { cliWalletChanges } from '../../../rigs/edgeCli'
+import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { openAssets } from '../../../rigs/navigation'
 import { outlast } from '../../../rigs/outlast'
-import {
-  launchOnServedKeys,
-  pairFirstTime,
-  PICKER_TITLE,
-  PROJECT_ID_SECRET,
-  withProjectId
-} from '../../../rigs/walletConnect'
+import { pairFirstTime, PICKER_TITLE } from '../../../rigs/walletConnect'
 
 const WALLET = 'Dapp Wallet'
 
@@ -51,24 +46,21 @@ export default defineHarness({
   world: 'fresh',
   cli: true,
   browser: true,
-  secrets: [PROJECT_ID_SECRET],
   apps: ['edge-ios', 'edge-android'],
   minutes: 6,
   scenarios: {
     async afterIdle(ctx) {
       const account = await ctx.freshAccount()
       await cliWalletChanges(ctx).create('wallet:ethereum', WALLET)
-      await withProjectId(ctx, async () => {
-        await launchOnServedKeys(ctx, 'phone')
-        await signInWithPassword(ctx, account, 'phone')
-        await dismissModals(ctx, 'phone')
-        await openAssets(ctx, 'phone')
-        await outlast(ctx, { text: WALLET }, IDLE_MS, 'phone')
-        await pairFirstTime(ctx, WALLET, 'phone')
-        await ctx.checkpoint('wallet-picker', {
-          on: 'phone',
-          expect: [{ text: PICKER_TITLE }, { text: WALLET }]
-        })
+      await launchCleared(ctx, 'phone')
+      await signInWithPassword(ctx, account, 'phone')
+      await dismissModals(ctx, 'phone')
+      await openAssets(ctx, 'phone')
+      await outlast(ctx, { text: WALLET }, IDLE_MS, 'phone')
+      await pairFirstTime(ctx, WALLET, 'phone')
+      await ctx.checkpoint('wallet-picker', {
+        on: 'phone',
+        expect: [{ text: PICKER_TITLE }, { text: WALLET }]
       })
     }
   }

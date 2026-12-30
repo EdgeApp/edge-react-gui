@@ -277,7 +277,7 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "note": "Fails most of the time until https://github.com/EdgeApp/edge-react-gui/issues/6422 is fixed: the first WalletConnect pairing times out once the app has been open about 10 seconds. It passed in 1 of 11 runs, so one pass does not show a fix.",
+      "note": "Fails most of the time until https://github.com/EdgeApp/edge-react-gui/issues/6422 is fixed: the first WalletConnect pairing times out once the app has been open about 10 seconds. It has passed once, so one pass does not show a fix.",
       "scenarios": ["walletconnect/session/firstPairing#afterIdle"]
     }
   ]

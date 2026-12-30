@@ -57,7 +57,7 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
 - `stackOptions` (optional): what a scenario's stack needs beyond the default, `{ <scenario>: { push: 'deliver' } }`. That scenario's stack sends pushes through Firebase to the phone; every other scenario's stack captures them. Validation refuses an entry that names no scenario, or an unknown option or push mode. See the runner README's Delivering push.
 - `world`: where the accounts come from. `fixture` is the worlds in `fixtures`, `fresh` is accounts made during the run, and `secret` is a world kept outside the repository. `fresh` and `secret` need `cli: true`.
 - `funds: true` (optional): the scenarios spend real money from the fund pool. It needs `cli: true`.
-- `fixtures`: the worlds the runner restores before the scenario; `apps`: `edge-ios` and `edge-android`, whose ids the caller passes; `secrets`: the third-party keys the test reads with `ctx.secret`, such as the WalletConnect project id. Without one, the run is blocked.
+- `fixtures`: the worlds the runner restores before the scenario; `apps`: `edge-ios` and `edge-android`, whose ids the caller passes; `secrets`: the third-party keys the test reads with `ctx.secret`, none today.
 - `cli: true` (optional): the scenario drives this checkout's own CLI with `ctx.cli`. The runner builds it (`npm run build:cli`, `lib/edgeCli.js`) before it procures anything, so a CLI that does not build costs no app build, stack or lease. See The CLI below.
 - `photos: true` (optional): the scenario adds images to the phone's photo library with `ctx.photoLibrary`. See Images in the photo library below.
 - `network: true` (optional): the scenario cuts or slows its phone's network with `ctx.network`. See A phone's network below.
@@ -570,17 +570,16 @@ each scenario, also in a lane, and lets it go when the scenario ends.
 
 `rigs/dapp.ts` drives the dapp of the WalletConnect scenarios, thirdweb's
 playground: it needs no account and no funds, and it only asks for a signed
-message. `rigs/walletConnect.ts` has the app's side. The stack has no
-WalletConnect project id of its own, so `withProjectId` puts the secret
-`WALLETCONNECT_PROJECT_ID` among the app's keys and takes it out again, trying
-for three minutes. When it cannot, the run is a harness error that says the
-secret is still on the stack: take it out by hand if the stack stays up. A run
-that a signal or a stray error ends does not wait for that. Its log says when the
-secret goes in and when it is out, so take it out by hand when the second line is
-missing. The app starts on the keys it saved last, so `launchOnServedKeys`
-launches it twice. `confirmMessage` refuses a request that shows an amount or a
-fee. That proves no request harmless, so the lint keeps this rig from specs on a
-secret world.
+message. `rigs/walletConnect.ts` has the app's side. `confirmMessage` refuses a
+request that shows an amount or a fee. That proves no request harmless, so the
+lint keeps this rig from specs on a secret world.
+
+The app's WalletConnect project id comes from its build (`keys.json`), and a
+stack's keys need none. Edge plans to move such keys out of the build to the
+info server (`docs/CONFIG_KEYS_ARCHITECTURE.md`,
+`scripts/splitBakedAndServerKeys.js`). Once a build lacks the id, the stack's
+own keys (`info_keys`) must hold `WALLETCONNECT_PROJECT_ID`. Until they do, these
+scenarios end blocked, with the reason that the app has no WalletConnect client.
 
 ## The control server
 

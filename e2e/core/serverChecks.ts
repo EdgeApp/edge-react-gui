@@ -105,13 +105,6 @@ export interface AccessLine {
   method: string
   uri: string
   userAgent: string
-  /** What the server answered, when the line has it. */
-  status?: number
-  /**
-   * The app signed the request. Its signature is hidden in the log, so this
-   * goes by the time it signs with it (`src/util/keysServer.ts`).
-   */
-  isSigned?: boolean
 }
 
 /**
@@ -122,7 +115,7 @@ export function accessLines(text: string): AccessLine[] {
   const out: AccessLine[] = []
   for (const line of text.split('\n')) {
     try {
-      const { request, status } = JSON.parse(line)
+      const { request } = JSON.parse(line)
       const { host, method, uri } = request ?? {}
       if (
         typeof host !== 'string' ||
@@ -131,14 +124,7 @@ export function accessLines(text: string): AccessLine[] {
       ) {
         continue
       }
-      out.push({
-        host,
-        method,
-        uri,
-        userAgent: userAgentOf(request),
-        ...(typeof status === 'number' ? { status } : {}),
-        ...(request.headers?.['X-Timestamp'] == null ? {} : { isSigned: true })
-      })
+      out.push({ host, method, uri, userAgent: userAgentOf(request) })
     } catch {}
   }
   return out

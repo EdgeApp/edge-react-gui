@@ -2188,9 +2188,7 @@
         "edge-ios",
         "edge-android"
       ],
-      "secrets": [
-        "WALLETCONNECT_PROJECT_ID"
-      ],
+      "secrets": [],
       "costUsd": 0,
       "minutes": 10,
       "spec": "walletconnect/session/evm",
@@ -2239,9 +2237,7 @@
         "edge-ios",
         "edge-android"
       ],
-      "secrets": [
-        "WALLETCONNECT_PROJECT_ID"
-      ],
+      "secrets": [],
       "costUsd": 0,
       "minutes": 6,
       "spec": "walletconnect/session/firstPairing",

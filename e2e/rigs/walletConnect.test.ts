@@ -3,31 +3,24 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals'
 import en from '../../src/locales/en_US'
 import { FIRST_PAIRING_ISSUE, walletConnectLinkOf } from '../core/appLinks'
 import type { EdgeE2eContext } from '../core/context'
-import { ControlError } from '../core/control'
 import type { HierarchyNode } from '../core/device'
-import { CheckpointFailure, HarnessError } from '../core/result'
+import { BlockedError, CheckpointFailure } from '../core/result'
 import { makeFakeClock } from '../test/fakeClock'
-import { fakeServerLog } from '../test/fakeControl'
 import { commandFailure } from '../test/fakeDevice'
-import { LOG_HOSTS, logLine } from '../test/fakeWebLog'
 import { newPairingLink } from './dapp'
-import { launchCleared } from './launch'
 import { outlast } from './outlast'
 import {
   confirmMessage,
   disconnectDapp,
-  launchOnServedKeys,
   MONEY_ROWS,
+  NO_CLIENT,
   pairFirstTime,
   pairWithRetry,
   PICKER_TITLE,
-  pickWallet,
-  PROJECT_ID_SECRET,
-  withProjectId
+  pickWallet
 } from './walletConnect'
 
 jest.mock('./dapp')
-jest.mock('./launch', () => ({ launchCleared: jest.fn(), WELCOME_TEXT: 'Hi' }))
 
 const WALLET = 'Dapp Wallet'
 const BAR = { x: 0, y: 0, width: 400, height: 800 }
@@ -57,8 +50,6 @@ interface Bench {
   logs: string[]
   /** The screens the phone shows, one for each look; the last one stays. */
   screens: HierarchyNode[]
-  docs: { current: any[] }
-  webLog: string[]
   /** The id no tap finds. */
   missing: { id?: string }
   clock: ReturnType<typeof makeFakeClock>['clock']
@@ -67,13 +58,6 @@ interface Bench {
 function bench(...screens: HierarchyNode[]): Bench {
   const calls: string[] = []
   const logs: string[] = []
-  const webLog: string[] = []
-  const docs: Bench['docs'] = {
-    current: [
-      { _id: 'other', layers: [] },
-      { _id: 'edge', _rev: '1', layers: [{ keys: { OTHER: 1 } }, {}] }
-    ]
-  }
   const { clock } = makeFakeClock()
   const missing: Bench['missing'] = {}
   const device = {
@@ -89,9 +73,6 @@ function bench(...screens: HierarchyNode[]): Bench {
       calls.push(`tap ${id ?? text}`)
       if (id != null && id === missing.id) throw commandFailure('not found')
     },
-    killApp: async () => {
-      calls.push('kill')
-    },
     swipe: async ({ start, end }: { start: string; end: string }) => {
       calls.push(`swipe ${start} to ${end}`)
     },
@@ -104,247 +85,16 @@ function bench(...screens: HierarchyNode[]): Bench {
   const ctx = {
     device: () => device,
     platform: () => 'ios',
-    app: () => 'edge',
-    log: (line: string) => logs.push(line),
-    secret: () => 'the-id',
-    stack: {
-      hosts: LOG_HOSTS,
-      control: {
-        find: async () => docs.current,
-        putDocs: async (_db: string, changed: any[]) => {
-          docs.current = docs.current.map(
-            doc => changed.find(({ _id }) => _id === doc._id) ?? doc
-          )
-        },
-        serverLog: fakeServerLog(() => webLog.join('\n'))
-      }
-    }
+    log: (line: string) => logs.push(line)
   } as unknown as EdgeE2eContext
-  return { ctx, calls, logs, screens, docs, webLog, missing, clock }
+  return { ctx, calls, logs, screens, missing, clock }
 }
 
 const links = jest.mocked(newPairingLink)
-const launches = jest.mocked(launchCleared)
 
 beforeEach(() => {
   let made = 0
   links.mockReset().mockImplementation(async () => `wc:${++made}@2`)
-  launches.mockReset().mockResolvedValue(undefined as any)
-})
-
-describe('withProjectId', () => {
-  const keysOf = (b: Bench): unknown[] =>
-    b.docs.current[1].layers.map(({ keys }: any) => keys)
-
-  it("adds the id to the app's keys, and takes it out of a fresh read, leaving the rest", async () => {
-    const b = bench(screen())
-    await withProjectId(b.ctx, async () => {
-      expect(keysOf(b)).toEqual([
-        { OTHER: 1, [PROJECT_ID_SECRET]: 'the-id' },
-        { [PROJECT_ID_SECRET]: 'the-id' }
-      ])
-      // Another change meanwhile stays:
-      b.docs.current[1] = { ...b.docs.current[1], _rev: '7' }
-    })
-    expect(keysOf(b)).toEqual([{ OTHER: 1 }, {}])
-    expect(b.docs.current[1]._rev).toBe('7')
-    expect(b.docs.current[0]).toEqual({ _id: 'other', layers: [] })
-  })
-
-  it('takes it out when the scenario fails', async () => {
-    const b = bench(screen())
-    const failed = withProjectId(b.ctx, async () => {
-      throw new Error('no picker')
-    })
-    await expect(failed).rejects.toThrow('no picker')
-    expect(JSON.stringify(b.docs.current)).not.toContain('the-id')
-  })
-
-  /** A bench whose control server cannot be reached from `lost` on, for a while. */
-  const outage = (
-    failures: number
-  ): { b: Bench; lose: () => void; tries: () => number } => {
-    const b = bench(screen())
-    const { control } = b.ctx.stack
-    const { find } = control
-    let isLost = false
-    let tries = 0
-    control.find = async (db, selector) => {
-      if (isLost && ++tries <= failures)
-        throw new ControlError('Control POST /couch/find: fetch failed')
-      return await find(db, selector)
-    }
-    return {
-      b,
-      lose: () => {
-        isLost = true
-      },
-      tries: () => tries
-    }
-  }
-
-  it('tries again to take it out while the stack cannot be reached', async () => {
-    const { b, lose, tries } = outage(20)
-    const failed = withProjectId(
-      b.ctx,
-      async () => {
-        lose()
-        throw new CheckpointFailure('no picker')
-      },
-      b.clock
-    )
-    // How the scenario ended stays:
-    await expect(failed).rejects.toThrow(new CheckpointFailure('no picker'))
-    expect(tries()).toBe(21)
-    expect(JSON.stringify(b.docs.current)).not.toContain('the-id')
-    expect(b.logs.slice(1)).toEqual([
-      `could not take ${PROJECT_ID_SECRET} out of the stack's keys, trying again: Control POST /couch/find: fetch failed`,
-      `took ${PROJECT_ID_SECRET} out of the stack's keys`
-    ])
-  })
-
-  it('says that it is still there when the stack never answers', async () => {
-    for (const failsWith of [undefined, 'no picker']) {
-      const { b, lose } = outage(Infinity)
-      const began = b.clock.now()
-      const error: unknown = await withProjectId(
-        b.ctx,
-        async () => {
-          lose()
-          if (failsWith != null) throw new CheckpointFailure(failsWith)
-        },
-        b.clock
-      ).catch((error: unknown) => error)
-      expect(error).toEqual(
-        new HarnessError(
-          `${PROJECT_ID_SECRET} is still in the stack's info_keys, and must be taken out by hand: Control POST /couch/find: fetch failed${
-            failsWith == null ? '' : '. The scenario had failed: no picker'
-          }`
-        )
-      )
-      expect(error).toBeInstanceOf(HarnessError)
-      expect(String(error) + b.logs.join()).not.toContain('the-id')
-      expect(b.clock.now() - began).toBe(180000)
-    }
-  })
-
-  it('takes it out when the answer to putting it in is lost', async () => {
-    const b = bench(screen())
-    const { control } = b.ctx.stack
-    const { putDocs } = control
-    let isFirst = true
-    control.putDocs = async (db, docs) => {
-      await putDocs(db, docs)
-      if (!isFirst) return
-      isFirst = false
-      throw new ControlError('Control POST /couch/docs: fetch failed')
-    }
-    const fn = jest.fn(async () => {})
-    await expect(withProjectId(b.ctx, fn, b.clock)).rejects.toThrow(
-      ControlError
-    )
-    expect(fn).not.toHaveBeenCalled()
-    expect(JSON.stringify(b.docs.current)).not.toContain('the-id')
-  })
-
-  it('says before the id goes in that an ended run may leave it, and when it is out', async () => {
-    const b = bench(screen())
-    let atStart: string[] = []
-    await withProjectId(b.ctx, async () => {
-      atStart = [...b.logs]
-    })
-    expect(atStart).toHaveLength(1)
-    expect(atStart[0]).toMatch(/if this run ends without .* by hand/)
-    expect(b.logs.slice(1)).toEqual([
-      `took ${PROJECT_ID_SECRET} out of the stack's keys`
-    ])
-  })
-
-  it('keeps every other field of the document, and refuses one of another shape', async () => {
-    const b = bench(screen())
-    const before = {
-      _id: 'edge',
-      apiKeys: ['a'],
-      layers: [{ comment: 'c', apiKeys: ['b'], keys: { OTHER: 1 } }]
-    }
-    b.docs.current = [before]
-    await withProjectId(b.ctx, async () => {
-      expect(b.docs.current).toEqual([
-        {
-          ...before,
-          layers: [
-            {
-              ...before.layers[0],
-              keys: { OTHER: 1, [PROJECT_ID_SECRET]: 'the-id' }
-            }
-          ]
-        }
-      ])
-    })
-    expect(b.docs.current).toEqual([before])
-    for (const layers of [undefined, {}, [1]]) {
-      b.docs.current = [{ _id: 'edge', layers }]
-      await expect(withProjectId(b.ctx, async () => {})).rejects.toThrow(
-        /info_keys for the app has an unexpected shape/
-      )
-    }
-  })
-
-  it('is a harness error on a stack without the keys', async () => {
-    const b = bench(screen())
-    b.docs.current = []
-    await expect(withProjectId(b.ctx, async () => {})).rejects.toThrow(
-      new HarnessError('The stack has no info_keys for the app')
-    )
-  })
-})
-
-describe('launchOnServedKeys', () => {
-  const asked = ({ isSigned = true, status = 200 } = {}): string =>
-    logLine('info', undefined, status, {
-      uri: '/v1/infoRollup/edge?os=ios',
-      headers: isSigned ? { 'X-Timestamp': ['1'] } : {}
-    })
-
-  it('launches again once the app has its keys, and not on an earlier request', async () => {
-    const b = bench(screen())
-    b.webLog.push(asked())
-    launches.mockImplementationOnce(async () => {
-      b.webLog.push(asked())
-    })
-    await launchOnServedKeys(b.ctx, 'phone', b.clock)
-    expect(launches).toHaveBeenCalledTimes(2)
-    // For 5 s, a look and its pause taking 2:
-    expect(b.calls).toEqual(['kill', ...Array(3).fill('see Hi')])
-  })
-
-  it('takes no request of the app that was open before for the launch’s', async () => {
-    const b = bench(screen())
-    Object.assign(b.ctx.device('phone'), {
-      killApp: async () => {
-        b.webLog.push(asked())
-      }
-    })
-    await expect(launchOnServedKeys(b.ctx, 'phone', b.clock)).rejects.toThrow(
-      /did not get its keys from the stack/
-    )
-  })
-
-  it('fails when the app never gets its keys', async () => {
-    const b = bench(screen())
-    b.webLog.push(asked())
-    launches.mockImplementationOnce(async () => {
-      b.webLog.push(
-        // Refused, and the unsigned request that follows, which has no keys:
-        asked({ status: 401 }),
-        asked({ isSigned: false })
-      )
-    })
-    await expect(launchOnServedKeys(b.ctx, 'phone', b.clock)).rejects.toThrow(
-      /did not get its keys from the stack, by a signed request, within 30 s/
-    )
-    expect(launches).toHaveBeenCalledTimes(1)
-  })
 })
 
 describe('outlast', () => {
@@ -402,14 +152,65 @@ describe('pairing', () => {
 
   it('names no issue for anything else, and says what shows', async () => {
     const other = await failureOf(screen(text('Alert! No relay')))
-    expect(other).toMatch(/within 25 s: the app shows Alert! No relay$/)
+    expect(other).toMatch(/no wallet picker: the app shows Alert! No relay$/)
     for (const platform of ['ios', 'android'] as const) {
       for (const shown of [screen(), ASSETS]) {
         expect(await failureOf(shown, platform)).toMatch(
-          /within 25 s: the app shows no error$/
+          /no wallet picker: the app shows no error$/
         )
       }
     }
+  })
+
+  /** The app's WalletConnect scene without a client, and what else shows. */
+  const noClient = (...others: HierarchyNode[]): HierarchyNode =>
+    screen(text('WalletConnect'), text(NO_CLIENT), ...others)
+
+  it("knows an app without a client by the app's own words", () => {
+    expect(NO_CLIENT).toBe(
+      en.wc_dapp_disconnected.replace('%s', en.wc_walletconnect_title)
+    )
+  })
+
+  it('blocks on an app that has no client, which never says an error', async () => {
+    for (const pair of [pairFirstTime, pairWithRetry]) {
+      links.mockClear()
+      const b = bench(noClient())
+      const began = b.clock.now()
+      const error: unknown = await pair(b.ctx, WALLET, 'phone', b.clock).catch(
+        (error: unknown) => error
+      )
+      expect(error).toBeInstanceOf(BlockedError)
+      expect(String(error)).toMatch(/no WalletConnect client: .* project id/)
+      // Not before a late error had its time too:
+      expect(b.clock.now() - began).toBeGreaterThanOrEqual(35000)
+      expect(links).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it("judges an error as the app's failure, though the scene still says it has no client", async () => {
+    const timedOut = text('Alert! Timeout of 20000ms exceeded')
+    expect(await failureOf(noClient(timedOut))).toContain(FIRST_PAIRING_ISSUE)
+    for (const said of ['Alert! No relay', 'Oops! No relay']) {
+      expect(await failureOf(noClient(text(said)))).toContain(said)
+    }
+  })
+
+  it('goes by what shows after the late wait, not before', async () => {
+    const after = async (shown: HierarchyNode): Promise<unknown> => {
+      const b = bench()
+      const began = b.clock.now()
+      b.ctx.device().hierarchy = async () => {
+        await b.clock.sleep(1000)
+        return b.clock.now() - began > 30000 ? shown : noClient()
+      }
+      return await pairFirstTime(b.ctx, WALLET, 'phone', b.clock).catch(
+        (error: unknown) => error
+      )
+    }
+    expect(await after(PICKER)).toBeUndefined()
+    for (const shown of [noClient(...(TIMED_OUT.children ?? [])), screen()])
+      expect(await after(shown)).toBeInstanceOf(CheckpointFailure)
   })
 
   it('looks once more when a read that began in time ends after it', async () => {

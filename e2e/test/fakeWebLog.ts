@@ -14,18 +14,14 @@ export const logLine = (
   server: string,
   agent = IPHONE_AGENT,
   status = 200,
-  {
-    method = 'GET',
-    uri = '/',
-    headers = {}
-  }: { method?: string; uri?: string; headers?: Record<string, string[]> } = {}
+  { method = 'GET', uri = '/' }: { method?: string; uri?: string } = {}
 ): string =>
   JSON.stringify({
     request: {
       host: `${server}.p07.example.test`,
       method,
       uri,
-      headers: { 'User-Agent': [agent], ...headers }
+      headers: { 'User-Agent': [agent] }
     },
     status
   })
