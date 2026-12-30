@@ -30,7 +30,8 @@ import { pollUntil, type WaitClock } from './pollUntil'
 
 /**
  * How long a phone has to show what the CLI changed, which takes two syncs:
- * the CLI's, since its change is only local until then, and the phone's.
+ * the CLI's, since its change is only local until then, and the phone's. A
+ * wallet `cliWalletChanges` creates has had the CLI's by the time it answers.
  * Core syncs a login, an account and a wallet every 30 s, the first time 30
  * to 60 s after it opens, so each can take up to 60 s.
  */
@@ -381,7 +382,11 @@ export async function cliWaitForWalletName(
 const asCreatedWallet = asObject({ walletId: asString })
 
 export interface CliWalletChanges {
-  /** Makes a wallet of a type such as `wallet:bitcoin`; answers its id. */
+  /**
+   * Makes a wallet of a type such as `wallet:bitcoin`, and answers its id once
+   * its name is on the server. By itself the CLI sends the name up to a minute
+   * later, and a phone that signs in before that lists the wallet without it.
+   */
   create: (walletType: string, name: string) => Promise<string>
   rename: (walletId: string, name: string) => Promise<void>
   archive: (walletId: string) => Promise<void>
@@ -400,6 +405,7 @@ export function cliWalletChanges(ctx: EdgeE2eContext): CliWalletChanges {
         ],
         asCreatedWallet
       )
+      await cliWalletSync(ctx, walletId)
       return walletId
     },
     async rename(walletId, name) {

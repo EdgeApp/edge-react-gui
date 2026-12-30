@@ -81,7 +81,7 @@ import type { LaneAccount } from './freshAccount'
 import { osMajorOf, pinsFor, readSuite, scenarioPrefix } from './goldens'
 import { needsNoCaptures, type NormalizedNeeds, readNeeds } from './harness'
 import { MasonWatch, spanOf } from './masonOutage'
-import { candidates, excludedSet, type Held } from './mesh'
+import { candidates, checkBrowserListed, excludedSet, type Held } from './mesh'
 import { findRunKeys } from './oneRun'
 import { hide } from './redact'
 import {
@@ -126,10 +126,17 @@ export const MAX_KEPT_STACKS = 4
  * images, which takes up to TAKE_OVER_MS, CLEAN_MS and twice LEAVE_MS
  * (photos.ts), 150 seconds. Then it clears a shape its scenario left on the
  * phone's network, in TAKE_OVER_MS and twice RESTORE_MS (network.ts), 70 more,
- * and stops an app that shows a key, in HIDE_KEYS_MS (apps.ts), 30. At least 50
- * are left for the phone and the stack.
+ * stops an app that shows a key, in HIDE_KEYS_MS (apps.ts), 30, and lets a
+ * browser go, in END_BROWSER_MS, 10. At least 40 are left for the phone and the
+ * stack.
  */
 export const INTERRUPTED_WAIT_MS = 5 * 60_000
+
+/**
+ * The longest a lane that a signal ends waits for its scenario's browser to be
+ * let go. One that is not is free again when its lease lapses.
+ */
+export const END_BROWSER_MS = 10_000
 
 /** A Ctrl-C, a plain `kill`, and a terminal that closes. */
 const INTERRUPTS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
@@ -158,6 +165,8 @@ export interface LaneResult {
    */
   reason?: string
   with: Record<string, string>
+  /** The lane's own note, from `lanes.json`. */
+  note?: string
   /** `kept` is true only when the lane has ended and left its stack up. */
   stack?: { id: string; name: string; kept: boolean; expiresAt?: string }
   phone?: { id: string; class: string; os?: string }
@@ -478,6 +487,7 @@ export async function runLane(
     surface,
     label: phone.label,
     with: lane.with ?? {},
+    ...(lane.note == null ? {} : { note: lane.note }),
     startedAt: started.toISOString(),
     minutes: 0,
     scenarios: scenarios.map(({ id }) => ({ id, minutes: 0 }))
@@ -503,18 +513,29 @@ export async function runLane(
   // A signal ends the lane without letting go of its phone and its stack,
   // which `lanes run` does for its lanes. The images its scenario put on the
   // phone go first: they can be told from other people's pictures only here.
-  // So does a key or a seed on its screen, before the phone's next holder.
+  // So do a shape of its network and a key or a seed on its screen, before the
+  // phone's next holder, and then the scenario's browser, which is no phone of
+  // the lane's for `lanes run` to let go.
   const interrupt = onInterrupt({
     signals: deps.signals,
     now: deps.now,
     say,
     doing:
-      "removing the scenario's images, if it added any, a shape of the phone's network and a key from the screen",
+      "removing the scenario's images, if it added any, a shape of the phone's network and a key from the screen, and letting its browser go",
     cleanUp: async () => {
       state.ending = true
       await phone.photoLibrary?.end()
       await phone.network?.end()
       await hideShownKey()
+      if (
+        phone.endBrowser != null &&
+        !(await settles(phone.endBrowser(), END_BROWSER_MS))
+      )
+        say(
+          `the scenario's browser was not let go within ${
+            END_BROWSER_MS / 1000
+          } s; its lease ends by itself`
+        )
     },
     beforeExit: () => {
       // Nothing after the exit says these: no `result.json` of the scenario
@@ -615,13 +636,13 @@ export async function runLane(
       scenarios.flatMap(({ needs }) => needs.fixtures.filter(isSecretWorld))
     ))
       worlds.set(world, await deps.secretWorld(checkout, world))
-    checkListed(
-      await client.list(),
-      [role],
-      excludedSet(config.excludeDevices),
-      client.name,
-      { shapesNetwork: phone.shapesNetwork }
-    )
+    const listing = await client.list()
+    const excluded = excludedSet(config.excludeDevices)
+    checkListed(listing, [role], excluded, client.name, {
+      shapesNetwork: phone.shapesNetwork
+    })
+    if (scenarios.some(({ needs }) => needs.browser === true))
+      checkBrowserListed(listing, excluded, client.name)
 
     // 3. The CLI and the app, answered to every scenario from memory:
     edgeCli = scenarios.some(({ needs }) => needs.cli === true)
@@ -790,6 +811,7 @@ export async function runLane(
   try {
     write()
     say(`lane ${laneLabel(lane)} on ${surface} in ${laneDir}`)
+    if (lane.note != null) say(`note: ${lane.note}`)
     setLockRunId(runId)
     // One client for the whole lane, never one for each scenario. It holds
     // the phone's lease, which another client could neither renew nor install

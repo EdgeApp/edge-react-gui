@@ -11,7 +11,8 @@ import {
   recoveryLinkOf,
   ROUTING_LINKS,
   routingLinkOf,
-  shownAddressOf
+  shownAddressOf,
+  walletConnectLinkOf
 } from './appLinks'
 
 describe('edgeLoginLinkOf', () => {
@@ -224,5 +225,15 @@ describe('asset payment requests', () => {
         link.payee ??
           (['ethereum', 'base', 'token'].includes(link.row) ? evm : EVM)
       )
+  })
+})
+
+describe('walletConnectLinkOf', () => {
+  it("hands the app the dapp's whole uri", () => {
+    const uri = 'wc:topic@2?relay-protocol=irn&symKey=key'
+    expect(parseDeepLink(walletConnectLinkOf(uri))).toEqual({
+      type: 'walletConnect',
+      uri
+    })
   })
 })

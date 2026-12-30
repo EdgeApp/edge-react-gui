@@ -103,6 +103,9 @@ export function validateSpec(
   if (spec.network != null && typeof spec.network !== 'boolean') {
     problems.push('network must be a boolean')
   }
+  if (spec.browser != null && typeof spec.browser !== 'boolean') {
+    problems.push('browser must be a boolean')
+  }
   if (spec.showsKeys != null && typeof spec.showsKeys !== 'boolean') {
     problems.push('showsKeys must be a boolean')
   }

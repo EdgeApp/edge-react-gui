@@ -90,6 +90,8 @@ export interface Live {
   photoLibrary?: PhotoLibraryMaker
   /** What shapes the phones' networks; given when the spec declares `network: true`. */
   network?: PhoneNetworkMaker
+  /** The attached browser; given when the spec declares `browser: true`. */
+  browser?: EdgeDevice
   /**
    * World → its accounts, for each secret world. They are in memory only, so
    * no `accounts.json` holds them.
@@ -171,6 +173,8 @@ export interface NormalizedNeeds {
   photos: boolean
   /** The scenarios call `ctx.network`. */
   network: boolean
+  /** The scenarios call `ctx.browser`. */
+  browser: boolean
   /** The scenarios show a private key or a seed. */
   showsKeys: boolean
   stack: 'isolated'
@@ -199,6 +203,7 @@ export function normalizedNeeds(spec: EdgeE2eSpec): NormalizedNeeds {
     cli: spec.cli === true,
     photos: spec.photos === true,
     network: spec.network === true,
+    browser: spec.browser === true,
     showsKeys: spec.showsKeys === true,
     stack: spec.stack,
     stackOptions: { ...(spec.stackOptions ?? {}) },
@@ -474,6 +479,7 @@ export async function runScenario(
       photos: spec.photos === true,
       showsKeys: spec.showsKeys === true,
       network: spec.network === true ? live.network : undefined,
+      browser: spec.browser === true ? live.browser : undefined,
       sleep: opts.sleep,
       photoLibrary:
         photoLibrary == null

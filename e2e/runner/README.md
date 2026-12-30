@@ -869,6 +869,11 @@ it; a test file of another checkout blocks. In order:
    counts: Mason resets a phone whose session ends too, but answers the detach
    even when that failed. A phone that may still be shaped is a harness error
    that names its role.
+   For a spec with `browser: true`, the runner also leases a free browser
+   without a GPU, waiting for one as for a phone (a target that lists none it
+   may take blocks before the build), and attaches it with no
+   captures for `ctx.browser`. It is the scenario's own, in a lane too, and
+   is released when the scenario ends.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
@@ -909,8 +914,8 @@ The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
 used), `setupFailed` (`{ phase, role, device }`
 when setup broke, and not when a signal ended it: `cli`, `build`, `stack`, `stopApp`, `restore`, `lease`, `installApp`,
-`clearState`, `stackLink`, `launch`, `handoff` or `network` (the proof that the
-phone can be shaped)), `accepted` and
+`clearState`, `stackLink`, `launch`, `handoff`, `network` (the proof that the
+phone can be shaped) or `browser` (its attach)), `accepted` and
 `acceptInterrupted` (step 10), `networkUnchecked` (an iPhone's network was cut,
 and nothing checked afterwards that the phone is still on it, so look at the
 phone, also after a run that passed), and `masonOutage`. When
@@ -1007,11 +1012,12 @@ or an outage may have cut off, the lane puts the phone back itself: the
 notifications away, the home screen up, and no recording left running.
 
 Images a scenario added to the photo library are removed, and a shape it left on
-the phone's network is cleared, before the next one starts. When the phone may
-still be shaped after that, or is an iPhone that was cut and not proved to be
-back, the lane stops, and its other scenarios are not run.
-An interrupted `lane run` does both before it exits, then stops an
-app that shows a key or a seed, and starts no other scenario. `lanes run`
+the phone's network is cleared, and its browser is released, before the next one
+starts. When the phone may still be shaped after that, or is an iPhone that was
+cut and not proved to be back, the lane stops, and its other scenarios are not
+run. An interrupted `lane run` removes the images and
+clears the shape before it exits, then stops an app that shows a key or a seed
+and lets the browser go, and starts no other scenario. `lanes run`
 passes a Ctrl-C on as a SIGTERM, which a lane that is already doing so takes as
 the same interrupt; a second Ctrl-C, or a second SIGTERM, exits at once and can
 leave the images, the key on the screen, or the shared phone's network cut.
@@ -1037,6 +1043,8 @@ slashes turned into `_` (`platform_stack_servers-prices`), and so is
 scenario, with every secret hidden:
 
 - `lane`, `id`, `surface`, `with`, `startedAt` and `minutes`, elapsed;
+- `note`, the lane's own from `lanes.json`, when it has one: what whoever judges
+  the lane has to know, such as the open issue that fails it;
 - `label`, its phone's lease label, which no other run has;
 - `status` and `exitCode`, only once the lane has ended. The status is the
   worst of its scenarios', of what stopped the lane, and of the
@@ -1151,8 +1159,8 @@ its own stack and phone:
 
 Ctrl-C (or SIGTERM, or the SIGHUP of a terminal that closes) starts no more
 lanes and ends those that run, which first remove a scenario's images, restore
-its phone's network and stop an app that shows a key or a seed. For up to five
-minutes
+its phone's network, stop an app that shows a key or a seed and let its browser
+go. For up to five minutes
 (`INTERRUPTED_WAIT_MS`) the command waits for them and then lets go of each
 one's phone and stack, as for any lane whose process ended early (below), even
 when the Ctrl-C also ended the `tee` its output goes to. Those lanes count as

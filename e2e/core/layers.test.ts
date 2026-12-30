@@ -46,6 +46,7 @@ import tour from '../tests/platform/devices/tour.e2e'
 import { ASKED_AGAIN } from './assertGone'
 import type { CheckpointOptions, EdgeE2eContext } from './context'
 import type { ControlClient } from './control'
+import type { EdgeDevice } from './device'
 import type { EdgeE2eSpec } from './e2eSpec'
 import { type GoldenDevice, goldenKey } from './goldens'
 import { type Handoff, runScenario } from './harness'
@@ -281,6 +282,35 @@ describe('ctx.network', () => {
     expect(await run(false)).toMatchObject({
       status: 'harness-error',
       reason: "ctx.network needs the spec's network: true"
+    })
+  })
+})
+
+describe('ctx.browser', () => {
+  it('drives the leased browser, for a spec that declares it', async () => {
+    const calls: unknown[] = []
+    const browser = {
+      openLink: async (value: unknown) => {
+        calls.push(value)
+      }
+    } as unknown as EdgeDevice
+    const page = 'https://dapp.example.test/'
+    const open = async (ctx: EdgeE2eContext): Promise<void> => {
+      await ctx.browser.open(page)
+    }
+    const run = async (declares: boolean): Promise<RunResult> =>
+      await runScenario(
+        { ...spec(open), browser: declares },
+        'go',
+        handoff(),
+        { ...makeLive(device), browser },
+        { control, e2eDir }
+      )
+    expect((await run(true)).status).toBe('passed')
+    expect(calls).toEqual([{ link: page }])
+    expect(await run(false)).toMatchObject({
+      status: 'harness-error',
+      reason: "ctx.browser needs the spec's browser: true"
     })
   })
 })

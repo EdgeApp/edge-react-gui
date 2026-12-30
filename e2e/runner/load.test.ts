@@ -112,6 +112,7 @@ describe('load', () => {
       cli: false,
       photos: false,
       network: false,
+      browser: false,
       showsKeys: false,
       surfaces: [],
       fixtures: [],

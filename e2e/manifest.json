@@ -2300,6 +2300,109 @@
       "file": "e2e/tests/sync/crossDevice/standingKeys.e2e.ts"
     },
     {
+      "id": "walletconnect/session/evm#connectSignDisconnect",
+      "title": "A dapp connects to an Ethereum wallet, gets a message signed, and is disconnected from the phone",
+      "kind": "e2e",
+      "covers": [
+        "src/components/services/WalletConnectService.tsx",
+        "src/hooks/useWalletConnect.tsx",
+        "src/components/scenes/WcConnectionsScene.tsx",
+        "src/components/scenes/WcConnectScene.tsx",
+        "src/components/scenes/WcDisconnectScene.tsx",
+        "src/components/modals/WcSmartContractModal.tsx",
+        "src/util/walletConnectSessionStore.ts",
+        "e2e/core/browser.ts",
+        "e2e/rigs/dapp.ts",
+        "e2e/rigs/walletConnect.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "walletconnect/session/evm",
+      "file": "e2e/tests/walletconnect/session/evm.e2e.ts"
+    },
+    {
+      "id": "walletconnect/session/firstPairing#afterIdle",
+      "title": "The first dapp link opens the wallet picker in an app that was idle",
+      "kind": "e2e",
+      "covers": [
+        "src/components/services/WalletConnectService.tsx",
+        "src/hooks/useWalletConnect.tsx",
+        "src/components/scenes/WcConnectionsScene.tsx",
+        "e2e/rigs/dapp.ts",
+        "e2e/rigs/walletConnect.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "walletconnect/session/firstPairing",
+      "file": "e2e/tests/walletconnect/session/firstPairing.e2e.ts"
+    },
+    {
       "id": "wallets/create/allTypes#dataDriven",
       "title": "Every creatable wallet type is found by search and created",
       "kind": "e2e",

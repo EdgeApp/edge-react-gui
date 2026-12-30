@@ -130,7 +130,7 @@ describe('outlastSceneSave', () => {
       contextOf(device),
       { text: 'Pin Bitcoin' },
       'phone',
-      now
+      { now, sleep: async () => {} }
     )
     // Looks end at 3, 5 and 7 s, the last one past the deadline at 6 s:
     expect(SCENE_SAVE_MS).toBe(5000)
@@ -149,12 +149,10 @@ describe('outlastSceneSave', () => {
       return clock++
     }
     await expect(
-      outlastSceneSave(
-        contextOf(device),
-        { text: 'Pin Bitcoin' },
-        undefined,
-        now
-      )
+      outlastSceneSave(contextOf(device), { text: 'Pin Bitcoin' }, undefined, {
+        now,
+        sleep: async () => {}
+      })
     ).rejects.toMatchObject({ code: 'COMMAND_FAILED' })
   })
 })
