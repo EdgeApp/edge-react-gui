@@ -1,4 +1,5 @@
 import type { CouchDoc } from '../stack/couch'
+import type { Platform } from './e2eSpec'
 import { BlockedError, CheckpointFailure, HarnessError } from './result'
 
 /**
@@ -168,6 +169,43 @@ export function appRequests(
       !fromNode(line.userAgent)
     )
   })
+}
+
+/**
+ * The user agents of the app on each platform: its native requests (`okhttp`,
+ * `CFNetwork`) and those of the web view the core runs in. A phone's browser is
+ * told from a web view by the `wv` it lacks on Android, and by the `Safari/` it
+ * has on an iPhone: crawlers send phone browsers' agents too.
+ */
+const APP_AGENTS: Record<Platform, RegExp> = {
+  android: /okhttp|; wv\)/,
+  ios: /CFNetwork|\biPhone\b(?!.*\bSafari\/)/
+}
+
+/**
+ * The requests of the app on one phone to the stack's login, info or sync
+ * server, the ones the first checkpoint's `pointedAt` takes: whether that phone
+ * reaches the stack, for a check around a cut of its network.
+ *
+ * - The change server is left out. The signed-in app holds a WebSocket to it,
+ *   which Caddy logs only when it ends, and a phone that is cut cannot close
+ *   it, so its line comes minutes late.
+ * - Only an agent of the phone's platform counts. A stack's servers are on the
+ *   public internet, where scanners and crawlers ask them for `/` as desktop
+ *   and phone browsers.
+ */
+export function stackRequests(
+  text: string,
+  hosts: { login: string; info: string; sync: string },
+  platform: Platform
+): AccessLine[] {
+  const names = [hosts.login, hosts.info, hosts.sync].map(
+    url => new URL(url).hostname
+  )
+  return accessLines(text).filter(
+    line =>
+      names.includes(line.host) && APP_AGENTS[platform].test(line.userAgent)
+  )
 }
 
 /** Whether the app asked `hostUrl` for `path`. */

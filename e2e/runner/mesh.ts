@@ -329,7 +329,10 @@ export async function leaseFirstFree(
  * A role's device: lists the target, blocks at once when every match is
  * excluded (naming them), else leases the best free match, waiting up to
  * `wait.minutes` for one; then blocks with `no free <class> on <target>`,
- * and the phones it passed over (splitMatches) with their models.
+ * and the phones it passed over, with why: their models (splitMatches), or,
+ * for a run that shapes its phones' networks, that Mason lists them as ones
+ * it cannot shape. One it lists as shapeable may still not be, which the
+ * run's proof finds out (network.ts).
  */
 export async function procureDevice(
   mason: Pick<MasonView, 'devices' | 'lease'>,
@@ -338,10 +341,17 @@ export async function procureDevice(
     /** The target's name, for the message. */
     target: string
     taken?: Set<string>
+    /** The run shapes the phone's network. */
+    shapesNetwork?: boolean
     wait: WaitOptions
   }
 ): Promise<Held> {
-  const { taken, excluded, say = () => undefined } = options
+  const {
+    taken,
+    excluded,
+    shapesNetwork = false,
+    say = () => undefined
+  } = options
   /** Why each phone was passed over, by id: said once, though each listing has it again. */
   const passedOver = new Map<string, string>()
   const find = async (): Promise<Held | undefined> => {
@@ -357,22 +367,35 @@ export async function procureDevice(
         )} that is not excluded (excluded: ${excludedMatches.join(', ')})`
       )
     }
-    for (const { id, model } of splitMatches(devices, need, {
-      taken,
-      excluded
-    }).unnamed) {
-      if (passedOver.has(id)) continue
-      const why = `${id}, ${
-        model == null
-          ? 'which reports no model'
-          : `whose model ${model} e2e/runner/models.json does not name`
-      }`
+    const passOver = (id: string, reason: string): void => {
+      if (passedOver.has(id)) return
+      const why = `${id}, ${reason}`
       passedOver.set(id, why)
       say(`${options.role ?? 'device'}: passing over ${why}`)
     }
+    const { usable, unnamed } = splitMatches(devices, need, { taken, excluded })
+    for (const { id, model } of unnamed)
+      passOver(
+        id,
+        model == null
+          ? 'which reports no model'
+          : `whose model ${model} e2e/runner/models.json does not name`
+      )
+    const isFit = ({ trafficShaping }: ListedDevice): boolean =>
+      !shapesNetwork || trafficShaping === true
+    for (const device of usable) {
+      if (isFit(device)) continue
+      const { trafficShapingReason: reason } = device
+      passOver(
+        device.id,
+        `whose network Mason cannot shape${
+          reason == null ? '' : ` (${reason})`
+        }`
+      )
+    }
     return await leaseFirstFree(
       mason,
-      candidates(devices, need, { taken, excluded }),
+      candidates(devices, need, { taken, excluded }).filter(isFit),
       options
     )
   }
