@@ -284,6 +284,23 @@
       "scenarios": ["walletconnect/session/firstPairing#afterIdle"]
     },
     {
+      "id": "LANE30",
+      "name": "deeplinks-requestAddress",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["deeplinks/requestAddress/link#returnsAddress"]
+    },
+    {
+      "id": "LANE31",
+      "name": "deeplinks-requestAddress-shared",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "note": "Fails until https://github.com/EdgeApp/edge-react-gui/issues/6424 is fixed: a request for a Bitcoin or an Ethereum address offers other wallets, or none.",
+      "scenarios": ["deeplinks/requestAddress/link#bitcoinAndEther"]
+    },
+    {
       "id": "LANE34",
       "name": "components-textInputs",
       "world": "fixture",

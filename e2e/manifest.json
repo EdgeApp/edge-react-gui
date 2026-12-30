@@ -1098,6 +1098,104 @@
       "file": "e2e/tests/components/textInputs/typing.e2e.ts"
     },
     {
+      "id": "deeplinks/requestAddress/link#bitcoinAndEther",
+      "title": "A link that asks for addresses gets the picked wallets' own, and none after a No",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/ScanActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/modals/WalletListModal.tsx",
+        "e2e/rigs/addressRequest.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "deeplinks/requestAddress/link",
+      "file": "e2e/tests/deeplinks/requestAddress/link.e2e.ts"
+    },
+    {
+      "id": "deeplinks/requestAddress/link#returnsAddress",
+      "title": "A link that asks for addresses gets the picked wallets' own, and none after a No",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/ScanActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/modals/WalletListModal.tsx",
+        "e2e/rigs/addressRequest.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7,
+      "spec": "deeplinks/requestAddress/link",
+      "file": "e2e/tests/deeplinks/requestAddress/link.e2e.ts"
+    },
+    {
       "id": "deeplinks/routing/all#links",
       "title": "Each link kind opens its scene, before and after login",
       "kind": "e2e",

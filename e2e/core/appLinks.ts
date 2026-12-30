@@ -72,6 +72,33 @@ export function walletConnectLinkOf(uri: string): string {
   return `edge://wc?uri=${encodeURIComponent(uri)}`
 }
 
+export interface AddressRequest {
+  /** The assets asked for: `BTC-ETH_ETH` is Bitcoin and Ether. */
+  codes: string
+  /** Who asks, as the app shows it. */
+  payer: string
+  /** The page the app opens in the phone's browser, with the addresses. */
+  redir?: string
+  /** Where the app posts the addresses. */
+  post?: string
+}
+
+/**
+ * The link another app or site asks the user's addresses with,
+ * `edge://reqaddr?codes=…&payer=…&redir=…`.
+ */
+export function addressRequestLinkOf(request: AddressRequest): string {
+  const query = Object.entries(request)
+    .filter(([, value]) => value != null)
+    .map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`)
+  return `edge://reqaddr?${query.join('&')}`
+}
+
+/** A page of a stack's server that nothing serves, whose requests its log holds. */
+export function unservedUrlOf(hostUrl: string, path: string): string {
+  return new URL(path, hostUrl).href
+}
+
 /** The kinds of link the routing scenario opens once signed in, in its order. */
 export type RoutingKind =
   | 'pay'
