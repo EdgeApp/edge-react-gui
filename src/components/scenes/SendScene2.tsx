@@ -3505,10 +3505,8 @@ const SendComponent: React.FC<Props> = props => {
                 ? describeSwapError(err)
                 : new I18nError(
                     lstrings.send_broadcast_failure_title,
-                    sprintf(
-                      lstrings.send_broadcast_failure_message_s,
-                      errorCasted.message
-                    )
+                    lstrings.send_broadcast_failure_message,
+                    { details: errorCasted.message }
                   )
             )
             needsScrollToEnd.current = true
@@ -3845,9 +3843,11 @@ const SendComponent: React.FC<Props> = props => {
           // the cause. The copy is a separate decision: when the engine has
           // named a deterministic rejection above, the node refused the
           // transaction and that specific message stands, so the user learns
-          // the real fix. Anything else at or after the boundary is ambiguous
-          // and gets the honest "status unknown" card. That includes a 504,
-          // which during a broadcast proves nothing either way.
+          // the real fix. An error after the broadcast succeeded gets a warning
+          // that says so: the transaction is out, and only Edge's own record
+          // of it is incomplete. An error from the broadcast itself is
+          // ambiguous and gets the honest "status unknown" card. That includes
+          // a 504, which during a broadcast proves nothing either way.
           const txid = signedTx?.txid ?? edgeTransaction.txid
           logActivity(
             `Error ${
@@ -3855,15 +3855,17 @@ const SendComponent: React.FC<Props> = props => {
             } broadcastTx (txid ${txid}): ${String(err)}`
           )
           if (!DETERMINISTIC_REJECTIONS.has(errorCasted.name)) {
-            error = new I18nError(
-              lstrings.send_broadcast_failure_title,
-              sprintf(
-                broadcastSucceeded
-                  ? lstrings.send_broadcast_post_error_message_s
-                  : lstrings.send_broadcast_failure_message_s,
-                errorCasted.message
-              )
-            )
+            error = broadcastSucceeded
+              ? new I18nError(
+                  lstrings.send_broadcast_post_error_title,
+                  lstrings.send_broadcast_post_error_message,
+                  { details: errorCasted.message, type: 'warning' }
+                )
+              : new I18nError(
+                  lstrings.send_broadcast_failure_title,
+                  lstrings.send_broadcast_failure_message,
+                  { details: errorCasted.message }
+                )
           }
           setError(error)
           // The locked-state card is longer than a normal error and renders
