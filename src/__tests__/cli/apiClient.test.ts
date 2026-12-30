@@ -123,6 +123,92 @@ describe('ApiClient.sendRequest', () => {
     expect(error?.message).toMatch(/may or may not have taken effect/)
   })
 
+  it('keeps the session id and the query out of its messages', async () => {
+    const socketPath = tempSocket()
+    await rawServer(socketPath, socket => {
+      socket.destroy()
+    })
+
+    const client = new ApiClient({ socketPath, timeoutMs: 5000 })
+    await expect(
+      client.get('/account/secret-session/transactions?searchString=rent')
+    ).rejects.toThrow(
+      'before answering GET /account/{sessionId}/transactions. The command'
+    )
+  })
+
+  /** Starts an answer to a request, and drops the connection part way. */
+  const dropMidAnswer =
+    (head: string) =>
+    (socket: net.Socket): void => {
+      socket.write(`${head}\r\nContent-Length: 120\r\n\r\n{"partial":`)
+      setTimeout(() => socket.destroy(), 20)
+    }
+
+  const secretPath = '/account/secret-session/transactions?searchString=rent'
+  const shownPath = 'GET /account/{sessionId}/transactions'
+
+  it('keeps them out of a timeout', async () => {
+    const socketPath = tempSocket()
+    await rawServer(socketPath, () => {})
+    const client = new ApiClient({ socketPath, timeoutMs: 150 })
+    await expect(client.get(secretPath)).rejects.toThrow(`${shownPath}. The`)
+  })
+
+  it('keeps them out of a half finished answer', async () => {
+    const socketPath = tempSocket()
+    await rawServer(socketPath, dropMidAnswer('HTTP/1.1 200 OK'))
+    const client = new ApiClient({ socketPath, timeoutMs: 5000 })
+    await expect(client.get(secretPath)).rejects.toThrow(`${shownPath}. The`)
+  })
+
+  it('keeps them out of a dropped stream', async () => {
+    const socketPath = tempSocket()
+    await rawServer(socketPath, dropMidAnswer('HTTP/1.1 200 OK'))
+    const client = new ApiClient({ socketPath, timeoutMs: 5000 })
+    await expect(client.stream(secretPath, () => {})).rejects.toThrow(
+      `streaming ${shownPath}.`
+    )
+  })
+
+  it('keeps them out of a dropped stream refusal', async () => {
+    const socketPath = tempSocket()
+    await rawServer(socketPath, dropMidAnswer('HTTP/1.1 404 Not Found'))
+    const client = new ApiClient({ socketPath, timeoutMs: 5000 })
+    await expect(client.stream(secretPath, () => {})).rejects.toThrow(
+      `answering ${shownPath} with HTTP 404.`
+    )
+  })
+
+  it.each([
+    ['/admin/repo-get/secret-sync-key?path=x', '/admin/repo-get/{redacted}'],
+    ['/admin/lobby-handle/delete/id', '/admin/lobby-handle/delete/{redacted}'],
+    ['/admin/fetch-challenge', '/admin/fetch-challenge'],
+    [
+      '/account/sess/fetch-lobby/id',
+      '/account/{sessionId}/fetch-lobby/{redacted}'
+    ],
+    [
+      '/account/sess/approve-login-request/id',
+      '/account/{sessionId}/approve-login-request/{redacted}'
+    ],
+    ['/pending-edge-login/id', '/pending-edge-login/{redacted}'],
+    [
+      '/pending-edge-login/cancel-request/id',
+      '/pending-edge-login/cancel-request/{redacted}'
+    ],
+    ['/pending-edge-login/cancel-request', '/pending-edge-login/cancel-request']
+  ])('shows the path %s as %s', async (requested, shown) => {
+    const socketPath = tempSocket()
+    await rawServer(socketPath, socket => {
+      socket.destroy()
+    })
+    const client = new ApiClient({ socketPath, timeoutMs: 5000 })
+    await expect(client.get(requested)).rejects.toThrow(
+      `before answering GET ${shown}. The command`
+    )
+  })
+
   it('rejects, rather than hanging, when the response ends with no body', async () => {
     const socketPath = tempSocket()
     await rawServer(socketPath, socket => {
