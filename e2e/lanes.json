@@ -304,6 +304,14 @@
       "scenarios": ["deeplinks/requestAddress/link#bitcoinAndEther"]
     },
     {
+      "id": "LANE32",
+      "name": "wallets-split",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["wallets/split/ecashWarning#cardWhilePending"]
+    },
+    {
       "id": "LANE34",
       "name": "components-textInputs",
       "world": "fixture",
