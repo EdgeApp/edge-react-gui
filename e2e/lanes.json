@@ -302,6 +302,14 @@
       "push": "capture",
       "note": "Fails until https://github.com/EdgeApp/edge-react-gui/issues/6424 is fixed: a request for a Bitcoin or an Ethereum address offers other wallets, or none.",
       "scenarios": ["deeplinks/requestAddress/link#bitcoinAndEther"]
+    },
+    {
+      "id": "LANE32",
+      "name": "wallets-split",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["wallets/split/ecashWarning#cardWhilePending"]
     }
   ]
 }
