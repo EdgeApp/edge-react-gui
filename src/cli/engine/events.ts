@@ -1,5 +1,7 @@
+import type { EdgeLogEvent } from 'edge-core-js'
 import type { ServerResponse } from 'http'
 
+import { hideLobbyUrls } from '../secretPath'
 import { API_VERSION, API_VERSION_HEADER } from './apiVersion'
 import { errorMessage } from './errors'
 import { stringifyJson } from './json'
@@ -121,10 +123,17 @@ export class EventHub {
     }
   }
 
+  /** Sends one of core's own log messages, as the engine's log shows it. */
+  emitCoreLog(event: EdgeLogEvent): void {
+    // `core.log` is a firehose, and returning here spares every one of its
+    // events the redaction when nobody is connected.
+    if (this.clients.size === 0) return
+    const { message, source, type } = event
+    this.emit('core.log', { source, message: hideLobbyUrls(message), type })
+  }
+
   emit(event: string, data: unknown, scope?: SubscriptionScope): void {
-    // No subscriber, so nothing below can have an effect. `core.log` is a
-    // firehose, and returning here spares every one of its events the frame
-    // and the client spread when nobody is connected.
+    // No subscriber, so nothing below can have an effect:
     if (this.clients.size === 0) return
 
     const frame = this.buildFrame(event, data)
