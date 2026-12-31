@@ -387,6 +387,8 @@ export class FioRequestConfirmationConnected extends React.Component<
   openMemoModal = async (): Promise<void> => {
     const memo = await Airship.show<string | undefined>(bridge => (
       <TextInputModal
+        allowDictation
+        autoCorrect
         bridge={bridge}
         initialValue={this.state.memo}
         inputLabel={lstrings.fio_confirm_request_memo}
@@ -394,7 +396,6 @@ export class FioRequestConfirmationConnected extends React.Component<
         multiline
         submitLabel={lstrings.string_save}
         title={lstrings.fio_confirm_request_input_title_memo}
-        autoCorrect={false}
       />
     ))
     if (memo == null) return

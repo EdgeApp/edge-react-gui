@@ -158,6 +158,7 @@ export const WalletSettingsModal: React.FC<Props> = props => {
     >
       <ModalFilledTextInput
         testID="walletSettingsNameInput"
+        allowDictation
         autoCorrect={false}
         autoFocus={false}
         value={name}
