@@ -110,6 +110,11 @@ export interface RunResult {
   stack: { name: string; commits: Record<string, string> }
   checkpoints: CheckpointRecord[]
   media: MediaRecord[]
+  /**
+   * What the scenario's funds cost, in USD, as far as it was known when the
+   * command ended. The runner adds it.
+   */
+  costUsd?: number
 }
 
 /** Writes `<runDir>/result.json`, through `hide` first. */

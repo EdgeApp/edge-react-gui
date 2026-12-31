@@ -87,7 +87,11 @@ export interface EntryNote {
   feeNative: string
   received?: { currency: string; nativeAmount: string }
   date?: string
-  state: 'waiting' | 'entered' | 'refused'
+  /**
+   * `unclear` is one of a leased wallet that may be another holder's. The
+   * ledger never gets it, and it holds the keys.
+   */
+  state: 'waiting' | 'entered' | 'refused' | 'unclear'
   code?: string
   /** Whether a block had it as the scenario ended. */
   inBlock?: boolean
@@ -108,7 +112,8 @@ export interface RunNote {
   surface: string
   keys: KeyNote[]
   funds: FundNote[]
-  leases: Array<{ leaseId: string; chain: string }>
+  /** The spend wallets it borrowed; `isBack` once the pool said one is home. */
+  leases: Array<{ leaseId: string; chain: string; isBack?: boolean }>
   entries: EntryNote[]
   /**
    * Once every wallet was read and the first session went through their list
@@ -126,6 +131,11 @@ export interface RunNote {
    * waited for a key that came late to be here.
    */
   unread?: string[]
+  /**
+   * The types, none of them the pool's, of the wallets that nobody could look
+   * whether they got money. No key is kept for these.
+   */
+  unseen?: string[]
   /** The UTC days on which a sweep tried it. */
   tried: string[]
   /** The last UTC day on which the pool answered for its keys while held. */
@@ -175,7 +185,8 @@ const asRunNote = asExact<RunNote>({
   leases: asArray(
     asExact<RunNote['leases'][number]>({
       leaseId: asString,
-      chain: asString
+      chain: asString,
+      isBack: asOptional(asBoolean)
     })
   ),
   entries: asArray(
@@ -192,7 +203,7 @@ const asRunNote = asExact<RunNote>({
         })
       ),
       date: asOptional(asString),
-      state: asValue('waiting', 'entered', 'refused'),
+      state: asValue('waiting', 'entered', 'refused', 'unclear'),
       code: asOptional(asString),
       inBlock: asOptional(asBoolean),
       payoutSeen: asOptional(asBoolean),
@@ -205,6 +216,7 @@ const asRunNote = asExact<RunNote>({
     asExact<NonNullable<RunNote['ended']>>({ at: asString, passed: asBoolean })
   ),
   unread: asOptional(asArray(asString)),
+  unseen: asOptional(asArray(asString)),
   tried: asArray(asString),
   heldTurn: asOptional(asString),
   stuck: asOptional(

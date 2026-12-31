@@ -12,6 +12,7 @@ import {
   type OneRunPrivateKey,
   type OneRunSeed,
   type PhotoLibraryMaker,
+  type ScenarioFunds,
   type StandingKeys
 } from './context'
 import {
@@ -77,6 +78,8 @@ export interface Live {
   edgeDevice: (device: MasonDevice) => EdgeDevice
   /** The checkout's CLI on the run's stack; given when the spec declares `cli: true`. */
   cli?: CliRunner
+  /** What pays, lends and makes keys; given when the spec declares `funds: true`. */
+  funds?: ScenarioFunds
   /** What makes the scenario's fresh accounts and credentials. */
   accounts?: AccountMaker
   /** What makes the scenario's one-run seeds; given with `cli`. */
@@ -465,6 +468,8 @@ export async function runScenario(
       oneRunSeed: live.oneRunSeed,
       oneRunPrivateKey: live.oneRunPrivateKey,
       standingKeys: live.standingKeys,
+      declaresFunds: spec.funds === true,
+      funds: live.funds,
       photos: spec.photos === true,
       showsKeys: spec.showsKeys === true,
       photoLibrary:

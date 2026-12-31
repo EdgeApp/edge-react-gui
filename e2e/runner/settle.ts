@@ -41,9 +41,9 @@ const HOURS = 60 * MINUTES
 /** How long money that may still be on its way holds a folder's keys. */
 const HOLD_MS = 72 * HOURS
 /** The pool's own limit of keys in one call, `MAX_KEYS` in its routes.ts. */
-const KEYS_A_CALL = 50
-const RECOVERS_AT_ONCE = 4
-const RECORDS_AT_ONCE = 8
+export const KEYS_A_CALL = 50
+export const RECOVERS_AT_ONCE = 4
+export const RECORDS_AT_ONCE = 8
 /** How many folders are read, or finished, in the Space at once. */
 export const FOLDERS_AT_ONCE = 8
 /** On how many days a sweep tries a folder before a person has to look. */
@@ -128,6 +128,12 @@ export function unfitOf(folder: EscrowFolder): string | undefined {
   }
 }
 
+/** Until when a transaction of a date holds the keys of its folder. */
+export const heldUntil = (from: string | undefined, opened: string): number =>
+  // Nothing of a scenario's is older than its folder, whatever a chain or a
+  // wallet dates it:
+  Math.max(timeOf(from), timeOf(opened)) + HOLD_MS
+
 /** What holds a fit folder at a time, for the longest; or nothing. */
 export function holdOf(
   folder: { run: RunNote; keys: KeyNote[] },
@@ -136,12 +142,7 @@ export function holdOf(
   const { run, keys } = folder
   if (keys.length === 0) return undefined
   const [last] = holdsOf(run)
-    .map(({ from, why }) => ({
-      // Nothing of a scenario's is older than its folder, whatever a chain or
-      // a wallet dates it:
-      until: Math.max(timeOf(from), timeOf(run.opened)) + HOLD_MS,
-      why
-    }))
+    .map(({ from, why }) => ({ until: heldUntil(from, run.opened), why }))
     .sort((a, b) => b.until - a.until)
   if (last == null || now.getTime() >= last.until) return undefined
   return { until: new Date(last.until), why: last.why }
@@ -330,6 +331,11 @@ export interface SettleOptions {
   repeats: boolean
   /** Notes the day, and moves to `stuck/` what a person has to look at. */
   isSweep?: boolean
+  /**
+   * Told of each folder as its work begins, with the answer that is filled in
+   * as it goes on: a `left` with no reason is still under way.
+   */
+  onBegin?: (settled: Settled) => void
 }
 
 export interface Settled {
@@ -429,6 +435,7 @@ export async function settleFolders(
   const { keepKeys, patienceMs, repeats, isSweep = false } = options
   const recovers = new Places(RECOVERS_AT_ONCE)
   const records = new Places(RECORDS_AT_ONCE)
+  const finishes = new Places(FOLDERS_AT_ONCE)
   const deadline = now().getTime() + patienceMs
   let isDown = false
 
@@ -728,7 +735,9 @@ export async function settleFolders(
     const isDone = (): boolean =>
       folder.keys.length === 0 && !folder.run.entries.some(isWaiting)
     const finish = async (): Promise<void> => {
-      await folder.finish(now())
+      await finishes.take(folder.name, async () => {
+        await folder.finish(now())
+      })
       end('swept')
     }
     /** Why it is not done. */
@@ -849,6 +858,7 @@ export async function settleFolders(
         costs: new Map()
       }
       out[i] = settled
+      options.onBegin?.(settled)
       await settle(folder, settled).catch((error: unknown) => {
         settled.state = error instanceof KeyFault ? 'unfit' : 'error'
         settled.reason = errorMessage(error)

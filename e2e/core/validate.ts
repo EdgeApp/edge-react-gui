@@ -169,6 +169,11 @@ function worldKindProblems(spec: Partial<EdgeE2eSpec>): string[] {
   if (funds !== undefined && funds !== true) {
     problems.push('funds must be true, or left out')
   }
+  if (funds === true && spec.world === 'secret') {
+    problems.push(
+      "world 'secret' takes no funds: its wallets are shared by every lane"
+    )
+  }
   if (spec.cli !== true) {
     if (funds === true) problems.push('funds needs cli: true')
     if (spec.world === 'fresh' || spec.world === 'secret') {

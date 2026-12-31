@@ -815,6 +815,58 @@ Module._load = (id, ...rest) => id === './lanes'
     )
   })
 
+  it("fetches the pool's and the escrow's secrets for funds alone, and blocks on a missing or malformed one", async () => {
+    const mason = fakeMason()
+    const env = {
+      MASON_URL: 'https://mason.example.test',
+      MASON_API_KEY: TEST_WORK_KEY,
+      MASON_SECRETS_KEY: TEST_TESTER_KEY
+    }
+    const depsFor = (): ReturnType<typeof runDepsOf> => {
+      const deps = { openMaster: mason.open, s3For: () => fakeSpaces() }
+      return runDepsOf(
+        testConfig(),
+        wiringOf(env, deps),
+        deps,
+        () => undefined,
+        env
+      )
+    }
+    const reads = (): number =>
+      mason.requests.filter(({ path }) => path.includes('/secrets/')).length
+    const needs = { goldens: false, stack: 'reuse' as const, specSecrets: [] }
+    await depsFor().checkKeys(needs)
+    assert.equal(reads(), 1)
+    await depsFor().checkKeys({ ...needs, funds: true })
+    assert.equal(reads(), 5)
+    const { pool, escrow } = await depsFor().funds()
+    assert.equal(typeof pool.budget, 'function')
+    assert.deepEqual(await escrow.list('open'), { folders: [], strays: [] })
+
+    without(mason, 'E2E_POOL_URL')
+    await assert.rejects(depsFor().checkKeys({ ...needs, funds: true }), {
+      name: 'Blocked'
+    })
+    await depsFor().checkKeys(needs)
+    mason.addSecret('E2E_POOL_URL', '{"url":"http://pool.example.test"}')
+    await assert.rejects(depsFor().funds(), (error: Error) => {
+      assert.equal(error.name, 'Blocked')
+      assert.ok(!error.message.includes('pool.example.test'))
+      return true
+    })
+  })
+
+  it('takes --release-candidate and --leave-funds as switches', () => {
+    const { positional, flags } = parseArgs(
+      ['--release-candidate', 'swaps', '--leave-funds'],
+      ['release-candidate', 'leave-funds']
+    )
+    assert.deepEqual(positional, ['swaps'])
+    assert.deepEqual(flags, {
+      ...{ 'release-candidate': 'true', 'leave-funds': 'true' }
+    })
+  })
+
   it('refuses server flags as unknown, and ignores EDGE_E2E_* server variables', async () => {
     const s = await served()
     const other = await served()

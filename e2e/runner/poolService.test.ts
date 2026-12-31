@@ -3,11 +3,16 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 
+import { asArray, asObject, asOptional, asString } from 'cleaners'
+
 import { dayCap } from '../fundPool/budget'
-import { pinOf } from '../fundPool/server'
+import { asPlainObject } from '../fundPool/config'
+import { MAX_KEYS } from '../fundPool/routes'
+import { MAX_CONNECTIONS, pinOf, route } from '../fundPool/server'
 import { IMPORT_FORMATS, importedAddress } from '../fundPool/test/fakeEngine'
 import { closingPools, NOON, type Pool, RUN } from '../fundPool/test/helpers'
 import { closingServices, KEY, TLS } from '../fundPool/test/service'
+import { RELEASES_AT_ONCE, wayHome, type WentHome } from './funds'
 import {
   type FundAsk,
   openPool,
@@ -17,6 +22,8 @@ import {
   type RecoverKey
 } from './pool'
 import { forgetAll } from './redact'
+import { KEYS_A_CALL, RECORDS_AT_ONCE, RECOVERS_AT_ONCE } from './settle'
+import { escrowBench } from './test/escrowBench'
 
 const MINUTES = 60 * 1000
 
@@ -59,6 +66,19 @@ async function bench(plugins: string[], start = NOON): Promise<Bench> {
     run: async work => await pool.clock.run(work)
   }
 }
+
+/** What the escrow bench's pool reads of a `recover`. */
+const asRecoverBody = asObject({
+  folder: asString,
+  keys: asArray(
+    asObject({
+      name: asString,
+      walletType: asString,
+      privateKeys: asOptional(asPlainObject),
+      wif: asOptional(asString)
+    })
+  )
+})
 
 let counter = 0
 
@@ -304,5 +324,142 @@ describe("the client and the pool's service", () => {
     assert.deepEqual((await run(client.budget())).ranToday, [
       { lane: RUN.lane, surface: RUN.surface }
     ])
+  })
+})
+
+describe("the way home and the service's 64 connections", () => {
+  interface Homecoming {
+    lines: string[]
+    home: Map<string, WentHome>
+    /** The leases that the service was asked to take back. */
+    released: string[]
+    /** The most releases at one time. */
+    most: number
+    /** The folders that are not home. */
+    open: string[]
+  }
+
+  /** So many folders, each with a key and a lease whose return takes a time. */
+  const bringHome = async (
+    count: number,
+    returnMinutes: number
+  ): Promise<Homecoming> => {
+    const pool = await openFakeEngine(NOON, ['litecoin'])
+    const { clock } = pool
+    const { escrow, deps, makeFolder, objects } = escrowBench()
+    const released: string[] = []
+    let now = 0
+    let most = 0
+    const service = await openService(pool, {
+      routes: new Map([
+        [
+          'POST /release',
+          route(asObject({ leaseId: asString }), async ({ leaseId }) => {
+            released.push(leaseId)
+            most = Math.max(most, ++now)
+            await new Promise<void>(resolve => {
+              clock.after(returnMinutes * MINUTES, resolve)
+            })
+            --now
+            return { returned: [] }
+          })
+        ],
+        [
+          'POST /recover',
+          route(asRecoverBody, async ({ folder, keys }) => ({
+            ...(await deps.pool.recover({ ...RUN, folder, keys })),
+            recovered: true
+          }))
+        ]
+      ])
+    })
+    const names: string[] = []
+    for (let i = 0; i < count; ++i) {
+      const folder = await makeFolder({
+        change: run => {
+          run.leases.push({ leaseId: `lease-${i}`, chain: 'litecoin' })
+        }
+      })
+      names.push(folder.name)
+    }
+    const lines: string[] = []
+    const time = service.clientTime()
+    const access = {
+      escrow,
+      pool: openPool({
+        url: `https://127.0.0.1:${service.port}`,
+        pin: pinOf(TLS.cert),
+        key: KEY,
+        ...time
+      })
+    }
+    const home = await clock.run(
+      wayHome(
+        access,
+        {
+          ...{ now: time.now, sleep: time.sleep },
+          say: line => lines.push(line),
+          after: (ms, run) => clock.after(ms, run)
+        },
+        names
+      )
+    )
+    // No other lease is asked back once the command has ended:
+    const asked = new Set(released).size
+    await clock.pass(60 * MINUTES)
+    assert.equal(new Set(released).size, asked)
+    const open = objects().filter(name => name.startsWith('open/'))
+    return { lines, home, released, most, open }
+  }
+  it('sends as many keys in a call as the service takes', () => {
+    assert.equal(KEYS_A_CALL, MAX_KEYS)
+  })
+
+  const faultsOf = ({ home }: Homecoming): string[] =>
+    [...home.values()].flatMap(({ fault }) => fault ?? [])
+
+  it('leaves room for every other call', () => {
+    assert.equal(
+      RELEASES_AT_ONCE + RECOVERS_AT_ONCE + RECORDS_AT_ONCE,
+      MAX_CONNECTIONS
+    )
+  })
+
+  it('asks every lease back in turn, and says that some wait', async () => {
+    const went = await bringHome(70, 10)
+    const { lines, released, most, open } = went
+    assert.ok(
+      lines.includes(
+        'funds: 70 leases to give back, and a command asks for 52 at once: the other 18 wait for their turn'
+      )
+    )
+    assert.equal(new Set(released).size, 70)
+    assert.deepEqual([released.length, most], [70, 52])
+    assert.ok(!lines.some(line => /is down|not asked back/.test(line)))
+    assert.deepEqual([open, faultsOf(went)], [[], []])
+  })
+
+  it('names the leases that got no turn, and holds up no folder', async () => {
+    const went = await bringHome(70, 40)
+    const { lines, released, open } = went
+    assert.equal(new Set(released).size, 52)
+    const why =
+      '18 of 70 leases were not asked back: a command asks for 52 at once, and its 30 minutes were over'
+    assert.ok(
+      lines.some(
+        line =>
+          line.startsWith(`funds: ${why}. None is lost`) &&
+          line.includes('Start fewer scenarios')
+      )
+    )
+    assert.ok(!lines.some(line => line.includes('is down')))
+    assert.deepEqual(open, [])
+    assert.deepEqual(faultsOf(went), Array(18).fill(why))
+  })
+
+  it('says nothing of it when all have a place', async () => {
+    const went = await bringHome(52, 10)
+    assert.ok(!went.lines.some(line => line.includes('at once')))
+    assert.deepEqual([went.released.length, went.open], [52, []])
   })
 })

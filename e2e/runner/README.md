@@ -143,9 +143,9 @@ writes none of them to disk.
 | `DEV_SPACE`           | Space JSON, as above                                          | a build that packs a module locally                                                                           |
 | `IP_API`              | the ip-api key a stack's servers use                          | `stack up`, and a run that brings its own stack                                                               |
 | `PUSH_FIREBASE_ADMIN` | a Firebase service account's JSON key, FCM only               | `stack up --push deliver`, and a run of a deliver scenario that brings its own stack                          |
-| `E2E_POOL_URL`        | JSON `{ url, pin }` of the fund pool's service                | the `escrow` commands but `setup`                                                                             |
+| `E2E_POOL_URL`        | JSON `{ url, pin }` of the fund pool's service                | a run with `funds: true`, and the `escrow` commands but `setup`                                               |
 | `E2E_POOL_KEY`        | the runner's client key of that service                       | the same                                                                                                      |
-| `E2E_ESCROW_SPACE`    | Space JSON, as above, of the private escrow bucket            | the `escrow` commands                                                                                         |
+| `E2E_ESCROW_SPACE`    | Space JSON, as above, of the private escrow bucket            | the same, and `escrow setup`                                                                                  |
 
 `stack down`, `status`, `reap`, `handle`, `ssh` and `image` fetch none, so
 they run with the work key alone. A secret a spec declares is read from the
@@ -1046,9 +1046,28 @@ scenario, with every secret hidden:
   `runDir`. One that has not ended has no `status`: the one a lane was in when
   it died, or when a stray error ended it, can have none, as those after it
   have none. One the lane stopped before in step 5 has a status, a `reason`
-  that starts `not run: ` and no `runDir`;
+  that starts `not run: ` and no `runDir`. One that took funds has its
+  `fundsFolder` in the [escrow](#escrow);
 - `unspent`, after scenarios on secret worlds: each wallet's `world`, `role`,
   `wallet`, `type` and `answer`, with `sent` or a `reason`.
+
+### Once a day on a surface
+
+A lane with `funds: true` asks the fund pool for its `budget` right after its
+secrets are read, before any build. It is `blocked` when it already ran on that
+surface on this UTC day, when the pool's day or month has nothing left, when its
+engine is not ready, and when no answer comes. `run` checks all but the first, so
+a failed scenario can be tried again on the kept stack.
+
+`--release-candidate`, on `lane run` or `lanes run`, runs the lane again on the
+same day.
+
+**The limit is at midnight UTC.** The pool enters the return of a lease under the
+lane's name, on the day it happens. So a lane that leased before midnight and
+gave the wallet back after it has used up the new day too, and says so. When you
+see that it did not run on that day, pass `--release-candidate`. What a way home
+or a sweep enters for a folder, its sends, its swaps and its keys, never uses up a
+lane's day.
 
 ### After a lane on a secret world
 
@@ -1156,10 +1175,9 @@ coming up: `stack status` lists it.
 
 ## Escrow
 
-Real money on a scenario's wallets would die with its stack. So the keys of each
-such wallet belong in a private bucket, the escrow, from before any money moves
-until it is home. No scenario puts one there yet: these are the folders, and the
-commands that bring home what they hold.
+A scenario with `funds: true` puts real money on wallets that die with its
+stack. So the keys of each such wallet are in a private bucket, the escrow,
+before any money moves, and stay there until the money is home:
 
 ```
 open/<UTC time>-<lane>-<surface>/run.json
@@ -1182,7 +1200,8 @@ npm run -s e2e -- escrow sweep --dry-run
 npm run -s e2e -- escrow sweep
 ```
 
-`escrow sweep` brings home what is in the escrow. It works on all folders at the same
+A command brings its own folders home as it ends. What a crash, a failure or a
+hold left there is for `escrow sweep`. It works on all folders at the same
 time, sends the pool no request after 45 minutes, also no repeat of one, and
 leaves the rest for the next sweep. The last request can take 50 minutes, so a
 sweep ends after about 95. `--dry-run` says what it would do, changes nothing and
@@ -1240,11 +1259,13 @@ No key of a folder is deleted for 72 hours
   `key <n> got more than came home or was seen to leave it`. The rest may have been
   swapped. The same is said when the pool did bring it home and its answer was
   lost, and then it ends with the 72 hours, too;
+- from a transaction of a leased wallet that may be another holder's, since only
+  its date tells them apart: `unclear` in `run.json`, and never in the ledger;
 - from the folder's start, when the scenario could not read all its wallets, or
   died, whatever `run.json` has of payments. Also when its end was not seen
-  whole: the time was over before the list of its wallets was gone through, or
-  its own code still ran as they were read. `unread` in `run.json` is an empty
-  list then. A look for money that failed within the time holds
+  whole: the time was over before the list of its wallets was gone through, its
+  own code still ran as they were read, or the process died as it waited for a
+  late key to be in the escrow. `unread` in `run.json` is an empty list then. A look for money that failed within the time holds
   nothing by itself. At a wallet of the pool's types that came late, or at one of
   another type that only a new sign-in lists, it is a harness error: `run.json`
   has `ended` with `passed: false`. At one of another type in the first session's
@@ -1280,6 +1301,16 @@ What a scenario sent and swapped is entered in the pool's ledger from
 - **`its end was not seen whole`**: each wallet was read, but the time was over
   before their list was gone through, or the scenario's own code still ran. What
   it sent or swapped last may be in no entry.
+- **`its spread is not in the ledger`**: a swap was entered as a send. The peer
+  could not read what the phone saved of it, or one of its currencies is not the
+  pool's, or it was a send through a swap partner. `run.json` has
+  `spreadMissing` at the entry, and `savedType` when the type is known.
+- **`its fee is not in the ledger`**: a payment that came in may be the phone's
+  sweep of a one-run key, or something else. While a wallet is unread, nobody can
+  tell.
+
+`unseen` in `run.json` lists the types of wallets, none of them the pool's, that
+nobody could look whether they got money, those that had not synced among them.
 
 ### A folder in `stuck/`
 
@@ -1323,6 +1354,39 @@ payment still arrive. So no command deletes such a key. Look up the key's
 - **Anything else:** `escrow sweep --stuck <folder>`, again every few days.
 
 A key that `run.json` names and that has no file counts as finished.
+
+### A command's own way home
+
+A `run`, a `lane run` or a `lanes run` brings its folders home last: after the
+result is written and its files were searched for keys, with the phone, the stack
+and its place in `--parallel` let go. It asks for each key once, and ends after 30
+minutes. What is not home then stays under `open/`, and the output names it. That
+is no failure of a test. So a Ctrl-C at that point changes no result, and
+`escrow sweep` finishes the folders.
+
+It asks the pool for at most 52 leases at once, since the pool's service takes 64
+connections. A return that one of its own scenarios began, and that has no answer
+yet, is one of the 52. With more than that the output says so, and the others
+wait for their turn. Those that got none in the 30 minutes are a `harness-error`
+of a lane or a run that had passed. None is lost: the pool takes each back by
+itself, at the latest an hour after it was lent. Start fewer scenarios that lease
+in one command.
+
+`lanes run` starts each lane that takes funds with `--leave-funds`, which leaves
+the folders to its caller, and brings them all home together at its end. A lane
+that died, and an interrupted `lanes run`, leave theirs to `escrow sweep`.
+
+The keys of a scenario that did not pass stay in its folder, whatever the pool
+says, until an `escrow sweep`. That goes by the scenario's own outcome and the
+reading of its wallets. What the run finds only after that, such as a Mason outage
+or a key left on the phone's screen, changes the result and not the way home.
+
+A Ctrl-C during a scenario reads no wallet and brings nothing home. It asks the
+pool once to take the scenario's leased wallets back, for 10 seconds at most, and
+leaves the folder to `escrow sweep`. When it comes as the wallets are read, it
+waits as long for the keys that are on their way into the escrow. What is in a
+wallet that came late is lost with the account when its key was not found by
+then, or is not there after those 10 seconds.
 
 ### Set the escrow up
 

@@ -158,6 +158,38 @@ export type StandingKeys = (walletType: string) => Promise<StandingWallet>
 /** The name a standing wallet is given, as the app lists it. */
 export const STANDING_WALLET = 'Standing keys'
 
+/** A private key made for this run, which the fund pool pays once at most. */
+export interface FundedKey {
+  /** The text to type. Never quote it. */
+  wif: string
+  address: string
+  /**
+   * Waits until the wallet shows the phone's sweep of the key in a block, and
+   * notes it, so that nobody has to look for it by hand.
+   */
+  swept: (walletId: string, txid: string) => Promise<void>
+}
+
+/** The runner's side of `ctx.fund` and the three beside it. */
+export interface ScenarioFunds {
+  fund: (
+    currency: string,
+    nativeAmount: string,
+    to?: { walletId: string } | FundedKey
+  ) => Promise<{
+    /** The wallet that was paid; none for a key. */
+    walletId?: string
+    address: string
+    txid: string
+  }>
+  lease: (
+    chain: string,
+    topUp?: { currency: string; nativeAmount: string }
+  ) => Promise<{ walletId: string; address: string }>
+  release: () => Promise<void>
+  oneRunKey: (currency: string) => Promise<FundedKey>
+}
+
 /** An image a scenario put in a phone's photo library. */
 export interface LibraryImage {
   /** The scenario's name for it. */
@@ -240,6 +272,27 @@ export interface EdgeE2eContext {
    */
   standingKeys: StandingKeys
   /**
+   * Has the fund pool pay real money: by default to the scenario's own wallet
+   * of the currency's chain, which the first call makes, or to `to`, another
+   * wallet of the account or a key of `ctx.oneRunKey`. The amount is in the
+   * currency's smallest unit. It does not wait for the coins. The spec declares
+   * `cli: true` and `funds: true`, and awaits a `ctx.freshAccount` of its own
+   * first. `e2e/README.md`, Funds, has what a spec must do.
+   */
+  fund: ScenarioFunds['fund']
+  /**
+   * Borrows a wallet of the pool's that has money and a history, for an hour,
+   * and imports it into the scenario's account.
+   */
+  lease: ScenarioFunds['lease']
+  /** Gives back every wallet the scenario leased, and waits until all is home. */
+  release: ScenarioFunds['release']
+  /**
+   * A private key nobody has used, which `ctx.fund` may pay, for a phone to
+   * sweep. Litecoin only. The spec declares `showsKeys: true` as well.
+   */
+  oneRunKey: ScenarioFunds['oneRunKey']
+  /**
    * Puts images in a phone's photo library. Each shows the QR code of its text,
    * or none for null. The spec declares `photos: true`. The runner removes
    * them, and only them, however the scenario ends, and the run is a harness
@@ -320,6 +373,10 @@ export interface ContextParts {
   oneRunPrivateKey?: OneRunPrivateKey
   /** The runner's importer of standing keys. */
   standingKeys?: StandingKeys
+  /** The spec declares `funds: true`. */
+  declaresFunds?: boolean
+  /** The runner's hold on the fund pool. */
+  funds?: ScenarioFunds
   /** The spec declares `photos: true`. */
   photos?: boolean
   /** The spec declares `showsKeys: true`. */
@@ -376,6 +433,27 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
 
   // Set by the first `ctx.standingKeys`; from then on nothing spends:
   let standing = false
+  // Set by the first call for funds. A standing wallet never meets one: its
+  // key would be escrowed, and its coins sent to the pool.
+  let funded = false
+
+  function fundsFor(name: keyof ScenarioFunds): ScenarioFunds {
+    const refuse = (why: string): HarnessError =>
+      new HarnessError(`ctx.${name} ${why}`)
+    if (parts.cli == null) throw refuse("needs the spec's cli: true")
+    if (parts.declaresFunds !== true) {
+      throw refuse("needs the spec's funds: true")
+    }
+    if (name === 'oneRunKey' && parts.showsKeys !== true) {
+      throw refuse("needs the spec's showsKeys: true")
+    }
+    if (standing) {
+      throw refuse('is refused after ctx.standingKeys: use another scenario')
+    }
+    if (parts.funds == null) throw new HarnessError('The runner gave no funds')
+    funded = true
+    return parts.funds
+  }
 
   const platform = (role?: string): Platform =>
     SURFACE_PLATFORM[classSurface(pick(role).deviceClass)]
@@ -442,9 +520,21 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       if (parts.standingKeys == null) {
         throw new HarnessError('The runner gave no standing keys')
       }
+      if (funded) {
+        throw new HarnessError(
+          'ctx.standingKeys is refused in a scenario that took funds: use another scenario'
+        )
+      }
       standing = true
       return await parts.standingKeys(walletType)
     },
+    fund: async (...args) => await fundsFor('fund').fund(...args),
+    lease: async (...args) => await fundsFor('lease').lease(...args),
+    release: async () => {
+      await fundsFor('release').release()
+    },
+    oneRunKey: async currency =>
+      await fundsFor('oneRunKey').oneRunKey(currency),
     photoLibrary: {
       add: async (name, text, role) =>
         (await addImages({ [name]: text }, role))[name],
@@ -467,6 +557,13 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       if (standing && SPEND_COMMANDS.has(args[0])) {
         throw new HarnessError(
           `ctx.cli: ${args[0]} spends, and nothing is sent from a standing wallet`
+        )
+      }
+      // The last one logs its session out as well:
+      const ending = ['logout', 'engine-stop', 'delete-remote-account']
+      if (funded && ending.includes(args[0])) {
+        throw new HarnessError(
+          `ctx.cli: ${args[0]} ends the session that reads the funded wallets as the scenario ends`
         )
       }
       return await callCli(parts.cli, args, opts, parts.log)

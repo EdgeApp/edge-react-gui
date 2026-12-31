@@ -30,6 +30,10 @@
 //      the app on the phone is stopped first, so it cannot sync into it. The
 //      stack of a lane that could not stop it, or lost its lease, is not kept.
 //
+// A lane that takes funds (funds.ts) has the pool asked in step 2, and runs once
+// a UTC day on a surface. Once `lane.json` is final and nothing is held, it
+// brings its folders home, or leaves them to `lanes run`.
+//
 // A stray error (contain.ts) that comes while no scenario's own code runs,
 // in a scenario's set-up say, ends steps 2 to 5 as a harness error, and steps 6
 // and 7 follow. One that comes while a scenario's code runs ends that scenario.
@@ -76,6 +80,13 @@ import {
   statusOf
 } from './errors'
 import type { LaneAccount } from './freshAccount'
+import {
+  type LaneFunds,
+  openLaneFunds,
+  wayHome,
+  type WayHomeDeps
+} from './funds'
+import type { FundsAccess } from './fundsAccess'
 import { osMajorOf, pinsFor, readSuite, scenarioPrefix } from './goldens'
 import { needsNoCaptures, type NormalizedNeeds, readNeeds } from './harness'
 import { MasonWatch, spanOf } from './masonOutage'
@@ -84,6 +95,7 @@ import { findRunKeys } from './oneRun'
 import { hide } from './redact'
 import {
   ABANDONED_WAIT_MS,
+  addCost,
   checkListed,
   type LanePhone,
   readResult,
@@ -136,6 +148,10 @@ export interface LaneOptions {
   surface: string
   runDir?: string
   checkout: string
+  /** Runs a lane that takes funds again on the same UTC day. */
+  releaseCandidate?: boolean
+  /** Leaves the folders in the escrow to the caller, `lanes run`. */
+  leaveFunds?: boolean
 }
 
 export interface LaneResult {
@@ -173,6 +189,8 @@ export interface LaneResult {
     reason?: string
     minutes: number
     runDir?: string
+    /** Its folder in the escrow, when it took funds. */
+    fundsFolder?: string
   }>
   /**
    * What the check after the last scenario says of each wallet of the secret
@@ -505,8 +523,13 @@ export async function runLane(
       "removing the scenario's images, if it added any, and a key from the screen",
     cleanUp: async () => {
       state.ending = true
+      // Its code still runs, and may pay and borrow no more:
+      phone.funds?.stop()
+      // The pool's wallets go back beside that, and not after it:
+      const returns = phone.funds?.beginReturns()
       await phone.photoLibrary?.end()
       await hideShownKey()
+      await returns
     },
     beforeExit: () => {
       // Nothing after the exit says these: no `result.json` of the scenario
@@ -539,6 +562,7 @@ export async function runLane(
   /** The lane's secret worlds, and which scenarios ran on them. */
   const worlds = new Map<string, WorldFiles>()
   const ran = new Map<number, RanOn>()
+  let funds: LaneFunds | undefined
   let edgeCli: EdgeCli | undefined
   let stack: Awaited<ReturnType<RunDeps['stackUp']>> | undefined
   const appsCtx = (devices: DevicesClient): AppsContext => ({
@@ -590,8 +614,15 @@ export async function runLane(
       specSecrets: [
         ...new Set(scenarios.flatMap(({ needs }) => needs.secrets))
       ],
-      push: lane.push
+      push: lane.push,
+      ...(lane.funds ? { funds: true } : {})
     })
+    if (lane.funds)
+      funds = await openLaneFunds(deps.funds, say, {
+        name: lane.name,
+        surface,
+        releaseCandidate: options.releaseCandidate === true
+      })
     for (const world of new Set(
       scenarios.flatMap(({ needs }) => needs.fixtures.filter(isSecretWorld))
     ))
@@ -688,7 +719,8 @@ export async function runLane(
         ),
         apps: {},
         phone,
-        laneAccount
+        laneAccount,
+        laneFunds: funds
       })
       ran.set(index, {
         worlds: answer.secretWorlds ?? [],
@@ -701,7 +733,10 @@ export async function runLane(
         status: answer.status,
         reason: answer.reason,
         minutes: minutesSince(from),
-        runDir: answer.runDir
+        runDir: answer.runDir,
+        ...(answer.fundsFolder == null
+          ? {}
+          : { fundsFolder: answer.fundsFolder })
       }
       if (phone.held != null) {
         const { device } = phone.held
@@ -996,7 +1031,9 @@ export async function runLane(
       await client.close()
       return true
     })
-  uninstall()
+  // A call for funds that a spec did not await can still fail until the way
+  // home is over, and may not end the process:
+  if (funds == null) uninstall()
   await interrupt.exited()
   interrupt.off()
 
@@ -1031,11 +1068,73 @@ export async function runLane(
     )
   for (const reading of result.unspent ?? [])
     if (reading.answer !== 'unspent') say(readingLine(reading))
+  const sayEnd = (): void => {
+    const why = result.reason == null ? '' : `: ${hide(result.reason)}`
+    say(`lane ${laneLabel(lane)}: ${status}${why}`)
+  }
+  sayEnd()
+  const isOurs = options.leaveFunds !== true && !interrupt.signal.aborted
+  if (funds != null && isOurs) {
+    const ends = await bringLanesHome(deps, async () => funds!, [
+      { laneDir, result }
+    ])
+    const late = ends.get(laneDir)
+    if (late != null) {
+      status = 'harness-error'
+      addReason(late)
+      writeEnd()
+      sayEnd()
+    }
+  }
+  uninstall()
   const reason = result.reason == null ? undefined : hide(result.reason)
-  say(
-    `lane ${laneLabel(lane)}: ${status}${reason == null ? '' : `: ${reason}`}`
-  )
   return { status, exitCode: EXIT_CODES[status], laneDir, reason }
+}
+
+/**
+ * Brings the folders of ended lanes home, all together, adds what that cost to
+ * each scenario's result.json, and searches the lanes' files once more. Answers,
+ * by a lane's directory, why that lane is now a harness error: a key in its
+ * files, or leases that nobody asked back. Never throws.
+ */
+async function bringLanesHome(
+  deps: WayHomeDeps,
+  open: () => Promise<FundsAccess>,
+  ended: Array<{ laneDir: string; result: LaneResult }>
+): Promise<Map<string, string>> {
+  const { say } = deps
+  const faults = new Map<string, string>()
+  const rows = ended.flatMap(({ result }) =>
+    result.scenarios.filter(({ fundsFolder }) => fundsFolder != null)
+  )
+  if (rows.length === 0) return faults
+  const names = rows.map(({ fundsFolder = '' }) => fundsFolder)
+  let access: FundsAccess
+  try {
+    access = await open()
+  } catch (error) {
+    say(`funds: ${errorMessage(error)}`)
+    for (const name of names) say(`funds: ${name}: stays under open/`)
+    say('funds: escrow sweep brings home what is left')
+    return faults
+  }
+  const home = await wayHome(access, deps, names)
+  for (const { runDir, fundsFolder = '' } of rows)
+    try {
+      if (runDir != null) addCost(runDir, home.get(fundsFolder)?.costUsd ?? 0)
+    } catch (error) {
+      say(`could not add the way home's cost: ${errorMessage(error)}`)
+    }
+  for (const { laneDir, result } of ended) {
+    const whys = new Set<string | undefined>([findRunKeys(laneDir, say)])
+    // A lane that did not pass keeps its own status:
+    if (result.status === 'passed')
+      for (const { fundsFolder = '' } of result.scenarios)
+        whys.add(home.get(fundsFolder)?.fault)
+    whys.delete(undefined)
+    if (whys.size > 0) faults.set(laneDir, [...whys].join('; '))
+  }
+  return faults
 }
 
 export interface LanesOptions {
@@ -1045,6 +1144,8 @@ export interface LanesOptions {
   /** The most lanes at once; only the free phones limit it when absent. */
   parallel?: number
   checkout: string
+  /** Runs the lanes that take funds again on the same UTC day. */
+  releaseCandidate?: boolean
 }
 
 export interface LanesDeps
@@ -1059,6 +1160,7 @@ export interface LanesDeps
     | 'devices'
     | 'stackDown'
     | 'containment'
+    | 'funds'
   > {
   /** Makes the stack image if it is missing, as `stack image` does. */
   stackImage: () => Promise<unknown>
@@ -1233,7 +1335,15 @@ export async function runLanes(
     let ending: string
     try {
       const code = await deps.laneProcess(
-        ['lane', 'run', lane.name, '--surface', surface, '--run-dir', laneDir],
+        [
+          ...['lane', 'run', lane.name, '--surface', surface],
+          ...['--run-dir', laneDir],
+          // Its way home begins only once all lanes have let go:
+          ...(lane.funds ? ['--leave-funds'] : []),
+          ...(lane.funds && options.releaseCandidate === true
+            ? ['--release-candidate']
+            : [])
+        ],
         sayLane,
         stop.signal
       )
@@ -1395,7 +1505,38 @@ export async function runLanes(
 
   const rows = plans.map(({ lane }) => summary.get(lane.name)!)
   for (const { line } of rows) say(line)
-  return answer(worstStatus(rows.map(({ status }) => status)))
+  const end = answer(worstStatus(rows.map(({ status }) => status)))
+  // A lane that died, and every one of an interrupted command, leaves its
+  // folders to `escrow sweep`:
+  if (stop.signal.aborted) return end
+  const funded = plans
+    .filter(({ lane }) => lane.funds)
+    .flatMap(({ lane }) => {
+      const laneDir = join(runsDir, lane.name)
+      const { json: result } = readLaneResult(laneDir)
+      return result != null && isRunStatus(result.status)
+        ? [{ laneDir, result }]
+        : []
+    })
+  const faults = await bringLanesHome(deps, deps.funds, funded)
+  if (faults.size === 0) return end
+  for (const { laneDir, result } of funded) {
+    const late = faults.get(laneDir)
+    if (late == null) continue
+    // A key that had leaked before is in the reason already:
+    if (result.reason == null) result.reason = late
+    else if (!result.reason.includes(late))
+      result.reason = `${result.reason}; ${late}`
+    result.status = 'harness-error'
+    result.exitCode = EXIT_CODES['harness-error']
+    say(`${result.lane}: harness-error: ${late}`)
+    try {
+      writeHidden(laneDir, LANE_JSON, result)
+    } catch (error) {
+      say(`could not write ${LANE_JSON}: ${errorMessage(error)}`)
+    }
+  }
+  return answer(worstStatus([end.status, 'harness-error']))
 }
 
 /** Checks every lane as `lane run` does, so one problem starts none of them. */

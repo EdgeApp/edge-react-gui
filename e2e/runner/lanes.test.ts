@@ -38,8 +38,15 @@ import { loadSpec } from './load'
 import { CLEAN_MS, LEAVE_MS, TAKE_OVER_MS } from './photos'
 import { forgetAll, remember, rememberRunKey } from './redact'
 import { EVM_SETTLE_MS } from './secretWorlds'
+import { settleFolders } from './settle'
 import { type RunSignal, SIGNAL_ECHO_MS } from './signals'
 import { NonceUnread } from './spendReaders'
+import {
+  checkNoKeys,
+  drive,
+  fundedBench,
+  giveFunds
+} from './test/fakeFundedPeer'
 import { envelope, fakeMason } from './test/fakeMason'
 import {
   type FakePhotos,
@@ -2299,6 +2306,7 @@ interface LanesBench {
   most: Record<string, number>
   args: string[][]
   dirs: Record<string, string>
+  checkout: string
   deps: LanesDeps
   lanes: (options?: Partial<LanesOptions>) => Promise<LanesAnswer>
   json: (lane: string) => LaneResult
@@ -2415,6 +2423,7 @@ async function lanesBench(
     most,
     args,
     dirs,
+    checkout: b.checkout,
     deps,
     lanes: async (options = {}) =>
       await runLanes(deps, {
@@ -2429,6 +2438,526 @@ async function lanesBench(
 
 const starts = (b: LanesBench): string[] =>
   b.events.filter(event => event.startsWith('start')).map(e => e.slice(6))
+
+describe('a lane that takes funds', () => {
+  const FUND = `await ctx.accounts.freshAccount(); await ctx.accounts.fund('litecoin', '100000')`
+  const SCENARIO = `async ctx => { ${FUND} }`
+
+  const fundedLane = async (
+    scenarios: Record<string, string>
+  ): Promise<{
+    b: Bench
+    funds: ReturnType<typeof fundedBench>
+    signals: ReturnType<typeof fakeSignals>
+    run: (more?: object) => Promise<LaneAnswer>
+  }> => {
+    const b = await bench({
+      ...{ scenarios, extra: 'cli: true, funds: true,' },
+      lane: { funds: true }
+    })
+    const funds = fundedBench()
+    giveFunds(b.deps, funds)
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    const run = async (more: object = {}): Promise<LaneAnswer> =>
+      await drive(
+        funds,
+        runLane(b.deps, {
+          ...{ lane: 'things', surface: 'ios-app', checkout: b.checkout },
+          ...more
+        })
+      )
+    return { b, funds, signals, run }
+  }
+  const FOUR = { a: SCENARIO, b: SCENARIO, c: SCENARIO, d: SCENARIO }
+
+  it('brings its folders home in one round, once lane.json is final and nothing is held', async () => {
+    const { b, funds, signals, run } = await fundedLane(FOUR)
+    let seen: LaneResult | undefined
+    let files = 0
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-funded-lane-'))
+    funds.pool.onRecover = async () => {
+      if (seen == null) files = funds.objects().length
+      seen ??= JSON.parse(readFileSync(join(runDir, LANE_JSON), 'utf8'))
+      assert.equal(b.fake.devices.leases.size, 0)
+      assert.equal(count(b.events, `stack down ${STACK_ID}`), 1)
+      assert.ok([...signals.handlers.values()].every(({ size }) => size === 0))
+      assert.ok(b.deps.lines.some(line => /scanned .* 0 hits/.test(line)))
+      assert.ok(b.deps.lines.some(line => /^lane .*: passed$/.test(line)))
+      return undefined
+    }
+    funds.pool.otherwise = {
+      outcome: 'recovered',
+      sent: [
+        {
+          ...{ currency: 'litecoin', nativeAmount: '99990', txid: 'home1' },
+          ...{ feeNative: '10', feeUsd: 0.5 }
+        }
+      ]
+    }
+    const answer = await run({ runDir })
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.equal(seen?.status, 'passed')
+    // As many keys, each asked for once, as there are wallets:
+    assert.equal(files, 8)
+    assert.equal(funds.pool.recovers.length, 4)
+    assert.ok(funds.pool.recovers.every(({ keys }) => keys.length === 1))
+    assert.equal(
+      funds.objects().filter(name => name.startsWith('open')).length,
+      0
+    )
+    const { scenarios } = laneJson(answer)
+    assert.equal(new Set(scenarios.map(row => row.fundsFolder)).size, 4)
+    for (const { runDir = '' } of scenarios) {
+      const { costUsd } = JSON.parse(
+        readFileSync(join(runDir, 'result.json'), 'utf8')
+      )
+      assert.equal(costUsd, 0.51)
+    }
+    // One client, asked for its budget once:
+    assert.equal(count(b.events, 'funds'), 1)
+    checkNoKeys(funds)
+  })
+
+  it('starts a scenario before the last one gave its lease back', async () => {
+    const LEASE = `async ctx => { await ctx.accounts.freshAccount(); await ctx.accounts.lease('litecoin') }`
+    const { funds, run } = await fundedLane({ a: LEASE, b: LEASE })
+    funds.answers.release = async () => {
+      assert.equal(funds.asked.leases.length, 2)
+      return []
+    }
+    const answer = await run()
+    assert.equal(answer.status, 'passed')
+    assert.deepEqual(funds.asked.begun, ['lease-1', 'lease-2'])
+    assert.equal(funds.asked.released.length, 2)
+  })
+
+  it('runs once a UTC day on a surface, before any build, but for a release candidate', async () => {
+    const { b, funds, run } = await fundedLane({ a: SCENARIO })
+    funds.ranToday.push({ lane: 'things', surface: 'ios-app' })
+    const answer = await run()
+    assert.equal(answer.status, 'blocked')
+    assert.match(answer.reason ?? '', /^things already ran on ios-app today/)
+    assert.match(answer.reason ?? '', /--release-candidate runs it all the/)
+    assert.equal(count(b.events, 'build'), 0)
+    assert.equal((await run({ surface: 'android-app' })).status, 'passed')
+    assert.equal((await run({ releaseCandidate: true })).status, 'passed')
+  })
+
+  it('leaves a final lane.json and folders that a sweep finishes, when it dies on the way home', async () => {
+    const { funds, run } = await fundedLane({ a: SCENARIO, b: SCENARIO })
+    funds.pool.onRecover = async () => {
+      funds.dieAfter(0)
+      throw new Error('The process died')
+    }
+    const answer = await run()
+    assert.equal(funds.revive(), true)
+    const { status, scenarios } = laneJson(answer)
+    assert.equal(status, 'passed')
+    funds.pool.onRecover = undefined
+    funds.pool.otherwise = { outcome: 'recovered' }
+    const folders = await Promise.all(
+      scenarios.map(async row => await funds.load(row.fundsFolder ?? ''))
+    )
+    const settled = await funds.clock.run(
+      settleFolders(funds.deps, folders, {
+        ...{ keepKeys: false, patienceMs: 60_000, repeats: true, isSweep: true }
+      })
+    )
+    assert.deepEqual(
+      settled.map(({ state }) => state),
+      ['swept', 'swept']
+    )
+  })
+
+  it('leaves its folders to its caller with leaveFunds', async () => {
+    const { funds, run } = await fundedLane({ a: SCENARIO })
+    const answer = await run({ leaveFunds: true })
+    assert.equal(answer.status, 'passed')
+    assert.equal(funds.pool.recovers.length, 0)
+    const [row] = laneJson(answer).scenarios
+    assert.equal(funds.keysOf(row.fundsFolder ?? '').length, 1)
+  })
+
+  it('is a harness error when a key is in a file after the way home', async () => {
+    const { funds, run } = await fundedLane({ a: SCENARIO })
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-funded-lane-'))
+    funds.pool.onRecover = async ({ keys }) => {
+      const text = JSON.stringify(keys[0].privateKeys)
+      writeFileSync(join(runDir, 'late.txt'), text)
+      return undefined
+    }
+    const answer = await run({ runDir })
+    assert.equal(answer.exitCode, 3)
+    const { status, exitCode, reason } = laneJson(answer)
+    assert.deepEqual([status, exitCode], ['harness-error', 3])
+    assert.match(reason ?? '', /a one-run key is in late\.txt/)
+  })
+
+  it('says once that a key had leaked before the way home as well', async () => {
+    const { funds, run } = await fundedLane({
+      a: `async ctx => { ${FUND}; globalThis.edgeE2eLeak() }`
+    })
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-funded-lane-'))
+    ;(globalThis as any).edgeE2eLeak = () => {
+      const [{ keys }] = funds.peers.at(-1)!.wallets.values()
+      writeFileSync(join(runDir, 'early.txt'), JSON.stringify(keys))
+    }
+    const answer = await run({ runDir })
+    assert.equal(answer.status, 'harness-error')
+    assert.equal(answer.reason?.match(/a one-run key is in/g)?.length, 1)
+  })
+
+  it('contains a stray error until the way home is over', async () => {
+    const { b, funds, run } = await fundedLane({ a: SCENARIO })
+    const events = new EventEmitter()
+    b.deps.containment = new Containment({ proc: events as any })
+    const heard: number[] = []
+    funds.pool.onRecover = async () => {
+      heard.push(events.listenerCount('unhandledRejection'))
+      return undefined
+    }
+    assert.equal((await run()).status, 'passed')
+    assert.deepEqual(heard, [1])
+    assert.equal(events.listenerCount('unhandledRejection'), 0)
+  })
+
+  it('begins the return of its leases after a signal in a scenario', async () => {
+    const { funds, signals, run } = await fundedLane({
+      a: `async ctx => {
+        await ctx.accounts.freshAccount()
+        await ctx.accounts.lease('litecoin')
+        globalThis.edgeE2eSignals.send('SIGINT')
+      }`
+    })
+    ;(globalThis as any).edgeE2eSignals = signals
+    let atExit: string[] = []
+    const seen = signals.exited.then(() => {
+      atExit = [...funds.asked.begun]
+    })
+    await run()
+    await seen
+    assert.deepEqual(atExit, ['lease-1'])
+    assert.deepEqual(funds.asked.begun, ['lease-1'])
+  })
+
+  it('waits after a signal for a key on its way into the escrow', async () => {
+    const { funds, signals, run } = await fundedLane({ a: SCENARIO })
+    const { fund } = funds.client
+    funds.client.fund = async (ask, goOn) => {
+      const paid = await fund(ask, goOn)
+      const peer = funds.peers.at(-1)
+      peer?.receive(peer.addWallet('wallet:dogecoin'), 'dogecoin', '5', 'in1')
+      return paid
+    }
+    const { putObject } = funds.s3
+    funds.s3.putObject = async (...args) => {
+      if (args[2].includes('/dogecoin/')) {
+        signals.send('SIGINT')
+        // In steps, so that the rest of the clean-up would be over first:
+        for (let i = 0; i < 9000; ++i) await funds.deps.sleep(1)
+      }
+      await putObject(...args)
+    }
+    let atExit: string[] = []
+    const seen = signals.exited.then(() => {
+      atExit = funds.objects().filter(name => name.includes('/dogecoin/'))
+    })
+    await run()
+    await seen
+    assert.equal(atExit.length, 1)
+  })
+
+  it('has nothing paid or lent any more after a signal in a scenario', async () => {
+    for (const isLease of [true, false]) {
+      const { funds, signals, run } = await fundedLane({
+        a: `async ctx => {
+          const { accounts } = ctx
+          await accounts.freshAccount()
+          await accounts.lease('litecoin')
+          await accounts.${
+            isLease ? "lease('litecoin')" : "fund('litecoin', '100000')"
+          }.catch(() => {})
+          await accounts.fund('litecoin', '200000')
+        }`
+      })
+      // The signal comes while the pool works on the second call:
+      let calls = 0
+      const late = async (): Promise<void> => {
+        if (++calls !== (isLease ? 2 : 1)) return
+        signals.send('SIGINT')
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      const { lease, fund } = funds.client
+      if (isLease) {
+        funds.client.lease = async ask => {
+          await late()
+          return await lease(ask)
+        }
+      } else {
+        funds.client.fund = async ask => {
+          await late()
+          return await fund(ask)
+        }
+      }
+      // Meanwhile the lane's clean-up waits for the first wallet's return:
+      funds.answers.beginRelease = async leaseId => {
+        if (leaseId !== 'lease-1') return
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      }
+      let atExit: unknown
+      const { exit } = signals
+      signals.exit = code => {
+        const [name] = funds.objects()
+        const { leases, funds: paid } = funds.runOf(name.split('/')[1])
+        atExit = {
+          begun: [...funds.asked.begun].sort(),
+          leases: leases.map(({ leaseId }) => leaseId),
+          asked: funds.asked.funds.map(({ nativeAmount }) => nativeAmount),
+          paid: paid.map(({ state }) => state)
+        }
+        exit(code)
+      }
+      await run()
+      await signals.exited
+      assert.deepEqual(
+        atExit,
+        isLease
+          ? {
+              begun: ['lease-1', 'lease-2'],
+              leases: ['lease-1', 'lease-2'],
+              asked: [],
+              paid: []
+            }
+          : {
+              begun: ['lease-1'],
+              leases: ['lease-1'],
+              asked: ['100000'],
+              paid: ['paid']
+            }
+      )
+    }
+  })
+
+  /** Lanes that have ended, each with folders of its own. */
+  const fundedLanes = async (
+    names: string[],
+    each: number,
+    dead: string[] = [],
+    failed: string[] = []
+  ): Promise<{
+    b: LanesBench
+    funds: ReturnType<typeof fundedBench>
+    folders: string[]
+    run: (options?: Partial<LanesOptions>) => Promise<LanesAnswer>
+  }> => {
+    const endOf = (lane: string): RunStatus | undefined =>
+      dead.includes(lane)
+        ? undefined
+        : failed.includes(lane)
+        ? 'failed'
+        : 'passed'
+    const b = await lanesBench([...names, 'plain'], lane => ({
+      status: endOf(lane),
+      text: texts.get(lane)
+    }))
+    const funds = fundedBench()
+    const texts = new Map<string, string>()
+    const folders: string[] = []
+    const { deps } = b
+    for (const lane of names) {
+      const scenarios: LaneResult['scenarios'] = []
+      for (let i = 0; i < each; ++i) {
+        const { name } = await funds.makeFolder({ lane })
+        const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-lanes-run-'))
+        writeFileSync(join(runDir, 'result.json'), '{"costUsd":1}')
+        scenarios.push({ id: `x#${i}`, minutes: 1, runDir, fundsFolder: name })
+        folders.push(name)
+      }
+      const status = endOf(lane)
+      texts.set(lane, JSON.stringify({ lane, status, scenarios }))
+    }
+    const specOfLane = (name: string): string => `cat/${name}`
+    const path = join(b.checkout, 'e2e', 'lanes.json')
+    const { lanes } = JSON.parse(readFileSync(path, 'utf8'))
+    for (const lane of lanes) {
+      if (lane.name === 'plain') continue
+      lane.funds = true
+      writeFileSync(
+        join(b.checkout, 'e2e', 'tests', `${specOfLane(lane.name)}.e2e.ts`),
+        specOf(specOfLane(lane.name), { one: PASS }, 'cli: true, funds: true,')
+      )
+    }
+    writeFileSync(path, JSON.stringify({ lanes }))
+    deps.now = funds.clock.now
+    deps.sleep = funds.deps.sleep
+    deps.funds = async () => ({ pool: funds.client, escrow: funds.escrow })
+    return {
+      ...{ b, funds, folders },
+      run: async options => await drive(funds, b.lanes(options))
+    }
+  }
+
+  it('lanes run brings all folders home at its end, at most four at a time', async () => {
+    const { b, funds, folders, run } = await fundedLanes(['one', 'two'], 8)
+    funds.pool.onRecover = async () => {
+      assert.ok(b.events.includes('end plain'))
+      assert.ok(b.lines.includes('lanes: passed'))
+      return undefined
+    }
+    funds.pool.minutes = 5
+    const answer = await run({ parallel: 1, releaseCandidate: true })
+    assert.equal(answer.status, 'passed', b.lines.join('\n'))
+    assert.equal(folders.length, 16)
+    assert.equal(funds.pool.most.recover, 4)
+    assert.equal(
+      funds.objects().filter(name => name.startsWith('open')).length,
+      0
+    )
+    for (const args of b.args) {
+      const isPlain = args[2] === 'plain'
+      assert.equal(args.includes('--leave-funds'), !isPlain)
+      assert.equal(args.includes('--release-candidate'), !isPlain)
+    }
+  })
+
+  it('listens for no signal on the way home, and an interrupted lanes run has none', async () => {
+    const { b, funds, folders, run } = await fundedLanes(['one'], 1)
+    const interrupts = new EventEmitter()
+    b.deps.interrupts = interrupts
+    funds.pool.onRecover = async () => {
+      assert.equal(interrupts.listenerCount('SIGINT'), 0)
+      assert.equal(b.json('one').status, 'passed')
+      return undefined
+    }
+    assert.equal((await run()).status, 'passed')
+    assert.equal(funds.pool.recovers.length, 1)
+
+    const other = await fundedLanes(['one'], 1)
+    const signals = new EventEmitter()
+    const { laneProcess } = other.b.deps
+    Object.assign(other.b.deps, {
+      interrupts: signals,
+      laneProcess: async (...args: Parameters<typeof laneProcess>) => {
+        const code = await laneProcess(...args)
+        signals.emit('SIGINT')
+        return code
+      }
+    })
+    await other.run()
+    assert.equal(other.funds.pool.recovers.length, 0)
+    assert.equal(other.funds.keysOf(other.folders[0]).length, 1)
+    assert.equal(folders.length, 1)
+  })
+
+  it('leaves the folders of a lane that died, and of all when the pool cannot be opened', async () => {
+    const { funds, folders, run } = await fundedLanes(['one', 'two'], 1, [
+      'two'
+    ])
+    assert.equal((await run()).status, 'harness-error')
+    assert.deepEqual(
+      funds.pool.recovers.map(({ folder }) => folder),
+      [folders[0]]
+    )
+    const other = await fundedLanes(['one'], 1)
+    other.b.deps.funds = async () => {
+      throw new Blocked('no such secret')
+    }
+    assert.equal((await other.run()).status, 'passed')
+    assert.ok(
+      other.b.lines.includes(`funds: ${other.folders[0]}: stays under open/`)
+    )
+  })
+
+  it('lanes run is a harness error when a key is in a lane after the way home', async () => {
+    const { b, funds, run } = await fundedLanes(['one'], 1)
+    funds.pool.onRecover = async ({ keys }) => {
+      const text = JSON.stringify(keys[0].privateKeys)
+      writeFileSync(join(b.dirs.one, 'late.txt'), text)
+      return undefined
+    }
+    const answer = await run()
+    assert.equal(answer.exitCode, 3)
+    assert.equal(b.json('one').status, 'harness-error')
+    assert.match(b.json('one').reason ?? '', /late\.txt/)
+  })
+
+  it('lanes run searches every lane also when a file of one cannot be written', async () => {
+    const { b, funds, folders, run } = await fundedLanes(['one', 'two'], 1)
+    funds.pool.onRecover = async ({ folder, keys }) => {
+      if (folder !== folders[1]) return undefined
+      const [{ runDir = '' }] = b.json('one').scenarios
+      mkdirSync(join(runDir, 'result.json.part'))
+      mkdirSync(join(b.dirs.two, 'lane.json.part'))
+      const text = JSON.stringify(keys[0].privateKeys)
+      writeFileSync(join(b.dirs.two, 'late.txt'), text)
+      return undefined
+    }
+    const answer = await run()
+    assert.equal(answer.exitCode, 3)
+    assert.equal(b.json('one').status, 'passed')
+    for (const line of [
+      /^could not add the way home's cost: /,
+      /^two: harness-error: .*late\.txt/,
+      /^could not write lane\.json: /
+    ]) {
+      assert.ok(
+        b.lines.some(text => line.test(text)),
+        `${String(line)}\n${b.lines.join('\n')}`
+      )
+    }
+  })
+
+  it('lanes run is a harness error when leases were not asked back', async () => {
+    const { b, funds, folders, run } = await fundedLanes(['one', 'two'], 1)
+    // The limit of the way home goes by the bench's clock, too:
+    Object.assign(b.deps, { after: funds.clock.after.bind(funds.clock) })
+    funds.answers.release = async () => {
+      await funds.deps.sleep(40 * 60_000)
+      return []
+    }
+    // The first folder's have all 52 places, and the other's get none:
+    for (const [i, name] of folders.entries()) {
+      const folder = await funds.load(name)
+      await folder.note(run => {
+        for (let n = 0; n < (i === 0 ? 52 : 3); ++n) {
+          run.leases.push({ leaseId: `lease-${i}-${n}`, chain: 'litecoin' })
+        }
+      })
+    }
+    const answer = await run()
+    assert.equal(answer.exitCode, 3)
+    assert.equal(funds.asked.released.length, 52)
+    const late = ['one', 'two'].filter(
+      lane => b.json(lane).status === 'harness-error'
+    )
+    assert.equal(late.length, 1)
+    assert.match(
+      b.json(late[0]).reason ?? '',
+      /^3 of 55 leases were not asked back: a command asks for 52 at once/
+    )
+  })
+
+  it('leaves a lane that failed as it was when its leases got no turn', async () => {
+    const { b, funds, folders, run } = await fundedLanes(
+      ...[['one'], 1, [], ['one']]
+    )
+    Object.assign(b.deps, { after: funds.clock.after.bind(funds.clock) })
+    funds.answers.release = async () => {
+      await funds.deps.sleep(40 * 60_000)
+      return []
+    }
+    const folder = await funds.load(folders[0])
+    await folder.note(run => {
+      for (let n = 0; n < 53; ++n) {
+        run.leases.push({ leaseId: `lease-${n}`, chain: 'litecoin' })
+      }
+    })
+    assert.equal((await run()).status, 'failed')
+    assert.equal(b.json('one').status, 'failed')
+    assert.ok(b.lines.some(line => line.includes('1 of 53 leases were not')))
+  })
+})
 
 describe('a lane on a secret world', () => {
   const WORLD = 'secret-lane'

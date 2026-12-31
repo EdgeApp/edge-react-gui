@@ -1292,6 +1292,25 @@ describe('lanes run', () => {
     assert.equal(lines[lines.length - 1], 'lanes: blocked')
     assert.ok(lines.some(line => line.includes('lanes.json has no lane b')))
   })
+
+  it('take the switches of a lane with funds, through main', async () => {
+    const { run, lines } = await harness()
+    const lane = ['--surface', 'ios-app', '--release-candidate']
+    for (const args of [
+      ['lane', 'run', 'b', ...lane, '--leave-funds'],
+      ['lanes', 'run', '--lanes', 'b', ...lane]
+    ]) {
+      lines.length = 0
+      assert.equal(await run(args), 2)
+      const said = lines.join('\n')
+      assert.ok(said.includes('lanes.json has no lane b'), said)
+      assert.ok(!said.includes('unknown flag'), said)
+    }
+    // Only a single lane leaves its folders to a caller:
+    const refused = ['lanes', 'run', '--lanes', 'b', ...lane, '--leave-funds']
+    assert.equal(await run(refused), 2)
+    assert.match(lines.at(-1) ?? '', /unknown flag --leave-funds/)
+  })
 })
 
 describe('escrow', () => {

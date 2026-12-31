@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
+import type { EdgeE2eContext } from '../core/context'
 import { readLanes } from '../core/lanes'
 import { objectKey } from './goldens'
 import { readNeeds } from './harness'
@@ -17,6 +18,13 @@ import { planLane } from './lanes'
 import { CHECKOUT, HARNESS, loadSpec } from './load'
 import { runTest } from './run'
 import { controlServer } from './test/fakeBench'
+import {
+  checkNoKeys,
+  drive,
+  type FundedBench,
+  fundedBench,
+  giveFunds
+} from './test/fakeFundedPeer'
 import { fakeMason, PNG } from './test/fakeMason'
 import { fixtureCheckout, runDeps, STACK, STACK_KEYS } from './test/fakeRun'
 import { secretFiles } from './test/fakeSecretWorld'
@@ -134,6 +142,89 @@ describe('the real harness', () => {
           refusals.push((error as Error).message)
         }
       assert.ok(refusals.length < 2, refusals.join('\n'))
+    }
+  })
+
+  it('gives a scenario its funds, and refuses them beside what they never meet', async () => {
+    const run = async (
+      body: (ctx: EdgeE2eContext) => Promise<void>,
+      extra: object = {}
+    ): Promise<{ answer: any; funds: FundedBench; lines: string[] }> => {
+      const { deps } = await bench()
+      const funds = fundedBench()
+      giveFunds(deps, funds)
+      const loaded = loadSpec(HELLO)
+      deps.load = () => ({
+        ...loaded,
+        spec: {
+          ...loaded.spec,
+          ...{ cli: true, funds: true, showsKeys: true, ...extra },
+          scenarios: { hello: body }
+        }
+      })
+      const answer = await drive(
+        funds,
+        runTest(deps, options(HELLO, { scenario: 'hello' }))
+      )
+      return { answer, funds, lines: deps.lines }
+    }
+
+    const good = await run(async ctx => {
+      await ctx.freshAccount()
+      const { walletId = '' } = await ctx.fund('litecoin', '100000')
+      const key = await ctx.oneRunKey('litecoin')
+      await ctx.fund('litecoin', '20000', key)
+      await ctx.lease('bitcoin')
+      await ctx.release()
+      await assert.rejects(ctx.cli(['logout']), /ctx.cli: logout ends/)
+      assert.notEqual(walletId, '')
+    })
+    assert.equal(good.answer.status, 'passed', good.lines.join('\n'))
+    assert.equal(good.funds.asked.funds.length, 2)
+    assert.equal(good.funds.asked.released.length, 1)
+    checkNoKeys(good.funds)
+
+    for (const [body, extra, status, why] of [
+      [
+        async (ctx: EdgeE2eContext) => {
+          await ctx.freshAccount()
+          await ctx.fund('litecoin', '1')
+        },
+        { funds: undefined },
+        'harness-error',
+        /ctx.fund needs the spec's funds: true/
+      ],
+      [
+        async (ctx: EdgeE2eContext) => {
+          await ctx.fund('litecoin', '1')
+        },
+        {},
+        'harness-error',
+        /account of the scenario's own/
+      ],
+      [
+        async (ctx: EdgeE2eContext) => {
+          await ctx.freshAccount()
+          await ctx.fund('tron', '1')
+        },
+        {},
+        'blocked',
+        /the fund pool holds no tron/
+      ],
+      [
+        async (ctx: EdgeE2eContext) => {
+          await ctx.freshAccount()
+          await ctx.fund('litecoin', '1')
+          await ctx.standingKeys('wallet:bitcoin')
+        },
+        {},
+        'harness-error',
+        /ctx.standingKeys is refused in a scenario that took funds/
+      ]
+    ] as const) {
+      const { answer } = await run(body, extra)
+      assert.equal(answer.status, status, answer.reason)
+      assert.match(answer.reason ?? '', why)
     }
   })
 

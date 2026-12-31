@@ -362,6 +362,35 @@ describe('freshAccount', () => {
     ])
   })
 
+  it('tells of each account it answers, and which were asked for as shared', async () => {
+    const told: Array<[string, boolean]> = []
+    const laneAccount: LaneAccount = {}
+    const answers: Record<string, () => Partial<CliResult>> = {}
+    const { maker } = bench({
+      answers,
+      deps: {
+        laneAccount,
+        onAccount: ({ sessionId }, isShared) => told.push([sessionId, isShared])
+      }
+    })
+    assert.deepEqual(told, [])
+    const own = await maker.freshAccount()
+    const made = await maker.freshAccount({ shared: true })
+    const again = await maker.freshAccount({ shared: true })
+    assert.deepEqual(told, [
+      [own.sessionId, false],
+      [made.sessionId, true],
+      [again.sessionId, true]
+    ])
+    // One that failed is none:
+    answers['account-info'] = () => ({ code: 1 })
+    const broken = bench({
+      answers,
+      deps: { onAccount: () => assert.fail('it told of no account') }
+    })
+    await assert.rejects(broken.maker.freshAccount())
+  })
+
   it('needs the CLI', async () => {
     assert.match(
       await failure(bench({ deps: { cli: undefined } })),

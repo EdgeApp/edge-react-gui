@@ -81,7 +81,7 @@ const asNoBody: Cleaner<undefined> = raw => {
 }
 
 /** The most keys of one recovery. */
-const MAX_KEYS = 50
+export const MAX_KEYS = 50
 
 const asKeyShape = asExact({
   /** The caller's own name for it. */

@@ -57,11 +57,11 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
 - `stack: 'isolated'`, a pool stack of the test's own.
 - `stackOptions` (optional): what a scenario's stack needs beyond the default, `{ <scenario>: { push: 'deliver' } }`. That scenario's stack sends pushes through Firebase to the phone; every other scenario's stack captures them. Validation refuses an entry that names no scenario, or an unknown option or push mode. See the runner README's Delivering push.
 - `world`: where the accounts come from. `fixture` is the worlds in `fixtures`, `fresh` is accounts made during the run, and `secret` is a world kept outside the repository. `fresh` and `secret` need `cli: true`.
-- `funds: true` (optional): the scenarios spend real money from the fund pool. It needs `cli: true`.
+- `funds: true` (optional): the scenarios spend real money from the fund pool, with `ctx.fund` and `ctx.lease`. It needs `cli: true`, and a world that is not `secret`. See Funds below.
 - `fixtures`: the worlds the runner restores before the scenario; `apps`: `edge-ios` and `edge-android`, whose ids the caller passes; `secrets`: the third-party keys the test reads with `ctx.secret`, none today.
 - `cli: true` (optional): the scenario drives this checkout's own CLI with `ctx.cli`. The runner builds it (`npm run build:cli`, `lib/edgeCli.js`) before it procures anything, so a CLI that does not build costs no app build, stack or lease. See The CLI below.
 - `photos: true` (optional): the scenario adds images to the phone's photo library with `ctx.photoLibrary`. See Images in the photo library below.
-- `showsKeys: true` (optional): the scenario shows a private key, a seed, a 2FA key, a recovery link or a backup code on its phone, so Mason saves no picture or hierarchy of a step that fails, and the runner stops the app before it lets the phone go. `ctx.oneRunSeed` and `ctx.oneRunPrivateKey` need it.
+- `showsKeys: true` (optional): the scenario shows a private key, a seed, a 2FA key, a recovery link or a backup code on its phone, so Mason saves no picture or hierarchy of a step that fails, and the runner stops the app before it lets the phone go. `ctx.oneRunSeed`, `ctx.oneRunPrivateKey` and `ctx.oneRunKey` need it.
 - `minutes`: one figure for every scenario, or a map with each scenario's own, `{ <scenario>: 8 }`, which names every scenario.
 - `scenarios`, named functions of the context.
 
@@ -71,6 +71,8 @@ A scenario takes an `EdgeE2eContext`: `ctx.device(role)`, the Mason device the
 runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
 `ctx.account(role)`, from the world's `accounts.json`; `ctx.freshAccount()` and
 `ctx.newCredentials()`, for an account nobody has used ([below](#fresh-accounts));
+`ctx.fund`, `ctx.lease`, `ctx.release` and `ctx.oneRunKey`, for real money
+([below](#funds));
 `ctx.oneRunSeed(walletType)`, for a seed nobody has used ([below](#one-run-seeds));
 `ctx.oneRunPrivateKey(walletType)`, for a private key nobody has used
 ([below](#one-run-private-keys));
@@ -313,6 +315,114 @@ Toncoin import only a phrase. Tron is left out although the app offers it: the
 check in its `importPrivateKey` (edge-currency-accountbased, `TronTools`)
 refuses every valid hexadecimal key. Any failure is a harness error that starts
 `One-run private key:` and names the CLI command, never what it answered.
+
+## Funds
+
+A spec with `funds: true` gets real coins from the
+[fund pool](fundPool/README.md). It declares `cli: true`, and `showsKeys: true`
+for `ctx.oneRunKey`. An amount is a whole number as text, in the currency's
+smallest unit.
+
+| Call                              | What it does                                                                                                                                                                                                                                                                                          |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ctx.fund(currency, amount, to?)` | pays the scenario's own wallet of that chain, which the first call makes; or `to`, `{ walletId }` for another wallet of the account, or a key of `ctx.oneRunKey`. Answers `{ walletId, address, txid }`                                                                                               |
+| `ctx.lease(chain, topUp?)`        | borrows a wallet of the pool's for an hour, with money and a history, imports it into the account, and waits until the peer has synced it. After five minutes of that the run is blocked. `topUp` is `{ currency, nativeAmount }`. Answers `{ walletId, address }`. XRP, Stellar and Algorand only so |
+| `ctx.release()`                   | gives every leased wallet back, and waits until it is home. The runner does it as the scenario ends in any case                                                                                                                                                                                       |
+| `ctx.oneRunKey(currency)`         | answers `{ wif, address, swept }`, a Litecoin key that nobody has used, for a phone to sweep. It takes one payment                                                                                                                                                                                    |
+
+The names of the currencies are in `runner/currencies.ts`. One that the pool does
+not hold blocks the run.
+
+**The keys come first.** Before each payment and each lease, the runner puts the
+key of every active wallet of the account in a private bucket, and reads it back
+([Escrow](runner/README.md#escrow)). That is every wallet of a type that the pool
+holds, and of no other.
+
+**What a spec must do:**
+
+- **Await `ctx.freshAccount()` first**, without `shared: true`. The first of
+  these calls fixes the account. `ctx.cli` then refuses `logout`,
+  `engine-stop` and `delete-remote-account`, since the runner reads the wallets
+  in that session at the end.
+- **Pay and swap only into wallets of the pool's types** (`runner/currencies.ts`),
+  since the key of any other is not in the bucket while the scenario runs. One
+  that gets money, or that a swap pays, is a harness error.
+- **Make each wallet that can take money before the last `ctx.fund` or
+  `ctx.lease`**, wait until the peer shows it, and keep it active until the
+  scenario ends. Make a swap's destination first, and never let the swap make
+  it. A wallet that the phone made reaches the peer within about a minute. One
+  that got money without its key in the bucket is a harness error.
+- **Wait for the coins yourself.** `ctx.fund` answers once the pool has paid, and
+  not once the payment has arrived. Poll the peer or the phone, up to a limit of
+  your own that fits the chain's blocks:
+
+  ```ts
+  const { walletId = '' } = await ctx.fund('litecoin', '200000')
+  await cliWaitForTransactions(ctx, walletId, 1, undefined, 10 * 60_000)
+  ```
+
+- **Await each `ctx.fund` and `ctx.lease`.** One that has no answer as the scenario
+  ends is a harness error, also when it is the scenario's first, and the runner
+  asks for it no more. When a stray error or a signal ends the scenario, its code
+  can pay and borrow nothing more either.
+- **See each transaction that the phone sends at the peer before the scenario
+  ends.** Poll `get-transactions` of the sending wallet until it lists the `txid`.
+  The runner reads the wallets once, and what the peer does not show by then, a
+  swap above all, holds no key: its payout could reach a wallet whose key is
+  gone. The runner does compare what the pool paid to a wallet with what came home
+  and what was seen to leave, and holds the keys when more than a hundredth is
+  missing. But it compares only the currencies that the pool itself paid to that
+  wallet, not what only a swap or another wallet brought in. When you can,
+  wait until a block has it too: one that is in none holds the keys, as below.
+- **Call `swept(walletId, txid)`** once the phone has swept a one-run key, with that
+  sweep's own `txid`. It waits until the wallet shows that transaction in a
+  block, and refuses one that is another key's or that brings as much as the key
+  was paid, or more. Without it, the runner can tell the sweep only when nothing
+  else could have come in and the amount and its fee are all that the key was
+  paid, and a person may have to look the key up. Sweep into a wallet of the
+  account's own, never into a leased one.
+- **Never use `ctx.standingKeys` in the same scenario.** Each refuses the other.
+
+**What explains a transaction.** As the scenario ends, the runner reads what each
+wallet sent and swapped, for the pool's ledger. A transaction is explained when
+it is a swap whose payout arrived, an approval of a token, a send whose amount
+came in at another wallet of the account, or a send that the phone saved as one
+to such a wallet. It also has to be in a block, since a chain can still drop it
+until then. Any other may be a swap whose payout is still on its way, so it holds
+the keys of all the scenario's wallets for 72 hours: a send to an address outside
+the account, a send through a swap partner, a stake, a gift card. So does a paid
+wallet from which less came home, or was seen to leave, than it got.
+A leased wallet had other holders. What it had before, the runner notes before
+the spec gets it, and a transaction dated during the lease counts as the
+scenario's. One dated up to two hours before the lease began, or up to two hours
+after it ended, may be another holder's: it holds the keys too, and is in no
+entry.
+What is in the wallets comes home at once in any case, and only the keys wait.
+The scenario passes all the same, and `escrow sweep` finishes its folder later.
+
+What the phone saved of a transaction reaches the peer 30 to 60 seconds later, and
+a signed-in session never reads it
+([edge-core-js #759: changed transaction files are not read again](https://github.com/EdgeApp/edge-core-js/issues/759)).
+So the runner signs in anew, for two minutes at most. When the file does not come,
+or a wallet is slow to sync again, a swap is entered as a send, and the scenario
+passes all the same. The output says which transaction it is, and that its spread
+is missing.
+
+**When a wallet cannot be read**, a passed scenario is a `harness-error`:
+`funds: not all wallets were read (…)`. One that the peer has not synced within
+two minutes counts as such. A scenario is one as well when the first session
+could not go through the list of the account's wallets, and when a wallet that
+only a new sign-in lists could not be read or looked at, or a look by the last
+new sign-in failed to its end. So it is when the key of a wallet that came late
+could not be put in the escrow. That is tried again for two minutes after the
+last look, and nothing else waits for it. The wallets are read
+once the scenario's own code is over. Code that a stray error ended gets three
+minutes for that, and when it still runs then, its wallets count as not read.
+
+**`costUsd`** in `result.json` is what the scenario's funds cost, as far as it was
+known when the command ended: fees, and what its swaps lost. It leaves out what a
+later `escrow sweep` or the pool's own return of a lease costs, and what the
+output names as missing. All that the pool entered is in its ledger.
 
 ## Standing keys
 

@@ -54,6 +54,11 @@ export interface FreshAccountDeps {
   runId: string
   /** Given in a lane only. */
   laneAccount?: LaneAccount
+  /**
+   * Told of each account `freshAccount` answers, and whether it was asked for
+   * as a shared one: funds go only into the last one, and never a shared one.
+   */
+  onAccount?: (account: FreshAccount, isShared: boolean) => void
   now?: () => number
 }
 
@@ -194,7 +199,7 @@ export function makeFreshAccounts(deps: FreshAccountDeps): AccountMaker {
           "Fresh account: a shared account cannot have ipValidation 'enforce': the next scenario's sign-in would be challenged"
         )
       }
-      return await inTurn(async () => {
+      const answer = async (): Promise<FreshAccount> => {
         if (!shared || laneAccount == null) return await make(ipValidation)
         const { account } = laneAccount
         if (account == null) return (laneAccount.account = await make('bypass'))
@@ -204,6 +209,11 @@ export function makeFreshAccounts(deps: FreshAccountDeps): AccountMaker {
           { EDGE_CLI_PASSWORD: account.password }
         )
         return { ...account, sessionId }
+      }
+      return await inTurn(async () => {
+        const account = await answer()
+        deps.onAccount?.(account, shared)
+        return account
       })
     }
   }

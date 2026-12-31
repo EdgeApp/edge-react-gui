@@ -36,8 +36,16 @@ import {
   writeHidden
 } from './run'
 import { fetchRunWorld } from './secretWorlds'
+import { settleFolders } from './settle'
 import { SIGNAL_ECHO_MS } from './signals'
+import { refusal } from './test/escrowBench'
 import { makeFakeControl } from './test/fakeControl'
+import {
+  checkNoKeys,
+  drive,
+  fundedBench,
+  giveFunds
+} from './test/fakeFundedPeer'
 import {
   envelope,
   fakeMason,
@@ -120,6 +128,476 @@ export default {
   .join('')} }
 }
 `
+
+describe('run with funds', () => {
+  const FUND = `await ctx.accounts.freshAccount(); await ctx.accounts.fund('litecoin', '100000')`
+  const FLAGS = 'cli: true, funds: true,'
+
+  const fundsRun = async (
+    body: string,
+    flags = FLAGS
+  ): Promise<{
+    b: Awaited<ReturnType<typeof bench>>
+    funds: ReturnType<typeof fundedBench>
+    signals: ReturnType<typeof fakeSignals>
+    runDir: string
+    go: () => ReturnType<typeof runTest>
+  }> => {
+    const b = await bench(spec(`async ctx => { ${body} }`, flags))
+    const funds = fundedBench()
+    giveFunds(b.deps, funds)
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    ;(globalThis as any).edgeE2eSignals = signals
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-funds-'))
+    const go = async (): ReturnType<typeof runTest> =>
+      await drive(
+        funds,
+        runTest(b.deps, options(b.testFile, { runDir, surface: 'ios-app' }))
+      )
+    return { b, funds, signals, runDir, go }
+  }
+
+  it('goes home only once the result is final and searched, with nothing held', async () => {
+    const { b, funds, signals, runDir, go } = await fundsRun(FUND)
+    let seen: any
+    funds.pool.onRecover = async ({ keys }) => {
+      seen = result(runDir)
+      assert.equal(b.fake.devices.leases.size, 0)
+      assert.ok(b.deps.events.some(event => event.startsWith('stack down')))
+      assert.ok(b.deps.events.includes('cli close'))
+      assert.ok(b.deps.lines.some(line => /scanned .* 0 hits/.test(line)))
+      assert.ok([...signals.handlers.values()].every(({ size }) => size === 0))
+      return undefined
+    }
+    funds.pool.otherwise = {
+      outcome: 'recovered',
+      sent: [
+        {
+          ...{ currency: 'litecoin', nativeAmount: '99990', txid: 'home1' },
+          ...{ feeNative: '10', feeUsd: 0.5 }
+        }
+      ]
+    }
+    const answer = await go()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.equal(seen.status, 'passed')
+    assert.equal(seen.costUsd, 0.01)
+    assert.equal(result(runDir).costUsd, 0.51)
+    assert.ok(result(runDir).runner != null)
+    assert.deepEqual(funds.objects(), [
+      `swept/${answer.fundsFolder ?? ''}/run.json`
+    ])
+    assert.equal(funds.runOf(answer.fundsFolder ?? '', 'swept').lane, 'run')
+    checkNoKeys(funds)
+  })
+
+  it('is a harness error when the first payment was not awaited', async () => {
+    const { funds, runDir, go } = await fundsRun(
+      `await ctx.accounts.freshAccount(); ctx.accounts.fund('litecoin', '1000').catch(() => {})`
+    )
+    const list = funds.s3.listObjects.bind(funds.s3)
+    funds.s3.listObjects = async (...args) => {
+      await new Promise(resolve => setTimeout(resolve, 50))
+      return await list(...args)
+    }
+    const { status, exitCode, fundsFolder } = await go()
+    assert.deepEqual([status, exitCode], ['harness-error', 3])
+    assert.equal(fundsFolder, undefined)
+    assert.match(
+      result(runDir).reason,
+      /^funds: a payment of litecoin had no answer as the scenario ended/
+    )
+    assert.deepEqual(funds.asked.funds, [])
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.deepEqual(
+      funds.objects().map(name => name.split('/')[0]),
+      ['swept']
+    )
+  })
+
+  it('writes no cost, and opens no pool, without funds', async () => {
+    const { b, runDir, go } = await fundsRun('', 'cli: true,')
+    const answer = await go()
+    assert.equal(answer.status, 'passed')
+    assert.equal(answer.fundsFolder, undefined)
+    assert.ok(!('costUsd' in result(runDir)))
+    assert.ok(!b.deps.events.includes('funds'))
+  })
+
+  it('builds nothing when the pool cannot pay', async () => {
+    const { b, funds, go } = await fundsRun(FUND)
+    funds.client.budget = async () => {
+      throw refusal('engine unavailable', true)
+    }
+    const answer = await go()
+    assert.equal(answer.status, 'blocked')
+    assert.ok(!b.deps.events.includes('build'))
+    assert.equal(funds.objects().length, 0)
+  })
+
+  it('makes a passed scenario whose wallets were not read a harness error, and leaves a failed one', async () => {
+    for (const [body, status] of [
+      [FUND, 'harness-error'],
+      [`${FUND}; throw new Error('no scene')`, 'failed']
+    ]) {
+      const { b, funds, runDir, go } = await fundsRun(
+        body.replace(FUND, `${FUND}; globalThis.edgeE2eBreak()`)
+      )
+      ;(globalThis as any).edgeE2eBreak = () => {
+        for (const peer of funds.peers) {
+          for (const wallet of peer.wallets.values()) wallet.isLoaded = false
+        }
+      }
+      const answer = await go()
+      assert.equal(answer.status, status, b.deps.lines.join('\n'))
+      assert.equal(answer.exitCode, EXIT_CODES[answer.status])
+      const { reason } = result(runDir)
+      assert.match(
+        reason,
+        /funds: not all wallets were read \(wallet:litecoin\): what they sent or swapped is not in the ledger$/
+      )
+      if (status === 'failed') assert.match(reason, /^no scene; /)
+      assert.equal(funds.keysOf(answer.fundsFolder ?? '').length, 1)
+    }
+  })
+
+  it('makes a scenario with a new checkpoint a harness error, too', async () => {
+    for (const end of ['unbaselined', 'needs-review']) {
+      const { funds, go } = await fundsRun(
+        `${FUND}; globalThis.edgeE2eBreak(); return '${end}'`
+      )
+      ;(globalThis as any).edgeE2eBreak = () => {
+        for (const wallet of funds.peers.at(-1)!.wallets.values()) {
+          wallet.isLoaded = false
+        }
+      }
+      const answer = await go()
+      assert.equal(answer.status, 'harness-error', end)
+      assert.match(answer.reason ?? '', /^funds: not all wallets were read/)
+    }
+  })
+
+  it('reads the wallets only once the code of the scenario is over', async () => {
+    // A stray error ends the scenario, and its code then sends and goes on:
+    for (const isLong of [false, true]) {
+      const { b, funds, go } = await fundsRun(
+        `const { walletId } = await (async () => { ${FUND.replace(
+          'await ctx.accounts.fund',
+          'return await ctx.accounts.fund'
+        )} })()
+        setImmediate(() => globalThis.edgeE2eStray.emit('unhandledRejection', new Error('stray')))
+        await new Promise(resolve => setTimeout(resolve, 50))
+        globalThis.edgeE2eSend(walletId)
+        ${isLong ? 'await new Promise(() => {})' : ''}`
+      )
+      const events = new EventEmitter()
+      b.deps.containment = new Containment({ proc: events as any })
+      b.deps.abandonedWaitMs = isLong ? 200 : 10_000
+      Object.assign(globalThis, {
+        edgeE2eStray: events,
+        edgeE2eSend: (from: string) => {
+          const peer = funds.peers.at(-1)!
+          peer.send({ from, currency: 'litecoin', amount: '5', txid: 'late1' })
+        }
+      })
+      const answer = await go()
+      assert.equal(answer.status, 'harness-error')
+      assert.match(answer.reason ?? '', /an unhandled rejection .*: stray/)
+      const note = funds.runOf(answer.fundsFolder ?? '')
+      assert.deepEqual(
+        note.entries.map(({ txid }) => txid),
+        ['late1']
+      )
+      assert.equal(note.ended == null, isLong)
+      assert.equal(note.unread != null, isLong)
+      const isSaid = answer.reason?.includes('own code still ran') === true
+      assert.equal(isSaid, isLong)
+    }
+  })
+
+  it('contains a stray error until the way home is over', async () => {
+    const { b, funds, go } = await fundsRun(FUND)
+    const events = new EventEmitter()
+    b.deps.containment = new Containment({
+      ...{ proc: events as any, say: b.deps.say }
+    })
+    funds.pool.onRecover = async () => {
+      // A call that the spec did not await:
+      assert.equal(
+        events.emit('unhandledRejection', new Error('the scenario has ended')),
+        true
+      )
+      return undefined
+    }
+    const answer = await go()
+    assert.equal(funds.pool.recovers.length, 1)
+    assert.equal(answer.status, 'passed')
+    assert.ok(
+      b.deps.lines.some(line =>
+        line.includes('with no scenario running: the sc')
+      )
+    )
+    assert.equal(events.listenerCount('unhandledRejection'), 0)
+  })
+
+  it('begins the return of its leases after a signal in the scenario', async () => {
+    const { funds, signals, go } = await fundsRun(
+      `await ctx.accounts.freshAccount()
+      await ctx.accounts.lease('litecoin')
+      globalThis.edgeE2eSignals.send('SIGINT')`
+    )
+    let atExit: string[] = []
+    const seen = signals.exited.then(() => {
+      atExit = [...funds.asked.begun]
+    })
+    await go()
+    await seen
+    assert.deepEqual(atExit, ['lease-1'])
+    assert.deepEqual(funds.asked.begun, ['lease-1'])
+    assert.deepEqual(funds.asked.released, [])
+  })
+
+  it('waits after a signal for a key on its way into the escrow', async () => {
+    const { funds, signals, go } = await fundsRun(FUND)
+    const { fund } = funds.client
+    funds.client.fund = async (ask, goOn) => {
+      const paid = await fund(ask, goOn)
+      const peer = funds.peers.at(-1)
+      peer?.receive(peer.addWallet('wallet:dogecoin'), 'dogecoin', '5', 'in1')
+      return paid
+    }
+    const late = (): string[] =>
+      funds.objects().filter(name => name.includes('/dogecoin/'))
+    const { putObject } = funds.s3
+    funds.s3.putObject = async (...args) => {
+      if (args[2].includes('/dogecoin/')) {
+        signals.send('SIGINT')
+        // In steps, so that the rest of the clean-up would be over first:
+        for (let i = 0; i < 9000; ++i) await funds.deps.sleep(1)
+      }
+      await putObject(...args)
+    }
+    let atExit = 0
+    const seen = signals.exited.then(() => {
+      atExit = late().length
+    })
+    await go()
+    await seen
+    assert.equal(atExit, 1)
+  })
+
+  it('gives a wallet back that the pool lends only after the signal', async () => {
+    const { funds, signals, go } = await fundsRun(
+      `await ctx.accounts.freshAccount()
+      await ctx.accounts.lease('litecoin').catch(() => {})
+      await ctx.accounts.fund('litecoin', '100000')`
+    )
+    const { lease } = funds.client
+    funds.client.lease = async ask => {
+      signals.send('SIGINT')
+      await new Promise(resolve => setTimeout(resolve, 50))
+      return await lease(ask)
+    }
+    await go()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.deepEqual(funds.asked.begun, ['lease-1'])
+    assert.deepEqual(funds.asked.funds, [])
+  })
+
+  it('has a payment asked for no more once a stray error ended the scenario', async () => {
+    const { b, funds, go } = await fundsRun(
+      `await ctx.accounts.freshAccount()
+      setTimeout(() => globalThis.edgeE2eStray.emit('unhandledRejection', new Error('stray')), 20)
+      await ctx.accounts.fund('litecoin', '100000')`
+    )
+    const events = new EventEmitter()
+    b.deps.containment = new Containment({ proc: events as any })
+    b.deps.abandonedWaitMs = 10_000
+    Object.assign(globalThis, { edgeE2eStray: events })
+    // A pool that is busy for good:
+    funds.client.fund = async (_ask, goOn) => {
+      for (;;) {
+        goOn?.()
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+    }
+    const from = Date.now()
+    const answer = await go()
+    assert.ok(Date.now() - from < 9000)
+    assert.equal(answer.status, 'harness-error')
+    const { ended, unread } = funds.runOf(answer.fundsFolder ?? '')
+    assert.deepEqual([ended?.passed, unread], [false, undefined])
+  })
+
+  it('brings its folder home also when result.json cannot be written', async () => {
+    const { b, funds, runDir, go } = await fundsRun(
+      `${FUND}; globalThis.edgeE2eEnd()`
+    )
+    ;(globalThis as any).edgeE2eEnd = () => {
+      // The first look of the end, when the harness has written its own:
+      const peer = funds.peers.at(-1)!
+      peer.onCall = async command => {
+        if (command !== 'sync') return
+        mkdirSync(join(runDir, 'result.json.part'), { recursive: true })
+      }
+    }
+    const answer = await go()
+    assert.deepEqual([answer.status, answer.exitCode], ['harness-error', 3])
+    assert.match(answer.reason ?? '', /^could not write result\.json: /)
+    assert.equal(answer.reason?.match(/could not write/g)?.length, 1)
+    assert.ok(answer.fundsFolder != null)
+    assert.equal(funds.pool.recovers.length, 1)
+    assert.ok(b.deps.lines.some(line => line.startsWith('could not write')))
+  })
+
+  it('leaves a folder with no end after a signal in the scenario', async () => {
+    const { funds, signals, runDir, go } = await fundsRun(
+      `${FUND}; globalThis.edgeE2eSignals.send('SIGINT')`
+    )
+    const answer = await go()
+    assert.deepEqual(signals.exits, [130])
+    assert.equal(answer.status, 'harness-error')
+    assert.match(result(runDir).reason, /interrupted by SIGINT/)
+    const { ended, unread } = funds.runOf(answer.fundsFolder ?? '')
+    assert.deepEqual([ended, unread], [undefined, undefined])
+    assert.equal(funds.pool.recovers.length, 0)
+    assert.equal(funds.keysOf(answer.fundsFolder ?? '').length, 1)
+  })
+
+  it('is a harness error, and holds the keys, after a signal while its wallets are read', async () => {
+    const { funds, signals, runDir, go } = await fundsRun(
+      `${FUND}; globalThis.edgeE2eEnd()`
+    )
+    ;(globalThis as any).edgeE2eEnd = () => {
+      const peer = funds.peers[funds.peers.length - 1]
+      peer.onCall = async () => {
+        peer.onCall = async () => {}
+        signals.send('SIGTERM')
+        await signals.exited
+      }
+    }
+    let atExit: any
+    const seen = signals.exited.then(() => {
+      atExit = result(runDir)
+    })
+    const answer = await go()
+    await seen
+    assert.deepEqual(signals.exits, [143])
+    // As the process would have left it:
+    assert.equal(atExit.status, 'harness-error')
+    assert.match(atExit.reason, /^funds: not all wallets were read/)
+    assert.equal(funds.pool.recovers.length, 0)
+    assert.equal(funds.keysOf(answer.fundsFolder ?? '').length, 1)
+  })
+
+  it('leaves a final result and a folder that a sweep finishes, when it dies on the way home', async () => {
+    const { funds, runDir, go } = await fundsRun(FUND)
+    funds.pool.onRecover = async () => {
+      // A signal ends the process at once now:
+      funds.dieAfter(0)
+      throw new Error('The process died')
+    }
+    const { fundsFolder = '' } = await go()
+    assert.equal(funds.revive(), true)
+    assert.equal(result(runDir).status, 'passed')
+    funds.pool.onRecover = undefined
+    funds.pool.otherwise = { outcome: 'recovered' }
+    const folder = await funds.load(fundsFolder)
+    const [settled] = await funds.clock.run(
+      settleFolders(funds.deps, [folder], {
+        ...{ keepKeys: false, patienceMs: 60_000, repeats: true, isSweep: true }
+      })
+    )
+    assert.equal(settled.state, 'swept')
+  })
+
+  it('is a harness error when a key is in a file after the way home', async () => {
+    const { funds, runDir, go } = await fundsRun(FUND)
+    funds.pool.onRecover = async ({ keys }) => {
+      const text = JSON.stringify(keys[0].privateKeys)
+      writeFileSync(join(runDir, 'late.txt'), text)
+      return undefined
+    }
+    const answer = await go()
+    assert.equal(answer.status, 'harness-error')
+    assert.equal(answer.exitCode, 3)
+    const { status, reason } = result(runDir)
+    assert.equal(status, 'harness-error')
+    assert.match(reason, /a one-run key is in late\.txt/)
+  })
+
+  it('says once that a key had leaked before the way home as well', async () => {
+    const { funds, runDir, go } = await fundsRun(
+      `${FUND}; globalThis.edgeE2eLeak()`
+    )
+    ;(globalThis as any).edgeE2eLeak = () => {
+      const [{ keys }] = funds.peers.at(-1)!.wallets.values()
+      writeFileSync(join(runDir, 'early.txt'), JSON.stringify(keys))
+    }
+    const { status, reason } = await go()
+    assert.equal(status, 'harness-error')
+    assert.equal(reason?.match(/a one-run key is in/g)?.length, 1)
+  })
+
+  it('searches after the way home also when its cost cannot be written', async () => {
+    const { b, funds, runDir, go } = await fundsRun(FUND)
+    funds.pool.onRecover = async ({ keys }) => {
+      const text = JSON.stringify(keys[0].privateKeys)
+      writeFileSync(join(runDir, 'late.txt'), text)
+      // Nothing can be written in its place now:
+      mkdirSync(join(runDir, 'result.json.part'))
+      return undefined
+    }
+    const answer = await go()
+    assert.deepEqual([answer.status, answer.exitCode], ['harness-error', 3])
+    assert.match(answer.reason ?? '', /a one-run key is in late\.txt/)
+    for (const line of [
+      /^could not add the way home's cost: /,
+      /^could not write result\.json: /
+    ]) {
+      assert.ok(b.deps.lines.some(text => line.test(text)))
+    }
+  })
+
+  it('is a harness error when leases were not asked back', async () => {
+    const { b, funds, runDir, go } = await fundsRun(
+      `await ctx.accounts.freshAccount()
+      for (let i = 0; i < 53; ++i) await ctx.accounts.lease('litecoin')`
+    )
+    // The limit of the way home goes by the bench's clock, too:
+    Object.assign(b.deps, { after: funds.clock.after.bind(funds.clock) })
+    funds.answers.release = async () => {
+      await funds.deps.sleep(40 * 60_000)
+      return []
+    }
+    const answer = await go()
+    assert.equal(answer.exitCode, 3)
+    const { status, reason } = result(runDir)
+    assert.equal(status, 'harness-error')
+    assert.match(reason, /^1 of 53 leases were not asked back/)
+  })
+
+  it('stays as it was when it had not passed and leases were not asked back', async () => {
+    const { b, funds, runDir, go } = await fundsRun(
+      `await ctx.accounts.freshAccount()
+      for (let i = 0; i < 53; ++i) await ctx.accounts.lease('litecoin')
+      throw new Error('no scene')`
+    )
+    Object.assign(b.deps, { after: funds.clock.after.bind(funds.clock) })
+    funds.answers.release = async () => {
+      await funds.deps.sleep(40 * 60_000)
+      return []
+    }
+    const answer = await go()
+    assert.equal(answer.status, 'failed')
+    const { status, reason } = result(runDir)
+    assert.deepEqual([status, reason], ['failed', 'no scene'])
+    assert.ok(
+      b.deps.lines.some(line => line.includes('1 of 53 leases were not'))
+    )
+  })
+})
 
 describe('run', () => {
   it("hands the harness a stack record's four handle fields only", async () => {

@@ -42,6 +42,11 @@
 // it before step 6. The lane releases the phone itself, and its scenarios
 // listen for no signal: what a SIGINT or SIGTERM would let go is the lane's.
 //
+// A scenario that takes funds (funds.ts) has the pool asked in step 3, its
+// wallets read as step 9 ends, and its folder brought home last, once
+// `result.json` is final and nothing is held. In a lane that last part is the
+// lane's.
+//
 // `runScenario` writes `result.json`; the run then merges its own `runner`
 // object into it (`devices`, `apps`, `setupFailed`, `masonOutage`). When
 // setup fails before `runScenario`, the run writes `result.json` itself.
@@ -94,6 +99,15 @@ import {
   setupStatusOf
 } from './errors'
 import { type LaneAccount, makeFreshAccounts } from './freshAccount'
+import {
+  type LaneFunds,
+  makeScenarioFunds,
+  openLaneFunds,
+  type RunnerFunds,
+  usdOf,
+  wayHome
+} from './funds'
+import type { FundsAccess } from './fundsAccess'
 import {
   acceptGoldens,
   checkAccept,
@@ -192,6 +206,8 @@ export interface LanePhone {
   noCaptures?: boolean
   /** The images of the scenario that runs now, for a signal to the lane. */
   photoLibrary?: PhotoLibrary
+  /** What that scenario borrowed, for the same. */
+  funds?: RunnerFunds
   /**
    * Set from the start of a scenario that shows a key or a seed until its app
    * is stopped, since the phone may show it all that time. It has every later
@@ -221,6 +237,8 @@ export interface RunOptions {
   phone?: LanePhone
   /** A lane's shared fresh account, in memory only. */
   laneAccount?: LaneAccount
+  /** A lane's funds, for a scenario that takes some. */
+  laneFunds?: LaneFunds
 }
 
 /**
@@ -245,13 +263,15 @@ export interface RunDeps {
    * secrets by name. `goldens` is true when the scenario has pinned goldens
    * or the run accepts some; `stack` is `up` when the run brings its own;
    * `push` is the scenario's stack's push mode (`deliver` needs the
-   * Firebase key when the run brings its stack).
+   * Firebase key when the run brings its stack); `funds` is true for a
+   * scenario or a lane that takes some.
    */
   checkKeys: (needs: {
     goldens: boolean
     stack: 'up' | 'reuse'
     specSecrets: string[]
     push?: PushMode
+    funds?: boolean
   }) => Promise<Record<string, string>>
   /** The run's devices client, its Mason home in the run directory. */
   devices: (runDir: string) => DevicesClient
@@ -293,6 +313,8 @@ export interface RunDeps {
   download: (buildId: number, path: string) => Promise<void>
   /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
   edgeCli: (checkout: string) => Promise<EdgeCli>
+  /** The fund pool and the escrow; opened only for what takes funds. */
+  funds: () => Promise<FundsAccess>
   containment?: Containment
   /** Where the run listens for signals (`process`, by default). */
   signals?: RunSignals
@@ -328,6 +350,8 @@ export interface RunAnswer {
   secretWorlds?: string[]
   /** The role of each account it asked for; absent when the harness left no record. */
   accountRoles?: string[]
+  /** Its folder in the escrow, when it took funds. */
+  fundsFolder?: string
 }
 
 const SURFACE_PLATFORM: Record<string, Platform> = {
@@ -468,6 +492,14 @@ export function writeHidden(dir: string, name: string, value: unknown): void {
   const part = join(dir, `${name}.part`)
   writeFileSync(part, `${hide(JSON.stringify(hideValues(value), null, 2))}\n`)
   renameSync(part, join(dir, name))
+}
+
+/** Adds what a scenario's way home cost, in USD, to its final result.json. */
+export function addCost(runDir: string, moreUsd: number): void {
+  const result = readResult(runDir)
+  if (result == null) return
+  const costUsd = usdOf([result.costUsd ?? 0, moreUsd])
+  writeHidden(runDir, 'result.json', { ...result, costUsd })
 }
 
 /** The statuses whose candidates `--accept-goldens` takes. */
@@ -668,6 +700,10 @@ export async function runTest(
     if (watch != null) watch.during = next
   }
 
+  // What the scenario may spend, when its spec declares `funds`:
+  let funds: LaneFunds | undefined
+  let scenarioFunds: RunnerFunds | undefined
+
   let status: RunStatus = 'harness-error'
   let reason: string | undefined
   let ranOn: string[] | undefined
@@ -691,6 +727,10 @@ export async function runTest(
   // before the client closes. It runs once either way. A lane's phone is the
   // lane's to release, and so are any lease under its label and the client:
   const cleanUp = async (): Promise<void> => {
+    // After a signal alone: a scenario that ended has done both by itself. Its
+    // code still runs, and may pay and borrow no more:
+    scenarioFunds?.stop()
+    const returns = scenarioFunds?.beginReturns()
     await procuring?.catch(() => undefined)
     // The scenario's images, while the phones are still this run's:
     await photoLibrary?.end()
@@ -765,15 +805,27 @@ export async function runTest(
     // The checkpoint being accepted at a signal is finished, so the result
     // lists every pin file that was rewritten:
     await accept?.catch(() => undefined)
+    await returns
   }
   let cleaning: Promise<void> | undefined
   const cleanUpOnce = async (): Promise<void> => {
     cleaning ??= cleanUp()
     await cleaning
   }
+  // What keeps a stray error from ending the process. A call for funds that the
+  // spec did not await can still fail until the way home is over:
+  let uninstall = (): void => undefined
   let runDir = options.runDir ?? ''
   let result: any
   let answer: RunAnswer | undefined
+  // Wallets nobody read, or money where no key was in the escrow. Only what
+  // would else count as good changes its status:
+  const applyFunds = (): void => {
+    const why = scenarioFunds?.fault()
+    if (why == null || reason?.includes(why) === true) return
+    if (ACCEPTING.includes(status)) status = 'harness-error'
+    reason = reason == null ? why : `${reason}; ${why}`
+  }
   // Settles the run's status and reason and writes its result.json. A signal
   // writes it before it exits, and the run's own end may then write it again.
   const finish = (): RunAnswer => {
@@ -805,6 +857,7 @@ export async function runTest(
       if (reason == null) reason = why
       else if (!reason.includes(why)) reason = `${reason}; ${why}`
     }
+    applyFunds()
     if (interrupt.signal.aborted && acceptOpen) {
       runner.acceptInterrupted = errorMessage(interrupt.signal.reason)
       const accepted = runner.accepted ?? []
@@ -818,16 +871,30 @@ export async function runTest(
     if (reason != null) reason = hide(reason)
     if (runDir !== '') {
       const write = (): void => {
-        writeHidden(runDir, 'result.json', {
-          ...(result ?? {
-            ...partial,
-            startedAt: started.toISOString(),
-            durationMs: deps.now().getTime() - started.getTime()
-          }),
-          status,
-          ...(reason == null ? {} : { reason }),
-          runner
-        })
+        const folder = scenarioFunds?.folder()
+        try {
+          writeHidden(runDir, 'result.json', {
+            ...(result ?? {
+              ...partial,
+              startedAt: started.toISOString(),
+              durationMs: deps.now().getTime() - started.getTime()
+            }),
+            status,
+            ...(reason == null ? {} : { reason }),
+            ...(folder == null ? {} : { costUsd: scenarioFunds?.costUsd() }),
+            runner
+          })
+        } catch (error) {
+          if (folder == null) throw error
+          // The way home needs no disk, and only this answer names the folder:
+          const why = hide(
+            `could not write result.json: ${errorMessage(error)}`
+          )
+          say(why)
+          status = 'harness-error'
+          if (reason?.includes(why) !== true)
+            reason = reason == null ? why : `${reason}; ${why}`
+        }
       }
       write()
       // A lane searches all its scenarios wrote, and its own file, at its end:
@@ -854,7 +921,8 @@ export async function runTest(
       secretWorlds: ranOn,
       accountRoles: Array.isArray(result?.accountRoles)
         ? result.accountRoles
-        : undefined
+        : undefined,
+      fundsFolder: scenarioFunds?.folder()
     }
     return answer
   }
@@ -954,8 +1022,11 @@ export async function runTest(
         pinsFor(checkout, suite, prefix).length > 0,
       stack: options.stack != null ? 'reuse' : 'up',
       specSecrets: needs.secrets,
-      push
+      push,
+      ...(needs.funds === true ? { funds: true } : {})
     })
+    if (needs.funds === true)
+      funds = options.laneFunds ?? (await openLaneFunds(deps.funds, say))
     const secretWorlds: Record<string, WorldFiles> = {}
     for (const world of needs.fixtures.filter(isSecretWorld))
       secretWorlds[world] = await deps.secretWorld(checkout, world)
@@ -1256,6 +1327,18 @@ export async function runTest(
         runId,
         now: deps.clock
       })
+      if (funds != null)
+        scenarioFunds = makeScenarioFunds({
+          cli: cliSession,
+          funds,
+          runId,
+          say,
+          now: deps.now,
+          sleep: deps.sleep,
+          scenario: `${spec.id}#${scenario}`,
+          surface: surface.surface
+        })
+      if (phone != null) phone.funds = scenarioFunds
       phase = undefined
     }
     if (needs.photos === true) {
@@ -1290,7 +1373,6 @@ export async function runTest(
     }
     watch.startScenario()
     let containment: Containment
-    let uninstall: () => void
     try {
       containment = deps.containment ?? new Containment({ say })
       uninstall = containment.install()
@@ -1331,8 +1413,10 @@ export async function runTest(
               control: deps.control(stack),
               runId,
               laneAccount: options.laneAccount,
+              onAccount: scenarioFunds?.onAccount,
               now: deps.clock
             }),
+            funds: scenarioFunds?.live,
             worlds: Object.fromEntries(
               Object.entries(secretWorlds).map(([world, files]) => [
                 world,
@@ -1364,11 +1448,23 @@ export async function runTest(
       readOutcome()
       settle()
       if (phone != null) watch.ended = true
+      // Its code may still run, and then pays and borrows no more. A question
+      // that the pool is asked again and again ends with that, too:
+      scenarioFunds?.stop()
       // Whatever ended the scenario, its images go before anything else does:
       await photoLibrary?.end()
       // Before the containment goes: closing waits for the scenario's call
       // in flight, which resumes the scenario, so a stray error it throws
-      // then is still contained.
+      // then is still contained. A funded scenario's wallets are read first,
+      // in that session, and only once its own code can send nothing more: one
+      // that a stray error ended still runs. After a signal nobody reads them:
+      // the folder then says that its scenario did not end, which keeps its
+      // keys.
+      const waitMs = deps.abandonedWaitMs ?? ABANDONED_WAIT_MS
+      const isStopped =
+        scenarioFunds == null || (await settles(running, waitMs))
+      if (!interrupt.signal.aborted)
+        await scenarioFunds?.endScenario(EXIT_CODES[status] === 0, isStopped)
       await Promise.all(
         [cliSession, oneRunKeys].map(
           async session =>
@@ -1380,16 +1476,16 @@ export async function runTest(
       // A scenario that a stray error ended still runs its own code, which
       // ends by putting the stack back as it was and writing result.json. A
       // lane's next scenario is on the same stack, so it waits for that:
-      const waitMs = deps.abandonedWaitMs ?? ABANDONED_WAIT_MS
       if (phone != null && !(await settles(running, waitMs))) {
         phone.stuck = true
         say(`the scenario's own code still runs after ${spanOf(waitMs)}`)
       }
       // That code may have written its result.json only now:
       if (phone != null) readOutcome()
-      uninstall()
+      if (scenarioFunds == null) uninstall()
     }
     for (const line of resultLines(result)) say(line)
+    applyFunds()
     stopIfInterrupted()
 
     // 10. Accepting goldens:
@@ -1450,9 +1546,63 @@ export async function runTest(
     await interrupt.exited()
     interrupt.off()
   }
+  try {
+    if (phone == null && funds != null && !interrupt.signal.aborted)
+      return await bringRunHome(deps, funds, finish())
+  } finally {
+    uninstall()
+  }
 
-  if (phone != null) phone.photoLibrary = undefined
+  if (phone != null) {
+    phone.photoLibrary = undefined
+    phone.funds = undefined
+  }
   return finish()
+}
+
+/**
+ * Brings the folder of a run of its own home. Its result is written and
+ * searched by now, and no phone, stack or signal handler is left, so a signal
+ * ends the process at once and leaves the folder to `escrow sweep`.
+ */
+async function bringRunHome(
+  deps: RunDeps,
+  funds: LaneFunds,
+  answer: RunAnswer
+): Promise<RunAnswer> {
+  const { say } = deps
+  const { runDir, fundsFolder } = answer
+  if (fundsFolder == null) return answer
+  const home = await wayHome(funds, deps, [fundsFolder])
+  const { costUsd = 0, fault } = home.get(fundsFolder) ?? {}
+  try {
+    addCost(runDir, costUsd)
+  } catch (error) {
+    say(`could not add the way home's cost: ${errorMessage(error)}`)
+  }
+  // The late write, and a key that the way home read, too:
+  const late =
+    findRunKeys(runDir, say) ?? (answer.status === 'passed' ? fault : undefined)
+  if (late == null) return answer
+  const status: RunStatus = 'harness-error'
+  // A key that had leaked before is in the reason already:
+  const isNew = answer.reason?.includes(late) !== true
+  const reason = hide(
+    [answer.reason, isNew ? late : undefined]
+      .filter(why => why != null)
+      .join('; ')
+  )
+  say(`${status}: ${reason}`)
+  try {
+    writeHidden(runDir, 'result.json', {
+      ...readResult(runDir),
+      status,
+      reason
+    })
+  } catch (error) {
+    say(`could not write result.json: ${errorMessage(error)}`)
+  }
+  return { ...answer, status, reason, exitCode: EXIT_CODES[status] }
 }
 
 /** The composition as result.json records it: module → commit or version. */

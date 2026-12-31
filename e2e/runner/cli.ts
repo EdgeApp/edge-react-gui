@@ -10,7 +10,10 @@
 //                                   app (co.edgesecure.app) with --production
 //   lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
 //                                   one lane of e2e/lanes.json: its scenarios, in
-//                                   order, on one stack and one phone (lanes.ts)
+//                                   order, on one stack and one phone (lanes.ts);
+//                                   one that takes funds runs once a UTC day,
+//                                   but for --release-candidate; --leave-funds
+//                                   leaves its way home to the caller
 //   lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]
 //                                   several lanes at once, each a lane run of its own
 //   devices                         the work target's devices, classes and holders
@@ -99,6 +102,7 @@ import {
   relayEnvOf,
   relayRemote
 } from './exec'
+import { openFunds } from './fundsAccess'
 import {
   dropStage,
   type GoldenStore,
@@ -212,6 +216,7 @@ export interface CliDeps {
 export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app] [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
        e2e lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
        e2e lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]
+         and [--release-candidate], to run lanes that take funds again on the same UTC day; lane run also takes [--leave-funds]
        e2e devices
        e2e goldens merge --from <stage> --to <stage> [--dry-run]
        e2e goldens drop --stage <stage>
@@ -250,7 +255,13 @@ interface Parsed {
 }
 
 /** Flags that take no value. */
-const SWITCHES = ['dry-run', 'production', 'secret']
+const SWITCHES = [
+  'dry-run',
+  'production',
+  'secret',
+  'release-candidate',
+  'leave-funds'
+]
 /** Flags that repeat, each value kept. */
 const REPEATS = ['app', 'exclude-devices', 'accept-goldens', 'forward', 'lanes']
 /** Flags whose value runs on through the next words that are not flags. */
@@ -725,7 +736,8 @@ export function runDepsOf(
           command: 'run',
           stack: needs.stack,
           specSecrets: needs.specSecrets,
-          push: needs.push
+          push: needs.push,
+          funds: needs.funds
         }),
         needs.specSecrets
       )
@@ -807,6 +819,13 @@ export function runDepsOf(
     nonces: terms => nonceClient({ servers: config.evmRpcServers, ...terms }),
     edgeCli: async checkout =>
       await buildEdgeCli(checkout, { exec: execFile, say: print }),
+    funds: async () =>
+      await openFunds({
+        secrets: wiring.secrets,
+        s3For: s3Of(deps),
+        now: deps.run?.now,
+        sleep: deps.run?.sleep
+      }),
     containment: new Containment({ say: print }),
     ...deps.run
   }
@@ -1072,7 +1091,12 @@ export async function main(
       return answer.exitCode
     }
     if (group === 'lane') {
-      const parsed = parseArgs(rest, ['surface', 'run-dir'])
+      const parsed = parseArgs(rest, [
+        'surface',
+        'run-dir',
+        'release-candidate',
+        'leave-funds'
+      ])
       const [lane, ...extra] = parsed.positional
       const { surface } = parsed.flags
       if (command !== 'run' || lane == null || extra.length > 0)
@@ -1085,7 +1109,9 @@ export async function main(
           lane,
           surface,
           runDir: parsed.flags['run-dir'],
-          checkout
+          checkout,
+          releaseCandidate: parsed.flags['release-candidate'] === 'true',
+          leaveFunds: parsed.flags['leave-funds'] === 'true'
         }
       )
       if (answer.laneDir !== '')
@@ -1093,7 +1119,12 @@ export async function main(
       return answer.exitCode
     }
     if (group === 'lanes') {
-      const parsed = parseArgs(rest, ['lanes', 'surface', 'parallel'])
+      const parsed = parseArgs(rest, [
+        'lanes',
+        'surface',
+        'parallel',
+        'release-candidate'
+      ])
       const lanes = parsed.lists.lanes ?? []
       const { surface } = parsed.flags
       if (command !== 'run' || parsed.positional.length > 0)
@@ -1103,7 +1134,13 @@ export async function main(
       const parallel = parallelOf(parsed.flags.parallel)
       const answer = await runLanes(
         lanesDepsOf(config, wiring, deps, print, env),
-        { lanes, surface, parallel, checkout }
+        {
+          lanes,
+          surface,
+          parallel,
+          checkout,
+          releaseCandidate: parsed.flags['release-candidate'] === 'true'
+        }
       )
       return answer.exitCode
     }

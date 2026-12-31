@@ -55,6 +55,7 @@ export function normalizedNeeds(spec) {
     fixtures: spec.fixtures ?? [],
     secrets: spec.secrets ?? [],
     cli: spec.cli === true,
+    funds: spec.funds === true,
     photos: spec.photos === true,
     showsKeys: spec.showsKeys === true,
     stack: 'isolated',
@@ -73,6 +74,8 @@ export function handoffProblem(spec, scenario, handoff) {
 }
 
 export async function runScenario(spec, scenario, handoff, live, opts) {
+  // A fixture spec calls accounts.fund() and the like:
+  if (live.funds != null) live = { ...live, accounts: { ...live.accounts, ...live.funds } }
   const devices = {}
   for (const role of spec.surfaces[handoff.surface].devices) {
     const device = handoff.devices[role.role]
@@ -335,6 +338,10 @@ export function runDeps(
     }),
     secretWorld: async (_checkout: string, world: string) => {
       throw new Error(`no secret world ${world}`)
+    },
+    // Only what declares `funds` opens it:
+    funds: async () => {
+      throw new Error('no fund pool')
     },
     nonces: () => {
       throw new Error('no RPC servers')
