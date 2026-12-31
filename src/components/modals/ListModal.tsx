@@ -38,8 +38,7 @@ interface Props<T> {
     | 'decimal-pad'
     | 'numeric'
     | 'email-address'
-    | 'phone-pad'
-    | 'visible-password' // Defaults to 'default'
+    | 'phone-pad' // Defaults to 'default'
   blurOnSubmit?: boolean // Defaults to 'true'
   maxLength?: number
   onSubmitEditing?: (text: string) => void
@@ -111,8 +110,6 @@ export function ListModal<T>({
           ref={textInputRef}
           // Our props:
           searchIcon
-          // Only ever a search or a payee, never a secret:
-          allowDictation
           blurOnClear={false}
           autoCorrect={false}
           autoCapitalize="words"

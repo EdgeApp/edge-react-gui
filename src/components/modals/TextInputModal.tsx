@@ -40,7 +40,6 @@ interface Props {
   warning?: boolean
 
   // Text input options:
-  allowDictation?: boolean // Defaults to 'false'
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters'
   autoFocus?: boolean
   autoCorrect?: boolean
@@ -51,7 +50,6 @@ interface Props {
     | 'numeric'
     | 'email-address'
     | 'phone-pad'
-    | 'visible-password'
   multiline?: boolean
   maxLength?: number
   returnKeyType?: FilledTextInputReturnKeyType
@@ -60,7 +58,6 @@ interface Props {
 
 export const TextInputModal: React.FC<Props> = props => {
   const {
-    allowDictation,
     autoCapitalize,
     autoFocus = true,
     autoCorrect,
@@ -136,7 +133,6 @@ export const TextInputModal: React.FC<Props> = props => {
         <ModalFilledTextInput
           testID="textInputModal"
           // Text input props:
-          allowDictation={allowDictation}
           autoCapitalize={autoCapitalize}
           autoFocus={autoFocus}
           autoCorrect={autoCorrect}
