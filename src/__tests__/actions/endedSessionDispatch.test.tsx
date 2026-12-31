@@ -191,7 +191,7 @@ describe('a setting saved as the session ends', () => {
         }
       }
       let shownAmount: number | undefined
-      const ShownAmount = (): null => {
+      const ShownAmount: React.FC = _props => {
         shownAmount = useSelector(
           state => state.ui.settings.spendingLimits.transaction.amount
         )
