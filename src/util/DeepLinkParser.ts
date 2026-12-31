@@ -1,4 +1,4 @@
-import { asOptional } from 'cleaners'
+import { asMaybe, asOptional } from 'cleaners'
 import type { EdgeTokenId } from 'edge-core-js'
 import URL from 'url-parse'
 
@@ -11,6 +11,7 @@ import {
   type FiatPaymentType
 } from '../plugins/gui/fiatPluginTypes'
 import {
+  asE2eDatabaseDamage,
   asModalNames,
   type DeepLink,
   type PromotionLink
@@ -193,7 +194,15 @@ function parseEdgeProtocol(url: URL<string>): DeepLink {
     case 'e2e': {
       // Test builds only. Anywhere else this is an unknown link:
       if (!CONFIG.ENABLE_E2E_STACKS) break
-      // The path is exactly `stack`, with no trailing slash or extra parts:
+      // The path is exactly `stack` or `database`, with no trailing slash or
+      // extra parts:
+      if (url.pathname === '/database') {
+        const damage = asMaybe(asE2eDatabaseDamage)(
+          parseQuery(url.query).damage
+        )
+        if (damage == null) throw new SyntaxError('Invalid database damage')
+        return { type: 'e2eDatabase', damage }
+      }
       if (url.pathname !== '/stack') break
       const { name } = parseQuery(url.query)
       if (!isE2eStackName(name)) {
