@@ -415,6 +415,17 @@ describe('editTxNotes', () => {
     expect(device.screen).toContain('Phone note')
   })
 
+  it('leaves the clear button alone when the notes start empty', async () => {
+    const { clock } = makeFakeClock()
+    const { device } = notesScene()
+    await editTxNotes(makeDeviceContext(device, 'ios'), 'Phone note', 'phone', {
+      ...clock,
+      startsEmpty: true
+    })
+    expect(device.steps()).not.toContain('tapOn textInputModal.clearIcon')
+    expect(device.screen).toContain('Phone note')
+  })
+
   it('puts the keyboard away on Android, and saves once the field still holds exactly the note', async () => {
     const { clock } = makeFakeClock()
     const { device } = notesScene({ newlineOnHide: false })

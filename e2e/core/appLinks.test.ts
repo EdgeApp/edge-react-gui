@@ -2,10 +2,12 @@ import { describe, expect, it } from '@jest/globals'
 
 import { parseDeepLink } from '../../src/util/DeepLinkParser'
 import { base58 } from '../../src/util/encoding'
+import { withE2eStacks } from '../../src/util/fake/fakeE2eStack'
 import {
   ASSET_LINKS,
   assetUriOf,
   bitcoinLinkOf,
+  databaseLinkOf,
   edgeLoginLinkOf,
   RECOVERY_UNKNOWN_KEY,
   recoveryLinkOf,
@@ -24,6 +26,18 @@ describe('edgeLoginLinkOf', () => {
     })
     // One path part:
     expect(new URL(edgeLoginLinkOf('a/b')).pathname).toBe('/a%2Fb')
+  })
+})
+
+describe('databaseLinkOf', () => {
+  it('is what an e2e build reads back', async () => {
+    await withE2eStacks(true, () => {
+      for (const damage of ['header', 'pages', 'check'] as const)
+        expect(parseDeepLink(databaseLinkOf(damage))).toEqual({
+          type: 'e2eDatabase',
+          damage
+        })
+    })
   })
 })
 
