@@ -8,12 +8,14 @@ import {
 } from '@jest/globals'
 import { makeMemoryDisklet } from 'disklet'
 import type { EdgeAccount } from 'edge-core-js'
+import { Keyboard } from 'react-native'
 
 import { resetLocalAccountSettingsCache } from '../../actions/LocalSettingsActions'
 import {
   editWalletShareNickname,
   ensureWalletShareNickname,
-  getWalletShareNickname
+  getWalletShareNickname,
+  releaseFocus
 } from '../../actions/WalletShareNickname'
 import { Airship } from '../../components/services/AirshipInstance'
 
@@ -45,6 +47,52 @@ describe('wallet share nickname', () => {
     expect(await ensureWalletShareNickname(account)).toBe('Alice')
     expect(await getWalletShareNickname(account)).toBe('Alice')
     expect(initialValues).toEqual([''])
+  })
+
+  it('lets go of the text field once the prompt has answered', async () => {
+    const dismiss = jest.spyOn(Keyboard, 'dismiss')
+    entries = ['Alice', undefined]
+    await ensureWalletShareNickname(account)
+    expect(dismiss).toHaveBeenCalledTimes(1)
+    await editWalletShareNickname(account, 'Alice')
+    expect(dismiss).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits for the keyboard to close before the next step', async () => {
+    jest.spyOn(Keyboard, 'isVisible').mockReturnValue(true)
+    const remove = jest.fn()
+    let hide = (): void => {}
+    jest
+      .spyOn(Keyboard, 'addListener')
+      .mockImplementation((name: string, handler: any) => {
+        expect(name).toBe('keyboardDidHide')
+        hide = handler
+        const subscription: any = { remove }
+        return subscription
+      })
+    const dismiss = jest.spyOn(Keyboard, 'dismiss')
+
+    let done = false
+    const release = releaseFocus().then(() => {
+      done = true
+    })
+    expect(dismiss).toHaveBeenCalledTimes(1)
+    await Promise.resolve()
+    expect(done).toBe(false)
+    hide()
+    await release
+    expect(remove).toHaveBeenCalledTimes(1)
+
+    // The next step comes even if the keyboard never reports back:
+    jest.useFakeTimers()
+    try {
+      const stuck = releaseFocus()
+      jest.advanceTimersByTime(1000)
+      await stuck
+    } finally {
+      jest.useRealTimers()
+    }
+    expect(remove).toHaveBeenCalledTimes(2)
   })
 
   it('can be edited', async () => {

@@ -6,6 +6,7 @@ import * as React from 'react'
 import { ScrollView, View } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 
+import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { ModalButtons } from '../buttons/ModalButtons'
@@ -33,6 +34,8 @@ interface Props {
  */
 export const WalletShareHistoryModal: React.FC<Props> = props => {
   const { bridge, sharingState } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
 
   const handleClose = useHandler(() => {
     bridge.resolve()
@@ -57,7 +60,10 @@ export const WalletShareHistoryModal: React.FC<Props> = props => {
       {entries.length === 0 ? (
         <Paragraph>{lstrings.wallet_share_history_empty}</Paragraph>
       ) : (
-        <ScrollView>
+        <ScrollView
+          style={styles.list}
+          scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
+        >
           <SectionView>
             {entries.map((entry, index) => (
               <HistoryRow
@@ -100,17 +106,32 @@ const HistoryRow: React.FC<{ entry: HistoryEntry }> = ({ entry }) => {
           <EdgeText style={styles.name}>{name}</EdgeText>
         </EdgeText>
       </View>
-      <Icon
-        size={theme.rem(1.25)}
-        color={
-          entry.shareType === 'spend' ? theme.warningText : theme.secondaryText
+      <View
+        accessible
+        accessibilityLabel={
+          entry.shareType === 'spend'
+            ? lstrings.wallet_share_mode_spend
+            : lstrings.wallet_share_mode_view_only
         }
-      />
+      >
+        <Icon
+          size={theme.rem(1.25)}
+          color={
+            entry.shareType === 'spend'
+              ? theme.warningText
+              : theme.secondaryText
+          }
+        />
+      </View>
     </View>
   )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  list: {
+    flexGrow: 0,
+    flexShrink: 1
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -133,6 +154,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontSize: theme.rem(0.875)
   },
   name: {
+    // This text does not take its size from the line around it:
+    fontSize: theme.rem(0.875),
     fontFamily: theme.fontFaceBold
   }
 }))

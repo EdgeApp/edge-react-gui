@@ -30,7 +30,8 @@ import { parseDeepLink } from '../util/DeepLinkParser'
 import { showScanModal } from './ScanActions'
 import {
   editWalletShareNickname,
-  ensureWalletShareNickname
+  ensureWalletShareNickname,
+  releaseFocus
 } from './WalletShareNickname'
 
 /**
@@ -89,6 +90,7 @@ async function scanForWalletShare(
       textModalAutoFocus: true
     })
   )
+  await releaseFocus()
   if (result == null) return
 
   let link
@@ -130,6 +132,7 @@ export async function shareWalletsToLobby(
       />
     )
   )
+  await releaseFocus()
   if (wallets == null || wallets.length === 0) return
 
   const specs = await Airship.show<EdgeWalletShareSpec[] | undefined>(
@@ -180,7 +183,10 @@ export async function receiveSharedWallets(
   while (true) {
     let pending: EdgePendingWalletShare
     try {
-      pending = await account.requestWalletShare({ displayName: nickname })
+      pending = await showToastSpinner(
+        lstrings.loading,
+        account.requestWalletShare({ displayName: nickname })
+      )
     } catch (error: unknown) {
       showError(error)
       return
@@ -219,10 +225,13 @@ export async function acceptOfferedWallets(
 
   let pending: EdgePendingWalletShare
   try {
-    pending = await account.acceptWalletShare(lobbyId, {
-      displayName: nickname,
-      counterpartyName
-    })
+    pending = await showToastSpinner(
+      lstrings.loading,
+      account.acceptWalletShare(lobbyId, {
+        displayName: nickname,
+        counterpartyName
+      })
+    )
   } catch (error: unknown) {
     showError(error)
     return
