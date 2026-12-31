@@ -315,6 +315,28 @@ describe('settings trust', () => {
     })
   })
 
+  it('keeps an unsaved setting when a late change comes', async () => {
+    // The new session's write failed, so only the cache has its setting, and
+    // the next save should still persist it.
+    const files = settingsFiles({})
+    const account = makeFakeDiskletAccount({ localFiles: files })
+    const nextLogin = makeFakeDiskletAccount({
+      localFiles: files,
+      writeError: new Error('disk is full')
+    })
+    await getLocalAccountSettings(account)
+    resetLocalAccountSettingsCache(account)
+    await getLocalAccountSettings(nextLogin)
+    await expect(
+      updateLocalAccountSettings(nextLogin, turnOffSpamFilter)
+    ).rejects.toThrow('disk is full')
+
+    await updateLocalAccountSettings(account, turnOnDeveloperMode)
+    const expected = { developerModeOn: true, spamFilterOn: false }
+    expect(await getLocalAccountSettings(nextLogin)).toMatchObject(expected)
+    expect(savedSettings(files)).toMatchObject(expected)
+  })
+
   it('stays out of the cache when a logout lands during its read', async () => {
     // Unlike the case above it, the change is already reading the file when
     // the logout comes.
