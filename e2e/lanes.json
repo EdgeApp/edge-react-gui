@@ -112,9 +112,7 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": [
-        "wallets/import/seed#perRunSeedKeys"
-      ]
+      "scenarios": ["wallets/import/seed#perRunSeedKeys"]
     },
     {
       "id": "LANE12",
@@ -181,9 +179,7 @@
       "funds": false,
       "push": "capture",
       "iosClass": "ios-phone-plus",
-      "scenarios": [
-        "platform/devices/largePhone#walletList"
-      ]
+      "scenarios": ["platform/devices/largePhone#walletList"]
     },
     {
       "id": "LANE19",
@@ -278,6 +274,18 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["components/textInputs/typing#appSimple"]
+    },
+    {
+      "id": "LANE51",
+      "name": "phone-shares-wallets",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/share/phoneShares#byLink",
+        "wallets/share/phoneShares#byQr",
+        "wallets/share/phoneShares#cancelled"
+      ]
     }
   ]
 }
