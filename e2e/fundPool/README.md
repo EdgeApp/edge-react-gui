@@ -13,6 +13,7 @@ has one action, what a good result looks like, and what to do otherwise. When a
 step fails and its text does not help, stop there. Nothing is lost by waiting.
 
 - [Install](#install)
+- [A user of its own](#a-user-of-its-own)
 - [Call it from another computer](#call-it-from-another-computer)
 - [Put money in](#put-money-in)
 - [The first check with real money](#the-first-check-with-real-money)
@@ -45,6 +46,9 @@ step fails and its text does not help, stop there. Nothing is lost by waiting.
 
 Text between `<` and `>` is a value to fill in. Type everything else as it is,
 in the Terminal app, whose shell is zsh.
+
+If the Mac also runs other work, such as builds, first read
+[A user of its own](#a-user-of-its-own). It changes steps 1, 4, 5, 16 and 17.
 
 ## Install
 
@@ -99,6 +103,10 @@ base=https://github.com/EdgeApp/edge-react-gui/releases/download/cli-v$v
 curl -fsSLO "$base/install.sh" -O "$base/SHA256SUMS"
 grep ' install.sh$' SHA256SUMS | shasum -a 256 -c - && bash install.sh --version "$v" --user
 ```
+
+`4.53.3-dev-paul-fixCliReleaseLock` is a version that installs, and is new
+enough for a service whose `package.json` says 4.53.3. A development release
+like this one can go away when a later one takes its place.
 
 - **Good:** it prints `install.sh: OK`, and at the end `Installed the Edge
 CLI`. Then `edge-cli --version` prints the version.
@@ -161,6 +169,27 @@ failed` means that the job is loaded already, or that you are not at the Mac's
 
 Always write `--no-spawn`, so that no command ever starts a second engine.
 
+Then see that the engine has Litecoin. It leaves a chain off when Edge's info
+server does not give it that chain's settings:
+
+```sh
+edge-cli --no-spawn currency-configs | jq '.pluginIds | index("litecoin") != null'
+```
+
+- **Good:** `true`.
+- **Otherwise:** turn it on by hand, in `~/.edge-cli/config.json`. If
+  `ls ~/.edge-cli/config.json` finds that file, add `"litecoin": true` to its
+  `corePlugins` in an editor. If not, make it:
+
+  ```sh
+  echo '{ "corePlugins": { "litecoin": true } }' > ~/.edge-cli/config.json
+  ```
+
+  Then type `stop_job app.edge.cli-engine`, do this step again, and look again.
+
+**Each restart of the engine signs the account out.** After one, always do step
+6 again.
+
 ### 6. Sign in to the pool account
 
 The password is asked for, and never part of a command: other users can see a
@@ -207,8 +236,20 @@ edge-cli --no-spawn currency-wallets | jq -r '.currencyWallets[] | [.walletId, .
 
 - **Good:** one line for each wallet, with one `wallet:litecoin` that is to
   hold the pool's Litecoin. The first word of its line is its **wallet id**.
-- **Otherwise:** if there is no such wallet, make one and look again:
-  `edge-cli --no-spawn create-currency-wallet --wallet-type=wallet:litecoin --name='Pool Litecoin' > /dev/null`
+- **Otherwise:** see first whether the account has one that did not load:
+
+  ```sh
+  edge-cli --no-spawn currency-wallets | jq -c '.unloadedWallets[] | {walletId, walletType, pluginRegistered}'
+  ```
+
+  - **It lists a `wallet:litecoin`:** the wallet is there. **Do not make a second
+    one.** With `"pluginRegistered":false`, or an empty `walletType`, see that
+    step 5 says `true` for Litecoin. With `true`, wait some minutes: a wallet
+    that was just made can fail to load at first. Then type
+    `stop_job app.edge.cli-engine`, do steps 5 and 6, and look again.
+  - **It lists none:** make one, once, and look again. If it does not show, look
+    at this list again before anything else.
+    `edge-cli --no-spawn create-currency-wallet --wallet-type=wallet:litecoin --name='Pool Litecoin' > /dev/null`
 
 ### 9. Get the service's code
 
@@ -362,6 +403,88 @@ open payments`. If macOS asks whether `node` may accept incoming connections,
   - `(EADDRINUSE)`: another program has the port.
   - Anything else: `stop_job app.edge.fund-pool`, and then step 15.
 
+## A user of its own
+
+On a Mac that also does other work, that work must not run as the user who owns
+the pool: it could read the engine's token and the session, which are enough to
+move the money. Give the pool a hidden user of its own, who is no
+administrator, has no password and owns a home that nobody else can open.
+
+**This does not keep out an administrator of the Mac.** Whoever can use `sudo`
+can become the pool's user and move its money, and so can any job that runs as
+an administrator whose `sudo` asks for no password. If that is too much, use a
+Mac that does nothing else.
+
+1. In an administrator's window, make the user. The first command shows the
+   highest numbers that are taken. Choose a free one over 501:
+
+   ```sh
+   dscl . -list /Users UniqueID | awk '{print $2}' | sort -n | tail -5
+   ```
+
+   ```sh
+   homes=/Users
+   P=<a new name for the pool's user>
+   id=<the free number>
+   sudo dscl . -create "$homes/$P"
+   sudo dscl . -create "$homes/$P" UniqueID "$id"
+   sudo dscl . -create "$homes/$P" PrimaryGroupID 20
+   sudo dscl . -create "$homes/$P" UserShell /bin/zsh
+   sudo dscl . -create "$homes/$P" NFSHomeDirectory "$homes/$P"
+   sudo dscl . -create "$homes/$P" IsHidden 1
+   sudo dscl . -create "$homes/$P" Password '*'
+   sudo mkdir -m 700 "$homes/$P"
+   sudo chown "$id":20 "$homes/$P"
+   ```
+
+   - **Good:** `ls -ld "$homes/$P"` shows `drwx------` and the new name, and
+     `dseditgroup -o checkmember -m "$P" admin` begins with `no`.
+   - **Otherwise:** stop. The pool must not run as a user that others can use.
+
+2. Open the pool's shell in a second window. Everything that these steps have
+   you type on the Mac goes in there, but for step 2, `start_job` and
+   `stop_job`:
+
+   ```sh
+   cd / && sudo -u <the pool's user> -H /bin/zsh -f
+   ```
+
+   Do step 1 there. Then let the jobs' files stay in the pool's folder:
+
+   ```sh
+   echo 'AGENTS="$POOL/jobs"' >> ~/fund-pool/env
+   . ~/fund-pool/env
+   ```
+
+3. In the administrator's window, put this in place of step 1's `start_job` and
+   `stop_job`, each time you open one. The jobs belong to the Mac, not to
+   somebody who is signed in, and launchd runs them as the pool's user:
+
+   ```sh
+   homes=/Users
+   P=<the pool's user>
+   start_job() {
+     local job="/Library/LaunchDaemons/$1.plist"
+     sudo cp "$homes/$P/fund-pool/jobs/$1.plist" "$job" &&
+       sudo plutil -replace UserName -string "$P" "$job" &&
+       sudo plutil -replace EnvironmentVariables -json "{\"HOME\":\"$homes/$P\"}" "$job" &&
+       sudo chown root:wheel "$job" && sudo chmod 644 "$job" &&
+       sudo launchctl bootstrap system "$job"
+   }
+   stop_job() {
+     sudo launchctl bootout "system/$1"
+     while sudo launchctl print "system/$1" > /dev/null 2>&1; do sleep 1; done
+   }
+   ```
+
+4. Do the other steps in their order. Steps 5 and 17, and every later
+   `start_job` and `stop_job`, are for the administrator's window.
+
+   - **Good:** after step 17, `ps -Ao user,comm | grep "^$P"` shows two
+     lines that end with `node`.
+   - **Otherwise:** if another user's name is there, `stop_job` both, and do
+     this section's third step again.
+
 ## Call it from another computer
 
 Do this on another computer of the same network, in zsh. It shows that the
@@ -418,7 +541,7 @@ call -H @"$HOME/fund-pool-header" "$URL/wallets"
 ### 21. Send it
 
 Send the money to that address from the wallet it comes from. For the first
-check this is **0.002 LTC, in one payment**.
+check this is **0.002 LTC, in one payment**. More is fine too.
 
 - **Good:** step 20 shows it in `nativeAmount`, once the chain has confirmed
   it. 0.002 LTC is `200000`.
@@ -429,7 +552,9 @@ check this is **0.002 LTC, in one payment**.
 
 The service did not make this payment, so it has to be told. `feeNative` is the
 network fee that the payment cost, in the smallest unit of the chain's own coin,
-as the sending wallet or the chain shows it. One litoshi is 0.00000001 LTC.
+as the sending wallet or the chain shows it. `nativeAmount` is what arrived,
+without that fee: change the `200000` below if you sent another amount. One
+litoshi is 0.00000001 LTC.
 
 ```sh
 call -H @"$HOME/fund-pool-header" "$URL/record" -d '{
@@ -481,8 +606,8 @@ call -H 'Authorization: Bearer wrong' "$URL/budget"
 call -H @"$HOME/fund-pool-header" "$URL/budget"
 ```
 
-- **Good:** `200`, today's and this month's spend, and the Litecoin balance,
-  `200000` or a little more.
+- **Good:** `200`, today's and this month's spend, and the Litecoin balance:
+  what you sent, such as `200000`, or a little more.
 - **Otherwise:** see step 19.
 
 ### 25. Ask for a route that is not there
@@ -547,11 +672,13 @@ unset KEY
 
 ## After the Mac or the engine restarts
 
-launchd starts both jobs when the user signs in to the Mac. Nobody but a person
+launchd starts both jobs when the user signs in to the Mac, or, with
+[a user of its own](#a-user-of-its-own), when the Mac starts. Nobody but a person
 can sign in to the pool account, so until then the service answers `503` with
 `engine unavailable`, and nothing moves.
 
-1. Sign in to the Mac at its screen.
+1. Sign in to the Mac at its screen. With a user of its own, open its shell
+   instead.
 2. `. ~/fund-pool/env`
 3. Do [step 6](#6-sign-in-to-the-pool-account).
 4. Do [step 15](#15-look-at-it-all-before-it-starts). The ledger's line says
@@ -579,7 +706,8 @@ A payment that opens an account must also be as large as the chain's reserve.
 On Solana the least above is that. On Algorand, the XRP Ledger and Stellar the
 engine refuses a smaller one, and `fund` answers `refused by the engine`.
 
-1. Find or make its funding wallet, as in step 8. A chain's wallet type and
+1. See that the engine has the chain, as at the end of step 5, with its
+   `pluginId`. Find or make its funding wallet, as in step 8. A chain's wallet type and
    `pluginId` are in `edge-cli --no-spawn currency-wallets`.
 2. For a token, find its token id, by its currency code:
 
