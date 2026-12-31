@@ -144,8 +144,8 @@
     "detect-bundler": "^1.1.0",
     "disklet": "^0.6.0",
     "edge-core-js": "^2.56.0",
-    "edge-currency-accountbased": "^4.111.0",
-    "edge-currency-plugins": "^3.18.0",
+    "edge-currency-accountbased": "^4.111.1",
+    "edge-currency-plugins": "^3.18.1",
     "edge-exchange-plugins": "^2.65.2",
     "edge-info-server": "^3.16.1",
     "edge-login-ui-rn": "^4.2.0",
@@ -186,7 +186,7 @@
     "react-native-keyboard-controller": "1.22.2",
     "react-native-localize": "^3.4.2",
     "react-native-mail": "^6.1.1",
-    "react-native-monero": "^0.6.0",
+    "react-native-monero": "^0.6.1",
     "react-native-patina": "^0.2.0",
     "react-native-performance": "^6.0.0",
     "react-native-permissions": "^4.1.5",
@@ -223,7 +223,7 @@
     "uuid": "^8.3.2",
     "yaob": "^0.4.0",
     "yavent": "^0.1.5",
-    "zcash-native": "0.2.0",
+    "zcash-native": "0.2.1",
     "zcashname-sdk": "^0.7.2"
   },
   "devDependencies": {
