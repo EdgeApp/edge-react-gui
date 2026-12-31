@@ -59,7 +59,6 @@ export interface ShareRecord {
   sessionId: string
   pending: PendingWalletShare
   createdAt: number
-  cancelled?: boolean
   unwatchState?: () => void
 }
 
@@ -135,7 +134,6 @@ function trackPending(
     sessionId: ctx.params.sessionId,
     ttlMs,
     onExpire: async (value: ShareRecord) => {
-      value.cancelled = true
       try {
         value.unwatchState?.()
       } catch {
@@ -357,10 +355,12 @@ export const pollWalletShare = route({
 })
 
 /**
- * Close a wallet share before it completes.
+ * Cancel a wallet share before it completes.
  *
- * Shuts the lobby so a link that was shown by mistake stops working. Keys
- * already delivered are not recalled — nothing can do that.
+ * A request, or an offer this side is accepting, can no longer be answered. A
+ * cancelled offer's link still opens on the other device, but no wallet
+ * arrives. Keys already delivered are not recalled, and nothing can do that.
+ * Cancelling a share that has already ended does nothing.
  */
 export const cancelWalletShare = route({
   core: 'EdgePendingWalletShare.cancelRequest',
@@ -368,26 +368,24 @@ export const cancelWalletShare = route({
   path: '/account/{sessionId}/cancel-wallet-share',
   cli: { command: 'cancel-wallet-share', positional: 'shareId' },
   returns: asOk,
-  errors: ['PENDING_SHARE_NOT_FOUND', 'OBJECT_SESSION_MISMATCH'],
+  errors: [
+    'PENDING_SHARE_NOT_FOUND',
+    'OBJECT_SESSION_MISMATCH',
+    'NETWORK_ERROR'
+  ],
 
   async handler(ctx) {
     const record = getShare(ctx.params.shareId, ctx.params.sessionId)
-    record.cancelled = true
+    const { state } = record.pending
     try {
-      record.unwatchState?.()
-    } catch {
-      // best effort
-    }
-    shareById.delete(record.shareId)
-    try {
+      // Core refuses to cancel a share that has already ended:
+      if (state !== 'done' && state !== 'error' && state !== 'closed') {
+        await record.pending.cancelRequest()
+      }
+    } finally {
+      // Dropping the handle cancels once more. The share has ended by now, so
+      // core refuses that, and `onExpire` ignores it:
       await ctx.state.objects.delete(record.shareId)
-    } catch {
-      // best effort
-    }
-    try {
-      await record.pending.cancelRequest()
-    } catch {
-      // best effort
     }
     return { ok: true }
   }

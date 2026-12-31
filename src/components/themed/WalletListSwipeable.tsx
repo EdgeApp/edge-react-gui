@@ -19,7 +19,9 @@ import type {
   WalletsTabSceneProps
 } from '../../types/routerTypes'
 import type { FlatListItem, WalletListItem } from '../../types/types'
+import { FadeOnChange } from '../common/FadeOnChange'
 import type { InsetStyle } from '../common/SceneWrapper'
+import type { SortOption } from '../modals/WalletListSortModal'
 import { searchWalletList } from '../services/SortedWalletList'
 import { useTheme } from '../services/ThemeContext'
 import { WalletListCreateRow } from './WalletListCreateRow'
@@ -66,6 +68,7 @@ const WalletListSwipeableComponent: React.FC<Props> = props => {
   const mostRecentWallets = useSelector(
     state => state.ui.settings.mostRecentWallets
   )
+  const sortOption = useSelector(state => state.ui.settings.walletsSort)
   const account = useSelector(state => state.core.account)
 
   // This list is shown when we're in a searching state
@@ -175,9 +178,26 @@ const WalletListSwipeableComponent: React.FC<Props> = props => {
     return null
   })
 
-  const data = React.useMemo(
-    () => [...searchedWalletList, ...createWalletList],
-    [searchedWalletList, createWalletList]
+  const content = React.useMemo<ListContent>(
+    () => ({
+      footer,
+      header,
+      rows: [...searchedWalletList, ...createWalletList],
+      searching,
+      searchText,
+      sortedWalletList,
+      sortOption
+    }),
+    [
+      createWalletList,
+      footer,
+      header,
+      searchedWalletList,
+      searching,
+      searchText,
+      sortedWalletList,
+      sortOption
+    ]
   )
 
   const handleScroll = useSceneScrollHandler()
@@ -198,19 +218,81 @@ const WalletListSwipeableComponent: React.FC<Props> = props => {
   ])
 
   return (
-    <AnimatedFlatList
-      contentContainerStyle={contentContainerStyle}
-      data={data}
-      keyboardDismissMode="on-drag"
-      keyboardShouldPersistTaps="handled"
-      ListFooterComponent={footer}
-      ListHeaderComponent={header}
-      refreshControl={refreshControl}
-      renderItem={renderRow}
-      onScroll={handleScroll}
-      scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
-    />
+    <FadeOnChange value={content} shouldFade={shouldFadeContent}>
+      {({ footer, header, rows }, fadeProps) => (
+        <AnimatedFlatList
+          {...fadeProps}
+          contentContainerStyle={contentContainerStyle}
+          data={rows}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          ListFooterComponent={footer}
+          ListHeaderComponent={header}
+          refreshControl={refreshControl}
+          renderItem={renderRow}
+          onScroll={handleScroll}
+          scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
+        />
+      )}
+    </FadeOnChange>
   )
+}
+
+/** Everything in the list that a fade has to change in one step. */
+interface ListContent {
+  footer: Props['footer']
+  header: Props['header']
+  rows: Array<WalletListItem | WalletCreateItem>
+  searching: boolean
+  searchText: string
+  sortedWalletList: WalletListItem[]
+  sortOption: SortOption
+}
+
+/**
+ * Only what the user does goes behind a fade. Syncing also changes the list,
+ * by reordering it, loading its wallets and finding tokens, and must not make
+ * it fade by itself.
+ */
+function shouldFadeContent(drawn: ListContent, next: ListContent): boolean {
+  if (drawn.searching !== next.searching) return true
+  if (drawn.sortOption !== next.sortOption) return true
+
+  // A typed letter only counts if it changes the rows:
+  if (
+    drawn.searchText !== next.searchText &&
+    (drawn.rows.length !== next.rows.length ||
+      drawn.rows.some((row, i) => row.key !== next.rows[i].key))
+  ) {
+    return true
+  }
+
+  // Look for wallets and tokens that come or go:
+  if (drawn.sortedWalletList === next.sortedWalletList) return false
+  if (drawn.sortedWalletList.length === 0) return false // Still opening
+  const oldIds = getListIds(drawn.sortedWalletList)
+  const newIds = getListIds(next.sortedWalletList)
+  return (
+    [...oldIds.wallets].some(id => !newIds.wallets.has(id)) ||
+    [...newIds.wallets].some(id => !oldIds.wallets.has(id)) ||
+    [...oldIds.tokens].some(key => !newIds.tokens.has(key))
+  )
+}
+
+function getListIds(list: WalletListItem[]): {
+  tokens: Set<string>
+  wallets: Set<string>
+} {
+  const tokens = new Set<string>()
+  const wallets = new Set<string>()
+  for (const item of list) {
+    if (item.type === 'loading') wallets.add(item.walletId)
+    else {
+      wallets.add(item.wallet.id)
+      if (item.tokenId != null) tokens.add(item.key)
+    }
+  }
+  return { tokens, wallets }
 }
 
 export const WalletListSwipeable = React.memo(WalletListSwipeableComponent)
