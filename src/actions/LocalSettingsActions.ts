@@ -65,10 +65,11 @@ let settingsTrust: SettingsTrust = 'unread'
 let cachedKey: string | undefined
 
 /**
- * Accounts whose session a logout has ended.
+ * Accounts whose session has ended, by a logout or because another account's
+ * login replaced them, which leaves the replaced account open in the core.
  *
  * The cache belongs to whoever is logged in now. Work that outlives its
- * session, whether it was queued before the logout or starts after it, still
+ * session, whether it was queued before the end or starts after it, still
  * reads and writes its own account's file and stays out of this cache.
  */
 const endedSessions = new WeakSet<EdgeAccount>()
@@ -515,8 +516,9 @@ export const updateLocalAccountSettings = async (
 
 /**
  * The settings `update` makes, applied to the file's real contents, and
- * cached unless the cache is another account's, or a logout has ended this
- * account's session: the cache then belongs to the next session.
+ * cached unless the cache is another account's, or this account's session has
+ * ended, by a logout or another account's login: the cache then belongs to the
+ * next session.
  *
  * When the same account has logged in again, the cache holds this very file.
  * A change from the old session then starts from the cache and goes back into
