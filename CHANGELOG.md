@@ -25,6 +25,7 @@
 - fixed: Partner web pages that ask only for BNB or POL are offered BNB Smart Chain or Polygon wallets, instead of none of the user's wallets
 - changed: Partner web pages that ask only for assets the app does not have get an error, instead of a wallet picker
 - fixed: Partner web pages that write a currency code in lower case, such as eth-usdc, get their code back for the chosen wallet, instead of an error
+- fixed: The network fee's fiat amount is rounded to the nearest cent instead of cut off when sending, accelerating a transaction, migrating wallets or sweeping a private key
 
 ## 4.53.3 (staging)
 

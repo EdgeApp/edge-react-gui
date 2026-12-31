@@ -627,10 +627,22 @@ export const convertTransactionFeeToDisplayFee = (
       'iso:USD',
       amount.exchangeAmount
     )
+    // `amount.fiatAmount` is cut off at the cent, so round the full value:
+    const fiatFee = convertCurrency(
+      exchangeRates,
+      pluginId,
+      tokenId,
+      isoFiatCurrencyCode,
+      amount.exchangeAmount
+    )
 
     return {
       fiatSymbol: amount.fiatSymbol,
-      fiatAmount: amount.fiatAmount,
+      fiatAmount: toFixed(
+        round(fiatFee, -FIAT_PRECISION),
+        FIAT_PRECISION,
+        FIAT_PRECISION
+      ),
       fiatStyle:
         parseFloat(feeAmountInUSD) > FEE_ALERT_THRESHOLD
           ? feeStyle.danger
