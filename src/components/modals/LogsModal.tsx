@@ -1,7 +1,18 @@
 import * as React from 'react'
-import { Keyboard, Platform } from 'react-native'
+import {
+  Keyboard,
+  type LayoutChangeEvent,
+  Platform,
+  StyleSheet,
+  View
+} from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 import RNFS from 'react-native-fs'
+import { useKeyboardHandler } from 'react-native-keyboard-controller'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 import Share, { type ShareOptions } from 'react-native-share'
 import { sprintf } from 'sprintf-js'
 
@@ -10,6 +21,7 @@ import {
   type MultiLogOutput,
   sendLogs
 } from '../../actions/LogActions'
+import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { config } from '../../theme/appConfig'
 import { useSelector } from '../../types/reactRedux'
@@ -31,28 +43,47 @@ const SENSITIVE_KEY_REGEX =
 export const LogsModal: React.FC<Props> = props => {
   const { bridge, logs } = props
   const [userMessage, setUserMessage] = React.useState('')
-  const [isKeyboardVisible, setKeyboardVisible] = React.useState(false)
   const account = useSelector(state => state.core.account)
 
-  React.useEffect(() => {
-    const keyboardDidShowListener = Keyboard.addListener(
-      'keyboardDidShow',
-      () => {
-        setKeyboardVisible(true)
+  // The directions make room for the keyboard. They go and come back with it,
+  // frame by frame like the sheet's foot, so what is below them moves along:
+  const progress = useSharedValue(Keyboard.isVisible() ? 1 : 0)
+  // An open keyboard can change height, as for emoji, and an iPhone then
+  // reports its progress all over again. They stay away until it closes:
+  const isHeld = useSharedValue(Keyboard.isVisible())
+  useKeyboardHandler(
+    {
+      onStart(event) {
+        'worklet'
+        if (event.progress === 0) isHeld.value = false
+      },
+      onMove(event) {
+        'worklet'
+        if (isHeld.value) return
+        progress.value = Math.min(1, Math.max(0, event.progress))
+      },
+      onEnd(event) {
+        'worklet'
+        isHeld.value = event.progress > 0
+        progress.value = isHeld.value ? 1 : 0
       }
-    )
-    const keyboardDidHideListener = Keyboard.addListener(
-      'keyboardDidHide',
-      () => {
-        setKeyboardVisible(false)
-      }
-    )
-
-    return () => {
-      keyboardDidShowListener.remove()
-      keyboardDidHideListener.remove()
+    },
+    []
+  )
+  const directionsHeight = useSharedValue<number | undefined>(undefined)
+  const directionsStyle = useAnimatedStyle(() => {
+    const shown = 1 - progress.value
+    return {
+      height:
+        directionsHeight.value == null
+          ? undefined
+          : directionsHeight.value * shown,
+      opacity: shown
     }
-  }, [])
+  })
+  const handleDirectionsLayout = useHandler((event: LayoutChangeEvent) => {
+    directionsHeight.value = event.nativeEvent.layout.height
+  })
 
   const isDangerous = React.useMemo(() => {
     return (
@@ -131,8 +162,21 @@ export const LogsModal: React.FC<Props> = props => {
           footer={lstrings.settings_modal_send_unsafe}
           marginRem={0.5}
         />
-      ) : isKeyboardVisible ? null : (
-        <Paragraph>{lstrings.settings_modal_export_logs_directions}</Paragraph>
+      ) : (
+        <Animated.View
+          style={[styles.directions, directionsStyle]}
+          testID="logsDirections"
+        >
+          <View
+            style={styles.directionsText}
+            onLayout={handleDirectionsLayout}
+            testID="logsDirections.text"
+          >
+            <Paragraph>
+              {lstrings.settings_modal_export_logs_directions}
+            </Paragraph>
+          </View>
+        </Animated.View>
       )}
       <AlertCardUi4
         title={lstrings.settings_modal_export_logs_warning}
@@ -159,3 +203,13 @@ export const LogsModal: React.FC<Props> = props => {
     </EdgeModal>
   )
 }
+
+const styles = StyleSheet.create({
+  directions: {
+    overflow: 'hidden'
+  },
+  directionsText: {
+    // Keep the whole height while the box around it closes:
+    flexShrink: 0
+  }
+})
