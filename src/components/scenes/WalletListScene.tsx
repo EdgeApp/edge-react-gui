@@ -61,6 +61,12 @@ export const WalletListScene: React.FC<Props> = props => {
 
   useBackButtonToast()
 
+  // The wallet list's header only slides in as the scene opens:
+  const hasOpened = React.useRef(false)
+  React.useEffect(() => {
+    hasOpened.current = true
+  }, [])
+
   //
   // Handlers
   //
@@ -146,12 +152,12 @@ export const WalletListScene: React.FC<Props> = props => {
     return (
       <WalletListHeader
         navigation={navigation as NavigationBase}
-        sorting={sorting}
+        hasOpened={hasOpened}
         searching={isSearching}
         openSortModal={handleSort}
       />
     )
-  }, [handleSort, navigation, isSearching, sorting])
+  }, [handleSort, navigation, isSearching])
 
   const renderListFooter = React.useMemo(() => {
     if (isSearching && tokenSupportingWalletIds.length > 0) {

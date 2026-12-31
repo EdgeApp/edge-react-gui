@@ -1,0 +1,223 @@
+import { beforeEach, describe, expect, it, jest } from '@jest/globals'
+
+import { ObjectHandleStore } from '../../cli/engine/objectHandles'
+import {
+  acceptWalletShare,
+  approveWalletShare,
+  cancelWalletShare,
+  offerWalletShare,
+  pollWalletShare,
+  requestWalletShare
+} from '../../cli/engine/routes/walletShare'
+import { thrown } from '../../util/fake/thrownEngineError'
+
+/**
+ * The offline suite drives these commands in another process, and against a
+ * login server that always answers. This covers what each handler does with
+ * the share core gives it, a failure included.
+ */
+describe('wallet share routes', () => {
+  const wallets = [{ walletId: 'wallet-1', mode: 'spend' }]
+  let account: any
+  let objects: ObjectHandleStore
+  let pending: any
+
+  beforeEach(() => {
+    pending = {
+      id: 'lobby-1',
+      uri: 'https://deep.edge.app/request-wallets/lobby-1',
+      state: 'pending',
+      cancelRequest: jest.fn(async () => {
+        // Core refuses a second cancel, since the share is closed:
+        if (pending.state !== 'pending') throw new TypeError('Closed proxy')
+        pending.state = 'closed'
+      }),
+      watch: () => () => {}
+    }
+    account = {
+      acceptWalletShare: jest.fn(async () => pending),
+      approveWalletShare: jest.fn(async () => {}),
+      offerWalletShare: jest.fn(async () => pending),
+      requestWalletShare: jest.fn(async () => pending)
+    }
+    objects = new ObjectHandleStore()
+  })
+
+  const makeCtx = (
+    body: object,
+    params: Record<string, string> = {},
+    sessionId = 'session-1'
+  ): any => ({
+    account,
+    body,
+    params: { sessionId, ...params },
+    query: { valid: {} },
+    state: {
+      objects,
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      sessions: { get: () => ({ account, sessionId }) },
+      core: { sessions: { get: () => ({ account, sessionId }) } }
+    }
+  })
+
+  const request = async (): Promise<string> => {
+    const result: any = await requestWalletShare.handler(makeCtx({}))
+    return result.shareId
+  }
+
+  it('requests, offers and accepts with the given names', async () => {
+    const requested: any = await requestWalletShare.handler(
+      makeCtx({ displayName: 'Bob', timeout: 900 })
+    )
+    expect(account.requestWalletShare).toHaveBeenCalledWith({
+      displayName: 'Bob',
+      timeout: 900
+    })
+    expect(requested).toMatchObject({
+      kind: 'pendingWalletShare',
+      lobbyId: 'lobby-1',
+      state: 'pending',
+      uri: pending.uri,
+      error: null
+    })
+    // The handle lives as long as the lobby:
+    const lifetime = Date.parse(requested.expiresAt) - Date.now()
+    expect(lifetime).toBeGreaterThan(890000)
+    expect(lifetime).toBeLessThanOrEqual(900000)
+
+    await offerWalletShare.handler(makeCtx({ wallets, displayName: 'Alice' }))
+    expect(account.offerWalletShare).toHaveBeenCalledWith(wallets, {
+      displayName: 'Alice',
+      timeout: undefined
+    })
+
+    await acceptWalletShare.handler(
+      makeCtx({ lobbyId: 'lobby-2', counterpartyName: 'Alice' })
+    )
+    expect(account.acceptWalletShare).toHaveBeenCalledWith('lobby-2', {
+      counterpartyName: 'Alice',
+      displayName: undefined,
+      timeout: undefined
+    })
+    await objects.clearAll()
+  })
+
+  it('approves a request, and refuses an empty share', async () => {
+    expect(
+      await approveWalletShare.handler(
+        makeCtx({ lobbyId: 'lobby-1', wallets, displayName: 'Alice' })
+      )
+    ).toEqual({ ok: true })
+    expect(account.approveWalletShare).toHaveBeenCalledWith(
+      'lobby-1',
+      wallets,
+      { counterpartyName: undefined, displayName: 'Alice' }
+    )
+
+    for (const route of [approveWalletShare, offerWalletShare]) {
+      const error = await thrown(async () => {
+        await route.handler(makeCtx({ lobbyId: 'lobby-1', wallets: [] }))
+      })
+      expect(error.code).toBe('BAD_REQUEST')
+    }
+    expect(account.approveWalletShare).toHaveBeenCalledTimes(1)
+    expect(account.offerWalletShare).not.toHaveBeenCalled()
+  })
+
+  it('polls a share, whatever it failed with', async () => {
+    const shareId = await request()
+    const poll = async (sessionId?: string): Promise<any> =>
+      await pollWalletShare.handler(makeCtx({}, { shareId }, sessionId))
+
+    expect((await poll()).state).toBe('pending')
+    Object.assign(pending, {
+      state: 'done',
+      counterpartyName: 'Alice',
+      receivedWalletIds: ['wallet-1'],
+      sharedWallets: wallets
+    })
+    expect(await poll()).toMatchObject({
+      state: 'done',
+      counterpartyName: 'Alice',
+      receivedWalletIds: ['wallet-1'],
+      sharedWallets: wallets
+    })
+
+    pending.state = 'error'
+    const cases: Array<[unknown, string]> = [
+      [new Error('Bad reply'), 'Bad reply'],
+      ['Bad reply', 'Bad reply'],
+      [{ reason: 1 }, '{"reason":1}']
+    ]
+    for (const [error, text] of cases) {
+      pending.error = error
+      expect((await poll()).error).toBe(text)
+    }
+
+    // Another session cannot see it:
+    const error = await thrown(async () => await poll('session-2'))
+    expect(error.code).toBe('OBJECT_SESSION_MISMATCH')
+    await objects.clearAll()
+  })
+
+  it('cancels a share once, and drops its handle', async () => {
+    const shareId = await request()
+    const stranger = await thrown(async () => {
+      await cancelWalletShare.handler(makeCtx({}, { shareId }, 'session-2'))
+    })
+    expect(stranger.code).toBe('OBJECT_SESSION_MISMATCH')
+    expect(pending.state).toBe('pending')
+
+    expect(await cancelWalletShare.handler(makeCtx({}, { shareId }))).toEqual({
+      ok: true
+    })
+    expect(pending.state).toBe('closed')
+
+    for (const route of [cancelWalletShare, pollWalletShare]) {
+      const error = await thrown(async () => {
+        await route.handler(makeCtx({}, { shareId }))
+      })
+      expect(error.code).toBe('PENDING_SHARE_NOT_FOUND')
+    }
+  })
+
+  it('says so when a cancel fails', async () => {
+    const shareId = await request()
+    pending.cancelRequest = jest.fn(async () => {
+      throw new Error('No network')
+    })
+    await expect(
+      Promise.resolve(cancelWalletShare.handler(makeCtx({}, { shareId })))
+    ).rejects.toThrow('No network')
+    const error = await thrown(async () => {
+      await pollWalletShare.handler(makeCtx({}, { shareId }))
+    })
+    expect(error.code).toBe('PENDING_SHARE_NOT_FOUND')
+  })
+
+  it('has nothing to cancel once a share has ended', async () => {
+    for (const state of ['done', 'error', 'closed']) {
+      pending.state = 'pending'
+      const shareId = await request()
+      let sent = 0
+      pending.cancelRequest = async () => {
+        // A closed share never reaches core's own method:
+        if (pending.state === 'pending') ++sent
+        else throw new TypeError('Closed proxy')
+      }
+      pending.state = state
+      expect(await cancelWalletShare.handler(makeCtx({}, { shareId }))).toEqual(
+        {
+          ok: true
+        }
+      )
+      expect(sent).toBe(0)
+    }
+  })
+
+  it('cancels the share of a handle that nobody claims', async () => {
+    const shareId = await request()
+    await objects.delete(shareId)
+    expect(pending.state).toBe('closed')
+  })
+})

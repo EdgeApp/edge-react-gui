@@ -3,7 +3,6 @@ import * as React from 'react'
 import { View } from 'react-native'
 import { sprintf } from 'sprintf-js'
 
-import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
 import { CryptoIcon } from '../icons/CryptoIcon'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
@@ -25,9 +24,14 @@ const WalletShareTokenRowsComponent: React.FC<Props> = props => {
   const { wallet } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  const enabledTokenIds = useWatch(wallet, 'enabledTokenIds')
-  const allTokens = useWatch(wallet.currencyConfig, 'allTokens')
   const { pluginId } = wallet.currencyInfo
+
+  // Keep the list we opened with. A wallet that just arrived finds its tokens
+  // while the modal shows, and new rows would push the ones below:
+  const [{ enabledTokenIds, allTokens }] = React.useState(() => ({
+    enabledTokenIds: wallet.enabledTokenIds,
+    allTokens: wallet.currencyConfig.allTokens
+  }))
 
   // A token the plugin no longer knows about has nothing to show, so it is
   // dropped rather than listed as a blank row:
