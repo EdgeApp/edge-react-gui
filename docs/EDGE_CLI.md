@@ -462,7 +462,7 @@ name is one of the runner's pool, `p01` to `p32`; each service lives at
 | `https://info.p07.edgetest.co` | core `infoServer`, the signed `infoRollup` keys, the public rollup, and swap plugins' `infoServers` (see below) |
 | `https://sync.p07.edgetest.co` | core `syncServer` (array of one) |
 | `wss://change.p07.edgetest.co` | core `changeServer` |
-| `https://rates.p07.edgetest.co` | every rates request (both the v2 and v3 paths), and swap plugins' `ratesServers` and `ratesServersV3` (see below) |
+| `https://rates.p07.edgetest.co` | core `ratesServer`, every rates request (both the v2 and v3 paths), and swap plugins' `ratesServers` and `ratesServersV3` (see below) |
 | `https://push.p07.edgetest.co` | every push-server request |
 | `https://referral.p07.edgetest.co` | every referral-server request |
 

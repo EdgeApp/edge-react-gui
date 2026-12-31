@@ -375,6 +375,7 @@ export interface CoreContextBundle {
     loginServer?: string
     infoServer?: string
     changeServer?: string
+    ratesServer?: string
     syncServer?: string | string[]
   }
   pluginsInit: EdgeCorePluginsInit
@@ -409,6 +410,7 @@ export function coreServersFor(opts: {
       loginServer: stackHosts.loginServer,
       infoServer: stackHosts.infoServer,
       changeServer: stackHosts.changeServer,
+      ratesServer: stackHosts.ratesServer,
       syncServer: [stackHosts.syncServer]
     }
   }
