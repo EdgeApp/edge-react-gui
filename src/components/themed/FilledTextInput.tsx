@@ -61,6 +61,7 @@ import { UnscaledText } from '../text/UnscaledText'
 import { getTextInputTiming, withFocusLoss } from './textInputMotion'
 
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput)
+const isAndroid = Platform.OS === 'android'
 
 export type FilledTextInputReturnKeyType =
   | 'done'
