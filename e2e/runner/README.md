@@ -197,6 +197,25 @@ checked against the same pins, so a checkpoint the two apps draw
 differently fails on it, and it cannot `--accept-goldens` (refused before
 the build).
 
+### Which commit a run installs
+
+A run installs its own build, unless `--build <name>=<commit>` or the spec's
+`builds` names another commit's (`namedBuilds.ts`; `e2e/README.md`, Installing
+another build). `app` is the build installed first, on every spec, and any
+other name is a build that must fit over it.
+
+- The runner looks for a commit's e2e build of the run's app and platform on every branch, and takes the newest. It never requests one. A commit with none blocks, naming the commit and the platform, before the run builds, brings up or leases anything. To make one, check out a branch that is on origin and whose `HEAD` is that commit, and run `npm run -s e2e -- build`, which builds the checkout's `HEAD`, with `--production` for a `--production` run. Mason keeps a build two weeks, and the look-up reads its newest 500 e2e builds of the platform; past those, the message says that only they were looked at.
+- A run whose every build is a commit's makes no build of its own. `--with` an app module, `edge-react-gui` among them, then changes nothing, so it blocks. `--with` a server still changes the stack.
+- A GUI branch from before the develop app (its Masonfile has no `production` param) builds the production app without the flag. To use its own build beside another commit's, make it with `npm run -s e2e -- build`, then name both by their commits with `--production`.
+- With a second build, each one's file is read (`appFile.ts`) and checked against `app` before a stack or a phone is taken. The run blocks when the app id differs, when the signing differs (the team on an iPhone, the certificate on Android), or when an Android build's version code is lower, saying which. An iPhone takes an older build.
+- Android goes by when the builds were made, not by the age of the commits, since a version code is the day and count of the Mason run that made it. So a build made today of an old commit does not take a newer commit's build of last week over it. Make the old commit's build first, or give the newer code a commit with no build yet (an empty commit on a branch will do): a commit that has its builds is not built again.
+- A lane still builds its own app and takes its stage and stack from it, whatever its scenarios install, and its `with` blocks none of them.
+- `--accept-goldens` is refused with another commit's build. A checkpoint is still checked against the checkout's stage, so the checkout is on a branch, and its `HEAD` on origin, even when the run builds nothing from it.
+
+`result.json` has each build in `runner.builds`, by name: `commit`, `id`,
+`buildNumber`, `version` and, for the run's own, its `composition`. The
+top-level `composition` and `build` are those of `app`.
+
 ### App ids
 
 Each app's id is the bundle id Mason recorded on the `e2e` build the run
@@ -707,7 +726,10 @@ it; a test file of another checkout blocks. In order:
    not fit the CLI's, is a harness error with `setupFailed.phase` `cli`, before
    any app build, stack or lease.
 3. The composition's build, as `npm run -s e2e -- build` makes it (`--with`),
-   and each app's id from it (App ids).
+   or another commit's (Which commit a run installs), and each app's id from
+   it (App ids). Another commit's is looked up before step 2 builds the CLI,
+   so a commit with no build costs nothing. With several builds, each one's
+   file is downloaded here, as step 7 says, and checked against `app`'s.
 4. The stack: `--stack <stack id or handle file>` takes one already up
    (a stack id is read off your own machine, as `stack handle` reads it).
    Its handle is read again here, after the build, so a stack that went
@@ -725,8 +747,8 @@ it; a test file of another checkout blocks. In order:
 7. The scenario's pinned goldens for each leased phone's class, model and OS
    major, and one other device's image for each checkpoint it has none for,
    fetched into `<run dir>/goldens-in/` (Goldens). Then, for each
-   phone, the build: downloaded from the builds server
-   once per build id into `buildsDir`, within an hour (holding
+   phone, the build: downloaded from the builds server (already in step 3
+   when the run has several), once per build id, into `buildsDir`, within an hour (holding
    `<buildsDir>/<id>/edge-e2e.lock`, which another run waits for until
    half an hour past that hour, so runs installing one build at once
    download it once; Mason's library writes `<file>.part-<uuid>` and renames
@@ -888,7 +910,8 @@ it; a test file of another checkout blocks. In order:
 
 The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
-used), `setupFailed` (`{ phase, role, device }`
+used), `builds` (name → the build it stood for;
+[Which commit a run installs](#which-commit-a-run-installs)), `setupFailed` (`{ phase, role, device }`
 when setup broke, and not when a signal ended it: `cli`, `build`, `stack`, `stopApp`, `restore`, `lease`, `installApp`,
 `clearState`, `stackLink`, `launch` or `handoff`), `accepted` and
 `acceptInterrupted` (step 10), and `masonOutage`. When
@@ -926,7 +949,7 @@ never asked for twice: a create that failed in any way is an error.
 `npm run -s e2e -- lane run <lane> --surface ios-app|android-app [--run-dir <dir>]`
 runs the scenarios of one lane of `e2e/lanes.json`, in order, on one build,
 one stack and one leased phone, through one Mason client, with the app
-installed once:
+installed once, or again as step 5 says:
 
 1. The lane and its specs. An unknown or empty lane, one that breaks a lane
    rule (`e2e/README.md`, Lanes), a `with` that names no known module, a
@@ -947,7 +970,9 @@ installed once:
    restores its fixtures, clears the app and links it to the stack like any
    run. A scenario that does not pass does not stop the next, but for three:
 
-   - one that ends before the lane has a phone, so a phone is waited for once;
+   - one that ends before the lane has a phone, so a phone is waited for once.
+     One that its own `builds` stopped (a commit Mason has no build of, or a
+     pair no phone takes) asked for no phone, so the next goes on;
    - one after which the phone's lease has ended (an admin released it, say).
      Its app is still signed in to the lane's stack, on a phone the lane can
      no longer reach to stop it;

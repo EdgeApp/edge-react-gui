@@ -33,6 +33,7 @@ import {
 } from './cli'
 import type { BuildAnswer } from './compositions/build/compose'
 import { defaultConfig, loadConfig } from './config'
+import { execFile } from './exec'
 import type { PushMode } from './harness'
 import { CHECKOUT } from './load'
 import { machinesClient } from './machines'
@@ -1382,6 +1383,8 @@ describe('e2e build and builds prune', () => {
       withs: string[],
       options: { production?: boolean }
     ) => Promise<BuildAnswer>
+    /** All of `e2e run`'s deps, wired the same way. */
+    runDeps: () => RunDeps
     lines: string[]
     exec: ReturnType<typeof scriptedExec>
     mason: ReturnType<typeof fakeMason>
@@ -1419,21 +1422,23 @@ describe('e2e build and builds prune', () => {
       args: string[],
       env: Record<string, string> = MASON_ENV
     ): Promise<number> => await main(args, depsOf(env))
-    const runBuild = async (
-      withs: string[],
-      options: { production?: boolean }
-    ): Promise<BuildAnswer> => {
+    const runDeps = (): RunDeps => {
       const deps = depsOf(MASON_ENV)
       const env = deps.env ?? {}
-      return await runDepsOf(
+      return runDepsOf(
         loadConfig(env),
         wiringOf(env, deps),
         deps,
         line => lines.push(line),
         env
-      ).build(withs, join(home, 'gui'), options)
+      )
     }
-    return { run, runBuild, lines, exec, mason }
+    const runBuild = async (
+      withs: string[],
+      options: { production?: boolean }
+    ): Promise<BuildAnswer> =>
+      await runDeps().build(withs, join(home, 'gui'), options)
+    return { run, runBuild, runDeps, lines, exec, mason }
   }
 
   it('prints the composition and the final build line, exit 0', async () => {
@@ -1544,6 +1549,47 @@ describe('e2e build and builds prune', () => {
       old.lines.some(line => line.includes('declares no production param')),
       old.lines.join('\n')
     )
+  })
+
+  it("resolves a run's composition with its servers, and asks Mason for no build", async () => {
+    const h = buildHarness()
+    const composition = await h
+      .runDeps()
+      .compose(
+        ['edge-react-gui=paul/e2eStackSwitch', 'edge-info-server=jon/x'],
+        '/no/checkout',
+        { production: true }
+      )
+    assert.equal(composition.gui.ref, 'paul/e2eStackSwitch')
+    assert.equal(composition.gui.commit, world.commits.gui)
+    assert.deepEqual(composition.modules, [])
+    assert.deepEqual(
+      composition.servers.map(({ module, ref }) => [module, ref]),
+      [['edge-info-server', 'jon/x']]
+    )
+    assert.equal(composition.production, true)
+    assert.deepEqual(h.mason.requests, [])
+  })
+
+  it('tells a run that builds nothing to check out a branch, not to name one', async () => {
+    const checkout = mkdtempSync(join(tmpdir(), 'edge-e2e-detached-'))
+    const git = async (...args: string[]): Promise<void> => {
+      await execFile('git', args, { cwd: checkout })
+    }
+    await git('init', '-q')
+    await git('symbolic-ref', 'HEAD', 'refs/heads/any')
+    const commit = ['commit', '-q', '--allow-empty', '--no-verify', '-m', 'x']
+    await git('-c', 'user.name=a', '-c', 'user.email=a@b.c', ...commit)
+    await git('checkout', '-q', '--detach')
+    const { build, compose } = buildHarness().runDeps()
+    await assert.rejects(compose([], checkout, { production: false }), {
+      name: 'Blocked',
+      message: `check out a branch that is on origin (${checkout} is detached): the run builds nothing from it, but compares its checkpoints with the goldens of the branch's stage`
+    })
+    await assert.rejects(build([], checkout), {
+      name: 'Blocked',
+      message: `check out a branch, or name --with edge-react-gui=<branch> (${checkout} is detached)`
+    })
   })
 
   it("hands run's --production to the build it requests, through runDepsOf", async () => {

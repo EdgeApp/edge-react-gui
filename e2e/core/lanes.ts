@@ -28,7 +28,8 @@ const DEFAULT_IOS_CLASS: DeviceClass = 'ios-phone'
 
 /**
  * An ordered list of scenarios that runs on one stack and one leased phone,
- * with the app installed once: an entry of `e2e/lanes.json`.
+ * with the app installed once, and again only when the phone holds, or may
+ * hold, another build than the scenario's `app`: an entry of `e2e/lanes.json`.
  */
 export interface Lane {
   /**
