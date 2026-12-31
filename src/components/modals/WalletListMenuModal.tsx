@@ -1,8 +1,19 @@
-import type { EdgeCurrencyInfo, EdgeTokenId } from 'edge-core-js'
+import type {
+  EdgeAccount,
+  EdgeCurrencyInfo,
+  EdgeCurrencyWallet,
+  EdgeTokenId
+} from 'edge-core-js'
 import React from 'react'
 import { ActivityIndicator, View } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
+import { getDeviceSettings } from '../../actions/DeviceSettingsActions'
 import {
   walletListMenuAction,
   type WalletListMenuKey
@@ -23,6 +34,13 @@ import {
   isKeysOnlyPlugin
 } from '../../util/CurrencyInfoHelpers'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
+import { AnimatedHeight } from '../common/AnimatedHeight'
+import { CrossFade } from '../common/CrossFade'
+import {
+  DEFAULT_ANIMATION_DURATION_MS,
+  EdgeAnim,
+  fadeIn
+} from '../common/EdgeAnim'
 import { EdgeTouchableOpacity } from '../common/EdgeTouchableOpacity'
 import { CryptoIcon } from '../icons/CryptoIcon'
 import { showError } from '../services/AirshipInstance'
@@ -182,11 +200,6 @@ export const WALLET_LIST_MENU: Array<{
 export const WalletListMenuModal: React.FC<Props> = props => {
   const { bridge, tokenId, navigation, walletId } = props
 
-  const [options, setOptions] = React.useState<Option[]>([])
-  const [splitPluginIds, setSplitPluginIds] = React.useState<string[]>([])
-  const [loadingOption, setLoadingOption] =
-    React.useState<WalletListMenuKey | null>(null)
-
   const dispatch = useDispatch()
   const account = useSelector(state => state.core.account)
   const pausedWallets = useSelector(
@@ -197,6 +210,22 @@ export const WalletListMenuModal: React.FC<Props> = props => {
   )
 
   const wallet = useWatch(account, 'currencyWallets')[walletId]
+
+  // The menu keeps the options it opened with. An action such as pausing
+  // changes what they depend on while the menu is still closing:
+  const [options] = React.useState<Option[]>(() =>
+    getMenuOptions({
+      account,
+      developerModeOn,
+      isPaused: pausedWallets?.has(walletId),
+      tokenId,
+      wallet
+    })
+  )
+  // The split types take a moment to find, so that option can arrive late:
+  const [splitPluginIds, setSplitPluginIds] = React.useState<string[]>([])
+  const [loadingOption, setLoadingOption] =
+    React.useState<WalletListMenuKey | null>(null)
 
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -228,66 +257,7 @@ export const WalletListMenuModal: React.FC<Props> = props => {
 
   useAsyncEffect(
     async () => {
-      if (wallet == null) {
-        setOptions([
-          { label: lstrings.string_get_raw_keys, value: 'getRawKeys' },
-          { label: lstrings.string_archive_wallet, value: 'rawDelete' }
-        ])
-        return
-      }
-
-      if (tokenId != null) {
-        setOptions([
-          {
-            label: lstrings.go_to_parent_wallet,
-            value: 'goToParent'
-          },
-          {
-            label: lstrings.string_resync,
-            value: 'resync'
-          },
-          {
-            label: lstrings.fragment_wallets_export_transactions,
-            value: 'exportWalletTransactions'
-          },
-          ...(canViewInExplorer(wallet.currencyInfo)
-            ? [
-                {
-                  label: lstrings.fragment_wallets_view_in_explorer,
-                  value: 'viewInExplorer'
-                }
-              ]
-            : []),
-          {
-            label: lstrings.fragment_wallets_delete_token,
-            value: 'delete'
-          }
-        ])
-        return
-      }
-
-      const result: Option[] = []
-      const { pluginId } = wallet.currencyInfo
-
-      // Wallet Settings first
-      const walletSettingsOption = WALLET_LIST_MENU.find(
-        option => option.value === 'walletSettings'
-      )
-      if (walletSettingsOption != null) {
-        result.push({
-          label: walletSettingsOption.label,
-          value: walletSettingsOption.value
-        })
-      }
-
-      if (pausedWallets != null && !isKeysOnlyPlugin(pluginId)) {
-        result.push({
-          label: pausedWallets.has(walletId)
-            ? lstrings.fragment_wallets_unpause_wallet
-            : lstrings.fragment_wallets_pause_wallet,
-          value: 'togglePause'
-        })
-      }
+      if (wallet == null || tokenId != null) return
 
       const splitTypes = await account.listSplittableWalletTypes(wallet.id)
       const splitPluginIds: string[] = []
@@ -303,48 +273,6 @@ export const WalletListMenuModal: React.FC<Props> = props => {
         splitPluginIds.push(pluginId)
       }
       setSplitPluginIds(splitPluginIds)
-
-      for (const option of WALLET_LIST_MENU) {
-        const { pluginIds, label, value } = option
-
-        // Skip the option we already added at the top
-        if (value === 'walletSettings') continue
-
-        if (value === 'split' && splitPluginIds.length <= 0) continue
-
-        if (
-          value === 'viewInExplorer' &&
-          !canViewInExplorer(wallet.currencyInfo)
-        )
-          continue
-
-        if (Array.isArray(pluginIds) && !pluginIds.includes(pluginId)) continue
-
-        // Special case for `manageTokens`. Only allow pluginsIds that have metatokens
-        if (value === 'manageTokens') {
-          if (
-            Object.keys(account.currencyConfig[pluginId].builtinTokens)
-              .length === 0
-          )
-            continue
-        }
-
-        // Special case for light accounts. Don't allow `getSeed` or `getRawKeys`
-        if (
-          account.username == null &&
-          (value === 'getSeed' || value === 'getRawKeys')
-        )
-          continue
-
-        // Hide `getRawKeys` behind Developer Mode. Wallets that fail to load
-        // still expose raw keys via the `wallet == null` branch above, so a
-        // broken wallet can always be recovered regardless of this setting.
-        if (value === 'getRawKeys' && !developerModeOn) continue
-
-        result.push({ label, value })
-      }
-
-      setOptions(result)
     },
     [],
     'WalletListMenuModal'
@@ -374,63 +302,100 @@ export const WalletListMenuModal: React.FC<Props> = props => {
       onCancel={handleCancel}
       scroll
     >
-      {options.map((option: Option) => {
-        const isLoading = loadingOption === option.value
-        const isDisabled = loadingOption != null && !isLoading
-
-        return (
-          <EdgeTouchableOpacity
-            key={option.value}
-            testID={`walletListMenu.${option.value}`}
-            onPress={async () => {
-              await optionAction(option.value)
-            }}
-            style={isDisabled ? [styles.row, styles.disabled] : styles.row}
-            disabled={isDisabled}
-          >
-            {isLoading ? (
-              <ActivityIndicator
-                size="small"
-                color={theme.primaryText}
-                style={styles.optionIcon}
-              />
-            ) : option.value === 'walletSettings' ? (
-              // Special case for the settings gear to keep it consistent with
-              // our side menu.
-              // We eventually will move to using our own custom icons for all
-              // icons instead of picking from different RN vector icon packs
-              <Fontello
-                name={icons[option.value]}
-                style={styles.optionIcon}
-                size={theme.rem(1)}
-              />
-            ) : (
-              <VectorIcon
-                color={theme.primaryText}
-                font="AntDesign"
-                name={icons[option.value]} // for split keys like splitBCH, splitETH, etc.
-                size={theme.rem(1)}
-                style={
-                  option.value === 'delete'
-                    ? [styles.optionIcon, styles.warningColor]
-                    : styles.optionIcon
-                }
-              />
-            )}
-            <UnscaledText
-              style={[
-                option.value === 'delete'
-                  ? [styles.optionText, styles.warningColor]
-                  : styles.optionText,
-                isDisabled && styles.disabled
-              ]}
+      <AnimatedHeight>
+        {options.map(({ label, value }) =>
+          value === 'split' && splitPluginIds.length <= 0 ? null : (
+            <EdgeAnim
+              key={value}
+              enter={value === 'split' ? fadeIn : undefined}
             >
-              {option.label}
-            </UnscaledText>
-          </EdgeTouchableOpacity>
-        )
-      })}
+              <WalletListMenuRow
+                isDisabled={loadingOption != null && loadingOption !== value}
+                isLoading={loadingOption === value}
+                label={label}
+                value={value}
+                onPress={optionAction}
+              />
+            </EdgeAnim>
+          )
+        )}
+      </AnimatedHeight>
     </EdgeModal>
+  )
+}
+
+interface RowProps extends Option {
+  isDisabled: boolean
+  isLoading: boolean
+  onPress: (value: WalletListMenuKey) => Promise<void>
+}
+
+const WalletListMenuRow: React.FC<RowProps> = props => {
+  const { isDisabled, isLoading, label, value, onPress } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+
+  const warningStyle = value === 'delete' ? styles.warningColor : undefined
+
+  const opacity = useSharedValue(1)
+  React.useEffect(() => {
+    opacity.value = withTiming(isDisabled ? 0.5 : 1, {
+      duration: getDeviceSettings().disableAnimations
+        ? 0
+        : DEFAULT_ANIMATION_DURATION_MS
+    })
+  }, [isDisabled, opacity])
+  const opacityStyle = useAnimatedStyle(() => ({ opacity: opacity.value }))
+
+  const handlePress = useHandler(async () => {
+    await onPress(value)
+  })
+
+  return (
+    <Animated.View style={opacityStyle}>
+      <EdgeTouchableOpacity
+        testID={`walletListMenu.${value}`}
+        onPress={handlePress}
+        style={styles.row}
+        disabled={isDisabled}
+      >
+        <View style={styles.optionIconFrame}>
+          <CrossFade
+            activeKey={isLoading ? 'spinner' : 'icon'}
+            duration={DEFAULT_ANIMATION_DURATION_MS}
+          >
+            <View key="icon" style={styles.optionIconCenter}>
+              {value === 'walletSettings' ? (
+                // Special case for the settings gear to keep it consistent
+                // with our side menu.
+                // We eventually will move to using our own custom icons for
+                // all icons instead of picking from different RN vector icon
+                // packs
+                <Fontello
+                  name={icons[value]}
+                  style={styles.optionIcon}
+                  size={theme.rem(1)}
+                />
+              ) : (
+                <VectorIcon
+                  color={theme.primaryText}
+                  font="AntDesign"
+                  name={icons[value]} // for split keys like splitBCH, splitETH, etc.
+                  size={theme.rem(1)}
+                  style={[styles.optionIcon, warningStyle]}
+                />
+              )}
+            </View>
+            <View key="spinner" style={styles.optionIconCenter}>
+              <ActivityIndicator size="small" color={theme.primaryText} />
+            </View>
+          </CrossFade>
+        </View>
+        <UnscaledText style={[styles.optionText, warningStyle]}>
+          {label}
+        </UnscaledText>
+      </EdgeTouchableOpacity>
+    </Animated.View>
   )
 }
 
@@ -439,12 +404,18 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center',
     flexDirection: 'row'
   },
-  disabled: {
-    opacity: 0.5
-  },
   optionIcon: {
-    color: theme.primaryText,
-    margin: theme.rem(0.5)
+    color: theme.primaryText
+  },
+  optionIconCenter: {
+    alignItems: 'center',
+    flex: 1,
+    justifyContent: 'center'
+  },
+  optionIconFrame: {
+    height: theme.rem(1),
+    margin: theme.rem(0.5),
+    width: theme.rem(1)
   },
   optionText: {
     color: theme.primaryText,
@@ -452,17 +423,105 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontSize: theme.rem(1),
     margin: theme.rem(0.5)
   },
-  modalCloseButton: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: theme.rem(4),
-    height: theme.rem(3)
-  },
   warningColor: {
     color: theme.warningText
   }
 }))
+
+interface MenuOptionInputs {
+  account: EdgeAccount
+  developerModeOn: boolean
+  /** Undefined until the paused wallets are known */
+  isPaused: boolean | undefined
+  tokenId: EdgeTokenId
+  /** Undefined if the wallet has not loaded */
+  wallet: EdgeCurrencyWallet | undefined
+}
+
+/**
+ * Lists the options for a wallet or token. This includes `split`, which the
+ * menu only draws once it knows the wallet can split.
+ */
+function getMenuOptions(inputs: MenuOptionInputs): Option[] {
+  const { account, developerModeOn, isPaused, tokenId, wallet } = inputs
+
+  if (wallet == null) {
+    return [
+      { label: lstrings.string_get_raw_keys, value: 'getRawKeys' },
+      { label: lstrings.string_archive_wallet, value: 'rawDelete' }
+    ]
+  }
+
+  const { pluginId } = wallet.currencyInfo
+  const hasExplorer = canViewInExplorer(wallet.currencyInfo)
+
+  if (tokenId != null) {
+    const out: Option[] = [
+      { label: lstrings.go_to_parent_wallet, value: 'goToParent' },
+      { label: lstrings.string_resync, value: 'resync' },
+      {
+        label: lstrings.fragment_wallets_export_transactions,
+        value: 'exportWalletTransactions'
+      }
+    ]
+    if (hasExplorer) {
+      out.push({
+        label: lstrings.fragment_wallets_view_in_explorer,
+        value: 'viewInExplorer'
+      })
+    }
+    out.push({ label: lstrings.fragment_wallets_delete_token, value: 'delete' })
+    return out
+  }
+
+  const out: Option[] = []
+  for (const option of WALLET_LIST_MENU) {
+    const { pluginIds, label, value } = option
+
+    if (value === 'viewInExplorer' && !hasExplorer) continue
+
+    if (Array.isArray(pluginIds) && !pluginIds.includes(pluginId)) continue
+
+    // Special case for `manageTokens`. Only allow pluginsIds that have metatokens
+    if (
+      value === 'manageTokens' &&
+      Object.keys(account.currencyConfig[pluginId].builtinTokens).length === 0
+    )
+      continue
+
+    // Special case for light accounts. Don't allow `getSeed` or `getRawKeys`
+    if (
+      account.username == null &&
+      (value === 'getSeed' || value === 'getRawKeys')
+    )
+      continue
+
+    // A view-only wallet has no private key to show:
+    if (value === 'getSeed' && !wallet.canSign) continue
+
+    // Hide `getRawKeys` behind Developer Mode. Wallets that fail to load
+    // still expose raw keys via the `wallet == null` branch above, so a
+    // broken wallet can always be recovered regardless of this setting.
+    if (value === 'getRawKeys' && !developerModeOn) continue
+
+    out.push({ label, value })
+
+    // Pausing comes right after the wallet settings:
+    if (
+      value === 'walletSettings' &&
+      isPaused != null &&
+      !isKeysOnlyPlugin(pluginId)
+    ) {
+      out.push({
+        label: isPaused
+          ? lstrings.fragment_wallets_unpause_wallet
+          : lstrings.fragment_wallets_pause_wallet,
+        value: 'togglePause'
+      })
+    }
+  }
+  return out
+}
 
 /**
  * Only wallets whose plugin has an explorer template get the explorer entry,
