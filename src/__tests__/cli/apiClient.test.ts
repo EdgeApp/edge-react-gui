@@ -184,6 +184,7 @@ describe('ApiClient.sendRequest', () => {
     ['/admin/repo-get/secret-sync-key?path=x', '/admin/repo-get/{redacted}'],
     ['/admin/lobby-handle/delete/id', '/admin/lobby-handle/delete/{redacted}'],
     ['/admin/fetch-challenge', '/admin/fetch-challenge'],
+    ['/object/%zz', '/object/%zz'],
     [
       '/account/sess/fetch-lobby/id',
       '/account/{sessionId}/fetch-lobby/{redacted}'
