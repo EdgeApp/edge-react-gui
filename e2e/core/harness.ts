@@ -6,23 +6,38 @@ import type { DeviceAttachOptions, Mason, MasonDevice } from '@edge.app/mason'
 import type { WorldAccount, WorldAccounts } from '../stack/world'
 import { checkpointStatus, makeCheckpoint } from './checkpoint'
 import type { CliRunner } from './cliCalls'
-import { makeContext } from './context'
+import {
+  type AccountMaker,
+  makeContext,
+  type OneRunPrivateKey,
+  type OneRunSeed,
+  type PhotoLibraryMaker,
+  type StandingKeys
+} from './context'
 import {
   type ControlClient,
   ControlError,
   makeControlClient,
   type StackHandle
 } from './control'
-import { type EdgeDevice, isCommandFailure, type MediaClient } from './device'
+import {
+  appOnlyDevice,
+  type EdgeDevice,
+  isCommandFailure,
+  type MediaClient,
+  requireInFront
+} from './device'
 import {
   type AppKind,
   type DeviceClass,
   type EdgeE2eSpec,
+  minutesOf,
   type Platform,
   type StackOptions,
   type Surface,
   SURFACE_APP,
-  SURFACE_PLATFORM
+  SURFACE_PLATFORM,
+  type WorldKind
 } from './e2eSpec'
 import { osFitsClass } from './goldens'
 import { makeRecordScreen, makeStreamScreen } from './media'
@@ -62,22 +77,48 @@ export interface Live {
   edgeDevice: (device: MasonDevice) => EdgeDevice
   /** The checkout's CLI on the run's stack; given when the spec declares `cli: true`. */
   cli?: CliRunner
+  /** What makes the scenario's fresh accounts and credentials. */
+  accounts?: AccountMaker
+  /** What makes the scenario's one-run seeds; given with `cli`. */
+  oneRunSeed?: OneRunSeed
+  /** What makes the scenario's one-run private keys; given with `cli`. */
+  oneRunPrivateKey?: OneRunPrivateKey
+  /** What imports the scenario's standing keys; given with `cli`. */
+  standingKeys?: StandingKeys
+  /** What puts images in the phones' libraries; given when the spec declares `photos: true`. */
+  photoLibrary?: PhotoLibraryMaker
+  /**
+   * World → its accounts, for each secret world. They are in memory only, so
+   * no `accounts.json` holds them.
+   */
+  worlds?: Record<string, WorldAccount[]>
+  /** Hides each secret the runner knows in a value that is about to be written. */
+  hide?: (value: unknown) => unknown
 }
 
 /**
  * One role's device as the runner hands it: the Mason device id, the lease it
- * holds, and the OS and its major from Mason's device listing, which the
- * golden key names.
+ * holds, and the model, the OS and its major from Mason's device listing,
+ * which the golden key names.
  */
 export interface HandoffDevice {
   id: string
   deviceClass: DeviceClass
   lease: string
+  /** The marketing name, letters and digits only: `iPhone15`. */
+  model: string
   os: Platform
   /** A positive integer, e.g. 26 for iOS 26.4. */
   osMajor: number
-  /** What the attach adds: the build the runner installed, and iOS's typing speed. */
-  attach: Pick<DeviceAttachOptions, 'appFile' | 'typingFrequency'>
+  /**
+   * What the attach adds: the build the runner installed, iOS's typing speed,
+   * and for a spec with `photos: true` or `showsKeys: true` that nothing is
+   * captured or kept.
+   */
+  attach: Pick<
+    DeviceAttachOptions,
+    'appFile' | 'typingFrequency' | 'artifacts' | 'discardReports'
+  >
 }
 
 /** Everything the runner hands the harness for one scenario. */
@@ -88,7 +129,10 @@ export interface Handoff {
   stack: StackHandle
   /** Module → commit, for result.json. */
   composition: Record<string, string>
-  /** World → the directory the runner restored it from. */
+  /**
+   * World → its directory in the checkout. A secret world's holds only its
+   * declaration, expected.json and pin; its accounts come in `Live.worlds`.
+   */
   fixtures: Record<string, string>
   build?: { masonRunId: string; buildId: string; branch: string }
   /** The surface the runner chose; without it, the first one the devices meet. */
@@ -112,14 +156,23 @@ export interface NormalizedNeeds {
     }>
     apps: string[]
   }>
+  /** Where the accounts come from. */
+  world: WorldKind
+  /** The scenarios spend from the fund pool. */
+  funds: boolean
   fixtures: string[]
   secrets: string[]
   /** The scenarios call `ctx.cli`, so the runner builds and hands the CLI. */
   cli: boolean
+  /** The scenarios call `ctx.photoLibrary`. */
+  photos: boolean
+  /** The scenarios show a private key or a seed. */
+  showsKeys: boolean
   stack: 'isolated'
   /** Scenario name → what its stack needs beyond the default. */
   stackOptions: Record<string, StackOptions>
-  minutes: number
+  /** Scenario name → its own minutes, for every scenario. */
+  minutes: Record<string, number>
 }
 
 export function normalizedNeeds(spec: EdgeE2eSpec): NormalizedNeeds {
@@ -134,12 +187,18 @@ export function normalizedNeeds(spec: EdgeE2eSpec): NormalizedNeeds {
       })),
       apps: [SURFACE_APP[surface as Surface]]
     })),
+    world: spec.world,
+    funds: spec.funds === true,
     fixtures: [...(spec.fixtures ?? [])],
     secrets: [...(spec.secrets ?? [])],
     cli: spec.cli === true,
+    photos: spec.photos === true,
+    showsKeys: spec.showsKeys === true,
     stack: spec.stack,
     stackOptions: { ...(spec.stackOptions ?? {}) },
-    minutes: spec.minutes
+    minutes: Object.fromEntries(
+      Object.keys(spec.scenarios).map(name => [name, minutesOf(spec, name)])
+    )
   }
 }
 
@@ -202,11 +261,12 @@ export function handoffProblem(
 }
 
 /**
- * What is wrong with a role's device OS on the chosen surface: no os or
- * osMajor, a major that is not a positive integer, or an OS its class does
- * not run. The runner fills these, so a fault here is the runner's.
+ * What is wrong with a role's device on the chosen surface: no model, os or
+ * osMajor, a model that is not letters and digits, a major that is not a
+ * positive integer, or an OS its class does not run. The runner fills these,
+ * so a fault here is the runner's.
  */
-export function deviceOsProblem(
+export function deviceSpecProblem(
   spec: EdgeE2eSpec,
   surface: Surface,
   devices: Handoff['devices']
@@ -215,6 +275,10 @@ export function deviceOsProblem(
     const device: Partial<HandoffDevice> = devices[role.role] ?? {}
     const os: unknown = device.os
     const osMajor: unknown = device.osMajor
+    const model: unknown = device.model
+    if (typeof model !== 'string' || !/^[A-Za-z0-9]+$/.test(model)) {
+      return `Role ${role.role}: the handoff's device has no model of letters and digits`
+    }
     if (os == null) return `Role ${role.role}: the handoff's device has no os`
     if (osMajor == null) {
       return `Role ${role.role}: the handoff's device has no osMajor`
@@ -281,6 +345,8 @@ export interface HarnessOptions {
   e2eDir?: string
   log?: (line: string) => void
   now?: () => number
+  /** The pause between two looks for the app in front (tests pass a fake). */
+  sleep?: (ms: number) => Promise<void>
 }
 
 /**
@@ -301,6 +367,7 @@ export async function runScenario(
   const started = now()
   const checkpoints: CheckpointRecord[] = []
   const media: MediaRecord[] = []
+  const accountRoles: string[] = []
   const result: RunResult = {
     spec: spec.id,
     scenario,
@@ -308,6 +375,7 @@ export async function runScenario(
     startedAt: new Date(started).toISOString(),
     durationMs: 0,
     devices: {},
+    accountRoles,
     composition: handoff.composition ?? {},
     build: handoff.build,
     stack: { name: handoff.stack?.name, commits: handoff.stack?.commits ?? {} },
@@ -325,13 +393,16 @@ export async function runScenario(
 
     const surface = pickSurface(spec, handoff.devices, handoff.surface)!
     result.surface = surface
-    const osProblem = deviceOsProblem(spec, surface, handoff.devices)
-    if (osProblem != null) throw new HarnessError(osProblem)
+    const deviceProblem = deviceSpecProblem(spec, surface, handoff.devices)
+    if (deviceProblem != null) throw new HarnessError(deviceProblem)
     const appId = handoff.apps[SURFACE_APP[surface]]!
     const platform = SURFACE_PLATFORM[surface]
     const accounts: WorldAccount[] = []
     for (const world of spec.fixtures ?? []) {
-      accounts.push(...readAccounts(handoff.fixtures[world], world))
+      accounts.push(
+        ...(live.worlds?.[world] ??
+          readAccounts(handoff.fixtures[world], world))
+      )
     }
 
     if (spec.cli === true && live.cli == null) {
@@ -346,22 +417,29 @@ export async function runScenario(
       {
         device: EdgeDevice
         deviceClass: DeviceClass
+        model: string
         os: Platform
         osMajor: number
       }
     > = {}
     for (const role of roles) {
-      const { id, os, osMajor, attach } = handoff.devices[role.role]
+      const { id, model, os, osMajor, attach } = handoff.devices[role.role]
       result.devices[role.role] = { id, deviceClass: role.needs.class }
       const device = await live.mason
         .attach({ device: id, platform, appId, noAppInstall: true, ...attach })
         .then(attached => live.edgeDevice(attached))
+        .then(attached =>
+          spec.photos === true
+            ? appOnlyDevice(attached, appId, opts.sleep)
+            : attached
+        )
         .catch((error: unknown) => {
           throw new HarnessError(`Attaching ${role.role}: ${String(error)}`)
         })
       devices[role.role] = {
         device,
         deviceClass: role.needs.class,
+        model,
         os,
         osMajor
       }
@@ -373,6 +451,7 @@ export async function runScenario(
     const launchOffset = (await control.serverLog('caddy', 'end')).to
     const names = roles.map(role => role.role)
     const deviceOf = (role: string): EdgeDevice => ctx.device(role)
+    const { photoLibrary } = live
     const ctx = makeContext({
       devices,
       apps: handoff.apps,
@@ -382,12 +461,30 @@ export async function runScenario(
       declaredSecrets: spec.secrets ?? [],
       secrets: handoff.secrets ?? {},
       ...(spec.cli === true ? { cli: live.cli } : {}),
+      accountMaker: live.accounts,
+      oneRunSeed: live.oneRunSeed,
+      oneRunPrivateKey: live.oneRunPrivateKey,
+      standingKeys: live.standingKeys,
+      photos: spec.photos === true,
+      showsKeys: spec.showsKeys === true,
+      photoLibrary:
+        photoLibrary == null
+          ? undefined
+          : {
+              add: async (role, device, texts) => {
+                const what = 'ctx.photoLibrary'
+                await requireInFront(device, appId, what, opts.sleep)
+                return await photoLibrary.add(role, device, texts)
+              }
+            },
       runDir: handoff.runDir,
       log,
       checkpoint: makeCheckpoint({
+        log,
         device: deviceOf,
         deviceClass: role => devices[role].deviceClass,
-        deviceOs: role => ({
+        deviceSpec: role => ({
+          model: devices[role].model,
           os: devices[role].os,
           osMajor: devices[role].osMajor
         }),
@@ -424,6 +521,13 @@ export async function runScenario(
       })
     })
 
+    const { account } = ctx
+    ctx.account = role => {
+      const found = account(role)
+      if (!accountRoles.includes(role)) accountRoles.push(role)
+      return found
+    }
+
     log(`${spec.id}#${scenario} on ${surface}`)
     try {
       await run(ctx)
@@ -444,7 +548,7 @@ export async function runScenario(
     result.reason = error instanceof Error ? error.message : String(error)
   } finally {
     result.durationMs = now() - started
-    writeResult(handoff.runDir, result)
+    writeResult(handoff.runDir, result, live.hide)
   }
   return result
 }
