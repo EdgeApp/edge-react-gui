@@ -1329,6 +1329,11 @@ describe('a CLI session', () => {
         'ghi'
       ]
     )
+    // A page's cursor holds a transaction id and a wallet id:
+    assert.deepEqual(
+      withheldArgs(['query-transactions', '--after=eyJ0', '--after', 'eyJ0']),
+      ['query-transactions', '--after=<withheld>', '--after', '<withheld>']
+    )
     // A bare flag with no value after it, or another flag after it:
     assert.deepEqual(withheldArgs(['--txid']), ['--txid'])
     assert.deepEqual(withheldArgs(['--txid', '--limit=1']), [
