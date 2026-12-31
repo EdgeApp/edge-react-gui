@@ -1,10 +1,29 @@
 /**
- * Which request paths end in a secret.
+ * Which request paths carry a secret.
  *
  * Shared by the client, whose messages show the path of a request that
  * failed, and the engine, whose log does: a route that takes a secret as its
  * positional goes here once, and both hide it.
  */
+
+/** What every waiting QR login's `pendingId` starts with. */
+export const PENDING_LOGIN_PREFIX = 'pending_'
+
+/**
+ * True for a path segment that is a `pendingId`.
+ *
+ * It is also an `objectId`, so it can appear in the path of any route that
+ * takes a handle. Decoded first, as the router does.
+ */
+export function isPendingLoginId(segment: string): boolean {
+  let id = segment
+  try {
+    id = decodeURIComponent(segment)
+  } catch {
+    // A malformed escape, which the router refuses.
+  }
+  return id.startsWith(PENDING_LOGIN_PREFIX)
+}
 
 /**
  * True when the last segment of a path is a secret, given the path split at
