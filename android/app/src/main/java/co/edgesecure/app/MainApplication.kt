@@ -35,6 +35,7 @@ class MainApplication :
         // example:
         // packages.add(new MyReactNativePackage());
         val packages = PackageList(this).packages
+        packages.add(0, EdgeTextInputPackage()) // First, to replace React Native's own
         packages.add(EdgeAttestationPackage())
         packages.add(EdgeApiSignerPackage())
         packages.add(EdgeClipboardPackage())
