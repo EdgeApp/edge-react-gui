@@ -112,9 +112,7 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": [
-        "wallets/import/seed#perRunSeedKeys"
-      ]
+      "scenarios": ["wallets/import/seed#perRunSeedKeys"]
     },
     {
       "id": "LANE12",
@@ -181,9 +179,7 @@
       "funds": false,
       "push": "capture",
       "iosClass": "ios-phone-plus",
-      "scenarios": [
-        "platform/devices/largePhone#walletList"
-      ]
+      "scenarios": ["platform/devices/largePhone#walletList"]
     },
     {
       "id": "LANE19",
@@ -237,6 +233,14 @@
       "scenarios": ["wallets/manage/lifecycle#createRenameArchiveRestore"]
     },
     {
+      "id": "LANE25",
+      "name": "navigation-home",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["navigation/home/shortcuts#everyTile"]
+    },
+    {
       "id": "LANE26",
       "name": "scan-login-and-key",
       "world": "fresh",
@@ -248,12 +252,26 @@
       ]
     },
     {
-      "id": "LANE25",
-      "name": "navigation-home",
+      "id": "LANE27",
+      "name": "database-history",
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": ["navigation/home/shortcuts#everyTile"]
+      "scenarios": [
+        "wallets/database/history#bitcoin",
+        "wallets/database/history#zksync"
+      ]
+    },
+    {
+      "id": "LANE28",
+      "name": "database-cli",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/database/cliAgrees#bitcoin",
+        "wallets/database/cliAgrees#zksync"
+      ]
     },
     {
       "id": "LANE33",
