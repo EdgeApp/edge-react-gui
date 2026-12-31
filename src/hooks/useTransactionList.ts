@@ -103,6 +103,8 @@ export function useTransactionList(
       let resync = false
       let relevant = false
       for (const tx of txs) {
+        // Another asset's transaction can never be in this list:
+        if (tx.tokenId !== tokenId) continue
         if (!existingTxidsSet.has(tx.txid)) {
           // If we don't have this transaction,
           // but it's above the bottom of our list,
@@ -110,7 +112,7 @@ export function useTransactionList(
           if (oldestTx == null || tx.date >= oldestTx.date) {
             resync = true
           }
-        } else if (tx.tokenId === tokenId) {
+        } else {
           // Stomp our existing transaction with the same id:
           relevant = true
           changedTxs.set(tx.txid, tx)
