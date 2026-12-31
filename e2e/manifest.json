@@ -2494,6 +2494,238 @@
       "file": "e2e/tests/wallets/manage/lifecycle.e2e.ts"
     },
     {
+      "id": "wallets/share/phoneReceives#byQr",
+      "title": "The phone receives wallets that another account shares, the CLI",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletShareActions.tsx",
+        "src/actions/WalletShareNickname.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/common/WalletSharedPill.tsx",
+        "src/components/modals/WalletListMenuModal.tsx",
+        "src/components/modals/WalletShareChooserModal.tsx",
+        "src/components/modals/WalletShareHistoryModal.tsx",
+        "src/components/modals/WalletShareReceiveModal.tsx",
+        "src/components/modals/WalletShareReceivedModal.tsx",
+        "src/components/scenes/SendScene2.tsx",
+        "src/components/themed/QrCode.tsx",
+        "e2e/rigs/screenQr.ts",
+        "e2e/rigs/walletShare.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7,
+      "spec": "wallets/share/phoneReceives",
+      "file": "e2e/tests/wallets/share/phoneReceives.e2e.ts"
+    },
+    {
+      "id": "wallets/share/phoneReceives#cancelled",
+      "title": "The phone receives wallets that another account shares, the CLI",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletShareActions.tsx",
+        "src/actions/WalletShareNickname.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/common/WalletSharedPill.tsx",
+        "src/components/modals/WalletListMenuModal.tsx",
+        "src/components/modals/WalletShareChooserModal.tsx",
+        "src/components/modals/WalletShareHistoryModal.tsx",
+        "src/components/modals/WalletShareReceiveModal.tsx",
+        "src/components/modals/WalletShareReceivedModal.tsx",
+        "src/components/scenes/SendScene2.tsx",
+        "src/components/themed/QrCode.tsx",
+        "e2e/rigs/screenQr.ts",
+        "e2e/rigs/walletShare.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7,
+      "spec": "wallets/share/phoneReceives",
+      "file": "e2e/tests/wallets/share/phoneReceives.e2e.ts"
+    },
+    {
+      "id": "wallets/share/phoneReceives#offer",
+      "title": "The phone receives wallets that another account shares, the CLI",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletShareActions.tsx",
+        "src/actions/WalletShareNickname.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/common/WalletSharedPill.tsx",
+        "src/components/modals/WalletListMenuModal.tsx",
+        "src/components/modals/WalletShareChooserModal.tsx",
+        "src/components/modals/WalletShareHistoryModal.tsx",
+        "src/components/modals/WalletShareReceiveModal.tsx",
+        "src/components/modals/WalletShareReceivedModal.tsx",
+        "src/components/scenes/SendScene2.tsx",
+        "src/components/themed/QrCode.tsx",
+        "e2e/rigs/screenQr.ts",
+        "e2e/rigs/walletShare.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7,
+      "spec": "wallets/share/phoneReceives",
+      "file": "e2e/tests/wallets/share/phoneReceives.e2e.ts"
+    },
+    {
+      "id": "wallets/share/phoneReceives#viewOnlyWarning",
+      "title": "The phone receives wallets that another account shares, the CLI",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletShareActions.tsx",
+        "src/actions/WalletShareNickname.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/common/WalletSharedPill.tsx",
+        "src/components/modals/WalletListMenuModal.tsx",
+        "src/components/modals/WalletShareChooserModal.tsx",
+        "src/components/modals/WalletShareHistoryModal.tsx",
+        "src/components/modals/WalletShareReceiveModal.tsx",
+        "src/components/modals/WalletShareReceivedModal.tsx",
+        "src/components/scenes/SendScene2.tsx",
+        "src/components/themed/QrCode.tsx",
+        "e2e/rigs/screenQr.ts",
+        "e2e/rigs/walletShare.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7,
+      "spec": "wallets/share/phoneReceives",
+      "file": "e2e/tests/wallets/share/phoneReceives.e2e.ts"
+    },
+    {
       "id": "wallets/share/phoneShares#byLink",
       "title": "The phone shares wallets with another account, which the CLI holds",
       "kind": "e2e",

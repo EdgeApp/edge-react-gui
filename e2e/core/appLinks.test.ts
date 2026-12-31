@@ -7,6 +7,7 @@ import {
   ASSET_LINKS,
   assetUriOf,
   bitcoinLinkOf,
+  bitcoinRequestOf,
   edgeLoginLinkOf,
   RECOVERY_UNKNOWN_KEY,
   recoveryLinkOf,
@@ -36,6 +37,14 @@ describe('appSchemeLinkOf', () => {
     expect(appSchemeLinkOf(`edge://${path}`)).toBe(`edge://${path}`)
     // The app's parser reads the two as one:
     expect(parseDeepLink(appSchemeLinkOf(web))).toEqual(parseDeepLink(web))
+  })
+})
+
+describe('bitcoinRequestOf', () => {
+  it('asks for an amount at an address', () => {
+    expect(bitcoinRequestOf('bc1q', '0.0001')).toBe(
+      'bitcoin:bc1q?amount=0.0001'
+    )
   })
 })
 

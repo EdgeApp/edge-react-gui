@@ -286,6 +286,19 @@
         "wallets/share/phoneShares#byQr",
         "wallets/share/phoneShares#cancelled"
       ]
+    },
+    {
+      "id": "LANE52",
+      "name": "phone-receives-wallets",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/share/phoneReceives#offer",
+        "wallets/share/phoneReceives#viewOnlyWarning",
+        "wallets/share/phoneReceives#byQr",
+        "wallets/share/phoneReceives#cancelled"
+      ]
     }
   ]
 }
