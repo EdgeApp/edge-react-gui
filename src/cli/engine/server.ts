@@ -15,6 +15,7 @@
 import fs from 'fs'
 import http, { type IncomingMessage, type ServerResponse } from 'http'
 
+import { endsInSecret } from '../secretPath'
 import { API_VERSION, API_VERSION_HEADER } from './apiVersion'
 import { EngineError, engineError, errorMessage, toErrorBody } from './errors'
 import { readJsonBody, stringifyJson } from './json'
@@ -71,34 +72,10 @@ export function redactUrl(url: string): string {
   if (parts[1] === 'account' && parts[2] != null && parts[2] !== '') {
     parts[2] = redactSessionId(parts[2])
   }
-  // The admin routes carry their secret in the path, not the query: five of
-  // them take a `syncKey` as the positional, two a `lobbyId` and one an
-  // `objectId`. A `syncKey` with its `dataKey` is full offline read of an
-  // account repo, and `engine-<profile>.log` is kept for seven days and ends
-  // up in bug reports. Truncated like a session id, so a line still
-  // correlates with a request.
-  //
-  // The *last* segment, not segment 3: `routePath` appends the positional
-  // after the whole command path, and `admin-lobby-handle-delete` is
-  // `/admin/lobby-handle/delete/{objectId}`, two segments of command, so
-  // segment 3 is the literal word `delete`. An admin route with no
-  // positional is `/admin/<command>`, which is why the length test is for a
-  // fourth segment; a future two-segment command with no positional loses
-  // the tail of its own name to this and keeps enough to correlate, which is
-  // the safe direction for a rule about credentials.
-  //
-  // Two account routes take a `lobbyId` the same way, and a `pendingId` is
-  // all it takes to collect the session of a QR login once it is approved.
-  const last = parts.length - 1
-  const endsInSecret =
-    (parts[1] === 'admin' && last > 2) ||
-    (parts[1] === 'account' &&
-      last > 3 &&
-      ['fetch-lobby', 'approve-login-request'].includes(parts[3])) ||
-    (parts[1] === 'pending-edge-login' &&
-      last > 1 &&
-      parts[last] !== 'cancel-request')
-  if (endsInSecret && parts[last] !== '') {
+  // `engine-<profile>.log` is kept for seven days and ends up in bug reports.
+  // Truncated like a session id, so a line still correlates with a request.
+  if (endsInSecret(parts)) {
+    const last = parts.length - 1
     parts[last] = redactSessionId(parts[last])
   }
   const safePath = parts.join('/')
