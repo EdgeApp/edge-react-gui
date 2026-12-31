@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 
-import { signRequest, type SpaceKey, spacesClient } from './spaces'
+import {
+  type LifecycleRule,
+  signRequest,
+  type SpaceKey,
+  spacesClient
+} from './spaces'
+import { listingOf, PAGE, standardSignature, tokenOf } from './test/s3Parts'
 
 const ENDPOINT = 'https://s3.example.com'
 const REGION = 'fixture-1'
@@ -20,25 +27,13 @@ interface FakeS3 {
     acl?: string
   }>
   failBucketCreate: boolean
+  /** Each bucket's lifecycle rules, as they were written. */
+  lifecycles: Map<string, string>
   /** The answer to a listing in place of the fake's own, by its page. */
   listing?: (page: number) => string
 }
 
-const PAGE = 1000
-
-const escapeXml = (text: string): string =>
-  text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-    .replace(/\r/g, '&#xD;')
-
-/** A page's token has each character that a query must encode. */
-const tokenOf = (start: number): string => `+/${start}/+==`
-
-/** An in-memory S3 that checks every signature by recomputing it. */
+/** An in-memory S3 that checks every signature by the standard. */
 function fakeS3(
   lookup: (
     access: string
@@ -49,6 +44,7 @@ function fakeS3(
     keys: new Map(),
     requests: [],
     failBucketCreate: false,
+    lifecycles: new Map(),
     fetchFn: async (input, init = {}) => {
       const url = new URL(input instanceof Request ? input.url : input)
       const method = init.method ?? 'GET'
@@ -72,39 +68,47 @@ function fakeS3(
         return reply(s3.buckets.has(bucket) ? 200 : 404)
       // Every other request must be signed by a known key, correctly:
       const match =
-        /^AWS4-HMAC-SHA256 Credential=([^/]+)\/\d{8}\/([^/]+)\/s3\/aws4_request, SignedHeaders=([^,]+), Signature=[0-9a-f]{64}$/.exec(
+        /^AWS4-HMAC-SHA256 Credential=([^/]+)\/\d{8}\/([^/]+)\/s3\/aws4_request, SignedHeaders=([^,]+), Signature=([0-9a-f]{64})$/.exec(
           auth ?? ''
         )
       if (match == null) return reply(403, '<Error>no signature</Error>')
-      const [, access, region, names] = match
+      const [, access, region, signedNames, signature] = match
       const known = s3.keys.get(access) ?? lookup(access)
       if (known == null || region !== REGION)
         return reply(403, '<Error>unknown key</Error>')
-      const date = headers['x-amz-date']
-      const now = new Date(
-        `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(
-          6,
-          8
-        )}T${date.slice(9, 11)}:${date.slice(11, 13)}:${date.slice(13, 15)}Z`
-      )
-      const extra: Record<string, string> = {}
-      for (const name of names.split(';')) {
-        if (!['host', 'x-amz-content-sha256', 'x-amz-date'].includes(name))
-          extra[name] = headers[name]
-      }
-      const expected = signRequest({
-        method,
-        url,
-        body,
-        key: { accessKey: access, secretKey: known.secret },
-        region,
-        now,
-        headers: extra
+      const expected = standardSignature({
+        ...{ method, url, body, headers, signedNames },
+        secret: known.secret,
+        region: REGION
       })
-      if (expected.Authorization !== auth)
+      if (expected !== signature)
         return reply(403, '<Error>SignatureDoesNotMatch</Error>')
       if (known.bucket !== '' && known.bucket !== bucket)
         return reply(403, '<Error>AccessDenied</Error>')
+      if (url.search === '?lifecycle') {
+        // Only a key of every bucket may read or set a rule:
+        if (known.bucket !== '')
+          return reply(403, '<Error><Code>AccessDenied</Code></Error>')
+        const rules = s3.lifecycles.get(bucket)
+        if (method === 'GET') {
+          if (!s3.buckets.has(bucket))
+            return reply(404, '<Error><Code>NoSuchBucket</Code></Error>')
+          return rules == null
+            ? reply(
+                404,
+                '<Error><Code>NoSuchLifecycleConfiguration</Code></Error>'
+              )
+            : reply(200, rules)
+        }
+        const md5 = createHash('md5').update(body).digest('base64')
+        if (
+          headers['content-md5'] !== md5 ||
+          !signedNames.split(';').includes('content-md5')
+        )
+          return reply(400, '<Error><Code>InvalidDigest</Code></Error>')
+        s3.lifecycles.set(bucket, String(body))
+        return reply(200, '')
+      }
       if (method === 'PUT' && object === '') {
         if (s3.failBucketCreate) return reply(500, '<Error>broke</Error>')
         if (s3.buckets.has(bucket)) return reply(409)
@@ -118,28 +122,9 @@ function fakeS3(
         object === '' &&
         url.searchParams.get('list-type') === '2'
       ) {
-        const prefix = url.searchParams.get('prefix') ?? ''
-        const keys = [...objects.keys()]
-          .filter(name => name.startsWith(prefix))
-          .sort()
-        const token = url.searchParams.get('continuation-token')
-        const start = token == null ? 0 : Number(token.split('/')[1])
-        if (token != null && token !== tokenOf(start))
-          return reply(400, '<Error>InvalidArgument</Error>')
-        if (s3.listing != null) return reply(200, s3.listing(start / PAGE))
-        const end = start + PAGE
-        const more = end < keys.length
-        return reply(
-          200,
-          `<ListBucketResult><IsTruncated>${String(more)}</IsTruncated>${keys
-            .slice(start, end)
-            .map(name => `<Contents><Key>${escapeXml(name)}</Key></Contents>`)
-            .join('')}${
-            more
-              ? `<NextContinuationToken>${tokenOf(end)}</NextContinuationToken>`
-              : ''
-          }</ListBucketResult>`
-        )
+        const page = listingOf([...objects.keys()], url.searchParams)
+        if (page == null) return reply(400, '<Error>InvalidArgument</Error>')
+        return reply(200, s3.listing?.(page.number) ?? page.xml)
       }
       if (method === 'PUT') {
         objects.set(object, body === '' ? Buffer.alloc(0) : body)
@@ -317,6 +302,118 @@ describe('spacesClient', () => {
     ])
   })
 
+  it('signs a name of any character as the standard says', async () => {
+    const { s3, client } = setup()
+    await client.createBucket(key, BUCKET)
+    const name = "open/a (b)*!'c%27 +&=?#\u{1F600}~_-./1-x%28y%29.json"
+    await client.putObject(key, BUCKET, name, 'body')
+    assert.deepEqual([...(s3.buckets.get(BUCKET)?.keys() ?? [])], [name])
+    assert.equal(await client.objectExists(key, BUCKET, name), true)
+    assert.equal(String(await client.getObject(key, BUCKET, name)), 'body')
+    const prefix = name.slice(0, 14)
+    assert.deepEqual(await client.listObjects(key, BUCKET, prefix), [name])
+    await client.deleteObject(key, BUCKET, name)
+    assert.deepEqual(await client.listObjects(key, BUCKET, ''), [])
+    // A signature that differs is refused, so the check is one:
+    const { fetchFn } = s3
+    const twisted = spacesClient({
+      endpoint: ENDPOINT,
+      region: REGION,
+      fetchFn: async (input, init) =>
+        await fetchFn(new URL('x', input as URL), init)
+    })
+    await assert.rejects(twisted.getObject(key, BUCKET, name), /answered 403$/)
+  })
+
+  it('sets the one lifecycle rule and reads it back', async () => {
+    const { s3, client } = setup()
+    const rule: LifecycleRule = { prefix: 'swept/', days: 30 }
+    await assert.rejects(client.getLifecycle(key, BUCKET), /answered 404$/)
+    await client.createBucket(key, BUCKET)
+    assert.deepEqual(await client.getLifecycle(key, BUCKET), [])
+    await client.setLifecycle(key, BUCKET, rule)
+    assert.deepEqual(await client.getLifecycle(key, BUCKET), [rule])
+    assert.match(
+      s3.lifecycles.get(BUCKET) ?? '',
+      /<Prefix>swept\/<\/Prefix>.*<Days>30<\/Days>/
+    )
+
+    // The same body with another sum, or none, is refused:
+    const { fetchFn } = s3
+    for (const sum of [undefined, 'AAAA']) {
+      const wrong = spacesClient({
+        endpoint: ENDPOINT,
+        region: REGION,
+        fetchFn: async (input, init = {}) => {
+          const url = input as URL
+          const body = init.body as string
+          const headers = signRequest({
+            ...{ method: 'PUT', url, body, key, region: REGION },
+            headers: sum == null ? {} : { 'content-md5': sum }
+          })
+          return await fetchFn(input, { ...init, headers })
+        }
+      })
+      await assert.rejects(
+        wrong.setLifecycle(key, BUCKET, rule),
+        /answered 400$/
+      )
+    }
+  })
+
+  it('tells a lifecycle rule that it does not know', async () => {
+    const { s3, client } = setup()
+    await client.createBucket(key, BUCKET)
+    const read = async (rules: string): Promise<unknown> => {
+      s3.lifecycles.set(
+        BUCKET,
+        `<?xml version="1.0"?>\n<LifecycleConfiguration xmlns="x">${rules}</LifecycleConfiguration>`
+      )
+      return await client.getLifecycle(key, BUCKET)
+    }
+    const status = '<Status>Enabled</Status>'
+    const days = '<Expiration>\n<Days>7</Days></Expiration>'
+    const known = { prefix: 'a/', days: 7 }
+    // In any order, and with the older form of a prefix:
+    assert.deepEqual(
+      await read(
+        `<Rule>${days}<ID>x</ID>${status} <Prefix>a/</Prefix></Rule>
+        <Rule><Filter><Prefix>a/</Prefix></Filter>${status}${days}</Rule>`
+      ),
+      [known, known]
+    )
+    const prefix = '<Filter><Prefix>a/</Prefix></Filter>'
+    for (const rule of [
+      `${prefix}<Status>Disabled</Status>${days}`,
+      `${prefix}${status}`,
+      `${status}${days}`,
+      `${prefix}${status}${days}<AbortIncompleteMultipartUpload/>`,
+      `<Filter><Tag><Key>a</Key></Tag></Filter>${status}${days}`
+    ]) {
+      assert.deepEqual(await read(`<Rule>${rule}</Rule>`), [undefined], rule)
+    }
+    s3.lifecycles.set(BUCKET, '<html></html>')
+    await assert.rejects(client.getLifecycle(key, BUCKET), {
+      name: 'HarnessFault'
+    })
+  })
+
+  it('says that a limited key may not touch the rules', async () => {
+    const { s3, client } = setup()
+    const limited = { accessKey: 'DOFAKEACCESS02', secretKey: 'fake-limited' }
+    s3.keys.set(limited.accessKey, {
+      secret: limited.secretKey,
+      bucket: BUCKET
+    })
+    await client.createBucket(key, BUCKET)
+    const refused = { status: 403, message: /lifecycle rules? answered 403$/ }
+    await assert.rejects(client.getLifecycle(limited, BUCKET), refused)
+    await assert.rejects(
+      client.setLifecycle(limited, BUCKET, { prefix: 'a/', days: 1 }),
+      refused
+    )
+  })
+
   it('refuses a list that is not whole', async () => {
     const { s3, client } = setup()
     s3.buckets.set(BUCKET, new Map())
@@ -431,6 +528,104 @@ describe('spacesClient', () => {
       name: 'HarnessFault'
     })
     assert.equal(writes, 1)
+  })
+
+  it('cuts a try off that gets no answer, or no end of one, and tries again', async () => {
+    const hang = async (signal?: AbortSignal | null): Promise<never> =>
+      await new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          reject(signal.reason)
+        })
+      })
+    for (const how of ['no answer', 'no end'] as const) {
+      let calls = 0
+      const client = spacesClient({
+        endpoint: ENDPOINT,
+        region: REGION,
+        fetchFn: (async (_input, init) => {
+          if (++calls > 1) return new Response('there')
+          if (how === 'no answer') return await hang(init?.signal)
+          const body = new ReadableStream({
+            start: async controller => {
+              await hang(init?.signal).catch((error: unknown) => {
+                controller.error(error)
+              })
+            }
+          })
+          return new Response(body)
+        }) as typeof fetch,
+        retryMs: 0,
+        limitMs: 20
+      })
+      // A timer of its own, since that of the limit keeps no process alive:
+      const alive = setTimeout(() => {}, 5000)
+      assert.equal(String(await client.getObject(key, BUCKET, 'x')), 'there')
+      assert.equal(calls, 2, how)
+      calls = 0
+      await assert.rejects(client.putObject(key, BUCKET, 'x', 'y'), {
+        name: 'HarnessFault'
+      })
+      clearTimeout(alive)
+    }
+  })
+
+  it('has no limit unless it is given one', async () => {
+    let signal: unknown
+    const client = spacesClient({
+      endpoint: ENDPOINT,
+      region: REGION,
+      fetchFn: (async (_input, init) => {
+        signal = init?.signal
+        return new Response('there')
+      }) as typeof fetch
+    })
+    await client.getObject(key, BUCKET, 'x')
+    assert.equal(signal, undefined)
+  })
+
+  it('writes and deletes again through a dropped connection or a 5xx when it is asked to', async () => {
+    const { s3, client } = setup()
+    await client.createBucket(key, BUCKET)
+    for (const broken of ['drop', 'busy']) {
+      let left = 2
+      const flaky = spacesClient({
+        endpoint: ENDPOINT,
+        region: REGION,
+        fetchFn: (async (input, init) => {
+          if (left-- <= 0) return await s3.fetchFn(input, init)
+          if (broken === 'drop') throw new Error('fetch failed')
+          return new Response('', { status: 503 })
+        }) as typeof fetch,
+        retryMs: 0
+      })
+      const put = async (retries: boolean): Promise<void> => {
+        await flaky.putObject(key, BUCKET, 'x', broken, undefined, { retries })
+      }
+      await put(true)
+      assert.equal(String(await client.getObject(key, BUCKET, 'x')), broken)
+      left = 1
+      await assert.rejects(put(false), { name: 'HarnessFault' })
+
+      // And so a delete, which finds nothing when an earlier try arrived:
+      left = 1
+      await assert.rejects(flaky.deleteObject(key, BUCKET, 'x'), {
+        name: 'HarnessFault'
+      })
+      left = 2
+      await flaky.deleteObject(key, BUCKET, 'x', { retries: true })
+      assert.equal(await client.getObject(key, BUCKET, 'x'), undefined)
+      left = 1
+      await flaky.deleteObject(key, BUCKET, 'x', { retries: true })
+    }
+    // A refusal is no such thing:
+    const wrong = { accessKey: key.accessKey, secretKey: 'not-the-secret' }
+    const before = s3.requests.length
+    const options = { retries: true }
+    await assert.rejects(
+      client.putObject(wrong, BUCKET, 'x', 'y', undefined, options),
+      { message: 'writing x answered 403' }
+    )
+    assert.equal(s3.requests.length, before + 1)
   })
 
   it('throws on a 403', async () => {

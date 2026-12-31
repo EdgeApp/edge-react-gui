@@ -1539,9 +1539,10 @@ when it is not known. The same key listed twice has its payments told once.
 | `dust`      | it holds too little to pay a fee, or less than the chain takes. `dust` says what is left                                  | deletes the key             |
 | `failed`    | it is not finished. `reason` says why. `sent` still has what was sent                                                     | keeps the key: see `reason` |
 
-**Nothing else is a ground to delete a key**: no line of a log or of the ledger,
-and no block explorer. Nor is one of these answers, when anybody moved the key's
-money by hand. See [a key that is kept](#a-key-that-is-kept).
+**Nothing else is a ground for a program to delete a key**: no line of a log or
+of the ledger, and no block explorer. Nor is one of these answers, when a person
+moved the key's money by hand, or while a caller's own sweep of it is in no
+block. See [a key that is kept](#a-key-that-is-kept).
 
 A `recovered` key can have `dust` too, such as the rest of a token that grows by
 itself. It is what the last look at the wallet left, also when the service could
@@ -1582,9 +1583,12 @@ something, or may have, it answers 200, and each key that it did not finish is
 `failed` with that reason, or with `unresolved` for a payment that may have been
 sent. `sent` has what was sent, so read it before you call again.
 
-A caller that sweeps a key itself, and not with `recover`, keeps that key for
-good. The service does not know that sweep, and answers `empty` as soon as the
-key shows nothing, also when the chain drops the sweep later.
+A caller that sweeps a key itself, and not with `recover`, waits until that sweep
+is in a block. Then it calls `recover`, and deletes the key on `recovered`,
+`empty` or `dust`. Never before: the service does not know that sweep, and
+answers `empty` as soon as the key shows nothing, also when the chain drops the
+sweep later. When the caller is gone before it saw the sweep in a block, it
+keeps the key, and a person looks for the sweep in a block explorer.
 
 For `privateKeys` the pool account keeps the key, so `recovered` does not wait
 for a block. A payment that is dropped after that is
@@ -1621,16 +1625,23 @@ If calling at once does not end it, [set the key aside](#a-key-that-is-kept).
 #### A key that is kept
 
 Keep a key until a `recover` call answers `recovered`, `empty` or `dust` for it.
-**One whose money anybody moved by hand is kept for good**, whatever a later
-`recover` answers. To set a key aside, move its file out of the folder that the
+**One whose money a person moved by hand is kept for good**, whatever a later
+`recover` answers. That is not so for a key that the calling program swept
+itself: see [above](#what-recover-answers). To set a key aside, move its file out of the folder that the
 client calls with, to a place kept for such keys, with a note of its chain, the
 date and which of these it is:
 
 - **Its wallet does not load, and a person archived it:** do not call with it until
   [that wallet loads again](#a-wallet-that-will-not-load).
-- **Another format, or a history of more than 45 minutes:** the service cannot end
-  this key. Its money can only be moved by hand, by somebody who knows that
-  wallet, with the service stopped.
+- **Another format or coin type:** look first whether the file has the `format`
+  and the `coinType` that Edge gave the wallet. When one is missing, put it back
+  and call again. Otherwise the service cannot end this key. Its money can only
+  be moved by hand, by somebody who knows that wallet, with the service stopped.
+- **`not a wallet type of the pool`:** the settings have no such chain.
+  [Add it](#add-another-chain), and call with the key again.
+- **`no seed or key to import`:** look whether `privateKeys` is all that Edge gave
+  for the wallet, and whether `walletType` is that wallet's. If both are right,
+  the service cannot end this key either.
 - **A `wif`:** the service does nothing by itself, so call with it again every few
   days until one of the three answers comes.
 - **Any other:** call with it again at any later time. When the pool account has

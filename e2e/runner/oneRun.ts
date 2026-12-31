@@ -152,6 +152,32 @@ const SECRET_FIELD = /(?:key|mnemonic)$/i
 /** The one with such a name that is not: Solana's address. */
 const PUBLIC_FIELD = 'publicKey'
 
+/**
+ * Remembers each secret in a wallet's raw keys, for redaction and as a key that
+ * the run's files are searched for, and its public key. Answers how many secrets
+ * it found, and which fields it could not remember, by name and never by value.
+ */
+export function rememberRawKeys(raw: Record<string, unknown>): {
+  secrets: number
+  refused: string[]
+} {
+  let secrets = 0
+  const refused: string[] = []
+  for (const [name, value] of Object.entries(raw)) {
+    if (typeof value !== 'string') continue
+    if (name === PUBLIC_FIELD) remember(value)
+    else if (SECRET_FIELD.test(name)) {
+      try {
+        rememberRunKey(value)
+        ++secrets
+      } catch (error) {
+        refused.push(`${name}: ${errorMessage(error)}`)
+      }
+    }
+  }
+  return { secrets, refused }
+}
+
 /** The version byte of an XRP family seed, which makes it start with `s`. */
 const FAMILY_SEED_VERSION = 0x21
 const FAMILY_SEED_BYTES = 16
@@ -239,18 +265,7 @@ export function makeOneRunKeys(deps: OneRunKeysDeps): OneRunKeys {
       'get-raw-private-key',
       `--wallet-id=${walletId}`
     ])
-    const refused: string[] = []
-    for (const [name, value] of Object.entries(raw)) {
-      if (typeof value !== 'string') continue
-      if (name === PUBLIC_FIELD) remember(value)
-      else if (SECRET_FIELD.test(name)) {
-        try {
-          rememberRunKey(value)
-        } catch (error) {
-          refused.push(`${name}: ${errorMessage(error)}`)
-        }
-      }
-    }
+    const { refused } = rememberRawKeys(raw)
     if (refused.length > 0) {
       throw failed(
         `get-raw-private-key of ${walletType}, ${refused.join('; ')}`
@@ -354,12 +369,14 @@ export function makeOneRunKeys(deps: OneRunKeysDeps): OneRunKeys {
 }
 
 /**
- * Looks for every one-run seed and private key in each file under a
- * directory, and in the files' names, in any case of its letters. Says how
- * many files it read and how many keys it found, and answers, for the reason
- * the run failed, which files have one and which it could not read, a link
- * among them, since none is followed: the rest are searched all the same. Names only, never what was found. Answers
- * nothing when all is well, and says nothing when the run made no key.
+ * Looks for every private key and seed that this process met, those of funded
+ * and borrowed wallets too (`rememberRunKey`), in each file under a directory,
+ * and in the files' names, in any case of its letters. Says how many files it
+ * read and how many keys it found, and answers, for the reason the run failed,
+ * which files have one and which it could not read, a link among them, since
+ * none is followed: the rest are searched all the same. Names only, never what
+ * was found. Answers nothing when all is well, and says nothing when the run
+ * made no key.
  */
 export function findRunKeys(
   dir: string,

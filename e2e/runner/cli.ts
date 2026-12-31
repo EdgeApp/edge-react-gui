@@ -36,6 +36,9 @@
 //   world verify <secret world> --stack <id|handle file>
 //                                   restores that blob on a stack and signs in;
 //                                   e2e/cli.ts builds and verifies the public worlds
+//   escrow sweep [--since <ISO>] [--dry-run] | --stuck <folder> [--dry-run]
+//                                   brings home the money that funded scenarios left (escrowCli.ts)
+//   escrow setup                    sets the escrow bucket's lifecycle rule, once
 //   secrets check                   both Mason keys and the testing secrets, by name
 //
 // Every command reaches Mason with the developer's own two keys (mason.ts):
@@ -88,6 +91,7 @@ import {
 } from './devices'
 import { buildEdgeCli } from './edgeCli'
 import { Blocked, errorLine, EXIT_CODES, statusOf } from './errors'
+import { type EscrowCommandDeps, setUpEscrow, sweepEscrow } from './escrowCli'
 import {
   execFile,
   execInherit,
@@ -188,13 +192,15 @@ export interface CliDeps {
   /** Opens the master with a key (masonClient.ts; tests shorten its waits). */
   openMaster?: typeof openMaster
   /** Makes the S3 client for a Space (tests answer a fake). */
-  s3For?: (space: Space) => SpacesClient
+  s3For?: (space: Space, limitMs?: number) => SpacesClient
   /** Where `stack up` and `stack image` listen for signals (`process`, by default). */
   signals?: RunSignals
   /** Overrides parts of `run`'s dependencies. */
   run?: Partial<RunDeps>
   /** Overrides parts of `lanes run`'s dependencies. */
   lanes?: Partial<LanesDeps>
+  /** Overrides parts of `escrow`'s dependencies. */
+  escrow?: Partial<EscrowCommandDeps>
   /** Overrides parts of `world`'s dependencies. */
   world?: Partial<SecretWorldDeps>
   /** The checkout the runner runs: its own, unless a test names a fixture's. */
@@ -221,6 +227,9 @@ export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--su
        e2e stack check egress --stack <id|handle file>
        e2e world capture <world> --stack <id|handle file> --secret --accounts <file> [--as <name>]
        e2e world verify <secret world> --stack <id|handle file>
+       e2e escrow sweep [--since <ISO>] [--dry-run]
+       e2e escrow sweep --stuck <folder> [--dry-run]
+       e2e escrow setup
        e2e secrets check
 The runner runs the checkout it is in. Every command reaches Mason with your work key (MASON_API_KEY with MASON_URL and MASON_PIN,
 or a mason login target) and reads the testing secrets with your tester key (MASON_SECRETS_KEY).`
@@ -384,9 +393,10 @@ export function wiringOf(env: NodeJS.ProcessEnv, deps: CliDeps): Wiring {
 }
 
 /** The S3 client for a Space. */
-const s3Of = (deps: CliDeps): ((space: Space) => SpacesClient) =>
+const s3Of = (deps: CliDeps): NonNullable<CliDeps['s3For']> =>
   deps.s3For ??
-  (space => spacesClient({ endpoint: space.endpoint, region: space.region }))
+  (({ endpoint, region }, limitMs) =>
+    spacesClient({ endpoint, region, limitMs }))
 
 /** The module cache: the developer's own GitHub access over SSH. */
 export function cacheOf(
@@ -1154,6 +1164,28 @@ export async function main(
     }
     if (group === 'world')
       return await worldCommand(args.slice(1), config, wiring, deps, print, env)
+    if (group === 'escrow') {
+      const isSweep = command === 'sweep'
+      const known = isSweep ? ['since', 'dry-run', 'stuck'] : []
+      const { positional, flags } = parseArgs(rest, known)
+      if (positional.length > 0 || (!isSweep && command !== 'setup'))
+        throw new Blocked(USAGE)
+      const escrowDeps: EscrowCommandDeps = {
+        secrets: wiring.secrets,
+        s3For: s3Of(deps),
+        env,
+        say: print,
+        ...deps.escrow
+      }
+      if (isSweep)
+        return await sweepEscrow(escrowDeps, {
+          since: flags.since,
+          dryRun: flags['dry-run'] === 'true',
+          stuck: flags.stuck
+        })
+      await setUpEscrow(escrowDeps)
+      return 0
+    }
     if (group === 'secrets' && command === 'check') {
       if (parseArgs(rest, []).positional.length > 0) throw new Blocked(USAGE)
       return await secretsCheck(wiring, env, print)

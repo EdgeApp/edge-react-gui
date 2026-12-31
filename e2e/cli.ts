@@ -40,6 +40,7 @@ export const RUNNER_COMMANDS = [
   'builds',
   'devices',
   'goldens',
+  'escrow',
   'secrets'
 ]
 

@@ -1,6 +1,8 @@
-// A Space (the testing bucket, the Edge dev Space) over the S3 protocol. Its
-// key, bucket and region come from the testing secrets' Mason project
-// (testingSecrets.ts); this client names none of them.
+// A Space (the testing bucket, the Edge dev Space, the escrow's) over the S3
+// protocol. Its key, bucket and region come from the testing secrets' Mason
+// project (testingSecrets.ts); this client names none of them. `escrow setup`
+// alone reads and writes a bucket's lifecycle rules, with a key from its
+// caller's environment.
 
 import { createHash, createHmac } from 'node:crypto'
 
@@ -16,8 +18,19 @@ const sha256 = (data: string | Buffer): string =>
 const hmac = (key: string | Buffer, text: string): Buffer =>
   createHmac('sha256', key).update(text).digest()
 
+/**
+ * A text with each character percent-encoded that Signature Version 4 wants
+ * so, which is all but letters, digits and `-_.~`. `encodeURIComponent` leaves
+ * five more, and a path that has one of them gets another signature there.
+ */
+export const encodeStrictly = (text: string): string =>
+  encodeURIComponent(text).replace(
+    /[!'()*]/g,
+    char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  )
+
 const encodePath = (path: string): string =>
-  path.split('/').map(encodeURIComponent).join('/')
+  path.split('/').map(encodeStrictly).join('/')
 
 const ENTITIES: Record<string, string> = {
   amp: '&',
@@ -71,7 +84,7 @@ export function signRequest(options: {
   }
   const names = Object.keys(signed).sort()
   const query = [...url.searchParams.entries()]
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .map(([k, v]) => `${encodeStrictly(k)}=${encodeStrictly(v)}`)
     .sort()
     .join('&')
   const canonical = [
@@ -102,6 +115,59 @@ export function signRequest(options: {
   }
 }
 
+/** A Space that answered, and not with what was asked for. */
+export class SpaceRefusal extends Error {
+  constructor(what: string, readonly status: number) {
+    super(`${what} answered ${status}`)
+  }
+}
+
+/** One of a bucket's lifecycle rules, as far as this client knows them. */
+export interface LifecycleRule {
+  prefix: string
+  /** After how many days an object under the prefix is deleted. */
+  days: number
+}
+
+/** A rule's parts that this client writes, and so can read. */
+const RULE = new RegExp(
+  [
+    '^(?:<ID>[^<]*</ID>)?',
+    '(?:<Filter><Prefix>([^<]*)</Prefix></Filter>|<Prefix>([^<]*)</Prefix>)',
+    '<Status>Enabled</Status>',
+    '<Expiration><Days>(\\d+)</Days></Expiration>$'
+  ].join('')
+)
+
+/** Reads the rules, each `undefined` that is of any other form. */
+function lifecycleRulesOf(xml: string): Array<LifecycleRule | undefined> {
+  const rules = xml.replace(/>\s+</g, '><').split('<Rule>').slice(1)
+  return rules.map(text => {
+    // The parts can come in any order:
+    const parts = text.split('</Rule>')[0]
+    const sorted = ['ID', 'Filter', 'Prefix', 'Status', 'Expiration']
+      .map(name => {
+        const [part = ''] =
+          new RegExp(`(?<!<Filter>)<${name}>.*?</${name}>`).exec(parts) ?? []
+        return part
+      })
+      .join('')
+    const match = RULE.exec(sorted)
+    if (match == null || sorted.length !== parts.length) return undefined
+    const [, filtered, bare, days] = match
+    return { prefix: filtered ?? bare, days: Number(days) }
+  })
+}
+
+export interface PutOptions {
+  acl?: 'private' | 'public-read'
+  /**
+   * Tries again through a dropped connection or a 5xx, as a read does: for an
+   * object that only its writer knows, and reads back.
+   */
+  retries?: boolean
+}
+
 export interface SpacesClient {
   /** True when the bucket exists (asked unsigned: a missing bucket answers 404 to anyone). */
   bucketExists: (bucket: string) => Promise<boolean>
@@ -119,7 +185,7 @@ export interface SpacesClient {
     object: string,
     body: string | Buffer,
     contentType?: string,
-    options?: { acl?: 'private' | 'public-read' }
+    options?: PutOptions
   ) => Promise<void>
   /** A signed HEAD: true for 200, false for 404; anything else throws. */
   objectExists: (
@@ -127,13 +193,33 @@ export interface SpacesClient {
     bucket: string,
     object: string
   ) => Promise<boolean>
-  deleteObject: (key: SpaceKey, bucket: string, object: string) => Promise<void>
+  /** Deletes an object, or finds it gone. With `retries` as `PutOptions` has it. */
+  deleteObject: (
+    key: SpaceKey,
+    bucket: string,
+    object: string,
+    options?: Pick<PutOptions, 'retries'>
+  ) => Promise<void>
   /** Every object name under a prefix, however many pages they take. */
   listObjects: (
     key: SpaceKey,
     bucket: string,
     prefix: string
   ) => Promise<string[]>
+  /**
+   * The bucket's lifecycle rules, none when it has none. One that is more or
+   * other than a `LifecycleRule` is `undefined`.
+   */
+  getLifecycle: (
+    key: SpaceKey,
+    bucket: string
+  ) => Promise<Array<LifecycleRule | undefined>>
+  /** Writes the bucket's one rule, in place of all that it has. */
+  setLifecycle: (
+    key: SpaceKey,
+    bucket: string,
+    rule: LifecycleRule
+  ) => Promise<void>
 }
 
 /** Answers an S3 client for one Spaces endpoint. */
@@ -141,14 +227,24 @@ export function spacesClient(options: {
   endpoint: string
   region: string
   fetchFn?: typeof fetch
-  /** Read attempts on a dropped connection or a 5xx. */
+  /**
+   * Attempts of a read, and of a write or a delete with `retries`, on a dropped
+   * connection or a 5xx.
+   */
   readTries?: number
-  /** The pause before the first retry of a read; it doubles after each. */
+  /** The pause before the first retry; it doubles after each. */
   retryMs?: number
+  /**
+   * How long one try may take, its answer included. One that is cut off is as
+   * one on a dropped connection: what it wrote may be there. With none, a large
+   * file has all the time that it needs.
+   */
+  limitMs?: number
 }): SpacesClient {
   const {
     endpoint,
     region,
+    limitMs,
     fetchFn = fetch,
     readTries = 4,
     retryMs = 2000
@@ -161,6 +257,7 @@ export function spacesClient(options: {
       query?: string
       body?: string | Buffer
       headers?: Record<string, string>
+      retries?: boolean
     } = {}
   ): Promise<{ status: number; body: Buffer }> => {
     const { query = '', body = '', headers = {} } = extra
@@ -170,9 +267,10 @@ export function spacesClient(options: {
         ? headers
         : signRequest({ method, url, body, key, region, headers })
     // Reads are retried through a dropped connection or a 5xx; a write is
-    // tried once. Spaces failing is the infrastructure's fault, not the
-    // test's: a harness error, naming the call.
-    const tries = method === 'GET' || method === 'HEAD' ? readTries : 1
+    // tried once, unless its caller says otherwise. Spaces failing is the
+    // infrastructure's fault, not the test's: a harness error, naming the call.
+    const { retries = method === 'GET' || method === 'HEAD' } = extra
+    const tries = retries ? readTries : 1
     let last = ''
     for (let i = 0; i < tries; ++i) {
       if (i > 0)
@@ -180,9 +278,11 @@ export function spacesClient(options: {
           setTimeout(resolve, retryMs * 2 ** (i - 1))
         )
       let response: Response
+      let answer: Buffer
       try {
         response = await fetchFn(url, {
           method,
+          signal: limitMs == null ? undefined : AbortSignal.timeout(limitMs),
           // Signed again each try: the signature carries the time.
           headers:
             i === 0 || key == null
@@ -190,27 +290,23 @@ export function spacesClient(options: {
               : signRequest({ method, url, body, key, region, headers }),
           body: body === '' || body.length === 0 ? undefined : body
         })
+        answer = Buffer.from(await response.arrayBuffer())
       } catch (error) {
         last = (error as Error).message
         continue
       }
       if (response.status >= 500) {
         last = `answered ${response.status}`
-        await response.arrayBuffer()
         continue
       }
-      return {
-        status: response.status,
-        body: Buffer.from(await response.arrayBuffer())
-      }
+      return { status: response.status, body: answer }
     }
     throw new HarnessFault(
       `Spaces ${method} ${url.host}${url.pathname} failed: ${last}`
     )
   }
   const need = (answer: { status: number }, what: string): void => {
-    if (answer.status >= 300)
-      throw new Error(`${what} answered ${answer.status}`)
+    if (answer.status >= 300) throw new SpaceRefusal(what, answer.status)
   }
   return {
     bucketExists: async bucket =>
@@ -235,6 +331,7 @@ export function spacesClient(options: {
       need(
         await call(key, 'PUT', `${bucket}/${object}`, {
           body,
+          retries: options.retries,
           headers: {
             'content-type': contentType,
             'x-amz-acl': options.acl ?? 'private'
@@ -249,8 +346,10 @@ export function spacesClient(options: {
       if (answer.status === 200) return true
       throw new Error(`checking ${object} answered ${answer.status}`)
     },
-    deleteObject: async (key, bucket, object) => {
-      const answer = await call(key, 'DELETE', `${bucket}/${object}`)
+    deleteObject: async (key, bucket, object, { retries } = {}) => {
+      const answer = await call(key, 'DELETE', `${bucket}/${object}`, {
+        retries
+      })
       if (answer.status !== 404) need(answer, `deleting ${object}`)
     },
     listObjects: async (key, bucket, prefix) => {
@@ -258,11 +357,9 @@ export function spacesClient(options: {
       let token: string | undefined
       for (;;) {
         const next: string =
-          token == null
-            ? ''
-            : `&continuation-token=${encodeURIComponent(token)}`
+          token == null ? '' : `&continuation-token=${encodeStrictly(token)}`
         const answer = await call(key, 'GET', bucket, {
-          query: `?list-type=2&prefix=${encodeURIComponent(prefix)}${next}`
+          query: `?list-type=2&prefix=${encodeStrictly(prefix)}${next}`
         })
         need(answer, `listing ${bucket}/${prefix}`)
         const page = answer.body.toString('utf8')
@@ -278,6 +375,44 @@ export function spacesClient(options: {
         }
         token = following
       }
+    },
+    getLifecycle: async (key, bucket) => {
+      const answer = await call(key, 'GET', bucket, { query: '?lifecycle' })
+      const xml = answer.body.toString('utf8')
+      // A bucket that is missing is a 404 too:
+      if (
+        answer.status === 404 &&
+        elementsOf(xml, 'Code')[0] === 'NoSuchLifecycleConfiguration'
+      ) {
+        return []
+      }
+      need(answer, "reading the bucket's lifecycle rules")
+      if (!/<LifecycleConfiguration[\s/>]/.test(xml)) {
+        throw new HarnessFault(
+          "reading the bucket's lifecycle rules answered something else"
+        )
+      }
+      return lifecycleRulesOf(xml)
+    },
+    setLifecycle: async (key, bucket, { prefix, days }) => {
+      const body = [
+        '<LifecycleConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">',
+        `<Rule><ID>expire-${prefix.replace(/\W/g, '')}</ID>`,
+        `<Filter><Prefix>${prefix}</Prefix></Filter><Status>Enabled</Status>`,
+        `<Expiration><Days>${days}</Days></Expiration></Rule>`,
+        '</LifecycleConfiguration>'
+      ].join('')
+      need(
+        await call(key, 'PUT', bucket, {
+          query: '?lifecycle',
+          body,
+          headers: {
+            'content-md5': createHash('md5').update(body).digest('base64'),
+            'content-type': 'application/xml'
+          }
+        }),
+        "writing the bucket's lifecycle rule"
+      )
     }
   }
 }

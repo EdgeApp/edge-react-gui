@@ -32,7 +32,7 @@ import {
   type Remote
 } from '../exec'
 import { LIVE_STATES, type MachineState } from '../machines'
-import type { SpaceKey, SpacesClient } from '../spaces'
+import type { LifecycleRule, SpaceKey, SpacesClient } from '../spaces'
 import { checkoutCaptchaPath } from '../stacks/captcha'
 import type { AcmeClient } from '../stacks/certs'
 import { pairNameOf, POOL } from '../stacks/names'
@@ -299,56 +299,90 @@ export const notInMason = (name: string, masonName: string): Blocked =>
     `secret ${name} is not among Mason's fixture-project secrets (${masonName})`
   )
 
+interface FakePut {
+  name: string
+  contentType?: string
+  acl: string
+  /** Only when the caller wants it tried again. */
+  retries?: true
+}
+
 export function fakeSpaces(): SpacesClient & {
   objects: Map<string, Buffer>
   buckets: Set<string>
   /** Every write, with its content type and ACL. */
-  puts: Array<{ name: string; contentType?: string; acl: string }>
+  puts: FakePut[]
+  /** Every object read. */
+  gets: string[]
+  /** The rules, by bucket. */
+  lifecycles: Map<string, Array<LifecycleRule | undefined>>
+  /**
+   * Runs before each call that a key signs, with its method and the object, the
+   * prefix or `?lifecycle`. One that throws has the call fail with nothing done.
+   */
+  onCall: (method: string, name: string) => void
 } {
   const objects = new Map<string, Buffer>()
   const buckets = new Set<string>(['fixture-bucket'])
-  const puts: Array<{ name: string; contentType?: string; acl: string }> = []
-  const need = (key: SpaceKey): void => {
+  const puts: FakePut[] = []
+  const gets: string[] = []
+  const lifecycles = new Map<string, Array<LifecycleRule | undefined>>()
+  const need = (key: SpaceKey, method: string, name: string): void => {
     if (key.accessKey === '' || key.secretKey === '')
       throw new Error('unsigned')
+    spaces.onCall(method, name)
   }
-  return {
+  const spaces: ReturnType<typeof fakeSpaces> = {
     objects,
     buckets,
     puts,
+    gets,
+    lifecycles,
+    onCall: () => {},
     bucketExists: async bucket => buckets.has(bucket),
     createBucket: async (key, bucket) => {
-      need(key)
+      need(key, 'PUT', '')
       buckets.add(bucket)
     },
     getObject: async (key, bucket, object) => {
-      need(key)
+      need(key, 'GET', object)
+      gets.push(`${bucket}/${object}`)
       return objects.get(`${bucket}/${object}`)
     },
     putObject: async (key, bucket, object, body, contentType, options) => {
-      need(key)
+      need(key, 'PUT', object)
       puts.push({
         name: `${bucket}/${object}`,
         contentType,
-        acl: options?.acl ?? 'private'
+        acl: options?.acl ?? 'private',
+        ...(options?.retries === true ? { retries: true } : {})
       })
       objects.set(`${bucket}/${object}`, Buffer.from(body))
     },
     objectExists: async (key, bucket, object) => {
-      need(key)
+      need(key, 'HEAD', object)
       return objects.has(`${bucket}/${object}`)
     },
     deleteObject: async (key, bucket, object) => {
-      need(key)
+      need(key, 'DELETE', object)
       objects.delete(`${bucket}/${object}`)
     },
     listObjects: async (key, bucket, prefix) => {
-      need(key)
+      need(key, 'LIST', prefix)
       return [...objects.keys()]
         .filter(name => name.startsWith(`${bucket}/${prefix}`))
         .map(name => name.slice(bucket.length + 1))
+    },
+    getLifecycle: async (key, bucket) => {
+      need(key, 'GET', '?lifecycle')
+      return lifecycles.get(bucket) ?? []
+    },
+    setLifecycle: async (key, bucket, rule) => {
+      need(key, 'PUT', '?lifecycle')
+      lifecycles.set(bucket, [rule])
     }
   }
+  return spaces
 }
 
 // node-forge comes with acme-client and has no types here:

@@ -42,6 +42,9 @@ npm run -s e2e -- lanes run --lanes <lane>,… --surface ios-app|android-app [--
 npm run -s e2e -- devices                    # the test devices' phones, classes and holders
 npm run -s e2e -- goldens merge --from <stage> --to <stage> [--dry-run]
 npm run -s e2e -- goldens drop --stage <stage>
+npm run -s e2e -- escrow sweep [--since <ISO>] [--dry-run]   # bring home the money that funded scenarios left
+npm run -s e2e -- escrow sweep --stuck <folder> [--dry-run]
+npm run -s e2e -- escrow setup               # the escrow bucket's lifecycle rule, once
 npm run -s e2e -- build [--with <module>=<ref>…] [--production]
 npm run -s e2e -- builds prune               # delete e2e-build_* branches older than 14 days
 npm run -s e2e -- stack image                # make the stack image if it is missing
@@ -140,9 +143,9 @@ writes none of them to disk.
 | `DEV_SPACE`           | Space JSON, as above                                          | a build that packs a module locally                                                                           |
 | `IP_API`              | the ip-api key a stack's servers use                          | `stack up`, and a run that brings its own stack                                                               |
 | `PUSH_FIREBASE_ADMIN` | a Firebase service account's JSON key, FCM only               | `stack up --push deliver`, and a run of a deliver scenario that brings its own stack                          |
-| `E2E_POOL_URL`        | JSON `{ url, pin }` of the fund pool's service                | the client of the fund pool, which no command opens yet                                                       |
+| `E2E_POOL_URL`        | JSON `{ url, pin }` of the fund pool's service                | the `escrow` commands but `setup`                                                                             |
 | `E2E_POOL_KEY`        | the runner's client key of that service                       | the same                                                                                                      |
-| `E2E_ESCROW_SPACE`    | Space JSON, as above, of the private escrow bucket            | nothing yet                                                                                                   |
+| `E2E_ESCROW_SPACE`    | Space JSON, as above, of the private escrow bucket            | the `escrow` commands                                                                                         |
 
 `stack down`, `status`, `reap`, `handle`, `ssh` and `image` fetch none, so
 they run with the work key alone. A secret a spec declares is read from the
@@ -151,8 +154,8 @@ is not among Mason's <secrets project> secrets (IP_API)`.
 
 Of the [fund pool's service](../fundPool/README.md), `url` is its `https:`
 origin with no path, and `pin` is its certificate's: `sha256//` and 32 bytes of
-base64. The escrow bucket is for the keys of funded wallets and nothing else, and its
-Space key is limited to it. A value that does not fit blocks, naming
+base64. The escrow bucket holds the keys of funded scenarios and nothing else,
+and its Space key is limited to it. A value that does not fit blocks, naming
 the secret and the field at fault and never the value. The service's address,
 pin and client key and the escrow bucket's name are hidden like any secret, in
 all that the runner prints and writes.
@@ -1150,6 +1153,202 @@ as a harness error. The phone leased under the `label` it names is released
 and the stack it names is taken down, both before another lane takes its
 place. When it names no stack, the lane may have left one that was still
 coming up: `stack status` lists it.
+
+## Escrow
+
+Real money on a scenario's wallets would die with its stack. So the keys of each
+such wallet belong in a private bucket, the escrow, from before any money moves
+until it is home. No scenario puts one there yet: these are the folders, and the
+commands that bring home what they hold.
+
+```
+open/<UTC time>-<lane>-<surface>/run.json
+open/<…>/<wallet type without "wallet:">/<n>-<URI-encoded name>.json
+swept/<…>/run.json
+stuck/<…>/…
+```
+
+There is one folder for each scenario. `run.json` is written first and never
+holds a key: it says what each key is, what was paid to it, and what the
+scenario sent and swapped. Every write is read back. **Only the
+[fund pool](../fundPool/README.md) brings money home**, through its `recover`
+route, and a key is deleted only on that route's word for that very key. A
+folder whose keys are all gone moves to `swept/` as its `run.json` alone.
+
+### Bring home what is left
+
+```sh
+npm run -s e2e -- escrow sweep --dry-run
+npm run -s e2e -- escrow sweep
+```
+
+`escrow sweep` brings home what is in the escrow. It works on all folders at the same
+time, sends the pool no request after 45 minutes, also no repeat of one, and
+leaves the rest for the next sweep. The last request can take 50 minutes, so a
+sweep ends after about 95. `--dry-run` says what it would do, changes nothing and
+does not call the pool. `--since <ISO>` takes only the folders from that UTC day
+or time on, and blocks on a day that does not exist.
+
+**When it takes a folder.** An hour after the folder was opened. But a folder
+whose `run.json` has neither `ended` nor `unread` is passed over until it is
+three hours old, since nothing tells a scenario that still runs from one that
+died. In a lane the stack is gone after two hours, and what can outlast it is a
+wait for the pool, of about an hour. **Nothing ends a scenario by the clock**: a
+`run` that you hold open for more than three hours, in a debugger say, can be
+swept, and its wallets emptied.
+
+**What it says of a folder:**
+
+| It says                   | Meaning                                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `swept`                   | all is home, and the keys are deleted                                                                                          |
+| `held until <time>`       | the pool was asked, and more money may come, so the keys are kept: [below](#what-holds-a-folder)                               |
+| `left: <reason>`          | tried, and not finished. Another sweep tries it on the next UTC day                                                            |
+| `moved to stuck/`         | three UTC days did not finish it, or only a person can: [below](#a-folder-in-stuck)                                            |
+| `not touched`             | its `run.json` is missing, cannot be read, does not fit its files, or has no real date; or a key file holds no key. Look at it |
+| `not finished`            | the escrow itself failed. Sweep again                                                                                          |
+| `passed over`             | it is too young, or had its turn today                                                                                         |
+| `left for the next sweep` | the time was over, or the pool is down. That counts as no try                                                                  |
+
+After `Not all came home` stands why money can still be on a key. `reason` at each
+key in `run.json` is what the pool last said of it. Of a folder that is `not
+touched` the pool got nothing, but for one with a key file that holds no key: its
+entries may be in the ledger by then, and its first 50 keys may be home.
+
+It exits 0 when nothing is left to do but what is held or passed over, 1 when a
+folder is left or the ledger refused an entry in this sweep, 2 when the pool is
+down, a secret is missing or the escrow refuses a listing, and 3 when the harness
+failed.
+
+The pool takes 50 keys in a call. No key of a folder is deleted before the pool
+has answered for all of them, so a sweep whose time ends in between leaves every
+key for the next one.
+
+### What holds a folder
+
+No key of a folder is deleted for 72 hours
+
+- from a swap whose payout nobody saw arrive;
+- from an outgoing transaction that nothing explains, since it may be a swap;
+- from any other one that no block had as the scenario ended, since the chain can
+  still drop it: `<txid> was seen in no block`;
+- from the scenario's end, when the pool is done with a wallet that it had paid,
+  and more than a hundredth of that money, a payment with no sure answer
+  included, is neither home, nor seen by the peer to
+  leave, nor still in the wallet as dust or as what
+  Solana's plugin keeps in it:
+  `key <n> got more than came home or was seen to leave it`. The rest may have been
+  swapped. The same is said when the pool did bring it home and its answer was
+  lost, and then it ends with the 72 hours, too;
+- from the folder's start, when the scenario could not read all its wallets, or
+  died, whatever `run.json` has of payments. Also when its end was not seen
+  whole: the time was over before the list of its wallets was gone through, or
+  its own code still ran as they were read. `unread` in `run.json` is an empty
+  list then. A look for money that failed within the time holds
+  nothing by itself. At a wallet of the pool's types that came late, or at one of
+  another type that only a new sign-in lists, it is a harness error: `run.json`
+  has `ended` with `passed: false`. At one of another type in the first session's
+  list it is none. The scenario can pass, and only `unseen` and the output say
+  that nobody looked there.
+
+`run.json` names the transaction, or has `isShort: true` at the key, with what is
+known to have left it in `left`.
+
+A held folder has one turn on a UTC day, after all that can be finished, and that
+is no failed try. An answer of the pool on its keys uses the turn up. One that is
+`busy`, `wallets loading`, `out of time`, `sent, not confirmed`,
+`wallet on hold`, `no price` or `request id reused` does not: the sweep asks
+again within its 45 minutes, and so does the next sweep of that day. Nor does a
+turn in which the pool did not answer for every key. The first sweep after the 72
+hours goes by the pool's answer, like for any other folder. What comes later
+still is on a wallet that the pool's account keeps: see
+[money that comes late](../fundPool/README.md#money-that-comes-late-to-a-worn-out-wallet).
+
+### What the ledger can lack
+
+What a scenario sent and swapped is entered in the pool's ledger from
+`run.json`. The ledger lacks a cost in these cases, and the output says so:
+
+- **`its cost is not in the pool's ledger`**: the pool refused the entry for
+  good, or did not take it on three days. `run.json` has it as `refused`, with
+  the code. It is said once and keeps no folder open. A person can enter one that
+  was only not taken, with the pool's `record` route. One with the code
+  `bad request` gets the same answer there, and stays out of the ledger: the
+  pool's settings lack its currency, or it costs more than a whole day's cap.
+- **`its wallets were not all read`**: the scenario died, or could not read a
+  wallet at its end. What that wallet sent or swapped may be in no entry.
+- **`its end was not seen whole`**: each wallet was read, but the time was over
+  before their list was gone through, or the scenario's own code still ran. What
+  it sent or swapped last may be in no entry.
+
+### A folder in `stuck/`
+
+`escrow sweep` lists these folders by name, on every run, and never reads them.
+The keys are still there. `run.json` has the reason, under `stuck` and at each
+key:
+
+- `not a wallet type of the pool`: the pool's settings lack the chain. Add it. Or
+  bring the money home by hand, and then the key is
+  [kept for good](../fundPool/README.md#a-key-that-is-kept);
+- `no seed or key to import`, `the import has another format or coin type`: see
+  [a key that is kept](../fundPool/README.md#a-key-that-is-kept);
+- `empty, and not known to be swept`: a one-run key, [below](#a-one-run-key-that-stays-empty);
+- any other: a code of
+  [the pool's](../fundPool/README.md#when-a-request-fails). Mend what it says.
+
+Once the cause is mended, try that folder alone, which has no limit of days. Never
+do that for a key whose money a person moved by hand, since the sweep deletes a
+key that is empty:
+
+```sh
+npm run -s e2e -- escrow sweep --stuck <folder>
+```
+
+A `wif` that waits needs this every few days, since the pool does nothing by
+itself for it.
+
+### A one-run key that stays empty
+
+The phone sweeps a one-run key itself. When the scenario ended before that sweep
+was in a block, or the pool gave no sure answer to the payment, the pool can only
+say that the key is empty now. The chain could still drop the sweep, or the
+payment still arrive. So no command deletes such a key. Look up the key's
+`address` from `run.json` in a block explorer:
+
+- **What was paid to it left it, in a transaction that is in a block:** the money
+  is home. Delete that key's file in the bucket by hand, and the whole folder
+  when it was the last key.
+- **It was never paid,** and the pool's `budget` lists no open payment that may
+  be this one: the same.
+- **Anything else:** `escrow sweep --stuck <folder>`, again every few days.
+
+A key that `run.json` names and that has no file counts as finished.
+
+### Set the escrow up
+
+Once, by a person:
+
+1. Make a private bucket for the escrow alone, and a Spaces key that is limited
+   to it.
+2. Put `E2E_POOL_URL`, `E2E_POOL_KEY` and `E2E_ESCROW_SPACE` into the Mason
+   project of the [testing secrets](#secrets). A client key of the pool is made
+   as in [its README](../fundPool/README.md#client-keys).
+3. Set the rule that deletes what is under `swept/` after 30 days. The bucket's
+   own key cannot do that, so give a full-access Spaces key for this one
+   command. It is stored nowhere:
+
+   ```sh
+   read -r 'EDGE_E2E_SPACES_KEY_ID?Key id: '
+   read -rs 'EDGE_E2E_SPACES_SECRET?Secret: '
+   export EDGE_E2E_SPACES_KEY_ID EDGE_E2E_SPACES_SECRET
+   npm run -s e2e -- escrow setup
+   unset EDGE_E2E_SPACES_KEY_ID EDGE_E2E_SPACES_SECRET
+   ```
+
+   It stops when the bucket has any other lifecycle rule, since a write replaces
+   them all.
+
+4. `npm run -s e2e -- secrets check` lists the three as `present`.
 
 ## Goldens
 

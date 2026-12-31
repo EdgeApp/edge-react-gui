@@ -26,7 +26,8 @@ import {
   findRunKeys,
   makeOneRunKeys,
   makeOneRunSeed,
-  type OneRunKeys
+  type OneRunKeys,
+  rememberRawKeys
 } from './oneRun'
 import {
   forgetAll,
@@ -407,6 +408,40 @@ const KEY_TEXTS: Array<[string, string, string[]]> = [
 describe('familySeed', () => {
   it('writes 16 bytes as XRP does, checksum and all', () => {
     assert.equal(familySeed(XRP_ENTROPY), XRP_SEED)
+  })
+})
+
+describe('rememberRawKeys', () => {
+  afterEach(() => {
+    forgetAll()
+  })
+
+  it('remembers each secret as a key of this run, and nothing public as one', () => {
+    const raw = {
+      litecoinKey: 'made up phrase one',
+      thorchainruneMnemonic: 'made up phrase two',
+      publicKey: 'a-public-address',
+      format: 'bip84-segwit',
+      coinType: 2
+    }
+    assert.deepEqual(rememberRawKeys(raw), { secrets: 2, refused: [] })
+    assert.deepEqual(rememberedRunKeys(), [
+      raw.litecoinKey,
+      raw.thorchainruneMnemonic
+    ])
+    assert.equal(isRemembered(raw.publicKey), true)
+    assert.equal(isRemembered(raw.format), false)
+  })
+
+  it('names what it cannot remember, and never quotes it', () => {
+    const { secrets, refused } = rememberRawKeys({ litecoinKey: 'tiny' })
+    assert.equal(secrets, 0)
+    assert.match(refused.join(), /^litecoinKey: .*fewer than 8 characters/)
+    assert.ok(!refused.join().includes('tiny'))
+    assert.deepEqual(rememberRawKeys({ format: 'x' }), {
+      secrets: 0,
+      refused: []
+    })
   })
 })
 

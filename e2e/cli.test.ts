@@ -482,6 +482,7 @@ describe('main', () => {
       'builds',
       'devices',
       'goldens',
+      'escrow',
       'secrets'
     ])
     for (const command of RUNNER_COMMANDS) {
@@ -493,7 +494,7 @@ describe('main', () => {
     expect(await main(['list'], deps)).toBe(0)
     expect(await main(['nope'], deps)).toBe(2)
     expect(lines.at(-1)).toMatch(
-      /npm run -s e2e -- run\|lane\|lanes\|stack\|build\|builds\|devices\|goldens\|secrets … +\(the runner: e2e\/runner\/README\.md\)$/
+      /npm run -s e2e -- run\|lane\|lanes\|stack\|build\|builds\|devices\|goldens\|escrow\|secrets … +\(the runner: e2e\/runner\/README\.md\)$/
     )
     expect(forwarded).toHaveLength(RUNNER_COMMANDS.length)
   })

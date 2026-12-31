@@ -114,9 +114,12 @@ export function asPlainObject(raw: unknown): Record<string, unknown> {
   return raw as Record<string, unknown>
 }
 
-/** A cleaner of an object that holds the shape's fields and no other. */
+/**
+ * A cleaner of an object that holds the shape's fields and no other. The shape
+ * has each field of the type, one that may be missing too.
+ */
 export function asExact<T extends object>(shape: {
-  [K in keyof T]: Cleaner<T[K]>
+  [K in keyof T]-?: Cleaner<T[K]>
 }): Cleaner<T> {
   const fields = Object.entries<Cleaner<unknown>>(shape)
   return raw => {

@@ -40,9 +40,11 @@ export function hide(text: string): string {
 }
 
 /**
- * Remembers a private key or a phrase made for this run alone, and has the
- * run's files searched for it once the run has ended (`findRunKeys`). One too
- * short to hide or to search for, an empty one above all, is refused.
+ * Remembers a private key or a phrase that this process met, and has the run's
+ * files searched for it once the run has ended (`findRunKeys`): one made for
+ * this run, one of a wallet that it funds or borrows, and one that a way home
+ * or a sweep reads from the escrow. One too short to hide or to search for, an
+ * empty one above all, is refused.
  */
 export function rememberRunKey(key: string): void {
   if (key.length < MIN_SECRET) {

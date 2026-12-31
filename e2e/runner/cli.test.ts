@@ -1294,6 +1294,49 @@ describe('lanes run', () => {
   })
 })
 
+describe('escrow', () => {
+  it('sweeps with the escrow secrets, and says what it did', async () => {
+    const h = await harness()
+    assert.equal(await h.run(['escrow', 'sweep', '--dry-run']), 0)
+    assert.deepEqual(h.lines, ['No folder to sweep.'])
+    h.s3.objects.set('fixture-escrow/open/notes.txt', Buffer.from('x'))
+    assert.equal(await h.run(['escrow', 'sweep', '--since', 'soon']), 2)
+    assert.match(h.lines.at(-1) ?? '', /^blocked: --since takes a UTC day/)
+    assert.equal(await h.run(['escrow', 'sweep']), 0)
+    assert.match(h.lines.at(-2) ?? '', /^open\/notes\.txt: passed over/)
+    assert.equal(await h.run(['escrow', 'sweep', '--stuck', 'a']), 2)
+  })
+
+  it('sets the rule with the key of the caller alone', async () => {
+    const h = await harness()
+    assert.equal(await h.run(['escrow', 'setup']), 2)
+    assert.match(h.lines.at(-1) ?? '', /EDGE_E2E_SPACES_KEY_ID is not set$/)
+    const env = {
+      ...MASON_ENV,
+      EDGE_E2E_SPACES_KEY_ID: 'FULL-ACCESS-KEY-ID',
+      EDGE_E2E_SPACES_SECRET: 'full-access-secret-1'
+    }
+    assert.equal(await h.run(['escrow', 'setup'], env), 0)
+    assert.deepEqual(h.s3.lifecycles.get('fixture-escrow'), [
+      { prefix: 'swept/', days: 30 }
+    ])
+    assert.ok(!h.lines.join().includes('full-access-secret-1'))
+  })
+
+  it('refuses any other form', async () => {
+    const h = await harness()
+    for (const args of [
+      [],
+      ['toString'],
+      ['sweep', 'x'],
+      ['setup', '--dry-run'],
+      ['sweep', '--force']
+    ]) {
+      assert.equal(await h.run(['escrow', ...args]), 2, args.join(' '))
+    }
+  })
+})
+
 describe('argument parsing', () => {
   it('reads flags, inline values and repeated --with', () => {
     const parsed = parseArgs(
