@@ -1,18 +1,23 @@
 import { describe, expect, it, jest } from '@jest/globals'
-import {
-  act,
-  fireEvent,
-  render,
-  type RenderResult
-} from '@testing-library/react-native'
+import { act, fireEvent, render } from '@testing-library/react-native'
 import * as React from 'react'
-import { Keyboard, Platform } from 'react-native'
 import { getAnimatedStyle } from 'react-native-reanimated'
 
 import type { MultiLogOutput } from '../../actions/LogActions'
 import { LogsModal } from '../../components/modals/LogsModal'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
+
+const mockProgress = { value: 0 }
+jest.mock('react-native-keyboard-controller', () => ({
+  KeyboardProvider: async (props: { children: React.ReactNode }) =>
+    await props.children,
+  useKeyboardHandler: () => {},
+  useReanimatedKeyboardAnimation: () => ({
+    height: { value: 0 },
+    progress: mockProgress
+  })
+}))
 
 describe('LogsModal', () => {
   const fakeAccount: any = { disklet: { getText: async () => '' } }
@@ -66,92 +71,58 @@ describe('LogsModal', () => {
     rendered.unmount()
   })
 
-  /** The box around the directions, and what the keyboard tells the modal. */
-  const openLogs = (
-    logs: MultiLogOutput
-  ): {
-    box: () => any
-    rendered: RenderResult
-    send: (name: string, ms: number) => void
-    spy: { mockRestore: () => void }
-  } => {
-    const listeners = new Map<string, () => void>()
-    const spy = jest
-      .spyOn(Keyboard, 'addListener')
-      .mockImplementation((name: string, listener: any) => {
-        listeners.set(name, listener)
-        return { remove: () => {} } as any
-      })
+  /** The style of the box around the directions, if there is one. */
+  const directionsStyle = (
+    logs: MultiLogOutput,
+    keyboardProgress: number,
+    height?: number
+  ): unknown => {
+    mockProgress.value = keyboardProgress
     const rendered = render(
       <FakeProviders initialState={fakeState}>
         <LogsModal bridge={fakeAirshipBridge} logs={logs} />
       </FakeProviders>
     )
-    const send = (name: string, ms: number): void => {
+    if (height != null) {
+      fireEvent(rendered.getByTestId('logsDirections.text'), 'layout', {
+        nativeEvent: { layout: { height } }
+      })
       act(() => {
-        listeners.get(name)?.()
-        jest.advanceTimersByTime(ms)
+        jest.advanceTimersByTime(50)
       })
     }
-    const box = (): any => rendered.queryByTestId('logsDirections')
-    return { box, rendered, send, spy }
+    const box = rendered.queryByTestId('logsDirections')
+    const out = box == null ? undefined : getAnimatedStyle(box as any)
+    rendered.unmount()
+    return out
   }
 
-  const easesOn = (
-    os: typeof Platform.OS,
-    show: string,
-    hide: string
-  ): void => {
-    const originalOs = Platform.OS
-    Platform.OS = os
+  it('gives its directions their own height until it is measured', () => {
+    expect(directionsStyle(fakeLogs, 0)).toMatchObject({ height: undefined })
+  })
+
+  it('takes its directions away with the keyboard, in step', () => {
     jest.useFakeTimers()
-    const { box, rendered, send, spy } = openLogs(fakeLogs)
-    fireEvent(rendered.getByTestId('logsDirections.text'), 'layout', {
-      nativeEvent: { layout: { height: 80 } }
-    })
-
-    act(() => {
-      jest.advanceTimersByTime(50)
-    })
-    expect(getAnimatedStyle(box())).toMatchObject({ height: 80 })
-
-    send(show, 100)
-    const partWay = getAnimatedStyle(box())
-    expect(partWay.height).toBeGreaterThan(0)
-    expect(partWay.height).toBeLessThan(80)
-
-    send(show, 1000)
-    expect(getAnimatedStyle(box())).toMatchObject({
-      height: 0,
-      opacity: 0
-    })
-
-    send(hide, 1000)
-    expect(getAnimatedStyle(box())).toMatchObject({
+    expect(directionsStyle(fakeLogs, 0, 80)).toMatchObject({
       height: 80,
       opacity: 1
     })
-    rendered.unmount()
-    spy.mockRestore()
+    expect(directionsStyle(fakeLogs, 0.5, 80)).toMatchObject({
+      height: 40,
+      opacity: 0.5
+    })
+    expect(directionsStyle(fakeLogs, 1, 80)).toMatchObject({
+      height: 0,
+      opacity: 0
+    })
     jest.useRealTimers()
-    Platform.OS = originalOs
-  }
-
-  it('eases its directions away for the keyboard, and back, on Android', () => {
-    easesOn('android', 'keyboardDidShow', 'keyboardDidHide')
-  })
-
-  it('eases its directions along with the sheet on iPhone', () => {
-    easesOn('ios', 'keyboardWillShow', 'keyboardWillHide')
   })
 
   it('has no directions to move when the logs hold a key', () => {
-    const { box, rendered, spy } = openLogs({
+    const logs = {
       ...fakeLogs,
       info: { ...fakeLogs.info, data: '"loginKey"' }
-    })
-    expect(box()).toBeNull()
-    rendered.unmount()
-    spy.mockRestore()
+    }
+    expect(directionsStyle(logs, 0)).toBeUndefined()
   })
 })

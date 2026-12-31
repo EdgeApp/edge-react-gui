@@ -1,6 +1,5 @@
 import * as React from 'react'
 import {
-  Keyboard,
   type LayoutChangeEvent,
   Platform,
   StyleSheet,
@@ -8,10 +7,10 @@ import {
 } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 import RNFS from 'react-native-fs'
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, {
   useAnimatedStyle,
-  useSharedValue,
-  withTiming
+  useSharedValue
 } from 'react-native-reanimated'
 import Share, { type ShareOptions } from 'react-native-share'
 import { sprintf } from 'sprintf-js'
@@ -28,10 +27,6 @@ import { useSelector } from '../../types/reactRedux'
 import { ModalButtons } from '../buttons/ModalButtons'
 import { AlertCardUi4 } from '../cards/AlertCard'
 import { WarningCard } from '../cards/WarningCard'
-import {
-  DEFAULT_ANIMATION_DURATION_MS,
-  EXIT_ANIMATION_DURATION_MS
-} from '../common/EdgeAnim'
 import { showToast } from '../services/AirshipInstance'
 import { Paragraph } from '../themed/EdgeText'
 import { ModalFilledTextInput } from '../themed/FilledTextInput'
@@ -48,49 +43,25 @@ export const LogsModal: React.FC<Props> = props => {
   const { bridge, logs } = props
   const [userMessage, setUserMessage] = React.useState('')
 
-  // The directions make room for the keyboard. Their height eases to nothing
-  // and back, so what is below them moves along:
+  // The directions make room for the keyboard. They go and come back with it,
+  // frame by frame like the sheet's foot, so what is below them moves along:
+  const { progress } = useReanimatedKeyboardAnimation()
   const directionsHeight = useSharedValue<number | undefined>(undefined)
-  const directionsShown = useSharedValue(1)
-  const directionsStyle = useAnimatedStyle(() => ({
-    height:
-      directionsHeight.value == null
-        ? undefined
-        : directionsHeight.value * directionsShown.value,
-    opacity: directionsShown.value
-  }))
+  const directionsStyle = useAnimatedStyle(() => {
+    const shown = 1 - progress.value
+    return {
+      height:
+        directionsHeight.value == null
+          ? undefined
+          : directionsHeight.value * shown,
+      opacity: shown
+    }
+  })
   const handleDirectionsLayout = useHandler((event: LayoutChangeEvent) => {
     directionsHeight.value = event.nativeEvent.layout.height
   })
 
   const account = useSelector(state => state.core.account)
-
-  React.useEffect(() => {
-    // An iPhone says it early, so the directions start along with the sheet.
-    // Android has no such event:
-    const isIos = Platform.OS === 'ios'
-    const showListener = Keyboard.addListener(
-      isIos ? 'keyboardWillShow' : 'keyboardDidShow',
-      () => {
-        directionsShown.value = withTiming(0, {
-          duration: EXIT_ANIMATION_DURATION_MS
-        })
-      }
-    )
-    const hideListener = Keyboard.addListener(
-      isIos ? 'keyboardWillHide' : 'keyboardDidHide',
-      () => {
-        directionsShown.value = withTiming(1, {
-          duration: DEFAULT_ANIMATION_DURATION_MS
-        })
-      }
-    )
-
-    return () => {
-      showListener.remove()
-      hideListener.remove()
-    }
-  }, [directionsShown])
 
   const isDangerous = React.useMemo(() => {
     return (
