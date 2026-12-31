@@ -323,17 +323,19 @@ class TransactionsExportSceneComponent extends React.PureComponent<
 
   handleStartDate = async (): Promise<void> => {
     const { startDate } = this.state
-    const date = await Airship.show<Date>(bridge => (
+    const date = await Airship.show<Date | undefined>(bridge => (
       <DateModal bridge={bridge} initialValue={startDate} />
     ))
+    if (date == null) return
     this.setState({ startDate: date })
   }
 
   handleEndDate = async (): Promise<void> => {
     const { endDate } = this.state
-    const date = await Airship.show<Date>(bridge => (
+    const date = await Airship.show<Date | undefined>(bridge => (
       <DateModal bridge={bridge} initialValue={endDate} />
     ))
+    if (date == null) return
     this.setState({ endDate: date })
   }
 

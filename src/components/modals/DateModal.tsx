@@ -3,7 +3,9 @@
  * edge-login-ui-rn!
  */
 
-import DateTimePicker from '@react-native-community/datetimepicker'
+import DateTimePicker, {
+  type DateTimePickerEvent
+} from '@react-native-community/datetimepicker'
 import * as React from 'react'
 import { Appearance, Platform, type TextStyle } from 'react-native'
 import { type AirshipBridge, AirshipModal } from 'react-native-airship'
@@ -14,7 +16,8 @@ import { type ThemeProps, withTheme } from '../services/ThemeContext'
 import { UnscaledText } from '../text/UnscaledText'
 
 export interface Props {
-  bridge: AirshipBridge<Date>
+  /** Resolves to `undefined` when the user closes the modal without choosing. */
+  bridge: AirshipBridge<Date | undefined>
   initialValue: Date
 }
 
@@ -67,7 +70,7 @@ export class DateModalIos extends React.Component<Props & ThemeProps, State> {
     return (
       <AirshipModal
         bridge={bridge}
-        onCancel={this.handleDone}
+        onCancel={this.handleCancel}
         borderRadius={0}
         backgroundColor={
           darkMode
@@ -90,8 +93,12 @@ export class DateModalIos extends React.Component<Props & ThemeProps, State> {
     )
   }
 
-  handleChange = (event: unknown, date?: Date): void => {
-    // @ts-expect-error onChange types the date as optional
+  handleCancel = (): void => {
+    this.props.bridge.resolve(undefined)
+  }
+
+  handleChange = (_event: unknown, date?: Date): void => {
+    if (date == null) return
     this.setState({ date })
   }
 
@@ -110,8 +117,9 @@ export const DateModalAndroid: React.FC<Props> = props => {
   return (
     <DateTimePicker
       mode="date"
-      onChange={(event, date?: Date) => {
-        bridge.resolve(date ?? initialValue)
+      onChange={(event: DateTimePickerEvent, date?: Date) => {
+        // A dismissed picker still sends the date it opened with:
+        bridge.resolve(event.type === 'set' ? date : undefined)
         bridge.remove()
       }}
       value={initialValue}

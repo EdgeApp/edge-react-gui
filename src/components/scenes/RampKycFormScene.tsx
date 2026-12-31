@@ -160,9 +160,11 @@ export const RampKycFormScene = React.memo((props: Props) => {
   const handleDobPress = useHandler(async () => {
     const initialDate = parseDateString(dateOfBirth) ?? getDefaultDobDate()
 
-    const selectedDate = await Airship.show<Date>(bridge => (
+    const selectedDate = await Airship.show<Date | undefined>(bridge => (
       <DateModal bridge={bridge} initialValue={initialDate} />
     ))
+
+    if (selectedDate == null) return
 
     const formatted = formatDateFromPicker(selectedDate)
     setDateOfBirth(formatted)

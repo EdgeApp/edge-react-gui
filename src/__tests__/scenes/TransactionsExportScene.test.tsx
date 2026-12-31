@@ -6,12 +6,16 @@ import {
   it,
   jest
 } from '@jest/globals'
-import { act, fireEvent, render } from '@testing-library/react-native'
+import DateTimePicker from '@react-native-community/datetimepicker'
+import { act, fireEvent, render, screen } from '@testing-library/react-native'
 import * as React from 'react'
+import { AirshipModal } from 'react-native-airship'
 
 import { ButtonsModal } from '../../components/modals/ButtonsModal'
 import { TransactionsExportScene } from '../../components/scenes/TransactionsExportScene'
 import { Airship } from '../../components/services/AirshipInstance'
+import { SettingsLabelRowComponent } from '../../components/settings/SettingsLabelRow'
+import { formatDate } from '../../locales/intl'
 import { lstrings } from '../../locales/strings'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
 import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
@@ -80,6 +84,16 @@ function makeWallet(): any {
   }
 }
 
+const fakeState: FakeState = {
+  core: {
+    account: {
+      currencyWallets: {},
+      currencyConfig: { bitcoin: fakeCurrencyConfig },
+      watch() {}
+    }
+  }
+}
+
 /**
  * The order the export scene acts in, which the plan tests cannot see.
  *
@@ -110,16 +124,6 @@ describe('TransactionsExportScene', () => {
     mockFill.mockReset()
     mockFill.mockImplementation(async () => ({ asked: 0, unavailable: 0 }))
   })
-
-  const fakeState: FakeState = {
-    core: {
-      account: {
-        currencyWallets: {},
-        currencyConfig: { bitcoin: fakeCurrencyConfig },
-        watch() {}
-      }
-    }
-  }
 
   async function pressExport(wallet: any): Promise<void> {
     const rendered = render(
@@ -172,5 +176,70 @@ describe('TransactionsExportScene', () => {
       dismiss('ok')
     })
     expect(order).toStrictEqual(['modal', 'share'])
+  })
+})
+
+describe('TransactionsExportScene dates', () => {
+  const CHOSEN = new Date(1999, 4, 6)
+
+  /** The day the row shows. */
+  const shownDate = (label: string): string => {
+    const row = screen
+      .UNSAFE_getAllByType(SettingsLabelRowComponent)
+      .find(node => node.props.label === label)
+    return row?.props.right
+  }
+  const openDialog = async (label: string): Promise<void> => {
+    render(
+      <FakeProviders initialState={fakeState}>
+        <Airship>
+          <TransactionsExportScene
+            {...fakeEdgeAppSceneProps('transactionsExport', {
+              sourceWallet: makeWallet(),
+              tokenId: null
+            })}
+          />
+        </Airship>
+      </FakeProviders>
+    )
+    await act(async () => {
+      fireEvent.press(screen.getByText(label))
+    })
+  }
+  const turnWheel = async (): Promise<void> => {
+    await act(async () => {
+      screen
+        .UNSAFE_getByType(DateTimePicker)
+        .props.onChange({ type: 'set' }, CHOSEN)
+    })
+  }
+
+  it.each([
+    ['start', lstrings.string_start, lstrings.string_end],
+    ['end', lstrings.string_end, lstrings.string_start]
+  ])('changes its %s date only on Done', async (_which, label, other) => {
+    await openDialog(label)
+    const before = shownDate(label)
+    const otherBefore = shownDate(other)
+    expect(before).not.toBe(formatDate(CHOSEN))
+
+    await turnWheel()
+    await act(async () => {
+      screen.UNSAFE_getByType(AirshipModal).props.onCancel()
+      await jest.advanceTimersByTimeAsync(1000)
+    })
+    expect(screen.UNSAFE_queryByType(DateTimePicker)).toBeNull()
+    expect(shownDate(label)).toBe(before)
+
+    await act(async () => {
+      fireEvent.press(screen.getByText(label))
+    })
+    await turnWheel()
+    await act(async () => {
+      fireEvent.press(screen.getByText(lstrings.string_done_cap))
+      await jest.advanceTimersByTimeAsync(1000)
+    })
+    expect(shownDate(label)).toBe(formatDate(CHOSEN))
+    expect(shownDate(other)).toBe(otherBefore)
   })
 })
