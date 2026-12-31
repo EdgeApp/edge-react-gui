@@ -59,6 +59,27 @@ describe('EventHub', () => {
     expect(payloadOf(client.frames[0])).toStrictEqual({ message: 'kept' })
   })
 
+  it('leaves the lobby id out of a core message', () => {
+    const hub = new EventHub()
+    const client = makeClient()
+    hub.addSseClient(client.res, { kind: 'context' })
+    client.frames.length = 0
+
+    hub.emitCoreLog({
+      message: 'GET https://login/v2/lobby/3vQB7B6MrG failed in 9ms',
+      source: 'edge-core',
+      time: new Date(0),
+      type: 'warn'
+    })
+    expect(client.frames.map(payloadOf)).toStrictEqual([
+      {
+        message: 'GET https://login/v2/lobby/{redacted} failed in 9ms',
+        source: 'edge-core',
+        type: 'warn'
+      }
+    ])
+  })
+
   it('always sends subscription.closed to a filtered client', () => {
     const hub = new EventHub()
     const client = makeClient()
