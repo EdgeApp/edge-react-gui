@@ -28,6 +28,7 @@ import {
   type SendScene2Params
 } from '../../components/scenes/SendScene2'
 import { Airship } from '../../components/services/AirshipInstance'
+import { SafeSlider } from '../../components/themed/SafeSlider'
 import { lstrings } from '../../locales/strings'
 import { avaxCurrencyInfo } from '../../util/fake/fakeAvaxInfo'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
@@ -108,6 +109,21 @@ const asUserDump = asObject({
   loginKey: asString,
   data: asFakeUser
 })
+
+/** Switch the scene's source wallet, or its asset, through its picker. */
+const switchWallet = async (
+  rendered: ReturnType<typeof render>,
+  walletId: string,
+  tokenId: string | null = null
+): Promise<void> => {
+  const showSpy = jest
+    .spyOn(Airship, 'show')
+    .mockResolvedValue({ type: 'wallet', walletId, tokenId })
+  await act(async () => {
+    fireEvent.press(rendered.getByText(lstrings.send_scene_send_from_wallet))
+  })
+  showSpy.mockRestore()
+}
 
 beforeAll(async () => {
   const dump = asUserDump(fakeUser)
@@ -711,21 +727,6 @@ describe('SendScene2 saved Stealth Send choice', () => {
     rendered.unmount()
   })
 
-  /** Switch the scene's source wallet, or its asset, through its picker. */
-  const switchWallet = async (
-    rendered: ReturnType<typeof render>,
-    walletId: string,
-    tokenId: string | null = null
-  ): Promise<void> => {
-    const showSpy = jest
-      .spyOn(Airship, 'show')
-      .mockResolvedValue({ type: 'wallet', walletId, tokenId })
-    await act(async () => {
-      fireEvent.press(rendered.getByText(lstrings.send_scene_send_from_wallet))
-    })
-    showSpy.mockRestore()
-  }
-
   it('re-seeds from the saved choice after a wallet change', async () => {
     if (btcWallet == null || ethWallet == null) return
 
@@ -854,17 +855,25 @@ describe('SendScene2 pending transaction check', () => {
   ): EdgeTransaction =>
     ({ tokenId, confirmations, isSend: true } as unknown as EdgeTransaction)
 
+  type GetTransactions = (opts: {
+    tokenId: EdgeTokenId
+  }) => Promise<EdgeTransaction[]>
+
   /** Renders the scene on a wallet whose events and history the test holds. */
-  const setup = async (): Promise<{
+  const setup = async (
+    params: Partial<SendScene2Params> = {},
+    walletMethods: Partial<EdgeCurrencyWallet> = {}
+  ): Promise<{
     change: (txs: EdgeTransaction[]) => Promise<void>
-    getTransactions: jest.Mock<() => Promise<EdgeTransaction[]>>
+    getTransactions: jest.Mock<GetTransactions>
     rendered: ReturnType<typeof render>
     settle: () => Promise<void>
   }> => {
     if (account == null || ethWallet == null) throw new Error('No wallet')
     const listeners = new Map<string, (txs: EdgeTransaction[]) => void>()
-    const getTransactions = jest.fn(async (): Promise<EdgeTransaction[]> => [])
+    const getTransactions = jest.fn<GetTransactions>(async () => [])
     const wallet = Object.create(ethWallet, {
+      ...Object.getOwnPropertyDescriptors(walletMethods),
       getTransactions: { value: getTransactions },
       on: {
         value: (name: string, f: (txs: EdgeTransaction[]) => void) => {
@@ -896,7 +905,8 @@ describe('SendScene2 pending transaction check', () => {
           {...fakeEdgeAppSceneProps('send2', {
             walletId: ethWallet.id,
             tokenId: null,
-            doCheckAndShowGetCryptoModal: false
+            doCheckAndShowGetCryptoModal: false,
+            ...params
           })}
         />
       </FakeProviders>
@@ -914,6 +924,35 @@ describe('SendScene2 pending transaction check', () => {
       getTransactions,
       rendered,
       settle
+    }
+  }
+
+  /** Leaves the next history read open until the test ends it. */
+  const holdRead = (
+    getTransactions: jest.Mock<GetTransactions>
+  ): {
+    answer: (txs: EdgeTransaction[]) => Promise<void>
+    fail: () => Promise<void>
+  } => {
+    let resolve = (txs: EdgeTransaction[]): void => {}
+    let reject = (reason: Error): void => {}
+    getTransactions.mockReturnValueOnce(
+      new Promise((_resolve, _reject) => {
+        resolve = _resolve
+        reject = _reject
+      })
+    )
+    return {
+      answer: async txs => {
+        await act(async () => {
+          resolve(txs)
+        })
+      },
+      fail: async () => {
+        await act(async () => {
+          reject(new Error('Test read failure'))
+        })
+      }
     }
   }
 
@@ -946,6 +985,96 @@ describe('SendScene2 pending transaction check', () => {
     await change([makeTx(null, 'unconfirmed')])
     expect(rendered.getByText(warning)).toBeTruthy()
     expect(getTransactions).not.toHaveBeenCalled()
+    rendered.unmount()
+  })
+
+  it('ignores a read that ends after a token switch', async () => {
+    if (ethWallet == null) throw new Error('No wallet')
+    const { change, getTransactions, rendered } = await setup()
+    const read = holdRead(getTransactions)
+    await change([makeTx(null)])
+    await switchWallet(rendered, ethWallet.id, USDT_TOKEN_ID)
+    expect(getTransactions.mock.calls.map(([opts]) => opts.tokenId)).toEqual([
+      null,
+      USDT_TOKEN_ID
+    ])
+
+    await read.answer([makeTx(null, 'unconfirmed')])
+    expect(rendered.queryByText(warning)).toBeNull()
+    rendered.unmount()
+  })
+
+  it('keeps the warning if a read fails after a token switch', async () => {
+    if (ethWallet == null) throw new Error('No wallet')
+    const { change, getTransactions, rendered } = await setup()
+    const read = holdRead(getTransactions)
+    await change([makeTx(null)])
+    await switchWallet(rendered, ethWallet.id, USDT_TOKEN_ID)
+    await change([makeTx(USDT_TOKEN_ID, 'unconfirmed')])
+    expect(rendered.getByText(warning)).toBeTruthy()
+
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    await read.fail()
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    warnSpy.mockRestore()
+    expect(rendered.getByText(warning)).toBeTruthy()
+    rendered.unmount()
+  })
+
+  it('drops a waiting read on a token switch', async () => {
+    if (ethWallet == null) throw new Error('No wallet')
+    const { change, getTransactions, rendered, settle } = await setup()
+    await change([makeTx(null)])
+    await change([makeTx(null)])
+    expect(getTransactions).toHaveBeenCalledTimes(1)
+
+    await switchWallet(rendered, ethWallet.id, USDT_TOKEN_ID)
+    await settle()
+    expect(getTransactions.mock.calls.map(([opts]) => opts.tokenId)).toEqual([
+      null,
+      USDT_TOKEN_ID
+    ])
+    rendered.unmount()
+  })
+
+  it('does not take the send in progress for a pending one', async () => {
+    // The send stays in progress, since its signature never comes:
+    const signTx = jest.fn(
+      async (): Promise<EdgeTransaction> => await new Promise(() => {})
+    )
+    const { change, getTransactions, rendered } = await setup(
+      {
+        spendInfo: {
+          tokenId: null,
+          spendTargets: [
+            { publicAddress: 'some pub address', nativeAmount: '1234' }
+          ]
+        }
+      },
+      {
+        makeSpend: async () =>
+          ({
+            ...makeTx(null),
+            nativeAmount: '-1255',
+            networkFee: '21',
+            networkFees: []
+          } as unknown as EdgeTransaction),
+        signTx
+      }
+    )
+    const read = holdRead(getTransactions)
+    await change([makeTx(null)])
+    expect(getTransactions).toHaveBeenCalledTimes(1)
+
+    const slider = rendered.UNSAFE_getByType(SafeSlider)
+    expect(slider.props.disabled).toBe(false)
+    await act(async () => {
+      slider.props.onSlidingComplete(() => {})
+    })
+    expect(signTx).toHaveBeenCalledTimes(1)
+
+    await read.answer([makeTx(null, 'unconfirmed')])
+    expect(rendered.queryByText(warning)).toBeNull()
     rendered.unmount()
   })
 })
