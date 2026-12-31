@@ -55,13 +55,13 @@ export const asConfigJson = asObject({
     asObject({
       debugStore: asOptional(asBoolean, false),
       enableDryrun: asOptional(asBoolean, true),
-      pushServerUri: asOptional(asString, 'https://push.edge.app'),
+      pushServerUri: asOptional(asString, 'https://push2.edge.app'),
       mockMode: asOptional(asBoolean, false)
     }),
     {
       debugStore: false,
       enableDryrun: true,
-      pushServerUri: 'https://push.edge.app',
+      pushServerUri: 'https://push2.edge.app',
       mockMode: false
     }
   ),
