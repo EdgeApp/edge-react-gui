@@ -131,12 +131,16 @@ export function setDefaultFiatRequest(
     // update default fiat in account settings
     await writeDefaultFiatSetting(account, defaultFiat)
 
-    // update default fiat in settings
-    dispatch({
-      type: 'UI/SETTINGS/SET_DEFAULT_FIAT',
-      data: { defaultFiat }
-    })
-    const nextDefaultIsoFiat = getState().ui.settings.defaultIsoFiat
+    // update default fiat in settings, unless a logout came first: Redux may
+    // hold the next account by now. The limits below still need converting in
+    // this account's own file, so its amount matches its new currency.
+    if (hasCachedLocalSettings(account)) {
+      dispatch({
+        type: 'UI/SETTINGS/SET_DEFAULT_FIAT',
+        data: { defaultFiat }
+      })
+    }
+    const nextDefaultIsoFiat = `iso:${defaultFiat}`
     // convert from previous fiat to next fiat
     const fiatString = convertFiatCurrency(
       state,
