@@ -8,6 +8,7 @@ import {
 } from '@jest/globals'
 import { makeMemoryDisklet } from 'disklet'
 import type { EdgeAccount } from 'edge-core-js'
+import { Keyboard } from 'react-native'
 
 import { resetLocalAccountSettingsCache } from '../../actions/LocalSettingsActions'
 import {
@@ -45,6 +46,15 @@ describe('wallet share nickname', () => {
     expect(await ensureWalletShareNickname(account)).toBe('Alice')
     expect(await getWalletShareNickname(account)).toBe('Alice')
     expect(initialValues).toEqual([''])
+  })
+
+  it('lets go of the text field once the prompt has answered', async () => {
+    const dismiss = jest.spyOn(Keyboard, 'dismiss')
+    entries = ['Alice', undefined]
+    await ensureWalletShareNickname(account)
+    expect(dismiss).toHaveBeenCalledTimes(1)
+    await editWalletShareNickname(account, 'Alice')
+    expect(dismiss).toHaveBeenCalledTimes(2)
   })
 
   it('can be edited', async () => {

@@ -157,12 +157,14 @@ const ModeRowComponent: React.FC<ModeRowProps> = props => {
           <EdgeText style={styles.walletName}>{walletName}</EdgeText>
         </View>
         <Switch
+          accessibilityLabel={walletName}
           disabled={pin === 'viewOnlySource'}
           ios_backgroundColor={theme.toggleButtonOff}
           trackColor={{
             false: theme.toggleButtonOff,
             true: theme.toggleButton
           }}
+          testID={`walletShareModeSwitch_${walletName}_${currencyCode}`}
           value={spend}
           onValueChange={handleValueChange}
         />

@@ -30,7 +30,8 @@ import { parseDeepLink } from '../util/DeepLinkParser'
 import { showScanModal } from './ScanActions'
 import {
   editWalletShareNickname,
-  ensureWalletShareNickname
+  ensureWalletShareNickname,
+  releaseFocus
 } from './WalletShareNickname'
 
 /**
@@ -89,6 +90,7 @@ async function scanForWalletShare(
       textModalAutoFocus: true
     })
   )
+  releaseFocus()
   if (result == null) return
 
   let link
@@ -130,6 +132,7 @@ export async function shareWalletsToLobby(
       />
     )
   )
+  releaseFocus()
   if (wallets == null || wallets.length === 0) return
 
   const specs = await Airship.show<EdgeWalletShareSpec[] | undefined>(

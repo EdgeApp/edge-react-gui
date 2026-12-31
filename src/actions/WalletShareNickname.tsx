@@ -1,5 +1,6 @@
 import type { EdgeAccount } from 'edge-core-js'
 import * as React from 'react'
+import { Keyboard } from 'react-native'
 
 import { TextInputModal } from '../components/modals/TextInputModal'
 import { Airship } from '../components/services/AirshipInstance'
@@ -17,6 +18,17 @@ export async function getWalletShareNickname(
 ): Promise<string> {
   const settings = await getLocalAccountSettings(account)
   return settings.nickname
+}
+
+/**
+ * Lets go of the text field of a modal that has just answered.
+ *
+ * Android hands the focus of a field that goes away to the next one it finds,
+ * which can be the search bar of the wallet list behind, and that opens the
+ * search. A modal answers before it slides out, so this comes in time.
+ */
+export function releaseFocus(): void {
+  Keyboard.dismiss()
 }
 
 /**
@@ -43,6 +55,7 @@ export async function editWalletShareNickname(
       maxLength={64}
     />
   ))
+  releaseFocus()
   if (entered == null) return undefined
 
   const nickname = entered.trim()
