@@ -16,6 +16,7 @@ export function makeDeviceContext(
     device: () => device,
     platform: () => platform,
     app: () => DEVELOP_APP_ID,
+    requireShowsKeys: () => {},
     log: (line: string) => {
       logs.push(line)
     }
