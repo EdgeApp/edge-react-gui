@@ -102,6 +102,67 @@ async function served(settings: object = {}): Promise<Served> {
 }
 
 describe('the run, devices and goldens commands', () => {
+  it("installs the build of --build's commit, and stops at a commit with none", async () => {
+    const s = await served()
+    try {
+      const { testFile, checkout, harness } = fixtureCheckout()
+      const handle = join(s.home, 'handle.json')
+      writeFileSync(handle, JSON.stringify(STACK))
+      const commit = 'd'.repeat(40)
+      const { id } = s.fake.addBuild({
+        branch: 'other',
+        commit,
+        platform: 'ios',
+        bundleId: 'app.edge.develop'
+      })
+      const run = async (surface: string, name = 'app'): Promise<number> =>
+        await main(
+          [
+            'run',
+            testFile,
+            '--surface',
+            surface,
+            '--stack',
+            handle,
+            '--app',
+            'edge-ios=app.edge.develop',
+            '--build',
+            `${name}=ddddddd`
+          ],
+          {
+            env: s.env,
+            print: line => s.lines.push(line),
+            checkout,
+            harness,
+            run: {
+              compose: async () => BUILD.composition,
+              control: () => makeFakeControl()
+            }
+          }
+        )
+      assert.equal(await run('android-app'), 2, s.lines.join('\n'))
+      assert.ok(
+        s.lines.some(line =>
+          line.includes(
+            'no e2e build of ddddddd for android: Mason has one for ios'
+          )
+        ),
+        s.lines.join('\n')
+      )
+      assert.equal(await run('ios-app', 'upgrade'), 2)
+      assert.ok(
+        s.lines.some(line => line.includes('has no build upgrade; it has app'))
+      )
+      assert.equal(await run('ios-app'), 0, s.lines.join('\n'))
+      assert.ok(
+        s.lines.includes(`build app: ${commit} (Mason's ios build ${id})`)
+      )
+      noSecrets(s.lines)
+    } finally {
+      await s.server.close()
+    }
+  })
+
   it('runs a scenario end to end against the served fake, and prints the result path', async () => {
     const s = await served()
     try {

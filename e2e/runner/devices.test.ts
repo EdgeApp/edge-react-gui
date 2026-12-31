@@ -80,10 +80,11 @@ async function attached(): Promise<{
 }
 
 function appFile(
-  bytes = Buffer.from('an app, byte for byte\n'.repeat(500))
+  bytes = Buffer.from('an app, byte for byte\n'.repeat(500)),
+  name = 'edge-41.ipa'
 ): string {
   const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-devices-'))
-  const file = join(dir, 'edge-41.ipa')
+  const file = join(dir, name)
   writeFileSync(file, bytes)
   return file
 }
@@ -415,6 +416,41 @@ describe('devices.ts', () => {
     await client.lease(IOS, { ttlSec: 60, label: 'x' })
     fake.devices.phones[0].attached = undefined
     assert.deepEqual(await attach(false), ['attach', undefined])
+  })
+
+  it('detaches a session opened on another app file, once', async () => {
+    const { fake, client } = await setup()
+    await client.lease(IOS, { ttlSec: 60, label: 'x' })
+    const app = { platform: 'ios', appId: 'a' }
+    /** Attaches, and answers the calls that took and the session's file. */
+    const attach = async (): Promise<[string, string | undefined]> => {
+      fake.devices.seen.length = 0
+      await client.attach(IOS, app)
+      const calls = fake.devices.seen
+        .filter(({ method }) => method === 'POST')
+        .map(({ path }) => path.split('/').pop())
+      const file = fake.devices.phones[0].attached?.appFile
+      return [calls.join(' '), file?.replace(/^.*\//, '')]
+    }
+    const install = async (name: string): Promise<void> => {
+      await client.install(IOS, { app: appFile(Buffer.from(name), name) })
+    }
+    await install('one.ipa')
+    assert.deepEqual(await attach(), ['attach', 'one.ipa'])
+    await install('two.ipa')
+    assert.deepEqual(await attach(), ['detach attach', 'two.ipa'])
+    assert.deepEqual(await attach(), ['attach', 'two.ipa'])
+    // After a detach of its caller's, also one that finds no session:
+    for (const isOpen of [true, false]) {
+      await attach()
+      if (!isOpen) fake.devices.phones[0].attached = undefined
+      const detached = client.detach(IOS)
+      if (isOpen) await detached
+      else await assert.rejects(detached, { code: 'DEVICE_NOT_ATTACHED' })
+      await install(isOpen ? 'three.ipa' : 'four.ipa')
+      const [calls] = await attach()
+      assert.equal(calls, 'attach')
+    }
   })
 
   it('sends no attach with other captures while the old session may hold', async () => {

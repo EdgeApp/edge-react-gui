@@ -8,8 +8,10 @@ import {
   type DeviceClass,
   type EdgeE2eSpec,
   FEATURES,
+  isFullCommit,
   KINDS,
   PUSH_MODES,
+  RUN_BUILD,
   STACK_OPTIONS,
   type Surface,
   SURFACE_APP,
@@ -103,7 +105,7 @@ export function validateSpec(
   if (spec.showsKeys != null && typeof spec.showsKeys !== 'boolean') {
     problems.push('showsKeys must be a boolean')
   }
-  problems.push(...stackOptionsProblems(spec))
+  problems.push(...stackOptionsProblems(spec), ...buildsProblems(spec))
 
   const surfaces = Object.entries(spec.surfaces ?? {})
   if (surfaces.length === 0) problems.push('surfaces must name at least one')
@@ -235,6 +237,29 @@ function stackOptionsProblems(spec: Partial<EdgeE2eSpec>): string[] {
     if (push != null && !(PUSH_MODES as readonly unknown[]).includes(push)) {
       problems.push(
         `stackOptions.${name}.push must be ${PUSH_MODES.join(' or ')}`
+      )
+    }
+  }
+  return problems
+}
+
+/** The spec's builds: each a plain name, and the run's own build or a full commit. */
+function buildsProblems(spec: Partial<EdgeE2eSpec>): string[] {
+  const builds: unknown = spec.builds
+  if (builds == null) return []
+  if (typeof builds !== 'object' || Array.isArray(builds)) {
+    return ['builds must map names to run or a commit']
+  }
+  const problems: string[] = []
+  for (const [name, value] of Object.entries(builds)) {
+    if (!/^[A-Za-z][A-Za-z0-9]*$/.test(name)) {
+      problems.push(
+        `builds has a name that is not a letter followed by letters and digits: ${name}`
+      )
+    }
+    if (value !== RUN_BUILD && !isFullCommit(value)) {
+      problems.push(
+        `builds.${name} must be ${RUN_BUILD} or a full 40-digit commit`
       )
     }
   }
