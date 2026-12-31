@@ -14,13 +14,28 @@ import { devicesClient } from '../devices'
 import type { GoldenStore } from '../goldens'
 import type { HarnessModule, PushMode, StackHandle } from '../harness'
 import type { RunDeps, StackUpOptions } from '../run'
+import { makeFakeControl } from './fakeControl'
 import type { FakeMason } from './fakeMason'
-import { testConfig } from './fakes'
+import { fakeSpaces, testConfig } from './fakes'
+
+/** The testing Space's key in a run's dependencies. */
+export const TESTING_KEY = {
+  accessKey: 'test-access',
+  secretKey: 'test-secret'
+}
+
+/** What the fake CLI answers, a fresh account's steps among them. */
+const CLI_ANSWERS: Record<string, object> = {
+  ...HELLO_CLI_ANSWERS,
+  'create-account': { sessionId: 'sess_fresh' },
+  // 32 bytes of 1, in base58:
+  'account-info': { rootLoginId: '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi' }
+}
 
 /** The fixture harness: the harness's exports, recording each attach. */
 export const FIXTURE_HARNESS = `
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 const APP = { 'ios-app': 'edge-ios', 'android-app': 'edge-android' }
 const PLATFORM = { 'ios-app': 'ios', 'android-app': 'android' }
@@ -40,9 +55,11 @@ export function normalizedNeeds(spec) {
     fixtures: spec.fixtures ?? [],
     secrets: spec.secrets ?? [],
     cli: spec.cli === true,
+    photos: spec.photos === true,
+    showsKeys: spec.showsKeys === true,
     stack: 'isolated',
     stackOptions: { ...(spec.stackOptions ?? {}) },
-    minutes: spec.minutes ?? 5
+    minutes: Object.fromEntries(Object.keys(spec.scenarios).map(name => [name, spec.minutes ?? 5]))
   }
 }
 
@@ -55,7 +72,7 @@ export function handoffProblem(spec, scenario, handoff) {
   return undefined
 }
 
-export async function runScenario(spec, scenario, handoff, live) {
+export async function runScenario(spec, scenario, handoff, live, opts) {
   const devices = {}
   for (const role of spec.surfaces[handoff.surface].devices) {
     const device = handoff.devices[role.role]
@@ -71,8 +88,26 @@ export async function runScenario(spec, scenario, handoff, live) {
   }
   let status = 'passed'
   let reason
+  const accountRoles = []
+  const checkpoints = []
+  // A golden checkpoint's candidate, saved and recorded:
+  const capture = (key, bytes) => {
+    const candidate = 'goldens/' + key + '.png'
+    const file = join(handoff.runDir, candidate)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, bytes)
+    checkpoints.push({
+      id: key,
+      status: 'passed',
+      layers: { invariants: 'passed', expect: 'passed', golden: { key, verdict: 'passed', candidate } }
+    })
+  }
   try {
-    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli })
+    const account = role => {
+      accountRoles.push(role)
+      return Object.values(live.worlds ?? {}).flat().find(row => row.role === role)
+    }
+    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts, oneRunSeed: live.oneRunSeed, oneRunPrivateKey: live.oneRunPrivateKey, standingKeys: live.standingKeys, photoLibrary: { addAll: async (texts, role = 'phone') => await live.photoLibrary.add(role, devices[role], texts) }, log: opts?.log, account, capture })
     if (typeof answer === 'string') status = answer
   } catch (error) {
     status = error.status ?? 'failed'
@@ -88,12 +123,13 @@ export async function runScenario(spec, scenario, handoff, live) {
     composition: handoff.composition,
     build: handoff.build,
     stack: { name: handoff.stack.name, commits: handoff.stack.commits },
+    ...(spec.keepsNoRoles === true ? {} : { accountRoles }),
     handoffStackKeys: Object.keys(handoff.stack).sort(),
     goldens: handoff.goldens,
     handoffDevices: handoff.devices,
-    checkpoints: []
+    checkpoints
   }
-  writeFileSync(join(handoff.runDir, 'result.json'), JSON.stringify(result, null, 2))
+  writeFileSync(join(handoff.runDir, 'result.json'), JSON.stringify(live.hide?.(result) ?? result, null, 2))
   return result
 }
 `
@@ -106,6 +142,7 @@ export default {
   kind: 'e2e',
   covers: [],
   stack: 'isolated',
+  world: 'fixture',
   fixtures: ['hello'],
   apps: ['edge-ios', 'edge-android'],
   minutes: 5,
@@ -122,7 +159,7 @@ export default {
 }
 `
 
-/** A fixture GUI checkout: its harness, a test file and `node_modules/sucrase`. */
+/** A fixture GUI checkout: its harness, a test file and the world it restores. */
 export function fixtureCheckout(options: { spec?: string } = {}): {
   checkout: string
   testFile: string
@@ -136,6 +173,11 @@ export function fixtureCheckout(options: { spec?: string } = {}): {
   write('package.json', '{ "name": "edge-react-gui-fixture" }\n')
   write('e2e/core/harness.ts', FIXTURE_HARNESS)
   write('e2e/tests/accounts/login/wallets.e2e.ts', options.spec ?? FIXTURE_SPEC)
+  write(
+    'e2e/fixtures/worlds/hello/world.ts',
+    'export const world = { accounts: [{}] }'
+  )
+  write('e2e/fixtures/worlds/hello/accounts.json', '{}')
   return {
     checkout,
     testFile: join(checkout, 'e2e/tests/accounts/login/wallets.e2e.ts'),
@@ -221,20 +263,25 @@ export function runDeps(
   lines: string[]
   events: string[]
   store: ReturnType<typeof memoryStore>
+  /** The testing Space's objects, empty until a test puts some. */
+  spaces: ReturnType<typeof fakeSpaces>
 } {
   const config = { ...testConfig(), apps: { 'edge-ios': 'co.edgesecure.app' } }
   const lines: string[] = []
   const events: string[] = []
   const store = memoryStore()
+  const spaces = fakeSpaces()
   let clock = 0
   const deps = {
     config,
     lines,
     events,
     store,
+    spaces,
     say: (line: string) => lines.push(line),
     now: () => new Date(Date.UTC(2026, 11, 4, 12, 0, 0) + clock),
-    clock: () => clock,
+    // Milliseconds, as `Date.now` gives them:
+    clock: () => Date.UTC(2026, 11, 4, 12, 0, 0) + clock,
     sleep: async (ms: number) => {
       clock += ms
     },
@@ -270,15 +317,28 @@ export function runDeps(
       events.push(`stack down ${id}`)
     },
     readStack: async () => ({ ...STACK, apiKeys: STACK_KEYS }),
-    control: () => ({
-      health: async () => ({ active: true, units: {} }),
-      registerKey: async () => ({}),
-      restoreWorld: async (world: string) => {
-        events.push(`restore ${world}`)
-        return {}
-      }
-    }),
+    control: ({ name }: Pick<StackHandle, 'name'>) =>
+      makeFakeControl({
+        restoreWorld: async world => {
+          events.push(`restore ${world}`)
+          return {}
+        },
+        ipValidation: async (_loginId, mode) => {
+          events.push(`ip validation ${mode} on ${name}`)
+          return {}
+        }
+      }),
     goldens: async () => store,
+    testingStore: async () => ({
+      s3: spaces,
+      space: { key: TESTING_KEY, bucket: 'fixture-bucket' }
+    }),
+    secretWorld: async (_checkout: string, world: string) => {
+      throw new Error(`no secret world ${world}`)
+    },
+    nonces: () => {
+      throw new Error('no RPC servers')
+    },
     download: async (buildId: number, path: string) => {
       events.push(`download ${buildId}`)
       writeFileSync(path, fake.buildBytes(buildId))
@@ -297,11 +357,17 @@ export function runDeps(
           return {
             run: async (args: string[]) => {
               events.push(`cli ${args.join(' ')}`)
-              const answer = HELLO_CLI_ANSWERS[args[0]] ?? { ok: true }
+              const answer = CLI_ANSWERS[args[0]] ?? { ok: true }
               return { code: 0, stdout: JSON.stringify(answer), stderr: '' }
             },
             close: async () => {
               events.push('cli close')
+            },
+            abort: () => {
+              events.push('cli abort')
+            },
+            withholdAnswers: () => {
+              events.push('cli withhold')
             }
           }
         }

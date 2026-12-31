@@ -6,22 +6,26 @@
 //
 // A GUI commit pins each golden in its own file,
 // `e2e/goldens/<dir>/<goldenKey>.sha256`, where a golden key is
-// `<spec id>#<scenario>/<checkpoint>-<device class>-<os><major>`, one per
-// class and OS major version (`…/settings-scrolled-ios-phone-ios26`,
-// `…-android-phone-android16`): a new iOS draws the same screen another way.
+// `<spec id>#<scenario>/<checkpoint>-<device class>-<Model>-<width>x<height>-<os><major>`,
+// one per model, screen size and OS major version
+// (`…/settings-scrolled-ios-phone-iPhone15-1178x2556-ios27`): each draws the
+// same screen another way. An image stored under the old key, without the
+// model and size, is still found by its pin's hash.
 // `e2e/goldens.json`
 // names the directory (`edge`) and each stage's parents. A stage is a branch
 // with `/` turned into `_`; `develop` and `master` are the shared ones.
 //
 //   - Before a run, once its devices are leased, the scenario's pins for
-//     each leased device's class and OS major are fetched,
+//     each leased device's class, model and OS major are fetched,
 //     each from the first stage of the chain (the run's stage, then its
 //     parents in order) that holds it, into `<runDir>/goldens-in/`. A pin in
-//     none of them blocks, naming it.
+//     none of them blocks, naming it. For a checkpoint with no such pin, one
+//     other device's image is fetched, to compare its candidate with.
 //   - `--accept-goldens` uploads the named checkpoints' candidates
-//     (`<runDir>/goldens/<goldenKey>.png`, which the harness saves) into the
-//     run's own stage only, never develop or master, and rewrites their pin
-//     files in the GUI checkout. Nothing is committed.
+//     (`<runDir>/goldens/<goldenKey>.png`, which the harness saves and its
+//     result.json records) into the run's own stage only, never develop or
+//     master, and rewrites their pin files in the GUI checkout. Nothing is
+//     committed.
 //   - `goldens merge --from --to [--dry-run]` copies a stage onto its parent,
 //     empties it and records `promotions/<from>.json`.
 //   - `goldens drop --stage` deletes a stage only once a promotion recorded
@@ -37,8 +41,10 @@ import {
 } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
+import { oldKeyProblem } from '../core/goldens'
 import { DEVICE_CLASSES } from './capabilities'
 import { Blocked, HarnessFault } from './errors'
+import modelsJson from './models.json'
 import type { SpaceKey, SpacesClient } from './spaces'
 
 /** The stages a run never writes and `drop` never deletes. */
@@ -61,30 +67,26 @@ export const objectKey = (
 /** The OS a golden is drawn on: its name and major version. */
 export type GoldenOs = 'ios' | 'android'
 
-/** A golden key's last part: `<device class>-<os><major>` (`ios-phone-ios26`). */
+/**
+ * What the runner knows of a golden key's device before a screenshot gives
+ * its size: `<device class>-<Model>-<os><major>` (`ios-phone-iPhone15-ios27`).
+ */
 export const goldenVariant = (
   deviceClass: string,
+  model: string,
   os: GoldenOs,
   osMajor: number
-): string => `${deviceClass}-${os}${osMajor}`
-
-/** `<spec id>#<scenario>/<checkpoint>-<device class>-<os><major>`. */
-export const goldenKey = (
-  specId: string,
-  scenario: string,
-  checkpoint: string,
-  variant: string
-): string => `${specId}#${scenario}/${checkpoint}-${variant}`
+): string => `${deviceClass}-${model}-${os}${osMajor}`
 
 /**
  * A golden key, its class one of `classes.json`'s. The class must end where
- * the `-<os><major>` suffix starts, so `ios-phone-plus` is never read as
- * `ios-phone`.
+ * the `-<Model>-<width>x<height>-<os><major>` suffix starts, so
+ * `ios-phone-plus` is never read as `ios-phone`.
  */
 const GOLDEN_KEY = new RegExp(
   `^([\\w-]+(?:/[\\w-]+)*)#([\\w-]+)/([\\w-]+?)-(${DEVICE_CLASSES.join(
     '|'
-  )})-(ios|android)(\\d+)$`
+  )})-([A-Za-z0-9]+)-(\\d+)x(\\d+)-(ios|android)(\\d+)$`
 )
 
 /** A golden key's parts, or undefined for a string that is not one. */
@@ -94,18 +96,25 @@ export function parseGoldenKey(key: string):
       scenario: string
       checkpoint: string
       deviceClass: string
+      model: string
+      width: number
+      height: number
       os: GoldenOs
       osMajor: number
     }
   | undefined {
   const match = GOLDEN_KEY.exec(key)
   if (match == null) return undefined
-  const [, specId, scenario, checkpoint, deviceClass, os, major] = match
+  const [, specId, scenario, checkpoint, deviceClass, model, w, h, os, major] =
+    match
   return {
     specId,
     scenario,
     checkpoint,
     deviceClass,
+    model,
+    width: Number(w),
+    height: Number(h),
     os: os as GoldenOs,
     osMajor: Number(major)
   }
@@ -118,16 +127,28 @@ export function osMajorOf(version: unknown): number | undefined {
 }
 
 /**
- * Whether a pin's key is for one of `variants`: a full `<class>-<os><major>`
- * suffix, or a bare class, which matches that class on any OS.
+ * A device's marketing name, letters and digits only (`iPhone15`), from the
+ * hardware model Mason lists (`iPhone15,4`, `SM-S911U`, `Pixel 6 Pro`), or
+ * undefined for one `models.json` does not name. Mason's `name` is no source:
+ * a person sets it. A "+" there is spelled `Plus`, or it would be lost here.
  */
+export function modelNameOf(model: unknown): string | undefined {
+  const models: Record<string, string> = modelsJson
+  if (typeof model !== 'string' || !Object.hasOwn(models, model)) return
+  return models[model].replace(/[^A-Za-z0-9]/g, '')
+}
+
+/** Whether a key is for one of `variants` (goldenVariant), at any screen size. */
 function keyMatches(goldenKey: string, variants: string[]): boolean {
   const parsed = parseGoldenKey(goldenKey)
   if (parsed == null) return false
-  const full = goldenVariant(parsed.deviceClass, parsed.os, parsed.osMajor)
-  return variants.some(
-    variant => variant === full || variant === parsed.deviceClass
-  )
+  const { deviceClass, model, os, osMajor } = parsed
+  return variants.includes(goldenVariant(deviceClass, model, os, osMajor))
+}
+
+/** The name an image was stored under before keys named the model and size. */
+function oldKeyOf(goldenKey: string): string {
+  return goldenKey.replace(/-[A-Za-z0-9]+-\d+x\d+(-(?:ios|android)\d+)$/, '$1')
 }
 
 /** A scenario's prefix of golden keys. */
@@ -217,16 +238,10 @@ export interface Pin {
 }
 
 /**
- * The scenario's pins for `variants`: each leased device's
- * `<class>-<os><major>`, or a bare class for any OS (before a device is
- * leased). Pins in another form are not this runner's.
+ * The scenario's pins, for every device. One under an old key blocks, saying
+ * how to rename it; pins in another form are not this runner's.
  */
-export function pinsFor(
-  checkout: string,
-  suite: Suite,
-  prefix: string,
-  variants: string[]
-): Pin[] {
+export function pinsFor(checkout: string, suite: Suite, prefix: string): Pin[] {
   const root = join(checkout, 'e2e', 'goldens', suite.directory)
   return walk(join(root, prefix))
     .filter(file => file.endsWith('.sha256'))
@@ -235,12 +250,14 @@ export function pinsFor(
         .split(sep)
         .join('/')
         .replace(/\.sha256$/, '')
+      const old = oldKeyProblem(goldenKey)
+      if (old != null) throw new Blocked(old)
       const sha = readFileSync(file, 'utf8').trim()
       if (!/^[0-9a-f]{64}$/.test(sha))
         throw new HarnessFault(`${file} holds no SHA-256`)
       return { goldenKey, sha }
     })
-    .filter(pin => keyMatches(pin.goldenKey, variants))
+    .filter(pin => parseGoldenKey(pin.goldenKey) != null)
     .sort((a, b) => (a.goldenKey < b.goldenKey ? -1 : 1))
 }
 
@@ -288,15 +305,85 @@ export interface RunGoldens {
   suite: Suite
   stage: string
   prefix: string
-  /** The leased devices' `<class>-<os><major>`s (goldenVariant). */
+  /** The leased devices' `<class>-<Model>-<os><major>`s (goldenVariant). */
   variants: string[]
   say?: (line: string) => void
 }
 
 /**
- * Fetches each of the scenario's pins from the first stage of the chain
- * that holds it into `<dir>/<goldenKey>.png`. A pin in no stage blocks,
- * naming it; bytes that do not match their pin are refused.
+ * The other devices' pins for each checkpoint that none of `variants` has a
+ * pin for: those of the run's OS, or of the other OS when it has none. One
+ * list for each checkpoint and OS, the pin most like the run's phones first:
+ * the same class, then the same model, then the newest OS major.
+ */
+function referencePins(pins: Pin[], variants: string[]): Pin[][] {
+  const phones = variants.flatMap(variant => {
+    const match = /^(.+)-([A-Za-z0-9]+)-(ios|android)\d+$/.exec(variant)
+    return match == null
+      ? []
+      : [{ deviceClass: match[1], model: match[2], os: match[3] }]
+  })
+  const rows = pins.flatMap(pin => {
+    const parsed = parseGoldenKey(pin.goldenKey)
+    if (parsed == null) return []
+    const sameClass = phones.filter(
+      ({ deviceClass }) => deviceClass === parsed.deviceClass
+    )
+    const likeness =
+      sameClass.length === 0
+        ? 0
+        : sameClass.some(({ model }) => model === parsed.model)
+        ? 2
+        : 1
+    return [{ pin, likeness, ...parsed }]
+  })
+  const own = new Set(
+    rows
+      .filter(({ pin }) => keyMatches(pin.goldenKey, variants))
+      .map(row => row.checkpoint)
+  )
+  const ofRunOs = (os: GoldenOs): boolean =>
+    phones.some(phone => phone.os === os)
+  const lists = new Map<string, typeof rows>()
+  for (const row of rows) {
+    if (own.has(row.checkpoint)) continue
+    if (
+      !ofRunOs(row.os) &&
+      rows.some(
+        other => other.checkpoint === row.checkpoint && ofRunOs(other.os)
+      )
+    )
+      continue
+    const list = `${row.checkpoint} ${row.os}`
+    lists.set(list, [...(lists.get(list) ?? []), row])
+  }
+  // The sort is stable, so equals stay in the order of their keys:
+  return [...lists.values()].map(list =>
+    list
+      .sort((a, b) =>
+        a.likeness === b.likeness
+          ? b.osMajor - a.osMajor
+          : b.likeness - a.likeness
+      )
+      .map(({ pin }) => pin)
+  )
+}
+
+/** An image that is not the one its pin names. */
+class BadBytes extends HarnessFault {}
+
+/**
+ * Fetches each of the scenario's pins for the leased devices from the first
+ * stage of the chain that holds it into `<dir>/<goldenKey>.png`. A device's
+ * own pin in no stage blocks, naming it, and bytes that do not match their
+ * pin are refused.
+ *
+ * A checkpoint with no pin of the devices' own gets one image of another
+ * device to compare with, however many are pinned (referencePins): the phone
+ * is leased meanwhile. The run can do without that image, so one that no
+ * stage holds or that does not match its pin is said, and the next pin is
+ * tried. A store that cannot be read is said too, and ends the search, since
+ * each read is retried for long enough already.
  */
 export async function fetchGoldens(
   store: GoldenStore,
@@ -304,42 +391,66 @@ export async function fetchGoldens(
 ): Promise<Array<Pin & { from: string }>> {
   const { suite, stage, dir, say = () => undefined } = options
   const chain = chainOf(suite, stage)
-  const pins = pinsFor(
-    options.checkout,
-    suite,
-    options.prefix,
-    options.variants
-  )
+  const all = pinsFor(options.checkout, suite, options.prefix)
+  const own = all.filter(pin => keyMatches(pin.goldenKey, options.variants))
+  const references = referencePins(all, options.variants)
   const fetched: Array<Pin & { from: string }> = []
   mkdirSync(dir, { recursive: true })
-  for (const { goldenKey, sha } of pins) {
-    let bytes: Buffer | undefined
-    let from = ''
-    for (const link of chain) {
-      bytes = await store.get(objectKey(link, suite.directory, goldenKey, sha))
-      if (bytes != null) {
-        from = link
-        break
+
+  /** Fetches a pin's image and keeps it, or says why it cannot. */
+  const take = async ({ goldenKey, sha }: Pin): Promise<void> => {
+    // The new name in every stage first: few images still have the old one,
+    // and the hash in the name makes them the same image.
+    for (const name of [goldenKey, oldKeyOf(goldenKey)]) {
+      for (const from of chain) {
+        const bytes = await store.get(
+          objectKey(from, suite.directory, name, sha)
+        )
+        if (bytes == null) continue
+        if (sha256Of(bytes) !== sha)
+          throw new BadBytes(
+            `the bytes of ${goldenKey} in ${from} do not match its pin ${sha}`
+          )
+        const file = join(dir, `${goldenKey}.png`)
+        mkdirSync(dirname(file), { recursive: true })
+        writeFileSync(file, bytes)
+        fetched.push({ goldenKey, sha, from })
+        return
       }
     }
-    if (bytes == null)
-      throw new Blocked(
-        `golden ${goldenKey} is pinned at ${sha}, which no stage of ${chain.join(
-          ' > '
-        )} holds`
-      )
-    if (sha256Of(bytes) !== sha)
-      throw new HarnessFault(
-        `the bytes of ${goldenKey} in ${from} do not match its pin ${sha}`
-      )
-    const file = join(dir, `${goldenKey}.png`)
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, bytes)
-    fetched.push({ goldenKey, sha, from })
+    throw new Blocked(
+      `golden ${goldenKey} is pinned at ${sha}, which no stage of ${chain.join(
+        ' > '
+      )} holds`
+    )
   }
+
+  for (const pin of own) await take(pin)
+
+  let unread = false
+  /** The first of a checkpoint's references that can be had. */
+  const takeOne = async (pins: Pin[]): Promise<void> => {
+    for (const pin of pins) {
+      if (unread) return
+      try {
+        await take(pin)
+        return
+      } catch (error) {
+        unread = !(error instanceof Blocked) && !(error instanceof BadBytes)
+        say(
+          `${(error as Error).message}: no image of that device to compare with`
+        )
+      }
+    }
+  }
+  for (const pins of references) await takeOne(pins)
+
+  const pinned = own.length + references.length
   say(
-    pins.length === 0
-      ? `goldens: none pinned under ${options.prefix}`
+    fetched.length === 0
+      ? `goldens: none ${pinned === 0 ? 'pinned' : 'fetched'} under ${
+          options.prefix
+        }`
       : `goldens: ${fetched.length} under ${options.prefix} from ${[
           ...new Set(fetched.map(row => row.from))
         ].join(', ')}`
@@ -365,6 +476,11 @@ export async function acceptGoldens(
   store: GoldenStore,
   options: RunGoldens & {
     runDir: string
+    /**
+     * The golden keys of the candidates this run's result.json records. The
+     * directory can hold an earlier run's too, of another screen size.
+     */
+    recorded: string[]
     accept: string[]
     signal?: AbortSignal
     onAccepted?: (goldenKey: string) => void
@@ -373,15 +489,21 @@ export async function acceptGoldens(
   const { suite, stage, say = () => undefined } = options
   checkAccept(stage, options.accept)
   const accepted: Array<Pin & { before?: string; file: string }> = []
+  const root = join(options.runDir, 'goldens')
+  const candidates = options.recorded
+    .filter(
+      goldenKey =>
+        goldenKey.startsWith(options.prefix) &&
+        keyMatches(goldenKey, options.variants)
+    )
+    .sort()
   for (const checkpoint of options.accept) {
     options.signal?.throwIfAborted()
     let found = false
-    for (const variant of options.variants) {
-      const goldenKey = `${options.prefix}${checkpoint}-${variant}`
-      const candidate = join(options.runDir, 'goldens', `${goldenKey}.png`)
-      if (!existsSync(candidate)) continue
+    for (const goldenKey of candidates) {
+      if (parseGoldenKey(goldenKey)?.checkpoint !== checkpoint) continue
       found = true
-      const bytes = readFileSync(candidate)
+      const bytes = readFileSync(join(root, `${goldenKey}.png`))
       const sha = sha256Of(bytes)
       const target = objectKey(stage, suite.directory, goldenKey, sha)
       await store.put(target, bytes)

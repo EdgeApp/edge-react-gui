@@ -1,6 +1,10 @@
 // The runner's client of a stack's control server (edge-react-gui
 // e2e/stack/, behind `control.<name>.edgetest.co` and a per-stack bearer
-// token): health, key registration, and world restore.
+// token): health, key registration, world restore and capture, and a
+// login's IP validation.
+
+import { withoutCredentials } from '../../core/worlds'
+import type { WorldAccount, WorldFiles } from '../../stack/world'
 
 export interface ControlTarget {
   url: string
@@ -26,7 +30,20 @@ export interface ControlClient {
     appId?: string
     flags?: object
   }) => Promise<unknown>
-  restoreWorld: (world: string) => Promise<unknown>
+  /** Restores a world from the stack's copy, or from `files` when given. */
+  restoreWorld: (world: string, files?: WorldFiles) => Promise<unknown>
+  /** Every document the accounts own, by database. */
+  captureWorld: (
+    accounts: Array<Pick<WorldAccount, 'loginId' | 'loginIds' | 'repos'>>
+  ) => Promise<{ couch: WorldFiles['couch'] }>
+  /**
+   * Has the login server let a login (base64) in from any IP, or challenge
+   * its next password login from a new device.
+   */
+  ipValidation: (
+    loginId: string,
+    mode: 'bypass' | 'enforce'
+  ) => Promise<unknown>
 }
 
 export function controlClient(
@@ -59,7 +76,12 @@ export function controlClient(
   return {
     health: async () => await call('GET', '/health'),
     registerKey: async key => await call('POST', '/login/api-keys', key),
-    restoreWorld: async world => await call('POST', '/world/restore', { world })
+    restoreWorld: async (world, files) =>
+      await call('POST', '/world/restore', { world, files }),
+    captureWorld: async accounts =>
+      await call('POST', '/world/capture', { accounts }),
+    ipValidation: async (loginId, mode) =>
+      await call('POST', '/login/ipValidation', { loginId, mode })
   }
 }
 
@@ -123,14 +145,22 @@ export async function waitHealthy(
   )
 }
 
-/** Restores each world a scenario declares, in order. */
+/**
+ * Restores each world a scenario declares, in order: a secret one from
+ * `secret`, sent without its credentials, and any other from the stack's copy.
+ */
 export async function restoreWorlds(
   client: ControlClient,
   worlds: string[],
-  say: (line: string) => void
+  say: (line: string) => void,
+  secret: Record<string, WorldFiles> = {}
 ): Promise<void> {
   for (const world of worlds) {
-    await client.restoreWorld(world)
+    const files = secret[world]
+    await client.restoreWorld(
+      world,
+      files == null ? undefined : withoutCredentials(files)
+    )
     say(`Restored the world ${world}.`)
   }
 }

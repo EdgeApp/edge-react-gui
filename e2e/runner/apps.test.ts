@@ -19,15 +19,18 @@ import {
   chooserRow,
   chooserTitle,
   chooserTree,
+  hideKeys,
   installBuild,
   localBuild,
   otherEdgeApp,
   pickChooserApp,
   pointAtStack,
+  putPhoneBack,
   STACK_LINK_RETRY_MS,
   STACK_LINK_TRIES,
   STACK_REFUSED,
-  STACK_SET
+  STACK_SET,
+  stopApp
 } from './apps'
 import { type DevicesClient, devicesClient } from './devices'
 import { HarnessFault } from './errors'
@@ -823,6 +826,139 @@ describe('apps', () => {
         return true
       }
     )
+  })
+
+  it('stops the app on a fresh attach, once more after a re-attach, and not a third time', async () => {
+    const { ctx, fake, devices } = await setup()
+    await devices.lease(IOS, { ttlSec: 60, label: 'l' })
+    const app = {
+      deviceId: IOS,
+      platform: 'ios' as const,
+      appId: IOS_APP.appId
+    }
+    const stop = async (failures: number): Promise<string[]> => {
+      let kills = 0
+      fake.devices.seen.length = 0
+      fake.devices.fail = ({ path }) =>
+        path.endsWith('/killApp') && ++kills <= failures
+          ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+          : undefined
+      if (failures < 2) await stopApp(ctx, app)
+      else
+        await assert.rejects(stopApp(ctx, app), {
+          name: 'HarnessFault',
+          message: /^killApp .* failed twice on/
+        })
+      return fake.devices.seen.map(row =>
+        row.path.replace(`devices/${IOS}/`, '')
+      )
+    }
+    const once = ['attach', 'commands/killApp']
+    const twice = [...once, 'detach', ...once]
+    assert.deepEqual(await stop(0), once)
+    assert.deepEqual(await stop(1), twice)
+    assert.deepEqual(await stop(2), twice)
+  })
+
+  it('asks again for a phone that shows a key through every outage, and after no other answer', async () => {
+    const { ctx, devices } = await setup()
+    await devices.lease(IOS, { ttlSec: 60, label: 'l' })
+    const app = {
+      deviceId: IOS,
+      platform: 'ios' as const,
+      appId: IOS_APP.appId
+    }
+    const outages = [
+      MasonError.of('DAEMON_UNAVAILABLE', 'x'),
+      MasonError.of('PEER_UNAVAILABLE', 'x'),
+      MasonError.fromResponse(502, ''),
+      // As the library has a connection that never came:
+      ...['ENOTFOUND', 'ENETDOWN'].map(code =>
+        Object.assign(MasonError.of('DAEMON_UNAVAILABLE', code), {
+          cause: Object.assign(new Error(code), { code })
+        })
+      )
+    ]
+    for (const [error, isStopped, attaches] of [
+      ...outages.map(error => [error, true, 2] as const),
+      [MasonError.of('DEVICE_IN_USE', 'x'), false, 1] as const
+    ]) {
+      let asked = 0
+      // Not a failure of the fake server, since the library asks again itself:
+      const attach: DevicesClient['attach'] = async (...args) => {
+        if (++asked === 1) throw error
+        return await devices.attach(...args)
+      }
+      const away = { ...ctx, devices: { ...devices, attach } }
+      assert.equal(await hideKeys(away, app), isStopped, error.message)
+      assert.equal(asked, attaches, error.message)
+    }
+  })
+
+  it('asks no more for a phone once the time to hide a key is over', async () => {
+    const { ctx, fake, devices } = await setup()
+    await devices.lease(IOS, { ttlSec: 60, label: 'l' })
+    fake.devices.fail = ({ path }) =>
+      path.endsWith('/attach')
+        ? { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'gone' }
+        : undefined
+    let wake = (): void => {}
+    const sleep = async (): Promise<void> => {
+      await new Promise<void>(resolve => {
+        wake = resolve
+      })
+    }
+    const app = {
+      deviceId: IOS,
+      platform: 'ios' as const,
+      appId: IOS_APP.appId
+    }
+    const attaches = (): number =>
+      fake.devices.seen.filter(({ path }) => path.endsWith('/attach')).length
+    const before = attaches()
+    assert.equal(await hideKeys({ ...ctx, sleep }, app, 20), false)
+    assert.equal(attaches() - before, 1)
+    wake()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(attaches() - before, 1)
+  })
+
+  it('puts a phone back: its notifications away, its home screen up, its session ended', async () => {
+    const { ctx, fake, devices } = await setup()
+    const android = 'phone-2@lab'
+    fake.devices.addPhone({ id: android, platform: 'android' })
+    const appId = 'co.edgesecure.app'
+    const back = async (
+      deviceId: string,
+      platform: 'ios' | 'android'
+    ): Promise<string[]> => {
+      fake.devices.seen.splice(0)
+      await putPhoneBack(ctx, { deviceId, platform, appId })
+      return fake.devices.seen.map(row =>
+        row.path.replace(`devices/${deviceId}/`, '')
+      )
+    }
+    for (const id of [IOS, android])
+      await devices.lease(id, { ttlSec: 60, label: 'l' })
+    // Only an iPhone's Cover Sheet needs the swipe:
+    const end = ['commands/pressKey', 'detach']
+    assert.deepEqual(await back(IOS, 'ios'), [
+      'attach',
+      'commands/swipe',
+      ...end
+    ])
+    assert.deepEqual(await back(android, 'android'), ['attach', ...end])
+    assert.deepEqual(
+      fake.devices.commands.map(row => row.body),
+      [{ start: '50%, 99%', end: '50%, 20%' }, { key: 'Home' }, { key: 'Home' }]
+    )
+    // The detach, which ends a recording, whatever failed before it:
+    fake.devices.fail = ({ path }) =>
+      path.endsWith('/swipe')
+        ? { status: 422, code: 'COMMAND_FAILED', message: 'x' }
+        : undefined
+    await assert.rejects(back(IOS, 'ios'))
+    assert.equal(fake.devices.seen.at(-1)?.path, `devices/${IOS}/detach`)
   })
 
   it("opens the stack link again while an iPhone's reinstall is still in progress", async () => {

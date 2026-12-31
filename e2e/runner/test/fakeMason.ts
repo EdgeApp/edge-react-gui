@@ -179,6 +179,8 @@ export interface FakeMason {
   snapshots: FakeSnapshot[]
   /** The states each new snapshot passes through, one per GET of it. */
   snapshotSteps: string[]
+  /** The disk each new machine gets; a machine made from its snapshot needs as much. */
+  machineDiskGb: number
   /** Where a build download redirects (a `serveSpace` URL), else it answers 200 itself. */
   downloadRedirect?: string
   /** A build's bytes, by id. */
@@ -206,6 +208,7 @@ export interface FakeMachine {
   owner: string
   state: string
   reason?: string
+  diskGb: number
   region: string
   purpose: string
   labels: string[]
@@ -239,6 +242,7 @@ export interface FakeSnapshot {
   state: string
   mode: string
   ttlHours?: number
+  minDiskGb?: number
   steps: string[]
 }
 
@@ -485,6 +489,8 @@ export interface FakePhone {
   platform: 'ios' | 'android'
   kind: string
   name: string
+  /** The hardware model Mason lists; none when undefined. */
+  model?: string
   /** The OS version Mason lists (`26.1`, `16`); none when undefined. */
   osVersion?: string
   capabilities?: unknown
@@ -755,6 +761,7 @@ export function fakeDevices(): FakeDevices {
         // iOS 26 and Android 16, as the gate's phones run:
         osVersion: phone.platform === 'ios' ? '26.1' : '16',
         name: phone.id.split('@')[0],
+        model: phone.platform === 'ios' ? 'iPhone15,4' : 'Pixel 6 Pro',
         ready: true,
         stackSet: false,
         signedIn: false,
@@ -847,6 +854,7 @@ function answerDevices(
       platform: phone.platform,
       kind: phone.kind,
       name: phone.name,
+      ...(phone.model == null ? {} : { model: phone.model }),
       ...(phone.osVersion == null ? {} : { osVersion: phone.osVersion }),
       ready: phone.ready,
       attached: phone.attached != null,
@@ -1416,6 +1424,7 @@ function answerMachines(
             error: `No available snapshot ${String(body.fromSnapshot)}`
           })
       }
+      const createdAt = Date.now()
       const machine = fake.addMachine(bearer, {
         state: 'creating',
         steps: [...fake.machineSteps],
@@ -1427,7 +1436,8 @@ function answerMachines(
         ...(body.fromSnapshot == null
           ? {}
           : { fromSnapshot: body.fromSnapshot }),
-        expiresAt: Date.now() + Number(body.ttlMinutes ?? 60) * 60_000
+        createdAt,
+        expiresAt: createdAt + Number(body.ttlMinutes ?? 60) * 60_000
       })
       if (pair != null) {
         pair.state = 'assigned'
@@ -1510,6 +1520,10 @@ function answerMachines(
       fake.snapshots.find(item => item.name === ref && item.state !== 'deleted')
     if (found == null) return json(404, { error: `No snapshot ${ref}` })
     step(found)
+    if (found.state === 'available' && found.minDiskGb == null)
+      found.minDiskGb = fake.machines.find(
+        item => item.id === found.machine
+      )?.diskGb
     const { steps, ...rest } = found
     return json(200, rest)
   }
@@ -1788,16 +1802,19 @@ export function fakeMason(): FakeMason {
     pairs: [],
     snapshots: [],
     snapshotSteps: ['available'],
+    machineDiskGb: 50,
     addMachine: (owner, machine = {}) => {
+      const createdAt = machine.createdAt ?? Date.now()
       const made: FakeMachine = {
         id: fakeMachineId(),
         owner,
         state: 'ready',
+        diskGb: fake.machineDiskGb,
         region: 'fixture-1',
         purpose: 'a fake machine',
         labels: [],
-        createdAt: Date.now(),
-        expiresAt: Date.now() + 3_600_000,
+        createdAt,
+        expiresAt: createdAt + 3_600_000,
         steps: [],
         log: '',
         ...machine

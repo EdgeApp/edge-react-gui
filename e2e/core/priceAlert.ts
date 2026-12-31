@@ -247,6 +247,25 @@ function notDelivered(failures: string[]): string {
   return `The push server did not deliver the push:\n${failures.join('\n')}`
 }
 
+/** The Price Notification modal's buttons, as it lists them. */
+export const PRICE_MODAL_BUTTONS = ['Buy', 'Sell', 'Exchange'] as const
+
+/** What the modal asks, after the push's own text. */
+export const PRICE_QUESTION = 'Would you like to buy, sell, or exchange'
+
+/**
+ * Which of the Price Notification modal's buttons the screen shows, from
+ * its texts in the hierarchy's order. The tab bar behind the modal says Buy,
+ * Sell and Exchange too, and comes before the modal, so only a label after
+ * the modal's message counts. With no message there is no modal.
+ */
+export function priceModalButtons(texts: string[]): string[] {
+  const message = texts.findIndex(text => text.includes(PRICE_QUESTION))
+  if (message < 0) return []
+  const after = texts.slice(message + 1)
+  return PRICE_MODAL_BUTTONS.filter(label => after.includes(label))
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

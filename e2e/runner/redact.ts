@@ -2,10 +2,15 @@
 // is remembered the moment it exists, and every line the runner prints, logs
 // or writes into a ledger goes through `hide` first.
 
+import { HarnessError } from '../core/result'
+
 const secrets = new Set<string>()
 
+/** The keys made for this run alone, which are looked for in what it wrote. */
+const runKeys = new Set<string>()
+
 /** Values shorter than this are not secrets worth hiding (and would garble output). */
-const MIN_SECRET = 8
+export const MIN_SECRET = 8
 
 /** Remembers a secret value, or every string inside an object or array. */
 export function remember(value: unknown): void {
@@ -34,6 +39,31 @@ export function hide(text: string): string {
   )
 }
 
+/**
+ * Remembers a private key or a phrase made for this run alone, and has the
+ * run's files searched for it once the run has ended (`findRunKeys`). One too
+ * short to hide or to search for, an empty one above all, is refused.
+ */
+export function rememberRunKey(key: string): void {
+  if (key.length < MIN_SECRET) {
+    throw new HarnessError(
+      `A one-run key has fewer than ${MIN_SECRET} characters, so the run's files cannot be searched for it`
+    )
+  }
+  remember(key)
+  runKeys.add(key)
+}
+
+/** Every key `rememberRunKey` was given. */
+export function rememberedRunKeys(): string[] {
+  return [...runKeys]
+}
+
+/** Whether a text holds a remembered secret. */
+export function holdsSecret(text: string): boolean {
+  return [...secrets].some(secret => text.includes(secret))
+}
+
 /** Answers whether a value is a remembered secret (for tests). */
 export function isRemembered(value: string): boolean {
   return secrets.has(value)
@@ -42,4 +72,5 @@ export function isRemembered(value: string): boolean {
 /** Forgets every secret (for tests only). */
 export function forgetAll(): void {
   secrets.clear()
+  runKeys.clear()
 }

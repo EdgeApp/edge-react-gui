@@ -31,4 +31,14 @@ describe('gitignore', () => {
     assert.equal(await ignored('e2e/runner/compositions/build/mason.ts'), false)
     assert.equal(await ignored('android/app/build/x.apk'), true)
   })
+
+  it("ignores a secret world's accounts and documents, and nothing else of it", async () => {
+    const worlds = 'e2e/fixtures/worlds'
+    for (const file of ['accounts.json', 'couch/login-logins.jsonl']) {
+      assert.equal(await ignored(`${worlds}/secret-x/${file}`), true, file)
+      assert.equal(await ignored(`${worlds}/hello/${file}`), false, file)
+    }
+    for (const file of ['world.ts', 'expected.json', 'pin.sha256'])
+      assert.equal(await ignored(`${worlds}/secret-x/${file}`), false, file)
+  })
 })
