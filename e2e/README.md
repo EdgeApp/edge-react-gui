@@ -378,10 +378,10 @@ It also keeps a spec whose fixtures are [secret worlds](#secret-worlds) from
 spending their money, under the rule `secret-spend`. In the spec, and in every
 rig and helper it reaches by imports, it refuses:
 
-- an import of a rig whose file or folder name starts with `swap`, `send`, `stake` or `sweep`. So **name a rig that sends a transaction with one of these four**; that is how the lint knows it;
+- an import of a rig whose file or folder name starts with `swap`, `send`, `stake`, `sweep` or `walletShare`. So **name a rig that sends a transaction with one of the first four, and one that shares wallets with the last**; that is how the lint knows it;
 - the name of a CLI command that spends, as a string anywhere: `spend`, `spend-max`, `approve-swap-quote`, `broadcast-tx` and `split`, which broadcast, and `sweep-private-keys` and `accelerate`, which build a transaction that has no use but to be sent. A new command of either kind joins `SPEND_COMMANDS` in `core/cliCalls.ts`, which `ctx.cli` also reads once a scenario takes a [standing key](#standing-keys).
 
-Under the rule `secret-keys`, it refuses the same way the name of a CLI command that gives away a key: `get-display-private-key`, `get-raw-private-key`, `all-keys`, `get-wallet-info`, `get-login-key`, `otp-key`, `get-pin` and `admin-repo-get`, which answer keys or the PIN (and which `ctx.cli` refuses every scenario at run time, as `KEY_EXPORT_COMMANDS` in `core/cliCalls.ts`), and `approve-login-request`, which hands the account's keys to the app that asked. A new one joins `KEY_COMMANDS` in `core/lint.ts`, or `KEY_EXPORT_COMMANDS` when every scenario must be refused it.
+Under the rule `secret-keys`, it refuses the same way the name of a CLI command that gives away a key: `get-display-private-key`, `get-raw-private-key`, `all-keys`, `get-wallet-info`, `get-login-key`, `otp-key`, `get-pin` and `admin-repo-get`, which answer keys or the PIN (and which `ctx.cli` refuses every scenario at run time, as `KEY_EXPORT_COMMANDS` in `core/cliCalls.ts`), `approve-login-request`, which hands the account's keys to the app that asked, and `offer-wallet-share` and `approve-wallet-share`, which hand a wallet's keys to another account. A new one joins `KEY_COMMANDS` in `core/lint.ts`, or `KEY_EXPORT_COMMANDS` when every scenario must be refused it.
 
 A spec that takes a [standing key](#standing-keys) is held to the same walk
 under the rules `standing-spend` and `standing-keys`, whatever its world. It

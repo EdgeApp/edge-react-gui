@@ -7,9 +7,9 @@ import { dirname, join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
-import { KEY_EXPORT_COMMANDS, SPEND_COMMANDS } from './cliCalls'
+import { SPEND_COMMANDS } from './cliCalls'
 import * as lint from './lint'
-import { lintStandingSpends } from './lint'
+import { KEY_COMMANDS, lintStandingSpends } from './lint'
 import { type Loaders, validateTree } from './validate'
 
 const SPEC = 'tests/sync/crossDevice/standing.e2e.ts'
@@ -94,6 +94,11 @@ describe('the standing-keys lint', () => {
     expect(hits('standing-spend')).toEqual([
       'rigs/pay.ts:1: standing-spend: imports sendBitcoin, a rig that sends'
     ])
+    write('rigs/walletShare.ts', 'export const share = 1\n')
+    write(SPEC, `${TAKES}import { share } from '../../../rigs/walletShare'\n`)
+    expect(hits('standing-spend')).toEqual([
+      `${SPEC}:5: standing-spend: imports walletShare, a rig that sends`
+    ])
     write(SPEC, `${TAKES}import { go } from './helper'\n`)
     write(
       'tests/sync/crossDevice/helper.ts',
@@ -111,7 +116,10 @@ describe('the standing-keys lint', () => {
         `${SPEC}:5: standing-spend: names the CLI command ${command}, which spends`
       ])
     }
-    for (const command of [...KEY_EXPORT_COMMANDS, 'approve-login-request']) {
+    expect([...KEY_COMMANDS]).toEqual(
+      expect.arrayContaining(['approve-wallet-share', 'offer-wallet-share'])
+    )
+    for (const command of KEY_COMMANDS) {
       write(SPEC, `${TAKES}ctx.cli(['${command}'])\n`)
       expect(hits('standing-keys')).toEqual([
         `${SPEC}:5: standing-keys: names the CLI command ${command}, which gives away keys`
