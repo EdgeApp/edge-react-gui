@@ -1,8 +1,8 @@
 import type { EdgeCurrencyWallet, EdgeWalletShareSpec } from 'edge-core-js'
 import * as React from 'react'
-import { View } from 'react-native'
+import { type ListRenderItem, View } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
-import { ScrollView } from 'react-native-gesture-handler'
+import { FlatList } from 'react-native-gesture-handler'
 
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useHandler } from '../../hooks/useHandler'
@@ -12,7 +12,7 @@ import { AlertCardUi4 } from '../cards/AlertCard'
 import { WalletShareSummaryRow } from '../rows/WalletShareSummaryRow'
 import { showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
-import { SharePartyText } from '../text/SharePartyText'
+import { CLOSE_BUTTON_PADDING, SharePartyText } from '../text/SharePartyText'
 import { ModalTitle } from '../themed/ModalParts'
 import { SafeSlider } from '../themed/SafeSlider'
 import { EdgeModal } from './EdgeModal'
@@ -47,24 +47,47 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
   }, [specs])
   const grantsSpend = specs.some(spec => spec.mode === 'spend')
 
+  const [isSharing, setIsSharing] = React.useState(false)
   const handleCancel = useHandler(() => {
-    bridge.resolve(undefined)
+    // Closing would look like a cancel, but the keys are on their way:
+    if (!isSharing) bridge.resolve(undefined)
   })
+  // A logout takes every sheet away, even this one while it shares:
+  React.useEffect(
+    () =>
+      bridge.on('clear', () => {
+        bridge.resolve(undefined)
+      }),
+    [bridge]
+  )
+
   const handleSlidingComplete = useHandler(async (reset: () => void) => {
+    setIsSharing(true)
     try {
       await onConfirm()
       bridge.resolve(true)
     } catch (error: unknown) {
+      setIsSharing(false)
       showError(error)
       reset()
     }
   })
 
+  const renderRow: ListRenderItem<EdgeCurrencyWallet> = useHandler(
+    ({ item, index }) => (
+      <WalletShareSummaryRow
+        wallet={item}
+        mode={modeById.get(item.id) ?? 'viewOnly'}
+        isLast={index === wallets.length - 1}
+      />
+    )
+  )
+
   return (
     <EdgeModal
       bridge={bridge}
       title={
-        <ModalTitle>
+        <ModalTitle paddingRem={CLOSE_BUTTON_PADDING}>
           <SharePartyText
             template={lstrings.wallet_share_confirm_title_1s}
             name={counterpartyName}
@@ -74,19 +97,15 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
       }
       onCancel={handleCancel}
     >
-      <ScrollView
-        style={styles.list}
+      <FlatList
+        data={wallets}
+        // Enough to fill the sheet at once, so it does not grow later:
+        initialNumToRender={20}
+        keyExtractor={keyExtractor}
+        renderItem={renderRow}
         scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
-      >
-        {wallets.map((wallet, index) => (
-          <WalletShareSummaryRow
-            key={wallet.id}
-            wallet={wallet}
-            mode={modeById.get(wallet.id) ?? 'viewOnly'}
-            isLast={index === wallets.length - 1}
-          />
-        ))}
-      </ScrollView>
+        style={styles.list}
+      />
       <View style={styles.footer}>
         <AlertCardUi4
           type="warning"
@@ -106,6 +125,7 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
         <ModalButtons
           tertiary={{
             label: lstrings.string_cancel_cap,
+            disabled: isSharing,
             onPress: handleCancel
           }}
         />
@@ -113,6 +133,8 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
     </EdgeModal>
   )
 }
+
+const keyExtractor = (wallet: EdgeCurrencyWallet): string => wallet.id
 
 const getStyles = cacheStyles((theme: Theme) => ({
   list: {
