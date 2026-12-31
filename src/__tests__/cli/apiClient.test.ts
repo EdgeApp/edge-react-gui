@@ -192,6 +192,14 @@ describe('ApiClient.sendRequest', () => {
       '/account/sess/approve-login-request/id',
       '/account/{sessionId}/approve-login-request/{redacted}'
     ],
+    [
+      '/account/sess/object/pending_id',
+      '/account/{sessionId}/object/{redacted}'
+    ],
+    [
+      '/account/sess/object/delete/pending_id',
+      '/account/{sessionId}/object/delete/{redacted}'
+    ],
     ['/pending-edge-login/id', '/pending-edge-login/{redacted}'],
     [
       '/pending-edge-login/cancel-request/id',

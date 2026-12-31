@@ -56,6 +56,18 @@ describe('redactUrl', () => {
     )
   })
 
+  it.each(['object', 'object/delete', 'sign-tx'])(
+    'truncates a pending login id given to %s',
+    route => {
+      const secret = 'pending_0123456789abcdef'
+      const prefix = `/account/${redactSessionId(ID)}/${route}/`
+      for (const sent of [secret, secret.replace('_', '%5F')]) {
+        const out = redactUrl(`/account/${ID}/${route}/${sent}`)
+        expect(out).toBe(prefix + redactSessionId(sent))
+      }
+    }
+  )
+
   it('leaves a path with no session alone', () => {
     for (const path of [
       '/pending-edge-login',
