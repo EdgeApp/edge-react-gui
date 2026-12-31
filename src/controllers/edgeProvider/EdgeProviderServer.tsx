@@ -201,14 +201,17 @@ export class EdgeProviderServer implements EdgeProviderMethods {
       this._plugin.fixCurrencyCodes,
       allowedCurrencyCodes
     )
-    // Refuse a request that matches no loaded asset. The picker hides every
+    if (allowedAssets == null) throw new Error('No allowed assets specified')
+
+    // Refuse a request that no choice can answer. The picker hides every
     // existing wallet for an empty list, but offers to create one of any asset:
     if (
-      allowedAssets == null ||
-      (allowedAssets.length === 0 &&
-        !hasLoadedPlainCode(account.currencyConfig, allowedCurrencyCodes))
+      allowedAssets.length === 0 &&
+      !hasAnswerablePlainCode(account.currencyConfig, allowedCurrencyCodes)
     ) {
-      throw new Error('No allowed assets specified')
+      throw new Error(
+        `Unsupported currency codes: ${JSON.stringify(allowedCurrencyCodes)}`
+      )
     }
 
     const result = await Airship.show<WalletListResult>(bridge => (
@@ -745,19 +748,20 @@ export function upgradeExtendedCurrencyCodes(
   // Offer "BNB" or "POL" when no other code has an answer. An empty list lets
   // the user create any asset, so one like "OP" beside them is not lost:
   return loaded.length > 0 ||
-    hasLoadedPlainCode(currencyConfigMap, currencyCodes)
+    hasAnswerablePlainCode(currencyConfigMap, currencyCodes)
     ? loaded
     : chainCoins
 }
 
 /**
- * True if at least one plain code names a loaded asset, such as "OP" on
- * Optimism. `upgradeExtendedCurrencyCodes` leaves out a token that Ethereum
- * does not have, so its empty list can still be a valid request.
+ * True if at least one plain code names a loaded asset that
+ * `getReturnCurrencyCode` can answer, such as "OP" on Optimism.
+ * `upgradeExtendedCurrencyCodes` leaves out a token that Ethereum does not
+ * have, so its empty list can still be a valid request.
  * Codes with a chain of their own, such as "BNB", do not count: they are in
  * the list whenever that chain is loaded and no other code has an answer.
  */
-function hasLoadedPlainCode(
+function hasAnswerablePlainCode(
   currencyConfigMap: CurrencyConfigMap,
   currencyCodes: ExtendedCurrencyCode[] = []
 ): boolean {
@@ -766,7 +770,13 @@ function hasLoadedPlainCode(
     code =>
       typeof code === 'string' &&
       CHAIN_CODE_PLUGIN_IDS[code.toUpperCase()] == null &&
-      codeLookup(code).length > 0
+      codeLookup(code).some(({ pluginId, tokenId }) => {
+        const { allTokens, currencyInfo } = currencyConfigMap[pluginId]
+        const chainCode = currencyInfo.currencyCode
+        const tokenCode =
+          tokenId == null ? chainCode : allTokens[tokenId].currencyCode
+        return getReturnCurrencyCode([code], chainCode, tokenCode) != null
+      })
   )
 }
 

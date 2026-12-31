@@ -366,7 +366,7 @@ describe('chooseCurrencyWallet', () => {
         { pluginId: 'abstract', tokenId: 'abstractusdc' },
         allowed
       )
-    ).rejects.toThrow('No allowed assets specified')
+    ).rejects.toThrow(`Unsupported currency codes: ${JSON.stringify([code])}`)
     expect(allowed).toEqual([])
   })
 
@@ -402,7 +402,7 @@ describe('chooseCurrencyWallet', () => {
     const allowed: Array<EdgeAsset[] | undefined> = []
     await expect(
       choose(makeSharedCodeConfig(without), [code], other, allowed)
-    ).rejects.toThrow('No allowed assets specified')
+    ).rejects.toThrow(`Unsupported currency codes: ${JSON.stringify([code])}`)
     expect(allowed).toEqual([])
   })
 
@@ -468,6 +468,69 @@ describe('chooseCurrencyWallet', () => {
     )
     expect(allowed).toEqual([[]])
     expect(code).toBe('OP')
+  })
+
+  test.each([[['WBNB']], [['wbnb']], [['JUP']], [['WBNB', 'JUP']]])(
+    'refuses %j, which no choice can answer',
+    async codes => {
+      const allowed: Array<EdgeAsset[] | undefined> = []
+      await expect(
+        choose(
+          makeOwnTokenConfig(),
+          codes,
+          { pluginId: 'binancesmartchain', tokenId: 'wbnb' },
+          allowed
+        )
+      ).rejects.toThrow(`Unsupported currency codes: ${JSON.stringify(codes)}`)
+      expect(allowed).toEqual([])
+    }
+  )
+
+  test.each<[string, EdgeAsset, EdgeAsset[]]>([
+    ['OP', { pluginId: 'optimism', tokenId: 'op' }, []],
+    [
+      'SOL',
+      { pluginId: 'solana', tokenId: null },
+      [{ pluginId: 'solana', tokenId: null }]
+    ],
+    [
+      'BNB-WBNB',
+      { pluginId: 'binancesmartchain', tokenId: 'wbnb' },
+      [{ pluginId: 'binancesmartchain', tokenId: 'wbnb' }]
+    ]
+  ])('opens for WBNB beside %s, which has an answer', async (...row) => {
+    const [code, chosen, assets] = row
+    const allowed: Array<EdgeAsset[] | undefined> = []
+    expect(
+      await choose(makeOwnTokenConfig(), ['WBNB', code], chosen, allowed)
+    ).toBe(code)
+    expect(allowed).toEqual([assets])
+  })
+
+  test('opens for op, in any letter case', async () => {
+    const op: EdgeAsset = { pluginId: 'optimism', tokenId: 'op' }
+    expect(await choose(makeOwnTokenConfig(), ['op'], op, [])).toBe('op')
+  })
+
+  test('offers BNB beside WBNB, which has no answer', async () => {
+    const coin: EdgeAsset = { pluginId: 'binancesmartchain', tokenId: null }
+    const { binancesmartchain } = makeOwnTokenConfig()
+    const allowed: Array<EdgeAsset[] | undefined> = []
+    expect(
+      await choose(
+        { ...arcConfig, binancesmartchain },
+        ['BNB', 'WBNB'],
+        coin,
+        allowed
+      )
+    ).toBe('BNB')
+    expect(allowed).toEqual([[coin]])
+  })
+
+  test('says so when a request has no codes', async () => {
+    await expect(
+      choose(makeOwnTokenConfig(), [], ETHEREUM_USDC, [])
+    ).rejects.toThrow('No allowed assets specified')
   })
 })
 
