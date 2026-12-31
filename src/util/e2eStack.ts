@@ -68,7 +68,7 @@ export type E2eStackService = 'info' | 'rates' | 'push' | 'referral' | 'logs'
 /** The server options `buildContextOptions` hands edge-core-js. */
 export type CoreServers = Pick<
   EdgeContextOptions,
-  'loginServer' | 'infoServer' | 'syncServer' | 'changeServer'
+  'loginServer' | 'infoServer' | 'syncServer' | 'changeServer' | 'ratesServer'
 >
 
 let loading: Promise<string | null> | undefined
@@ -274,9 +274,9 @@ export function chooseCoreServers(): CoreServers {
   const name = e2eStackName()
   if (name != null) {
     console.log(`Using test stack ${name}`)
-    const { loginServer, infoServer, syncServer, changeServer } =
+    const { loginServer, infoServer, syncServer, changeServer, ratesServer } =
       e2eStackServersFor(name)
-    return { loginServer, infoServer, syncServer, changeServer }
+    return { loginServer, infoServer, syncServer, changeServer, ratesServer }
   }
 
   const out: CoreServers = {}
