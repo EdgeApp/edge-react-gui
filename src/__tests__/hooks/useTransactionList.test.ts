@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { act, renderHook } from '@testing-library/react-native'
 import type {
   EdgeCurrencyWallet,
+  EdgeStreamTransactionOptions,
   EdgeTokenId,
   EdgeTransaction
 } from 'edge-core-js'
@@ -30,10 +31,15 @@ describe('useTransactionList', () => {
     countStreams: () => number
     getTxs: () => EdgeTransaction[]
     getRenders: () => number
+    search: (searchString: string) => Promise<void>
   }> => {
     const listeners = new Map<string, (txs: EdgeTransaction[]) => void>()
-    const streamTransactions = jest.fn(async function* () {
-      yield [makeTx('b', 20), makeTx('a', 10)]
+    const streamTransactions = jest.fn(async function* (
+      opts: EdgeStreamTransactionOptions
+    ) {
+      yield opts.searchString === ''
+        ? [makeTx('b', 20), makeTx('a', 10)]
+        : [makeTx(`found ${opts.searchString}`, 5)]
     })
     const wallet = {
       on: (name: string, f: (txs: EdgeTransaction[]) => void) => {
@@ -44,10 +50,13 @@ describe('useTransactionList', () => {
     } as unknown as EdgeCurrencyWallet
 
     let renders = 0
-    const { result } = renderHook(() => {
-      ++renders
-      return useTransactionList(wallet, null)
-    })
+    const { result, rerender } = renderHook(
+      ({ searchString }: { searchString: string }) => {
+        ++renders
+        return useTransactionList(wallet, null, { searchString })
+      },
+      { initialProps: { searchString: '' } }
+    )
     await act(async () => {})
     return {
       change: async txs => {
@@ -57,7 +66,12 @@ describe('useTransactionList', () => {
       },
       countStreams: () => streamTransactions.mock.calls.length,
       getTxs: () => result.current.transactions,
-      getRenders: () => renders
+      getRenders: () => renders,
+      search: async searchString => {
+        await act(async () => {
+          rerender({ searchString })
+        })
+      }
     }
   }
 
@@ -101,6 +115,22 @@ describe('useTransactionList', () => {
       jest.advanceTimersByTime(1000)
     })
     expect(list.countStreams()).toBe(3)
+  })
+
+  it('drops a waiting restart when the search changes', async () => {
+    jest.useFakeTimers()
+    const list = await setup()
+    await list.change([makeTx('c', 30)])
+    await list.change([makeTx('d', 40)])
+    expect(list.countStreams()).toBe(2)
+
+    await list.search('coffee')
+    expect(list.countStreams()).toBe(3)
+    await act(async () => {
+      jest.advanceTimersByTime(1000)
+    })
+    expect(list.countStreams()).toBe(3)
+    expect(list.getTxs().map(tx => tx.txid)).toEqual(['found coffee'])
   })
 
   it('shows a change at once while a restart waits', async () => {
