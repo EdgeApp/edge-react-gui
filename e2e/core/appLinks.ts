@@ -104,6 +104,11 @@ export function bitcoinLinkOf(address: string): string {
   return `bitcoin:${address}`
 }
 
+/** The same link, asking for an amount in BTC. */
+export function bitcoinRequestOf(address: string, amount: string): string {
+  return `${bitcoinLinkOf(address)}?amount=${amount}`
+}
+
 /**
  * The link of a routing kind. `pay` carries a Bitcoin address of the
  * account's, and only it reads `address`.
