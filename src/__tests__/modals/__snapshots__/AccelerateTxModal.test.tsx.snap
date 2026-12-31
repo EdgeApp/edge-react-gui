@@ -761,16 +761,43 @@ exports[`AccelerateTxModalComponent should render with loading props 1`] = `
         }
       >
         <View
-          style={
+          collapsable={false}
+          jestAnimatedProps={
+            {
+              "value": {},
+            }
+          }
+          jestAnimatedStyle={
+            {
+              "value": {
+                "backgroundColor": "rgba(0, 96, 77, 1)",
+              },
+            }
+          }
+          jestInlineStyle={
             [
               {
-                "backgroundColor": "#00604d",
                 "borderRadius": 27.5,
                 "height": 55,
                 "justifyContent": "center",
                 "width": 295,
               },
-              null,
+              {
+                "width": 295,
+              },
+            ]
+          }
+          style={
+            [
+              {
+                "borderRadius": 27.5,
+                "height": 55,
+                "justifyContent": "center",
+                "width": 295,
+              },
+              {
+                "backgroundColor": "rgba(0, 96, 77, 1)",
+              },
               {
                 "width": 295,
               },
@@ -831,6 +858,7 @@ exports[`AccelerateTxModalComponent should render with loading props 1`] = `
             jestAnimatedStyle={
               {
                 "value": {
+                  "backgroundColor": "rgba(0, 241, 162, 1)",
                   "transform": [
                     {
                       "translateX": 240,
@@ -843,28 +871,27 @@ exports[`AccelerateTxModalComponent should render with loading props 1`] = `
               [
                 {
                   "alignItems": "center",
-                  "backgroundColor": "#00f1a2",
                   "borderRadius": 27.5,
                   "height": 55,
                   "justifyContent": "center",
                   "width": 55,
                   "zIndex": 5,
                 },
-                null,
               ]
             }
             style={
               [
                 {
                   "alignItems": "center",
-                  "backgroundColor": "#00f1a2",
                   "borderRadius": 27.5,
                   "height": 55,
                   "justifyContent": "center",
                   "width": 55,
                   "zIndex": 5,
                 },
-                null,
+                {
+                  "backgroundColor": "rgba(0, 241, 162, 1)",
+                },
                 {
                   "transform": [
                     {
@@ -908,33 +935,80 @@ exports[`AccelerateTxModalComponent should render with loading props 1`] = `
               
             </Text>
           </View>
-          <Text
-            adjustsFontSizeToFit={false}
-            allowFontScaling={false}
-            minimumFontScale={0.65}
-            numberOfLines={1}
+          <View
+            collapsable={false}
+            exiting={
+              FadeOut {
+                "build": [Function],
+                "delayV": 0,
+                "durationV": 300,
+                "easingV": [Function],
+                "randomizeDelay": false,
+                "reduceMotionV": "system",
+              }
+            }
+            jestAnimatedProps={
+              {
+                "value": {},
+              }
+            }
+            jestAnimatedStyle={
+              {
+                "value": {},
+              }
+            }
+            jestInlineStyle={
+              {
+                "alignItems": "center",
+                "bottom": 0,
+                "justifyContent": "center",
+                "left": 0,
+                "position": "absolute",
+                "right": 0,
+                "top": 0,
+                "zIndex": 1,
+              }
+            }
             style={
               [
                 {
-                  "color": "#FFFFFF",
-                  "fontFamily": "Quicksand-Regular",
-                  "fontSize": 22,
-                  "includeFontPadding": false,
-                },
-                {
-                  "alignSelf": "center",
-                  "color": "#FFFFFF",
-                  "fontSize": 17,
-                  "lineHeight": 55,
+                  "alignItems": "center",
+                  "bottom": 0,
+                  "justifyContent": "center",
+                  "left": 0,
                   "position": "absolute",
+                  "right": 0,
+                  "top": 0,
                   "zIndex": 1,
                 },
-                null,
               ]
             }
           >
-            Slide to Confirm
-          </Text>
+            <Text
+              adjustsFontSizeToFit={false}
+              allowFontScaling={false}
+              minimumFontScale={0.65}
+              numberOfLines={1}
+              style={
+                [
+                  {
+                    "color": "#FFFFFF",
+                    "fontFamily": "Quicksand-Regular",
+                    "fontSize": 22,
+                    "includeFontPadding": false,
+                  },
+                  {
+                    "color": "#FFFFFF",
+                    "fontSize": 17,
+                    "lineHeight": 55,
+                  },
+                  null,
+                ]
+              }
+            >
+              Slide to Confirm
+            </Text>
+          </View>
         </View>
       </View>
     </View>

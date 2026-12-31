@@ -3,6 +3,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, {
   Easing,
+  interpolateColor,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -15,6 +16,12 @@ import { lstrings } from '../../locales/strings'
 import { useSelector } from '../../types/reactRedux'
 import { triggerHaptic } from '../../util/haptic'
 import { EdgeButton } from '../buttons/EdgeButton'
+import {
+  DEFAULT_ANIMATION_DURATION_MS,
+  EdgeAnim,
+  fadeIn,
+  fadeOut
+} from '../common/EdgeAnim'
 import { ChevronLeftIcon } from '../icons/ThemedIcons'
 import { showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
@@ -74,6 +81,22 @@ export const SafeSlider: React.FC<Props> = props => {
 
   const translateX = useSharedValue(upperBound)
 
+  // The colors fade between the enabled and disabled look:
+  const disabledLevel = useSharedValue(sliderDisabled ? 1 : 0)
+  React.useEffect(() => {
+    disabledLevel.value = withTiming(sliderDisabled ? 1 : 0, {
+      duration: getDeviceSettings().disableAnimations
+        ? 0
+        : DEFAULT_ANIMATION_DURATION_MS
+    })
+  }, [disabledLevel, sliderDisabled])
+
+  // The label that is there from the start does not fade in:
+  const isMounted = React.useRef(false)
+  React.useEffect(() => {
+    isMounted.current = true
+  }, [])
+
   const resetSlider = useHandler(() => {
     translateX.value = withTiming(upperBound, {
       duration: 500,
@@ -102,6 +125,7 @@ export const SafeSlider: React.FC<Props> = props => {
   }
 
   const gesture = Gesture.Pan()
+    .withTestId('confirmSliderGesture')
     .enabled(!sliderDisabled)
     .onChange(event => {
       translateX.value = Math.max(
@@ -125,6 +149,22 @@ export const SafeSlider: React.FC<Props> = props => {
   const scrollTranslationStyle = useAnimatedStyle(() => {
     return { transform: [{ translateX: translateX.value }] }
   })
+
+  const trackColorStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(
+      disabledLevel.value,
+      [0, 1],
+      [theme.confirmationSliderCompleted, theme.confirmationSlider]
+    )
+  }))
+
+  const thumbColorStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(
+      disabledLevel.value,
+      [0, 1],
+      [theme.confirmationSliderThumb, theme.confirmationThumbDeactivated]
+    )
+  }))
 
   const progressStyle = useAnimatedStyle(() => {
     return {
@@ -169,25 +209,17 @@ export const SafeSlider: React.FC<Props> = props => {
     )
   }
 
+  const showSpinner = completed && !locked
+
   return (
     <View style={[parentStyle, styles.sliderContainer]}>
-      <View
-        style={[
-          styles.slider,
-          sliderDisabled ? styles.disabledSlider : null,
-          widthStyle
-        ]}
-      >
+      <Animated.View style={[styles.slider, trackColorStyle, widthStyle]}>
         <Animated.View style={[styles.progress, progressStyle]} />
 
         <GestureDetector gesture={gesture}>
           <Animated.View
             testID={testID}
-            style={[
-              styles.thumb,
-              sliderDisabled ? styles.disabledThumb : null,
-              scrollTranslationStyle
-            ]}
+            style={[styles.thumb, thumbColorStyle, scrollTranslationStyle]}
           >
             <ChevronLeftIcon
               style={styles.thumbIcon}
@@ -196,24 +228,32 @@ export const SafeSlider: React.FC<Props> = props => {
             />
           </Animated.View>
         </GestureDetector>
-        {completed && !locked ? (
-          <ActivityIndicator
-            color={theme.iconTappable}
-            style={styles.activityIndicator}
-          />
-        ) : (
-          <EdgeText
-            disableFontScaling
-            style={
-              sliderDisabled
-                ? [styles.textOverlay, styles.textOverlayDisabled]
-                : styles.textOverlay
-            }
-          >
-            {sliderText}
-          </EdgeText>
-        )}
-      </View>
+        <EdgeAnim
+          // A new key makes the old label fade out as the new one fades in:
+          key={
+            showSpinner ? 'spinner' : `${String(sliderDisabled)} ${sliderText}`
+          }
+          enter={isMounted.current ? fadeIn : undefined}
+          exit={fadeOut}
+          noLayoutAnimation
+          style={styles.labelOverlay}
+        >
+          {showSpinner ? (
+            <ActivityIndicator color={theme.iconTappable} />
+          ) : (
+            <EdgeText
+              disableFontScaling
+              style={
+                sliderDisabled
+                  ? [styles.labelText, styles.labelTextDisabled]
+                  : styles.labelText
+              }
+            >
+              {sliderText}
+            </EdgeText>
+          )}
+        </EdgeAnim>
+      </Animated.View>
     </View>
   )
 }
@@ -224,19 +264,14 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   slider: {
     borderRadius: theme.confirmationSliderThumbWidth / 2,
-    backgroundColor: theme.confirmationSliderCompleted,
     justifyContent: 'center',
     height: theme.confirmationSliderThumbWidth,
     width: theme.confirmationSliderWidth
-  },
-  disabledSlider: {
-    backgroundColor: theme.confirmationSlider
   },
   thumb: {
     height: theme.confirmationSliderThumbWidth,
     width: theme.confirmationSliderThumbWidth,
     borderRadius: theme.confirmationSliderThumbWidth / 2,
-    backgroundColor: theme.confirmationSliderThumb,
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 5
@@ -245,29 +280,23 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.confirmationSliderArrow,
     fontSize: theme.rem(2.25)
   },
-  disabledThumb: {
-    backgroundColor: theme.confirmationThumbDeactivated
-  },
   progress: {
     ...StyleSheet.absoluteFill,
     backgroundColor: theme.confirmationSlider,
     borderRadius: theme.confirmationSliderThumbWidth / 2
   },
-  textOverlay: {
+  labelOverlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1
+  },
+  labelText: {
     fontSize: theme.rem(0.75),
-    position: 'absolute',
     color: theme.confirmationSliderText,
-    alignSelf: 'center',
-    lineHeight: theme.confirmationSliderThumbWidth,
-    zIndex: 1
+    lineHeight: theme.confirmationSliderThumbWidth
   },
-  textOverlayDisabled: {
+  labelTextDisabled: {
     color: theme.confirmationSliderTextDeactivated
-  },
-  activityIndicator: {
-    position: 'absolute',
-    alignSelf: 'center',
-    top: theme.rem(1),
-    zIndex: 1
   }
 }))

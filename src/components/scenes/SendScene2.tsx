@@ -530,6 +530,10 @@ const SendComponent: React.FC<Props> = props => {
   const coreWallet = currencyWallets[walletId]
   const { pluginId, memoOptions = [] } = coreWallet.currencyInfo
 
+  // A wallet that was shared as view-only turns true if its owner shares it
+  // again with spending:
+  const canSign = useWatch(coreWallet, 'canSign')
+
   const userSettings = useWatch(coreWallet.currencyConfig, 'userSettings')
   const isNymActive =
     asMaybe(asPrivateNetworkingSetting)(userSettings)?.networkPrivacy === 'nym'
@@ -2810,8 +2814,15 @@ const SendComponent: React.FC<Props> = props => {
     error != null && asMaybeNoAmountSpecifiedError(error) == null
 
   const renderError = (): React.ReactElement | null => {
-    if (showErrorCard) return <ErrorCard error={error} />
-    return null
+    if (!showErrorCard) return null
+    return (
+      <EdgeAnim
+        enter={{ type: 'fadeInUp', distance: 60 }}
+        exit={{ type: 'fadeOutDown' }}
+      >
+        <ErrorCard error={error} />
+      </EdgeAnim>
+    )
   }
 
   const renderFees = (): React.ReactElement | null => {
@@ -3175,7 +3186,10 @@ const SendComponent: React.FC<Props> = props => {
       return null
     }
     return (
-      <EdgeAnim enter={{ type: 'fadeInDown', distance: 80 }}>
+      <EdgeAnim
+        enter={{ type: 'fadeInDown', distance: 80 }}
+        exit={{ type: 'fadeOutDown' }}
+      >
         <View style={styles.sendReminders}>
           {sendReminders.map(reminder => (
             <EdgeText
@@ -3198,11 +3212,32 @@ const SendComponent: React.FC<Props> = props => {
     return await Linking.openURL(url).catch(() => {})
   })
 
+  const renderViewOnlyWarning = (): React.ReactElement | null => {
+    if (canSign) return null
+
+    return (
+      <EdgeAnim
+        enter={{ type: 'fadeInUp', distance: 60 }}
+        exit={{ type: 'fadeOutDown' }}
+      >
+        <AlertCardUi4
+          type="warning"
+          title={lstrings.wallet_share_mode_view_only}
+          body={lstrings.send_view_only_warning}
+          marginRem={0.5}
+        />
+      </EdgeAnim>
+    )
+  }
+
   const renderPendingTransactionWarning = (): React.ReactElement | null => {
     if (!hasPendingTx) return null
 
     return (
-      <EdgeAnim enter={{ type: 'fadeInUp', distance: 60 }}>
+      <EdgeAnim
+        enter={{ type: 'fadeInUp', distance: 60 }}
+        exit={{ type: 'fadeOutDown' }}
+      >
         <AlertCardUi4
           type="warning"
           title={lstrings.pending_transaction_modal_title}
@@ -4493,6 +4528,13 @@ const SendComponent: React.FC<Props> = props => {
     disableSlider = true
   }
 
+  // Nothing the user enters makes a view-only wallet able to send, so this
+  // replaces any text asking for an amount or a PIN:
+  if (!canSign) {
+    disableSlider = true
+    disabledText = lstrings.wallet_share_mode_view_only
+  }
+
   const accentColors: AccentColors = {
     // Transparent fallback for while iconColor is loading
     iconAccentColor: iconColor ?? '#00000000'
@@ -4621,13 +4663,16 @@ const SendComponent: React.FC<Props> = props => {
                 {renderAuthentication()}
               </EdgeCard>
             </EdgeAnim>
+            {renderViewOnlyWarning()}
             {renderPendingTransactionWarning()}
             {renderSwapSendWarning()}
             {renderZcashTransparentWarning()}
             {renderNymWarning()}
             {renderError()}
             {renderSendReminders()}
-            {sliderTopNode}
+            {sliderTopNode == null ? null : (
+              <EdgeAnim>{sliderTopNode}</EdgeAnim>
+            )}
           </KeyboardAwareScrollView>
         </View>
       )}
