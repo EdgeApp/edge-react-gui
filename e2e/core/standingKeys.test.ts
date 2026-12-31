@@ -7,9 +7,9 @@ import { dirname, join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
-import { KEY_EXPORT_COMMANDS, SPEND_COMMANDS } from './cliCalls'
+import { SPEND_COMMANDS } from './cliCalls'
 import * as lint from './lint'
-import { lintStandingSpends } from './lint'
+import { KEY_COMMANDS, lintStandingSpends } from './lint'
 import { type Loaders, validateTree } from './validate'
 
 const SPEC = 'tests/sync/crossDevice/standing.e2e.ts'
@@ -111,7 +111,7 @@ describe('the standing-keys lint', () => {
         `${SPEC}:5: standing-spend: names the CLI command ${command}, which spends`
       ])
     }
-    for (const command of [...KEY_EXPORT_COMMANDS, 'approve-login-request']) {
+    for (const command of KEY_COMMANDS) {
       write(SPEC, `${TAKES}ctx.cli(['${command}'])\n`)
       expect(hits('standing-keys')).toEqual([
         `${SPEC}:5: standing-keys: names the CLI command ${command}, which gives away keys`

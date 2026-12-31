@@ -316,7 +316,9 @@ export const go = async (ctx: any) => {
       'get-wallet-info',
       'get-login-key',
       'otp-key',
-      'approve-login-request'
+      'approve-login-request',
+      'approve-wallet-share',
+      'offer-wallet-share'
     ]) {
       expect(KEY_COMMANDS.has(command)).toBe(true)
     }
