@@ -1,4 +1,4 @@
-import { describe, expect, it, jest } from '@jest/globals'
+import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { act, renderHook } from '@testing-library/react-native'
 import type {
   EdgeCurrencyWallet,
@@ -21,6 +21,10 @@ const makeTx = (
   ({ txid, date, tokenId, nativeAmount } as unknown as EdgeTransaction)
 
 describe('useTransactionList', () => {
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
   const setup = async (): Promise<{
     change: (txs: EdgeTransaction[]) => Promise<void>
     countStreams: () => number
@@ -79,5 +83,31 @@ describe('useTransactionList', () => {
     const list = await setup()
     await list.change([makeTx('c', 30)])
     expect(list.countStreams()).toBe(2)
+  })
+
+  it('starts over twice for a batch that comes as many events', async () => {
+    jest.useFakeTimers()
+    const list = await setup()
+    // The stream never has these, as when the spam filter hides them:
+    for (let i = 0; i < 20; ++i) {
+      await list.change([makeTx(`hidden${i}`, 30 + i)])
+      await act(async () => {
+        jest.advanceTimersByTime(100)
+      })
+    }
+    expect(list.countStreams()).toBe(2)
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000)
+    })
+    expect(list.countStreams()).toBe(3)
+  })
+
+  it('shows a change at once while a restart waits', async () => {
+    const list = await setup()
+    await list.change([makeTx('c', 30)])
+    await list.change([makeTx('d', 40), makeTx('b', 20, null, '5')])
+    expect(list.countStreams()).toBe(2)
+    expect(list.getTxs().map(tx => tx.nativeAmount)).toEqual(['5', '0'])
   })
 })
