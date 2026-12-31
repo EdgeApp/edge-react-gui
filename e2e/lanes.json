@@ -254,6 +254,18 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["navigation/home/shortcuts#everyTile"]
+    },
+    {
+      "id": "LANE34",
+      "name": "phone-shares-wallets",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/share/phoneShares#byLink",
+        "wallets/share/phoneShares#byQr",
+        "wallets/share/phoneShares#cancelled"
+      ]
     }
   ]
 }

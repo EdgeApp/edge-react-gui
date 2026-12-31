@@ -100,12 +100,23 @@ const HistoryRow: React.FC<{ entry: HistoryEntry }> = ({ entry }) => {
           <EdgeText style={styles.name}>{name}</EdgeText>
         </EdgeText>
       </View>
-      <Icon
-        size={theme.rem(1.25)}
-        color={
-          entry.shareType === 'spend' ? theme.warningText : theme.secondaryText
+      <View
+        accessible
+        accessibilityLabel={
+          entry.shareType === 'spend'
+            ? lstrings.wallet_share_mode_spend
+            : lstrings.wallet_share_mode_view_only
         }
-      />
+      >
+        <Icon
+          size={theme.rem(1.25)}
+          color={
+            entry.shareType === 'spend'
+              ? theme.warningText
+              : theme.secondaryText
+          }
+        />
+      </View>
     </View>
   )
 }
