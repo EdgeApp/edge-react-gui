@@ -1,7 +1,18 @@
 import * as React from 'react'
-import { Keyboard, Platform } from 'react-native'
+import {
+  Keyboard,
+  type LayoutChangeEvent,
+  Platform,
+  StyleSheet,
+  View
+} from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 import RNFS from 'react-native-fs'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 import Share, { type ShareOptions } from 'react-native-share'
 import { sprintf } from 'sprintf-js'
 
@@ -10,12 +21,17 @@ import {
   type MultiLogOutput,
   sendLogs
 } from '../../actions/LogActions'
+import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { config } from '../../theme/appConfig'
 import { useSelector } from '../../types/reactRedux'
 import { ModalButtons } from '../buttons/ModalButtons'
 import { AlertCardUi4 } from '../cards/AlertCard'
 import { WarningCard } from '../cards/WarningCard'
+import {
+  DEFAULT_ANIMATION_DURATION_MS,
+  EXIT_ANIMATION_DURATION_MS
+} from '../common/EdgeAnim'
 import { showToast } from '../services/AirshipInstance'
 import { Paragraph } from '../themed/EdgeText'
 import { ModalFilledTextInput } from '../themed/FilledTextInput'
@@ -31,20 +47,39 @@ const SENSITIVE_KEY_REGEX =
 export const LogsModal: React.FC<Props> = props => {
   const { bridge, logs } = props
   const [userMessage, setUserMessage] = React.useState('')
-  const [isKeyboardVisible, setKeyboardVisible] = React.useState(false)
+
+  // The directions make room for the keyboard. Their height eases to nothing
+  // and back, so what is below them moves along:
+  const directionsHeight = useSharedValue<number | undefined>(undefined)
+  const directionsShown = useSharedValue(1)
+  const directionsStyle = useAnimatedStyle(() => ({
+    height:
+      directionsHeight.value == null
+        ? undefined
+        : directionsHeight.value * directionsShown.value,
+    opacity: directionsShown.value
+  }))
+  const handleDirectionsLayout = useHandler((event: LayoutChangeEvent) => {
+    directionsHeight.value = event.nativeEvent.layout.height
+  })
+
   const account = useSelector(state => state.core.account)
 
   React.useEffect(() => {
     const keyboardDidShowListener = Keyboard.addListener(
       'keyboardDidShow',
       () => {
-        setKeyboardVisible(true)
+        directionsShown.value = withTiming(0, {
+          duration: EXIT_ANIMATION_DURATION_MS
+        })
       }
     )
     const keyboardDidHideListener = Keyboard.addListener(
       'keyboardDidHide',
       () => {
-        setKeyboardVisible(false)
+        directionsShown.value = withTiming(1, {
+          duration: DEFAULT_ANIMATION_DURATION_MS
+        })
       }
     )
 
@@ -52,7 +87,7 @@ export const LogsModal: React.FC<Props> = props => {
       keyboardDidShowListener.remove()
       keyboardDidHideListener.remove()
     }
-  }, [])
+  }, [directionsShown])
 
   const isDangerous = React.useMemo(() => {
     return (
@@ -131,8 +166,14 @@ export const LogsModal: React.FC<Props> = props => {
           footer={lstrings.settings_modal_send_unsafe}
           marginRem={0.5}
         />
-      ) : isKeyboardVisible ? null : (
-        <Paragraph>{lstrings.settings_modal_export_logs_directions}</Paragraph>
+      ) : (
+        <Animated.View style={[styles.directions, directionsStyle]}>
+          <View style={styles.directionsText} onLayout={handleDirectionsLayout}>
+            <Paragraph>
+              {lstrings.settings_modal_export_logs_directions}
+            </Paragraph>
+          </View>
+        </Animated.View>
       )}
       <AlertCardUi4
         title={lstrings.settings_modal_export_logs_warning}
@@ -158,3 +199,13 @@ export const LogsModal: React.FC<Props> = props => {
     </EdgeModal>
   )
 }
+
+const styles = StyleSheet.create({
+  directions: {
+    overflow: 'hidden'
+  },
+  directionsText: {
+    // Keep the whole height while the box around it closes:
+    flexShrink: 0
+  }
+})

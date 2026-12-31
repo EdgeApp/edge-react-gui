@@ -18,7 +18,6 @@ import {
 import { cacheStyles } from 'react-native-patina'
 import Animated, {
   useAnimatedStyle,
-  useDerivedValue,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
@@ -178,21 +177,28 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   // Dynamic styles
   //
 
-  // On Android, the Airship layer learns of the keyboard from an event that
-  // comes late and has no duration, so its padding jumps. The sheet stands in
-  // a frame of its own there, outside that padding, whose foot follows the
-  // keyboard on the UI thread. An iPhone's layer animates by itself.
-  // The hook's height is negative, and counts the navigation bar that the
-  // keyboard covers. The sheet rests that much lower, so leave it out:
-  const insetBottom = insets.bottom
+  // On Android, the Airship layer learns of the keyboard from an event with no
+  // duration, so its padding jumps. The sheet stands in a frame of its own
+  // there, outside that padding, and always reaches the bottom of the screen.
+  // Its own padding holds its content above the keyboard, on the UI thread, so
+  // the scene behind never shows between the two. An iPhone's layer animates
+  // by itself.
   const { height: keyboardOffset } = useReanimatedKeyboardAnimation()
-  const keyboardHeight = useDerivedValue(
-    () => Math.max(0, -keyboardOffset.value - insetBottom),
-    [insetBottom]
-  )
-  const frameStyle = useAnimatedStyle(() => ({
-    paddingBottom: keyboardHeight.value
-  }))
+  const footPadding = scroll ? 0 : halfRem // Ignore padding on bottom for scrollable content so we don't have a cutoff gap when scrolling content
+  const insetBottom = insets.bottom
+  const androidFootStyle = useAnimatedStyle(() => {
+    // This height is negative, and counts the navigation bar that the keyboard
+    // covers. The content rests that much lower, so leave the bar out:
+    const keyboardHeight = -keyboardOffset.value - insetBottom
+    return {
+      marginBottom: -safeAreaGap - dragSlop,
+      paddingBottom:
+        safeAreaGap +
+        dragSlop +
+        Math.max(insetBottom, keyboardHeight) +
+        footPadding
+    }
+  }, [dragSlop, footPadding, insetBottom])
 
   const underlayStyle = useAnimatedStyle(() => ({
     opacity: opacity.value
@@ -209,15 +215,6 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   // rendered behind the keyboard, so drop it while the keyboard is open or
   // it pushes the modal's own content underneath:
   const bottomGap = (isKeyboardOpen ? 0 : safeAreaGap) + dragSlop
-  const footPadding = scroll ? 0 : halfRem // Ignore padding on bottom for scrollable content so we don't have a cutoff gap when scrolling content
-
-  // The same on Android, on the UI thread. The margin and the padding that
-  // makes up for it change in one style, so they always cancel out:
-  const androidFootStyle = useAnimatedStyle(() => {
-    const gap = (keyboardHeight.value === 0 ? safeAreaGap : 0) + dragSlop
-    const inset = Math.max(0, insetBottom - keyboardHeight.value)
-    return { marginBottom: -gap, paddingBottom: gap + inset + footPadding }
-  }, [dragSlop, footPadding, insetBottom])
 
   const modalLayout = {
     borderColor: warning ? theme.warningText : theme.modalBorderColor,
@@ -293,12 +290,9 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
         <Animated.View style={[styles.underlay, underlayStyle]} />
       </EdgeTouchableWithoutFeedback>
       {isAndroid ? (
-        <Animated.View
-          pointerEvents="box-none"
-          style={[styles.frame, frameStyle]}
-        >
+        <View pointerEvents="box-none" style={styles.frame}>
           {sheet}
-        </Animated.View>
+        </View>
       ) : (
         sheet
       )}
