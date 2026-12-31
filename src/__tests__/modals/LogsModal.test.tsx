@@ -13,14 +13,16 @@ import { LogsModal } from '../../components/modals/LogsModal'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 
-let mockKeyboardHandler: Record<string, (event: { progress: number }) => void> =
-  {}
+type KeyboardListener = Partial<
+  Record<string, (event: { progress: number }) => void>
+>
+// The modal around this one listens too:
+const mockListeners = new Set<KeyboardListener>()
 jest.mock('react-native-keyboard-controller', () => ({
   KeyboardProvider: async (props: { children: React.ReactNode }) =>
     await props.children,
-  // The modal around this one listens too, for other events:
-  useKeyboardHandler: (handler: typeof mockKeyboardHandler) => {
-    mockKeyboardHandler = { ...mockKeyboardHandler, ...handler }
+  useKeyboardHandler: (listener: KeyboardListener) => {
+    mockListeners.add(listener)
   },
   useReanimatedKeyboardAnimation: () => ({
     height: { value: 0 },
@@ -97,6 +99,7 @@ describe('LogsModal', () => {
 
   it('takes its directions away with the keyboard and back, in step', () => {
     jest.useFakeTimers()
+    mockListeners.clear()
     const rendered = open(fakeLogs)
     const settle = (): void => {
       act(() => {
@@ -125,7 +128,7 @@ describe('LogsModal', () => {
       ['onEnd', 0, 1]
     ] as const) {
       act(() => {
-        mockKeyboardHandler[name]({ progress })
+        for (const listener of mockListeners) listener[name]?.({ progress })
       })
       settle()
       expect(directionsOf(rendered)).toMatchObject({
