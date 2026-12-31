@@ -26,13 +26,22 @@ export function isPendingLoginId(segment: string): boolean {
 }
 
 /**
+ * Where a path's last segment is, given the path split at its slashes. A
+ * slash at the end leaves empty segments after it, which do not count.
+ */
+export function lastSegmentIndex(parts: string[]): number {
+  let last = parts.length - 1
+  while (last > 0 && parts[last] === '') --last
+  return last
+}
+
+/**
  * True when the last segment of a path, split the same way as for
  * `endsInSecret`, is a `lobbyId`. One is only 13 or 14 characters long, so
  * the engine's log leaves it out rather than shortening it.
  */
 export function endsInLobbyId(parts: string[]): boolean {
-  const last = parts.length - 1
-  if (parts[last] === '') return false
+  const last = lastSegmentIndex(parts)
   switch (parts[1]) {
     case 'admin':
       return (
@@ -56,6 +65,7 @@ export function hideLobbyUrls(text: string): string {
 /**
  * True when the last segment of a path is a secret, given the path split at
  * its slashes, without its query: `['', 'admin', 'repo-get', '<syncKey>']`.
+ * `lastSegmentIndex` says which one that is.
  *
  * The admin routes carry their secret in the path, not the query: five of
  * them take a `syncKey` as the positional, two a `lobbyId` and one an
@@ -75,8 +85,7 @@ export function hideLobbyUrls(text: string): string {
  * all it takes to collect the session of a QR login once it is approved.
  */
 export function endsInSecret(parts: string[]): boolean {
-  const last = parts.length - 1
-  if (parts[last] === '') return false
+  const last = lastSegmentIndex(parts)
   switch (parts[1]) {
     case 'admin':
       return last > 2
