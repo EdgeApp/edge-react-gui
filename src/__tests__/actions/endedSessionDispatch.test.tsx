@@ -16,7 +16,11 @@ import { lstrings } from '../../locales/strings'
 import { initialState as initialSettings } from '../../reducers/scenes/SettingsReducer'
 import { useSelector } from '../../types/reactRedux'
 import type { ThunkAction } from '../../types/reduxTypes'
-import { makeFakeDiskletAccount } from '../../util/fake/fakeDisklet'
+import {
+  flush,
+  makeFakeDiskletAccount,
+  makeHeldAccount
+} from '../../util/fake/fakeDisklet'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
 
@@ -29,27 +33,6 @@ jest.mock('../../actions/NotificationActions', () => ({
   ...jest.requireActual<object>('../../actions/NotificationActions'),
   registerNotificationsV2: () => mockRefresh
 }))
-
-/** An account whose next local write waits for `release`. */
-const makeHeldAccount = (): { account: EdgeAccount; release: () => void } => {
-  let release = (): void => {}
-  const released = new Promise<void>(resolve => {
-    release = resolve
-  })
-  const account = makeFakeDiskletAccount({
-    localFiles: new Map([['Settings.json', '{}']]),
-    synced: '{}',
-    onLocalWrite: async () => {
-      await released
-    }
-  })
-  return { account, release }
-}
-
-/** Lets everything that is not held run. */
-const flush = async (): Promise<void> => {
-  for (let i = 0; i < 100; ++i) await Promise.resolve()
-}
 
 const logInNextAccount = async (account: EdgeAccount): Promise<void> => {
   resetLocalAccountSettingsCache(account)
@@ -85,7 +68,10 @@ describe('a setting saved as the session ends', () => {
 
   it.each(cases)('keeps %s out of Redux', async (_name, type, makeThunk) => {
     for (const isLoggedOut of [false, true]) {
-      const { account, release } = makeHeldAccount()
+      const { account, release } = makeHeldAccount('onLocalWrite', {
+        localFiles: new Map([['Settings.json', '{}']]),
+        synced: '{}'
+      })
       const state: any = {
         core: { account },
         exchangeRates: { crypto: {}, fiat: {} },
@@ -115,17 +101,10 @@ describe('a setting saved as the session ends', () => {
   it.each([false, true])(
     'saves a new currency during the synced write, logged out: %s',
     async isLoggedOut => {
-      let release = (): void => {}
-      const released = new Promise<void>(resolve => {
-        release = resolve
-      })
       const localFiles = new Map([['Settings.json', '{}']])
-      const account = makeFakeDiskletAccount({
+      const { account, release } = makeHeldAccount('onSyncedWrite', {
         localFiles,
-        synced: '{}',
-        onSyncedWrite: async () => {
-          await released
-        }
+        synced: '{}'
       })
       await getLocalAccountSettings(account)
       const state: any = {
@@ -180,7 +159,10 @@ describe('a setting saved as the session ends', () => {
   it.each([false, true])(
     'saves the spending limits scene, logged out: %s',
     async isLoggedOut => {
-      const { account, release } = makeHeldAccount()
+      const { account, release } = makeHeldAccount('onLocalWrite', {
+        localFiles: new Map([['Settings.json', '{}']]),
+        synced: '{}'
+      })
       const initialState: FakeState = {
         core: { account },
         ui: {
