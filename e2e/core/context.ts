@@ -13,6 +13,7 @@ import {
   type AppKind,
   classSurface,
   type DeviceClass,
+  FIRST_BUILD,
   type Platform,
   SURFACE_APP,
   SURFACE_PLATFORM
@@ -191,10 +192,31 @@ export interface InstalledBuild {
   version?: string
 }
 
+/**
+ * What `ctx.build` and `ctx.installOver` call, each by role. `runScenario`
+ * makes it from the runner's `PhoneBuilds` (harness.ts): its `over` answers
+ * once the phone is attached again.
+ */
+export interface BuildInstaller {
+  current: (role: string) => InstalledBuild
+  /** Installs a named build over the one on the role's phone. */
+  over: (role: string, name: string) => Promise<InstalledBuild>
+}
+
 /** What a scenario sees: its devices, apps, accounts and stack, checkpoints and media. */
 export interface EdgeE2eContext {
   device: (role?: string) => EdgeDevice
   platform: (role?: string) => Platform
+  /** The build the role's phone has now. */
+  build: (role?: string) => InstalledBuild
+  /**
+   * Installs one of the spec's `builds` over the one on the role's phone, with
+   * no uninstall, so the app's data stays, and answers it. The app is not
+   * running afterwards: launch it. A build that cannot go over the one there
+   * (another app, another signing, or a lower version code on Android) blocks
+   * the run.
+   */
+  installOver: (name: string, role?: string) => Promise<InstalledBuild>
   /** The app id of an app kind, or of the app on a device role. */
   app: (kindOrRole?: AppKind | string) => string
   /** A world account by its role in `accounts.json`. */
@@ -324,6 +346,10 @@ export interface ContextParts {
   /** The spec's declared secret names. */
   declaredSecrets: string[]
   secrets: Record<string, string>
+  /** The names in the spec's `builds`; `app` is always one. */
+  buildNames?: string[]
+  /** What installs the spec's builds. */
+  builds?: BuildInstaller
   /** The runner's CLI, when the spec declares `cli: true`. */
   cli?: CliRunner
   /** The runner's account functions. */
@@ -374,6 +400,13 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
     return parts.accountMaker
   }
 
+  function builds(): BuildInstaller {
+    if (parts.builds == null) {
+      throw new HarnessError('The runner gave no builds')
+    }
+    return parts.builds
+  }
+
   async function addImages(
     texts: Record<string, string | null>,
     role?: string
@@ -397,6 +430,14 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
   return {
     device: role => pick(role).device,
     platform,
+    build: role => builds().current(pick(role).name),
+    async installOver(name, role) {
+      const names = [FIRST_BUILD, ...(parts.buildNames ?? [])]
+      if (!names.includes(name)) {
+        throw new HarnessError(`The spec's builds has no ${name}`)
+      }
+      return await builds().over(pick(role).name, name)
+    },
     app(kindOrRole) {
       const kind = (APP_KINDS as readonly unknown[]).includes(kindOrRole)
         ? (kindOrRole as AppKind)

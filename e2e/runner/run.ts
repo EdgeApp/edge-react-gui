@@ -107,6 +107,7 @@ import type { CliSession, EdgeCli } from './edgeCli'
 import {
   Blocked,
   EXIT_CODES,
+  HarnessFault,
   isRunStatus,
   type RunStatus,
   setupStatusOf
@@ -151,7 +152,9 @@ import {
 } from './mesh'
 import {
   chosenBuilds,
+  installedOf,
   installOverProblem,
+  makeInstalls,
   type NamedBuild,
   readNamed,
   recordOf
@@ -690,6 +693,10 @@ export async function runTest(
   let bringUp: Promise<unknown> | undefined
   // The lease being taken, which a signal can find still in flight too:
   let procuring: Promise<unknown> | undefined
+  // Every install the scenario asked for that has yet to end, by its phone:
+  const installing = new Map<Promise<unknown>, string>()
+  // Why a phone let go may still get one of them:
+  let installLeft: string | undefined
   // Accepting goldens, which rewrites pin files in the checkout, and whether
   // it has yet to end:
   let accept: Promise<unknown> | undefined
@@ -744,6 +751,20 @@ export async function runTest(
   // lane's to release, and so are any lease under its label and the client:
   const cleanUp = async (): Promise<void> => {
     await procuring?.catch(() => undefined)
+    // An install already sent would land on the phone's next holder. A lane
+    // keeps its phone, and waits for the scenario's own code:
+    if (phone == null) {
+      const waitMs = deps.abandonedWaitMs ?? ABANDONED_WAIT_MS
+      await settles(Promise.allSettled(installing.keys()), waitMs)
+      if (installing.size > 0) {
+        installLeft = `an install still runs after ${spanOf(
+          waitMs
+        )}, and may yet land on ${[...new Set(installing.values())].join(
+          ' and '
+        )}`
+        say(installLeft)
+      }
+    }
     // The scenario's images, while the phones are still this run's:
     await photoLibrary?.end()
     const devices = watch?.client
@@ -818,6 +839,9 @@ export async function runTest(
     // lists every pin file that was rewritten:
     await accept?.catch(() => undefined)
   }
+  // Takes the stray-error listeners off. They stay until the cleanup is done,
+  // since what a stray error or a signal ended may still fail during it:
+  let stopListening = (): void => {}
   let cleaning: Promise<void> | undefined
   const cleanUpOnce = async (): Promise<void> => {
     cleaning ??= cleanUp()
@@ -849,9 +873,13 @@ export async function runTest(
       if (uncleared != null) reason = `${uncleared}; ${reason}`
       delete runner.setupFailed
     }
-    // An image that may still be in a shared phone's library, or a key on its
-    // screen, whatever else ended the run, a second signal meanwhile too:
-    for (const why of [photoLibrary?.fault(), ...showing.map(keyMayShow)]) {
+    // An install that may still land on a shared phone, an image that may still
+    // be in its library, or a key on its screen, whatever else ended the run, a second signal meanwhile too:
+    for (const why of [
+      installLeft,
+      photoLibrary?.fault(),
+      ...showing.map(keyMayShow)
+    ]) {
       if (why == null) continue
       status = 'harness-error'
       if (reason == null) reason = why
@@ -1415,6 +1443,31 @@ export async function runTest(
       })
       if (phone != null) phone.photoLibrary = photoLibrary
     }
+    const phoneIds = Object.fromEntries(
+      leased.map(({ role, device }) => [role, device.device.id])
+    )
+    let scenarioOver = false
+    const scenarioWatch = watch
+    const installs = makeInstalls({
+      platform,
+      first: { name: FIRST_BUILD, build: firstBuild },
+      builds: named,
+      phoneIds,
+      devices,
+      say,
+      goOn: () => {
+        stopIfInterrupted()
+        // A stray error can end a scenario whose own code goes on. The watch
+        // is ended by the run's own clean-up too, before the scenario is over:
+        if (scenarioOver || scenarioWatch.ended)
+          throw new HarnessFault(
+            'the scenario that asked for another build has ended'
+          )
+      },
+      onHeld: buildId => {
+        if (phone != null) phone.build = buildId
+      }
+    })
     stopIfInterrupted()
     if (needs.showsKeys === true) {
       const { takeOver } = watch
@@ -1431,10 +1484,9 @@ export async function runTest(
     }
     watch.startScenario()
     let containment: Containment
-    let uninstall: () => void
     try {
       containment = deps.containment ?? new Containment({ say })
-      uninstall = containment.install()
+      stopListening = containment.install()
     } catch (error) {
       // The session's home and bundle copy hold keys, and its engine keeps
       // a signed-in account syncing: closed here, not left to the next
@@ -1481,6 +1533,22 @@ export async function runTest(
               ])
             ),
             photoLibrary,
+            builds: {
+              current: role => installedOf(installs.current(role)),
+              over: async (role, name) => {
+                const install = installs.over(role, name)
+                installing.set(install, phoneIds[role])
+                const installed = await install.finally(() => {
+                  installing.delete(install)
+                })
+                return {
+                  build: installedOf(installed),
+                  attach: devices.attachOptionsOf(phoneIds[role], platform, {
+                    noCaptures
+                  })
+                }
+              }
+            },
             hide: hideValues
           },
           { log: say }
@@ -1491,6 +1559,7 @@ export async function runTest(
       reason = (error as Error)?.message ?? String(error)
       say(`the scenario stopped: ${reason}`)
     } finally {
+      scenarioOver = true
       // The outcome first: closing the CLI session can take minutes, and a
       // signal meanwhile writes result.json from what is known here.
       const stopped = reason
@@ -1528,7 +1597,6 @@ export async function runTest(
       }
       // That code may have written its result.json only now:
       if (phone != null) readOutcome()
-      uninstall()
     }
     for (const line of resultLines(result)) say(line)
     stopIfInterrupted()
@@ -1590,6 +1658,7 @@ export async function runTest(
     await cleanUpOnce()
     await interrupt.exited()
     interrupt.off()
+    stopListening()
   }
 
   if (phone != null) phone.photoLibrary = undefined

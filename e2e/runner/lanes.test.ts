@@ -710,6 +710,32 @@ describe('lane run with a one-run private key', () => {
     )
   })
 
+  it('installs no other build once a signal has ended it', async () => {
+    const signals = fakeSignals()
+    ;(globalThis as any).edgeE2eSignals = signals
+    const b = await bench({
+      extra: "builds: { upgrade: 'run' },",
+      scenarios: { one: "async ctx => { await ctx.installOver('upgrade') }" }
+    })
+    b.fake.buildBytes = () => makeIpa({ appId: 'co.edgesecure.app' })
+    b.deps.signals = signals
+    // The signal comes as the phone's session is let go for the install:
+    const { answer } = b.fake
+    let installsBefore: number | undefined
+    b.fake.answer = async request => {
+      const isDetach = request.url.pathname.endsWith('/detach')
+      if (isDetach && installsBefore == null) {
+        installsBefore = count(b.events, 'install')
+        signals.send('SIGTERM')
+      }
+      return await answer(request)
+    }
+    await b.lane()
+    assert.equal(await signals.exited, 143)
+    assert.equal(installsBefore, 1)
+    assert.equal(count(b.events, 'install'), 1)
+  })
+
   it('names the file with a key, not the key, before it exits on a signal', async () => {
     const signals = fakeSignals()
     ;(globalThis as any).edgeE2eSignals = signals
