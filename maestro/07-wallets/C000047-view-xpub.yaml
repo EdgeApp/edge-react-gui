@@ -31,7 +31,8 @@ tags:
 # Dash xpub starts with "drkp" followed by base58 characters (111 chars total)
 - assertVisible:
     text: "^drkp[1-9A-HJ-NP-Za-km-z]{107}$"
-- assertVisible: Copy
+- assertVisible:
+    id: 'keyPart\..*'
 - tapOn:
     id: "modal-close-button"
 
@@ -54,7 +55,8 @@ tags:
 # Dogecoin xpub starts with "dgub" followed by base58 characters (111 chars total)
 - assertVisible:
     text: "^dgub[1-9A-HJ-NP-Za-km-z]{107}$"
-- assertVisible: Copy
+- assertVisible:
+    id: 'keyPart\..*'
 - tapOn:
     id: "modal-close-button"
 

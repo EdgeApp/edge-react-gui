@@ -54,10 +54,10 @@ export function findWallet(
  * archived wallet, or one whose currency plugin this engine did not load, is
  * absent from it. That is right for anything that needs a live
  * `EdgeCurrencyWallet`, and wrong for the calls that only need an id:
- * `getRawPrivateKey`, `getDisplayPrivateKey`, `getRawPublicKey`,
- * `listSplittableWalletTypes` and `changeWalletStates` all work off
- * `allKeys`. Resolving those through the loaded set would make key export
- * answer `WALLET_NOT_FOUND` for a wallet `all-keys` lists, on the
+ * `getRawPrivateKey`, `getDisplayPrivateKey`, `getDisplayPrivateKeyParts`,
+ * `getRawPublicKey`, `listSplittableWalletTypes` and `changeWalletStates` all
+ * work off `allKeys`. Resolving those through the loaded set would make key
+ * export answer `WALLET_NOT_FOUND` for a wallet `all-keys` lists, on the
  * disaster-recovery path a CLI key export exists for.
  *
  * Same prefix contract and same errors as `findWallet`, so a caller cannot
