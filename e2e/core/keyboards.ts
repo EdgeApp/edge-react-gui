@@ -19,17 +19,20 @@ export interface KeyboardReading extends KeyboardOffer {
   keyboard: string
 }
 
-/** One read of the phone: its hierarchy, and a picture of the same moment. */
+/** One read of the phone. */
 export interface KeyboardScreen {
   nodes: HierarchyNode[]
-  image: Image
+  /**
+   * Takes a picture of the same moment. Only a keyboard that the hierarchy
+   * does not tell enough of asks for one, since the screen may show a key.
+   */
+  picture: () => Promise<Image>
 }
 
 interface Keyboard {
   name: string
-  /** The version these facts were measured with. */
-  measured: string
-  read: (screen: KeyboardScreen) => KeyboardOffer
+  /** `area` is the keyboard's own window. */
+  read: (screen: KeyboardScreen, area: Box) => Promise<KeyboardOffer>
 }
 
 /** Thrown where the reading would have to guess, so that nothing passes on it. */
@@ -49,11 +52,13 @@ const isIn = (inner: Box, outer: Box): boolean =>
 const GBOARD = 'com.google.android.inputmethod.latin'
 
 /**
+ * Measured with version 18.8.4.
+ *
  * Gboard's microphone is a button in the strip over the keys. It is disabled
  * where the field refuses dictation, and it is missing only when the strip is
  * turned off in Gboard's settings, which tells nothing about the field.
  */
-function readGboard({ nodes }: KeyboardScreen): KeyboardOffer {
+async function readGboard({ nodes }: KeyboardScreen): Promise<KeyboardOffer> {
   const microphone = nodes.find(({ type }) => type === 'VoiceDictationButton')
   if (microphone == null) {
     throw cannotTell(
@@ -110,18 +115,40 @@ export function iconContrast(image: Image, box: Box): number {
 }
 
 /**
+ * Measured with version 5.9.40.
+ *
  * Samsung Keyboard lists a dimmed icon just as it lists an active one, so only
  * the picture tells them apart. Each is compared with an icon beside it that
  * is never dimmed, in the same picture: the brightness itself changes with the
  * phone's theme.
  */
-function readSamsung({ nodes, image }: KeyboardScreen): KeyboardOffer {
+async function readSamsung(
+  { nodes, picture }: KeyboardScreen,
+  area: Box
+): Promise<KeyboardOffer> {
+  const image = await picture()
+  // In a picture of another size every box would lie somewhere else:
+  if (
+    image.width !== area.x + area.width ||
+    image.height < area.y + area.height
+  ) {
+    throw cannotTell(
+      'Samsung Keyboard',
+      `the picture is ${image.width}×${image.height}, and the hierarchy has ` +
+        `the keyboard end at ${area.x + area.width}, ${area.y + area.height}`
+    )
+  }
   const isActive = (
     what: string,
     icon: HierarchyNode | undefined,
     neighbour: HierarchyNode | undefined
   ): boolean => {
-    if (icon?.bounds == null || neighbour?.bounds == null) {
+    if (
+      icon?.bounds == null ||
+      neighbour?.bounds == null ||
+      !isIn(icon.bounds, area) ||
+      !isIn(neighbour.bounds, area)
+    ) {
       throw cannotTell(
         'Samsung Keyboard',
         `its ${what} or the icon beside it is not on screen`
@@ -173,10 +200,9 @@ function readSamsung({ nodes, image }: KeyboardScreen): KeyboardOffer {
 
 /** The keyboards a test can read. */
 export const KEYBOARDS: Record<string, Keyboard> = {
-  [GBOARD]: { name: 'Gboard', measured: '18.8.4', read: readGboard },
+  [GBOARD]: { name: 'Gboard', read: readGboard },
   [SAMSUNG]: {
     name: 'Samsung Keyboard',
-    measured: '5.9.40',
     read: readSamsung
   }
 }
@@ -192,7 +218,9 @@ const packageOf = (id: string = ''): string | undefined =>
  * hierarchy, or that has no entry here, ends the run: "offers nothing" must
  * never come from having seen nothing.
  */
-export function readKeyboard(screen: KeyboardScreen): KeyboardReading {
+export async function readKeyboard(
+  screen: KeyboardScreen
+): Promise<KeyboardReading> {
   const area = screen.nodes.find(({ id }) => id === INPUT_AREA)?.bounds
   if (area == null) {
     throw cannotTell('the keyboard', 'its window is not in the hierarchy')
@@ -209,7 +237,7 @@ export function readKeyboard(screen: KeyboardScreen): KeyboardReading {
   )
   for (const [name, keyboard] of Object.entries(KEYBOARDS)) {
     if (!packages.has(name)) continue
-    return { keyboard: keyboard.name, ...keyboard.read(screen) }
+    return { keyboard: keyboard.name, ...(await keyboard.read(screen, area)) }
   }
   const [unknown = 'a keyboard that names no package'] = [...packages].filter(
     name => name !== 'com.android.systemui'

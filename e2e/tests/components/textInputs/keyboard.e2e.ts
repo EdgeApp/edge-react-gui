@@ -14,6 +14,11 @@ import {
   WORDS
 } from '../../../rigs/keyboard'
 
+/**
+ * Gboard refuses dictation for a protected field's keyboard type alone. Only
+ * Samsung Keyboard proves the app's own request for no microphone, so a
+ * release needs a run on each. The log names the keyboard that was read.
+ */
 export default defineHarness({
   id: 'components/textInputs/keyboard',
   title:
@@ -24,6 +29,7 @@ export default defineHarness({
     'src/testing/fixtures/TextInputsFixture.tsx',
     'android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt',
     'android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt',
+    'android/app/src/main/java/co/edgesecure/app/MainApplication.kt',
     'e2e/core/keyboards.ts',
     'e2e/core/textInputs.ts',
     'e2e/rigs/component.ts',
@@ -43,7 +49,7 @@ export default defineHarness({
   stack: 'isolated',
   world: 'fixture',
   apps: ['edge-android'],
-  minutes: { userText: 6, protected: 6, passwords: 6 },
+  minutes: { userText: 3, protected: 3, passwords: 3 },
   scenarios: {
     async userText(ctx) {
       await launchComponent(ctx, TEXT_INPUTS_FIXTURE, 'phone')

@@ -1,6 +1,7 @@
+import { PNG } from 'pngjs'
+
 import type { HierarchyNode } from '../core/device'
-import { type Box, encodePng, type Image } from '../core/imageMask'
-import type { KeyboardScreen } from '../core/keyboards'
+import type { Box, Image } from '../core/imageMask'
 
 // What two phones listed with their keyboards open, cut down to the nodes that
 // tell something, with their real ids, labels and bounds.
@@ -114,16 +115,14 @@ export function samsungImage(
 /** What a dimmed keyboard's picture differs by. */
 export const SAMSUNG_DIMMED = { microphone: 25, tools: 40 }
 
-/** A picture with nothing on it, for a keyboard that is read without one. */
-export const blankImage = (): Image => ({
-  width: 1,
-  height: 1,
-  data: Buffer.alloc(4, 255)
-})
+/** For a keyboard that must be read without a picture. */
+export const noPicture = async (): Promise<Image> => {
+  throw new Error('A picture was taken')
+}
 
-export const gboardScreen = (offers: boolean): KeyboardScreen => ({
-  nodes: gboardNodes(offers),
-  image: blankImage()
-})
-
-export const pngOf = (image: Image): Uint8Array => encodePng(image)
+/** A picture as the phone sends it, with no filter: trying each takes long. */
+export function pngOf({ width, height, data }: Image): Uint8Array {
+  const png = new PNG({ width, height })
+  png.data = data
+  return PNG.sync.write(png, { filterType: 0, deflateLevel: 1 })
+}
