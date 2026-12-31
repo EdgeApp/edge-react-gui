@@ -2215,8 +2215,6 @@
   "wallet_share_accept_title": "Accept shared wallets",
   "wallet_share_accept_body": "Another account is offering to share wallets with you. The wallets will be added to this account.",
   "wallet_share_accept_button": "Accept",
-  "wallet_share_expired": "The share link expired before it completed",
-  "wallet_share_cancelled": "Wallet sharing was cancelled",
   "wallet_share_nickname_title": "Choose a nickname to use when sharing wallets",
   "wallet_share_nickname_hint": "Nickname",
   "wallet_share_select_title_1s": "Select wallets to share with %1$s",
