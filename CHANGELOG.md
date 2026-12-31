@@ -20,6 +20,7 @@
 - fixed: An Edge CLI release still installs after a git dependency's default branch moves, because its `npm-shrinkwrap.json` keeps the commit the app pins for each, where it named an npm tarball that `npm ci` refuses once upstream moves on.
 - fixed: Letters lost while typing fast in search fields on Android
 - fixed: Letters lost while typing fast in form fields
+- fixed: Address request links that ask for BTC, ETH or POL offer Bitcoin, Ethereum or Polygon wallets, instead of another chain's or none
 
 ## 4.53.3 (staging)
 
