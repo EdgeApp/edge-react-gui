@@ -77,8 +77,10 @@ runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
 ([below](#standing-keys)); `ctx.photoLibrary`, for an image the app picks
 ([below](#images-in-the-photo-library)); `ctx.stack.control`, the
 stack's control routes; `ctx.secret(name)`, declared names only;
-`ctx.composition`, the modules the app was built from (module → commit, or
-`npm:<version>`; a module the run did not name may be absent);
+`ctx.composition`, the modules the first build was built from (module → commit, or
+`npm:<version>`; a module the run did not name may be absent, and another
+commit's build gives its `edge-react-gui` commit alone, with its other modules
+unknown to the run);
 `ctx.checkpoint`, `ctx.recordScreen` and `ctx.streamScreen`; `ctx.cli`, for a
 spec that declares `cli: true`; and `ctx.runDir`, the only place a scenario
 writes.
@@ -108,10 +110,28 @@ without `ENABLE_E2E_STACKS` treat the link as unknown.
 - `text-inputs` holds the app's and the login UI's text fields. Each section shows the text the app holds as `[<text>]` above its field, and `waitForFieldText` waits until the two agree.
 - To check that a field loses no letter, type with `makeTyping` (`rigs/textTyping.ts`), as `tests/components/textInputs/typing.e2e.ts` does. On Android it types by key events (`keyPress: true`), since Mason otherwise sets the whole text in one change. It also reads `inputText`'s answer: Mason types a text again when the whole field reads shorter than it, and says so only there. That can only tell for a text typed into an empty field. Letters added to a text, in the middle or at its end, are judged by the settled text alone, so one that went missing and came back is not seen. A lost text is counted, never typed again.
 
+## Installing another build
+
+The runner installs the run's own build, the checkout's or its `--with`
+composition's, on a phone it has uninstalled the app from. A run can put
+another commit's build there instead, on any spec, with no change to it:
+
+```sh
+npm run -s e2e -- run e2e/tests/platform/devices/tour.e2e.ts --build app=<commit>
+```
+
+A spec can choose its builds itself, by name, in `builds`:
+
+- `app` is the build installed first, with the app uninstalled before it.
+- A name is a letter followed by letters and digits.
+- A value is `run`, the run's own build, or a full 40-digit commit. `--build` chooses others for one run, and takes a commit's first 7 digits or more. A lane uses the spec's own values, so prefer `run` there: Mason keeps a build two weeks, and a spec that pins a commit then blocks.
+- The runner README's [Which commit a run installs](runner/README.md#which-commit-a-run-installs) says what stops a run.
+
 ## Lanes
 
 A lane is an ordered list of scenarios that runs on one stack and one leased
-phone, with the app installed once. Every scenario is in exactly one lane of
+phone, with the app installed once, and again only when the phone holds, or may
+hold, another build than the scenario's `app`. Every scenario is in exactly one lane of
 `lanes.json`. A lane has:
 
 - `id` (`LANE<n>`, a new lane's being the next free number, never one used before) and `name`;
@@ -333,7 +353,7 @@ it answered.
 
 - **After `ctx.freshAccount`.** The spec declares `cli: true`, and awaits `ctx.freshAccount()` first: the key goes into the account the CLI is signed in to.
 - **Nothing is sent from it.** Every run that asks for the type shares the wallet. From the call on, `ctx.cli` refuses every command that spends (`SPEND_COMMANDS` in `core/cliCalls.ts`), and the [lint](#the-lint) refuses the spec, under `standing-spend` and `standing-keys`, a rig that sends or a command that spends or gives away keys, as it does a spec on a secret world.
-- **Nothing in the run directory names its transactions or addresses.** From the call on, `cli.log` holds each command and exit code but no answer, writes the value of every flag that names a transaction or an address (`WITHHELD_FLAGS` in `runner/edgeCli.ts`: `--txid`, `--search-string`, `--address`, `--uri`, …) as `<withheld>`, and no CLI engine log is kept: the wallet's transactions hold its addresses and the other side's, which nothing hides. A screenshot is not hidden either: a checkpoint on a screen that shows a transaction id or an address, such as the lower half of the transaction details scene or a receive screen, takes `screenshot: false`, which runs every other layer from the hierarchy and saves no image (it takes no `golden` or AI check, which need one). The hierarchy is not hidden either: the rigs and the `expect` layer read the whole details scene, the real Transaction ID and address texts included, and Mason keeps the hierarchy reads it saves, as it does for a [seed nobody has used](#one-run-seeds). The run directory stays private test output all the same.
+- **Nothing in the run directory names its transactions or addresses.** From the call on, `cli.log` holds each command and exit code but no answer, writes the value of every flag that names a transaction or an address (`WITHHELD_FLAGS` in `runner/edgeCli.ts`: `--txid`, `--search-string`, `--address`, `--uri`, `--after`, …) as `<withheld>`, and no CLI engine log is kept: the wallet's transactions hold its addresses and the other side's, which nothing hides. A screenshot is not hidden either: a checkpoint on a screen that shows a transaction id or an address, such as the lower half of the transaction details scene or a receive screen, takes `screenshot: false`, which runs every other layer from the hierarchy and saves no image (it takes no `golden` or AI check, which need one). The hierarchy is not hidden either: the rigs and the `expect` layer read the whole details scene, the real Transaction ID and address texts included, and Mason keeps the hierarchy reads it saves, as it does for a [seed nobody has used](#one-run-seeds). The run directory stays private test output all the same.
 - **What S21's screenshots frame.** `sync/crossDevice/standingKeys#txMetadata` saves `signed-in` (the wallet list), `synced` and `peer-edit` (the transaction list: payees, categories, amounts, dates). `details` and `phone-edit`, on the details scene, take no screenshot: a tall phone can show its Transaction ID and address tiles without a drag, and `phone-edit` is taken once the scene is dragged to the Notes tile, beside them. No S21 checkpoint has a golden. A scan of a run directory for txids and addresses reads its text files (`cli.log`, `result.json`); it cannot read a screenshot, which is why none may frame them.
 
 ## Images in the photo library
