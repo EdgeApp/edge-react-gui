@@ -157,6 +157,21 @@ describe('EngineLogger roll', () => {
     return file
   }
 
+  it('leaves the lobby id out of a login server URL', async () => {
+    const { EngineLogger } = load()
+    const logger = new EngineLogger('lobbyprof')
+    logger.write('error', 'GET https://login/v2/lobby/3vQB7B6MrG failed in 9ms')
+    logger.error('Request failed', { stack: 'No answer: /v2/lobby/3vQB7B6MrG' })
+    await closed(logger)
+
+    const lines = fs.readFileSync(logger.logPath, 'utf8').trim().split('\n')
+    expect(lines.map(line => JSON.parse(line))).toMatchObject([
+      { message: 'GET https://login/v2/lobby/{redacted} failed in 9ms' },
+      { stack: 'No answer: /v2/lobby/{redacted}' }
+    ])
+    expect(lines.join()).not.toContain('3vQB7B6MrG')
+  })
+
   it('renames the log once the ceiling is crossed', async () => {
     const { EngineLogger } = load()
     // Small enough that the second line crosses it.
