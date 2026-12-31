@@ -10,6 +10,7 @@ import {
 import cliAgrees from './cliAgrees.e2e'
 import damaged from './damaged.e2e'
 import history from './history.e2e'
+import upgrade from './upgrade.e2e'
 
 jest.mock('../../../rigs/database', () => {
   const actual = jest.requireActual<typeof Database>('../../../rigs/database')
@@ -30,6 +31,11 @@ jest.mock('../../../rigs/database', () => {
     relaunchAndSignIn: step('relaunch'),
     resyncWallet: step('resync'),
     signInByPin: step('PIN'),
+    readBalance: async () => {
+      mockSteps.push('read the balance')
+      return '0.5'
+    },
+    requireBalance: step('balance', 3),
     visitDatabaseLink: step('database', 2, 3)
   }
 })
@@ -183,6 +189,33 @@ describe('wallets/database/damaged', () => {
         'open history',
         'rows 7',
         'note is there after a login over the damaged file',
+        'database check 0'
+      ])
+    }
+  })
+})
+
+describe('wallets/database/upgrade', () => {
+  it('reads on the new build what the old one had', async () => {
+    for (const chain of ['bitcoin', 'zksync'] as const) {
+      mockSteps.length = 0
+      const { error } = await run(upgrade.scenarios[chain], chain)
+      expect(error).toBeUndefined()
+      expect(mockSteps).toContain(`standingKeys wallet:${chain}`)
+      const phone = mockSteps.slice(mockSteps.indexOf('sign in'))
+      expect(phone.filter(step => !step.startsWith('checkpoint'))).toEqual([
+        'sign in',
+        'open history',
+        'rows 7',
+        'note',
+        'leave history',
+        'read the balance',
+        'install upgrade',
+        'relaunch',
+        'balance 0.5',
+        'open history',
+        'rows 7',
+        'note is there after the upgrade',
         'database check 0'
       ])
     }

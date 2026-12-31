@@ -285,6 +285,17 @@
       ]
     },
     {
+      "id": "LANE30",
+      "name": "database-upgrade",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/database/upgrade#bitcoin",
+        "wallets/database/upgrade#zksync"
+      ]
+    },
+    {
       "id": "LANE33",
       "name": "platform-install",
       "world": "fixture",

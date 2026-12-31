@@ -7,8 +7,11 @@ import { makeFakeClock } from '../test/fakeClock'
 import { afterTap, type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import {
   DATABASE_NOTE,
+  readBalance,
+  requireBalance,
   resyncWallet,
   searchForNote,
+  STANDING_BITCOIN,
   txRowPlaces,
   visitDatabaseLink,
   waitForRowCount
@@ -107,6 +110,70 @@ describe('waitForRowCount', () => {
       new CheckpointFailure(
         'The transaction list showed 3 rows after 5 s, not at least 4'
       )
+    )
+  })
+})
+
+describe("a wallet row's balance", () => {
+  const wallet = { name: 'Standing keys', code: 'BTC' }
+  const rowSaying = (...texts: string[]): object => ({
+    id: 'walletListRow.Standing keys.BTC',
+    children: texts.map(text => ({ text }))
+  })
+  const other = { id: 'walletListRow.Other.BTC', text: '₿ 9' }
+  const read = async (
+    ...texts: string[]
+  ): Promise<{ balance: string; logs: string[] }> => {
+    const logs: string[] = []
+    const device = makeFakeDevice({
+      elements: [other, rowSaying(...texts)] as any
+    })
+    const balance = await readBalance(
+      makeDeviceContext(device, 'ios', logs),
+      wallet,
+      STANDING_BITCOIN,
+      'phone',
+      makeFakeClock().clock
+    )
+    return { balance, logs }
+  }
+
+  it("is read from its own text, or from an iPhone's joined one", async () => {
+    const split = await read('BTC', 'Standing keys', '₿ 1,234.5', '$ 7.00')
+    expect(split).toEqual({ balance: '1,234.5', logs: [] })
+    const joined = await read('BTC, Standing keys, ₿ 0.0012, $ 7.00')
+    expect(joined.balance).toBe('0.0012')
+  })
+
+  it('says when there is nothing to compare', async () => {
+    expect((await read('₿ 0')).logs).toEqual([
+      'The standing wallet holds nothing'
+    ])
+    await expect(read('BTC', 'Standing keys')).rejects.toThrow(
+      new CheckpointFailure("The wallet's row showed no settled balance")
+    )
+  })
+
+  it('fails on another balance, quoting neither', async () => {
+    const need = async (balance: string, ...texts: string[]): Promise<void> => {
+      const device = makeFakeDevice({ elements: [rowSaying(...texts)] as any })
+      await requireBalance(
+        makeDeviceContext(device),
+        wallet,
+        STANDING_BITCOIN,
+        balance,
+        'phone',
+        makeFakeClock().clock
+      )
+    }
+    await need('0.0012', '₿ 0.0012')
+    await expect(need('0.0012', '₿ 0.0013')).rejects.toThrow(
+      new CheckpointFailure(
+        "The wallet's row shows another balance than before"
+      )
+    )
+    await expect(need('0.0012', 'BTC')).rejects.toThrow(
+      new CheckpointFailure("The wallet's row shows no balance")
     )
   })
 })
