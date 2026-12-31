@@ -105,6 +105,14 @@ export interface EdgeE2eSpec {
   stack: 'isolated'
   /** Scenario name → what its stack needs beyond the default. */
   stackOptions?: Record<string, StackOptions>
+  /**
+   * The builds the scenarios install, by name: `run`, the run's own build, or
+   * the full commit whose e2e build Mason has. `app` is installed before the
+   * scenario starts, and is `run` when absent; a scenario installs any other
+   * over it with `ctx.installOver`. `run --build <name>=<commit>` chooses
+   * others. Mason keeps a build two weeks, so prefer `run`.
+   */
+  builds?: Record<string, string>
   /** Where the accounts come from; a lane holds scenarios of one kind. */
   world: WorldKind
   /** The scenarios spend real money from the fund pool. */

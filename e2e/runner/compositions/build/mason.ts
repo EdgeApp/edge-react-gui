@@ -179,6 +179,8 @@ export type MasonBuild = Pick<
   platform: string
   /** The id of the app the build installs, as Mason recorded it from the build. */
   bundleId?: string
+  version?: string
+  buildNumber?: string
 }
 
 export type E2eBuilds = Partial<Record<Platform, MasonBuild>>
@@ -200,6 +202,28 @@ function newestPerPlatform(rows: MasonBuild[]): E2eBuilds {
   return out
 }
 
+/** The most builds Mason lists at once. */
+export const BUILD_PAGE = 500
+
+/** Lists the GUI's e2e builds, the newest first. */
+async function listE2eBuilds(
+  client: BuildsClient,
+  limit: number,
+  branch?: string
+): Promise<MasonBuild[]> {
+  return await client.read(
+    'the build list',
+    'builds.read',
+    async master =>
+      await master.builds.list({
+        project: GUI_PROJECT,
+        branch,
+        variant: 'e2e',
+        limit
+      })
+  )
+}
+
 /**
  * The e2e builds of `app` at a commit on a branch, newest per platform: a
  * develop build is never reused for a production run, nor the reverse. A
@@ -211,19 +235,54 @@ export async function findE2eBuilds(
   commit: string,
   app: string
 ): Promise<E2eBuilds> {
-  const rows: MasonBuild[] = await client.read(
-    'the build list',
-    'builds.read',
-    async master =>
-      await master.builds.list({
-        project: GUI_PROJECT,
-        branch,
-        variant: 'e2e',
-        limit: 50
-      })
-  )
+  const rows = await listE2eBuilds(client, 50, branch)
   return newestPerPlatform(
     rows.filter(row => row.commit === commit && row.bundleId === app)
+  )
+}
+
+/**
+ * The newest e2e build of `app` for one platform at a commit, whole or its
+ * first digits, on any branch. One Mason does not have is a block, saying what
+ * it has instead: nothing is requested for it.
+ */
+export async function findCommitBuild(
+  client: BuildsClient,
+  commit: string,
+  platform: Platform,
+  app: string
+): Promise<MasonBuild> {
+  const rows = await listE2eBuilds(client, BUILD_PAGE)
+  const there = rows.filter(row => row.commit.startsWith(commit))
+  const commits = [...new Set(there.map(row => row.commit))]
+  if (commits.length > 1)
+    throw new Blocked(
+      `${commit} is the start of several commits with an e2e build: ${commits.join(
+        ', '
+      )}. Give more of it`
+    )
+  const here = there.filter(row => row.platform === platform)
+  const build = newestPerPlatform(here.filter(row => row.bundleId === app))[
+    platform
+  ]
+  if (build != null) return build
+  const missing = `no e2e build of ${commit} for ${platform}`
+  if (here.length > 0) {
+    const apps = new Set(here.map(row => row.bundleId ?? 'an app not recorded'))
+    throw new Blocked(
+      `${missing} of the app ${app}: Mason's is ${[...apps].join(
+        ', '
+      )} (add or drop --production)`
+    )
+  }
+  const seen =
+    there.length > 0
+      ? `Mason has one only for ${there[0].platform}`
+      : rows.length >= BUILD_PAGE
+      ? `none of the newest ${BUILD_PAGE} e2e builds is of that commit`
+      : 'Mason has none of that commit'
+  throw new Blocked(
+    `${missing}: ${seen}. It keeps a build two weeks; npm run -s e2e -- build, in a checkout of the commit's branch, requests one`
   )
 }
 

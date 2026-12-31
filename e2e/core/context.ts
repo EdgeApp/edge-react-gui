@@ -179,6 +179,18 @@ export interface PhotoLibraryMaker {
   ) => Promise<Record<string, LibraryImage>>
 }
 
+/** A build on a phone, as a scenario and `result.json` see it. */
+export interface InstalledBuild {
+  /** Its name in the spec's `builds`; `app` is the first one installed. */
+  name: string
+  commit: string
+  /** Mason's id of it. */
+  id: string
+  /** What the app's Help shows after "Build"; absent when Mason has none. */
+  buildNumber?: string
+  version?: string
+}
+
 /** What a scenario sees: its devices, apps, accounts and stack, checkpoints and media. */
 export interface EdgeE2eContext {
   device: (role?: string) => EdgeDevice

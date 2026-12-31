@@ -188,6 +188,7 @@ describe('normalizedNeeds', () => {
       showsKeys: false,
       stack: 'isolated',
       stackOptions: {},
+      builds: {},
       minutes: { hello: 7 }
     })
     expect(normalizedNeeds({ ...hello, fixtures: undefined }).fixtures).toEqual(
@@ -216,6 +217,13 @@ describe('normalizedNeeds', () => {
     const needs = normalizedNeeds({ ...hello, stackOptions })
     expect(needs.stackOptions).toEqual({ hello: { push: 'deliver' } })
     expect(needs.stackOptions).not.toBe(stackOptions)
+  })
+
+  it("passes the spec's builds on, a copy of them", () => {
+    const builds = { app: 'run', upgrade: 'a'.repeat(40) }
+    const needs = normalizedNeeds({ ...hello, builds })
+    expect(needs.builds).toEqual(builds)
+    expect(needs.builds).not.toBe(builds)
   })
 })
 
@@ -578,6 +586,12 @@ describe('goldens', () => {
           'master'
         ],
         paul_addE2eAccounts2: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eInstallCommit: [
           'paul_e2eTesting',
           'paul_e2eHarness',
           'develop',

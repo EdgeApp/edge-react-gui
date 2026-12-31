@@ -28,6 +28,7 @@ import { E2E_MASONFILE, OLD_MASONFILE } from '../../test/fakes'
 import { claim } from '../cache'
 import {
   activeRun,
+  BUILD_PAGE,
   BUILDS_OUTAGE_MS,
   type BuildsClient,
   buildsClient,
@@ -35,6 +36,7 @@ import {
   E2E_REFUSED_BRANCHES,
   e2eRequestOf,
   ensureRun,
+  findCommitBuild,
   findE2eBuilds,
   formatDuration,
   packRecordOf,
@@ -244,6 +246,74 @@ describe('builds', () => {
     assert.match(
       fake.requests[0].path,
       /project=edge-react-gui&branch=b&variant=e2e&limit=50$/
+    )
+  })
+
+  it("finds a commit's newest build of the app and platform, on any branch, from its first digits too", async () => {
+    const fake = fakeMason()
+    const row = { commit: COMMIT, platform: 'ios', bundleId: DEVELOP_APP }
+    fake.addBuild({ ...row, branch: 'b', publishedAt: 1 })
+    const newest = fake.addBuild({ ...row, branch: 'd', publishedAt: 5 })
+    fake.addBuild({ ...row, branch: 'b', commit: OTHER, publishedAt: 9 })
+    fake.addBuild({ ...row, branch: 'b', platform: 'android', publishedAt: 9 })
+    const mason = await client(fake)
+    for (const commit of [COMMIT, 'ccccccc']) {
+      const found = await findCommitBuild(mason, commit, 'ios', DEVELOP_APP)
+      assert.equal(found.id, newest.id)
+      assert.equal(found.branch, 'd')
+    }
+    assert.match(
+      fake.requests[0].path,
+      /project=edge-react-gui&variant=e2e&limit=500$/
+    )
+  })
+
+  it('blocks on a commit with no build to install, naming it, the platform and what Mason has', async () => {
+    const fake = fakeMason()
+    const mason = await client(fake)
+    const refusal = async (
+      commit: string,
+      platform: 'ios' | 'android'
+    ): Promise<string> => {
+      let message = ''
+      await assert.rejects(
+        findCommitBuild(mason, commit, platform, DEVELOP_APP),
+        (error: Error) => {
+          assert.equal(error.name, 'Blocked')
+          message = error.message
+          return true
+        }
+      )
+      return message
+    }
+    const advice =
+      "It keeps a build two weeks; npm run -s e2e -- build, in a checkout of the commit's branch, requests one"
+    assert.equal(
+      await refusal(COMMIT, 'ios'),
+      `no e2e build of ${COMMIT} for ios: Mason has none of that commit. ${advice}`
+    )
+    const row = { branch: 'b', commit: COMMIT, platform: 'ios' }
+    fake.addBuild({ ...row, bundleId: DEVELOP_APP })
+    assert.equal(
+      await refusal(COMMIT, 'android'),
+      `no e2e build of ${COMMIT} for android: Mason has one only for ios. ${advice}`
+    )
+    fake.addBuild({ ...row, platform: 'android', bundleId: PRODUCTION_APP })
+    fake.addBuild({ ...row, platform: 'android', bundleId: undefined })
+    assert.match(
+      await refusal(COMMIT, 'android'),
+      /^no e2e build of c{40} for android of the app app\.edge\.develop: Mason's is .*co\.edgesecure\.app.* \(add or drop --production\)$/
+    )
+    const near = `${COMMIT.slice(0, 39)}d`
+    fake.addBuild({ ...row, commit: near, bundleId: DEVELOP_APP })
+    const several = await refusal('ccccccc', 'ios')
+    assert.match(several, /^ccccccc is the start of several commits/)
+    assert.ok(several.includes(near) && several.includes(COMMIT), several)
+    // With a full page, an older build may be there and not listed:
+    for (let i = fake.builds.length; i < BUILD_PAGE; ++i) fake.addBuild(row)
+    assert.match(
+      await refusal(OTHER, 'ios'),
+      /none of the newest 500 e2e builds is of that commit/
     )
   })
 

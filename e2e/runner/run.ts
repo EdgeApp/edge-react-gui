@@ -57,6 +57,7 @@ import { join } from 'node:path'
 
 import { errorMessage } from '../../src/util/errorMessage'
 import { NPM_PIN } from '../core/composition'
+import type { InstalledBuild } from '../core/context'
 import type { EdgeE2eSpec } from '../core/e2eSpec'
 import { lintSecretSpends, lintStandingSpends } from '../core/lint'
 import type { GoldenRecord } from '../core/result'
@@ -80,7 +81,13 @@ import {
   platformOf
 } from './capabilities'
 import type { BuildAnswer } from './compositions/build/compose'
-import type { Platform } from './compositions/build/mason'
+import {
+  DEVELOP_APP,
+  type MasonBuild,
+  type Platform,
+  PRODUCTION_APP
+} from './compositions/build/mason'
+import { type Composition, GUI } from './compositions/compositions'
 import { setLockRunId } from './compositions/dirLock'
 import type { RunnerConfig } from './config'
 import { Containment, settles } from './contain'
@@ -132,6 +139,15 @@ import {
   type Timers
 } from './mesh'
 import {
+  chosenBuilds,
+  FIRST_BUILD,
+  installedOf,
+  installOverProblem,
+  type NamedBuild,
+  readNamed,
+  RUN_BUILD
+} from './namedBuilds'
+import {
   findRunKeys,
   makeOneRunKeys,
   makeOneRunSeed,
@@ -176,6 +192,11 @@ export interface LanePhone {
   /** The lane's app, once it is installed on the phone. */
   app?: InstalledApp
   /**
+   * Mason's id of the build it has. Absent from before an install is sent
+   * until it has answered, so a scenario after one that broke installs its own.
+   */
+  build?: number
+  /**
    * Its clearState broke: on an iPhone that uninstalls the app and installs it
    * again, so the app may be gone, and the next scenario installs it.
    */
@@ -214,9 +235,12 @@ export interface RunOptions {
   apps: Record<string, string>
   /** `--production`: the production app's build, not the develop app's. */
   production?: boolean
+  /** `--build`: name → commit or `run`, over the spec's `builds` (namedBuilds.ts). */
+  builds?: Record<string, string>
   /**
    * A lane's phone: leased once, and never released here. The app is installed
-   * on it once, and again after a scenario whose `clearState` broke.
+   * on it once, and again after a scenario whose `clearState` broke or that
+   * left another build on it.
    */
   phone?: LanePhone
   /** A lane's shared fresh account, in memory only. */
@@ -260,6 +284,18 @@ export interface RunDeps {
     checkout: string,
     options?: { production?: boolean }
   ) => Promise<BuildAnswer>
+  /** Resolves the run's composition and builds nothing: every build is a commit's. */
+  compose: (
+    withs: string[],
+    checkout: string,
+    options: { production: boolean }
+  ) => Promise<Composition>
+  /** Mason's e2e build of a commit; one it does not have blocks. */
+  findBuild: (
+    commit: string,
+    platform: Platform,
+    app: string
+  ) => Promise<MasonBuild>
   stackUp: (
     checkout: string,
     withs: string[],
@@ -316,7 +352,15 @@ export interface RunnerRecord {
   acceptInterrupted?: string
   /** App kind → the app id the run used (appIdsOf: --app, the settings' apps, else the build's bundle id). */
   apps?: Partial<Record<AppKind, string>>
+  /** Name → the build it stood for in this run. */
+  builds?: Record<string, BuildRecord>
   runDir: string
+}
+
+/** One of a run's builds. */
+export interface BuildRecord extends Omit<InstalledBuild, 'name'> {
+  /** What the run's own build was made from; a commit's was made from it alone. */
+  composition?: Record<string, string>
 }
 
 export interface RunAnswer {
@@ -350,7 +394,7 @@ const KIND_PLATFORM: Record<AppKind, Platform> = {
  */
 export function appIdsOf(
   kinds: readonly string[],
-  build: Pick<BuildAnswer, 'builds'>,
+  build: { builds: Partial<BuildAnswer['builds']> },
   given: Record<string, string>,
   settings: Record<string, string>
 ): Partial<Record<AppKind, string>> {
@@ -914,6 +958,8 @@ export async function runTest(
     // 2–3. The needs, the keys, the surface and the secrets:
     const needs = readNeeds(harness, spec)
     const push = pushModeOf(needs, scenario)
+    const chosen = chosenBuilds(spec.id, needs.builds, options.builds)
+    const usesRunBuild = Object.values(chosen).includes(RUN_BUILD)
     const suite = readSuite(checkout)
     const prefix = scenarioPrefix(spec.id, scenario)
     client = deps.devices(runDir)
@@ -1014,6 +1060,31 @@ export async function runTest(
       throw new Blocked(
         `--accept-goldens is refused with --production: a stage's goldens are the develop app's`
       )
+    if (
+      options.acceptGoldens.length > 0 &&
+      Object.values(chosen).some(value => value !== RUN_BUILD)
+    )
+      throw new Blocked(
+        `--accept-goldens is refused with another commit's build: a stage's goldens are its own branch's`
+      )
+
+    // Another commit's builds, which Mason has or the run ends here, before
+    // it builds anything:
+    setPhase('build')
+    const production = options.production === true
+    const found: Record<string, MasonBuild> = {}
+    for (const [name, value] of Object.entries(chosen)) {
+      if (value === RUN_BUILD) continue
+      found[name] = await deps.findBuild(
+        value,
+        platform,
+        production ? PRODUCTION_APP : DEVELOP_APP
+      )
+      say(
+        `build ${name}: ${found[name].commit} (Mason's ${platform} build ${found[name].id})`
+      )
+    }
+    phase = undefined
 
     // The checkout's own CLI, for a spec that calls ctx.cli, before anything
     // is procured: a CLI that does not build costs no build, stack or lease.
@@ -1026,22 +1097,77 @@ export async function runTest(
 
     // 4. The composition's build, and the app ids from it:
     setPhase('build')
-    const build = await deps.build(options.withs, checkout, {
-      production: options.production === true
-    })
-    const platformBuild = build.builds[platform]
-    partial.composition = compositionOf(build)
+    const own = usesRunBuild
+      ? await deps.build(options.withs, checkout, { production })
+      : undefined
+    const composition =
+      own?.composition ??
+      (await deps.compose(options.withs, checkout, { production }))
+    if (own == null && composition.modules.length > 0)
+      throw new Blocked(
+        `--with ${composition.modules
+          .map(({ module }) => module)
+          .join(
+            ', '
+          )} changes only the run's own build, and this run installs none`
+      )
+    const builds: Record<string, MasonBuild> = {}
+    for (const name of Object.keys(chosen))
+      builds[name] = found[name] ?? own?.builds[platform]
+    const firstBuild = builds[FIRST_BUILD]
+    runner.builds = Object.fromEntries(
+      Object.entries(builds).map(([name, build]) => {
+        const { name: _name, ...record } = installedOf({ name, build })
+        return [
+          name,
+          own == null || found[name] != null
+            ? record
+            : { ...record, composition: compositionOf(own) }
+        ]
+      })
+    )
+    const isOwnFirst = own != null && found[FIRST_BUILD] == null
+    partial.composition = isOwnFirst
+      ? compositionOf(own)
+      : { [GUI]: firstBuild.commit }
     partial.build = {
-      masonRunId: build.run,
-      buildId: String(platformBuild.id),
-      branch: build.branch
+      masonRunId: isOwnFirst ? own.run : firstBuild.run ?? '',
+      buildId: String(firstBuild.id),
+      branch: isOwnFirst ? own.branch : firstBuild.branch
     }
-    const stage = stageOf(build.composition.gui.ref)
+    const stage = stageOf(composition.gui.ref)
     checkAccept(stage, options.acceptGoldens)
-    const apps = appIdsOf(surface.apps, build, options.apps, config.apps)
+    const apps = appIdsOf(
+      surface.apps,
+      { builds: { [platform]: firstBuild } },
+      options.apps,
+      config.apps
+    )
     const appId = apps[surface.apps[0] as AppKind]!
     runner.apps = apps
     for (const [kind, id] of Object.entries(apps)) say(`app ${kind}: ${id}`)
+
+    // The builds that go over the first one, each checked against it on its
+    // own file, so that no stack or phone is taken for a pair no phone takes:
+    const named: Record<string, NamedBuild> = {}
+    if (Object.keys(builds).length > 1) {
+      const buildsCtx = {
+        buildsDir: config.buildsDir,
+        download: deps.download,
+        say
+      }
+      for (const [name, build] of Object.entries(builds))
+        named[name] = await readNamed(
+          name,
+          build,
+          platform,
+          async ({ id }) => await localBuild(buildsCtx, { id, platform })
+        )
+      for (const to of Object.values(named)) {
+        const problem = installOverProblem(named[FIRST_BUILD], to, platform)
+        if (problem != null) throw new Blocked(problem)
+      }
+    }
 
     // 5. The stack:
     setPhase('stack')
@@ -1100,9 +1226,13 @@ export async function runTest(
     // 8. Lease, install and point:
     const taken = new Set<string>()
     let file: string | undefined
-    if (phone?.app == null || phone.reinstall === true) {
+    if (
+      phone?.app == null ||
+      phone.reinstall === true ||
+      phone.build !== firstBuild.id
+    ) {
       setPhase('installApp')
-      file = await localBuild(appsCtx, { id: platformBuild.id, platform })
+      file = await localBuild(appsCtx, { id: firstBuild.id, platform })
     }
     const handoffDevices: Handoff['devices'] = {}
     const variants: string[] = []
@@ -1198,11 +1328,14 @@ export async function runTest(
         }
       }
       if (file != null) {
+        // It may uninstall and then fail, or its answer may be lost:
+        if (phone != null) phone.build = undefined
         await installBuild(ctx, device.device.id, file, { appId })
         if (phone == null)
           installed.push({ deviceId: device.device.id, platform, appId })
         else {
           phone.app = { deviceId: device.device.id, platform, appId }
+          phone.build = firstBuild.id
           phone.reinstall = false
         }
       }
