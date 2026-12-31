@@ -90,6 +90,7 @@
     "test:cli:oneshot": "node -r sucrase/register scripts/testCli.ts",
     "test:cli:captcha": "node -r sucrase/register scripts/testCliCaptcha.ts",
     "test:cli:edge-login": "node -r sucrase/register scripts/testEdgeLogin.ts",
+    "test:cli:stack": "node -r sucrase/register scripts/testCliStack.ts",
     "test:cli:node-safe": "node scripts/cliNodeSafeSmoke.js",
     "test:cli:node-hmac": "node -r sucrase/register scripts/testNodeApiSigner.ts",
     "test:cli:network": "npm run test:cli:oneshot && npm run test:cli:captcha && npm run test:cli:edge-login",
