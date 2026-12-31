@@ -90,9 +90,10 @@ export const CLI_PACKAGE_META: CliPackageMeta = {
 
 /**
  * Files the published package contains, relative to its root.
- * `npm-shrinkwrap.json` is resolved when the package is staged: npm installs
- * a published package's dependencies from it, so every install gets the
- * tree that was resolved and tested, not whatever is newest in each range.
+ * `npm-shrinkwrap.json` is resolved when the package is staged: a GitHub
+ * release installs from it, as npm 10 and 11 install a published package, so
+ * those installs get the tree that was resolved and tested, not whatever is
+ * newest in each range. npm 12 ignores it in a published package.
  */
 export const CLI_PACKAGE_FILES = [
   'edgeCli.js',

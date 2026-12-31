@@ -1,13 +1,21 @@
 import { describe, expect, it } from '@jest/globals'
 import { createHmac } from 'crypto'
+import fs from 'fs'
+import path from 'path'
 
 import {
+  closedRouteClaims,
+  closedRouteRefusal,
   flagValue,
   headStateOf,
+  INSTALL_FLAGS,
   isSignedPublish,
+  NPM_ROUTE_OPEN,
   packedFilesFor,
   parsePublishFlags,
   preBuildRefusal,
+  preparedGitRefusal,
+  readmeHeader,
   sharesKey,
   SIGNER_PROBE,
   stagedManifestRefusal,
@@ -33,6 +41,134 @@ const PACKAGE_FILES = ['edgeCli.js', 'edgeEngine.js', 'README.md', 'LICENSE']
 const SIGNER = 'edge_api_signer.node'
 
 const noFlags = parsePublishFlags([])
+
+describe('the npm route', () => {
+  const guide = fs.readFileSync(
+    path.resolve(__dirname, '../../../docs/EDGE_CLI.md'),
+    'utf8'
+  )
+
+  it('refuses a real publish while the route is closed, whatever its flags', () => {
+    for (const argv of [[], ['--tag', 'next'], ['--allow-dirty']])
+      expect(
+        closedRouteRefusal({
+          flags: parsePublishFlags(argv),
+          npmRouteOpen: false
+        })
+      ).toMatch(/Refusing to publish to npm: .*Nothing has been built/)
+  })
+
+  it('lets through a stage and a dry run, and everything once it is open', () => {
+    for (const argv of [['--dry-run'], ['--out', '/tmp/stage']])
+      expect(
+        closedRouteRefusal({
+          flags: parsePublishFlags(argv),
+          npmRouteOpen: false
+        })
+      ).toBeUndefined()
+    expect(
+      closedRouteRefusal({ flags: noFlags, npmRouteOpen: true })
+    ).toBeUndefined()
+  })
+
+  it('is described by the guide as it is', () => {
+    // Every passage to rewrite when the route opens: a claim that is reworded
+    // meanwhile has to be listed anew, or it would be missed then.
+    expect(closedRouteClaims(guide)).toEqual(
+      NPM_ROUTE_OPEN
+        ? []
+        : [
+            'not open yet',
+            'once that route opens',
+            'refuses to publish to npm',
+            'Until it opens'
+          ]
+    )
+  })
+
+  it('finds a claim across the end of a line, and none in an open guide', () => {
+    expect(closedRouteClaims('The route is not open\nyet.')).toEqual([
+      'not open yet'
+    ])
+    expect(closedRouteClaims('It is not yet on npm.')).toEqual(['not yet'])
+    expect(closedRouteClaims('Install it from npm.')).toEqual([])
+  })
+})
+
+describe('readmeHeader', () => {
+  const meta = {
+    name: '@edgeapp/cli',
+    description: 'What it is.',
+    binName: 'edge-cli'
+  }
+  const install = `npm install -g @edgeapp/cli ${INSTALL_FLAGS}`
+  const npx = `npx ${INSTALL_FLAGS} @edgeapp/cli --help`
+
+  it('offers the GitHub release, and no npm command, while the route is closed', () => {
+    for (const signed of [true, false]) {
+      const header = readmeHeader({ meta, npmRouteOpen: false, signed })
+      expect(header).toMatch(
+        /^# @edgeapp\/cli\n\nWhat it is\.\n\nInstall it with/
+      )
+      expect(header).toContain(
+        '`install.sh` of a [CLI release](https://github.com/EdgeApp/edge-react-gui/releases?q=cli-v)'
+      )
+      expect(header).toContain('It is not on npm.')
+      expect(header).not.toMatch(/npm (?:install|i|exec)\b|npx|```/)
+      expect(header).toContain('`edge-cli help <command>` explains one')
+      expect(header.endsWith('\n---\n')).toBe(true)
+    }
+  })
+
+  it('offers both npm commands, with the safe flags, once it is open', () => {
+    const header = readmeHeader({ meta, npmRouteOpen: true, signed: true })
+    expect(header).toContain(`\`\`\`sh\n${install}\nedge-cli --help\n\`\`\``)
+    expect(header).toContain(`\`\`\`sh\n${npx}\n\`\`\``)
+    expect(header).not.toMatch(/not on npm|install\.sh/)
+    expect(INSTALL_FLAGS.split(' ')).toEqual([
+      '--omit=peer',
+      '--ignore-scripts',
+      '--legacy-peer-deps'
+    ])
+  })
+
+  it('warns of a package with no signer only', () => {
+    const warning = 'carries no native HMAC signer'
+    for (const npmRouteOpen of [true, false]) {
+      expect(readmeHeader({ meta, npmRouteOpen, signed: false })).toContain(
+        warning
+      )
+      expect(readmeHeader({ meta, npmRouteOpen, signed: true })).not.toContain(
+        warning
+      )
+    }
+  })
+})
+
+describe('preparedGitRefusal', () => {
+  const source = 'git+ssh://git@github.com/o/r.git#0123'
+
+  it('refuses a real publish that holds a git source npm prepares', () => {
+    for (const argv of [[], ['--tag', 'next'], ['--allow-dirty']])
+      expect(
+        preparedGitRefusal({
+          flags: parsePublishFlags(argv),
+          prepared: [source]
+        })
+      ).toMatch(/Refusing to publish to npm: .*#0123\. .*Nothing has been/)
+  })
+
+  it('lets through a stage, a dry run, and a tree with none', () => {
+    for (const argv of [['--dry-run'], ['--out', '/tmp/stage']])
+      expect(
+        preparedGitRefusal({
+          flags: parsePublishFlags(argv),
+          prepared: [source]
+        })
+      ).toBeUndefined()
+    expect(preparedGitRefusal({ flags: noFlags, prepared: [] })).toBeUndefined()
+  })
+})
 
 describe('flagValue', () => {
   it('refuses a flag whose value is missing', () => {

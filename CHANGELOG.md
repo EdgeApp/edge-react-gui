@@ -17,6 +17,7 @@
 - fixed: Choosing a wallet no longer replaces the saved list of recent wallets with that one wallet when the account's settings failed to load at login.
 - fixed: Exports give every fiat amount its transaction's sign, so a send whose fiat amount was edited no longer exports as positive beside computed negative amounts, and a transfer's network-fee row carries the fee's fiat value, where it carried 0 and the transfer row kept the fee's value as well.
 - fixed: "The mark 'runJsBundleStart' does not exist" error screen after a JS reload of a development build on iOS.
+- fixed: An Edge CLI release still installs after a git dependency's default branch moves, because its `npm-shrinkwrap.json` keeps the commit the app pins for each, where it named an npm tarball that `npm ci` refuses once upstream moves on.
 
 ## 4.53.3 (staging)
 

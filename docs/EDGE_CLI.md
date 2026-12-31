@@ -108,12 +108,12 @@ bash install.sh uninstall                 # remove it; ~/.edge-cli's data stays
 Never pipe `scripts/installCli.sh` from a branch into bash: a branch is not
 a release, and what runs would be whatever the branch holds that day.
 
-Other machines install from npm. [Releases on GitHub](#releases-on-github)
-says how a release is made.
+Other machines have no release, and will install from npm once that route
+opens. [Releases on GitHub](#releases-on-github) says how a release is made.
 
-**From npm:** the supported route for anyone who is not working on this
-repository. `@edgeapp/cli` is the package; `edge-cli` is the command it puts
-on a `PATH`.
+**From npm:** the route meant for anyone who is not working on this
+repository, not open yet, for the reason below. `@edgeapp/cli` is the package;
+`edge-cli` is the command it puts on a `PATH`.
 
 ```sh
 npm install -g @edgeapp/cli --omit=peer --ignore-scripts --legacy-peer-deps   # or: npx --omit=peer --ignore-scripts --legacy-peer-deps @edgeapp/cli --help
@@ -133,14 +133,29 @@ Without it a global install pulls React Native itself.
 `--ignore-scripts` because no dependency's install script is needed: the
 native modules that have one fall back to JavaScript, as this repository and
 the release installer run them, so an install runs no code from the
-dependency tree. `--legacy-peer-deps` because the package carries an
+dependency tree. (npm 10.9.9 runs a git dependency's `prepare` script all the
+same, so `publish:cli` refuses to stage a package with one.)
+`--legacy-peer-deps` because the package carries an
 `npm-shrinkwrap.json`, the app's own tree from its `package-lock.json`,
 resolved with legacy peers as this repository's `.npmrc` resolves them.
 npm 11 installs it as it is either way, but strict peer resolution judges
-that tree invalid (`npm ci` refuses it), so the flag keeps any npm from
+that tree invalid (`npm ci` refuses it), so the flag keeps npm 10 and 11 from
 rewriting it away from the versions the app's tests ran on. `npx` resolves the
 same tree, so it takes all three flags too — before the package name, where
 npm reads its own options.
+
+This route does not have `install.sh`'s bound of one tarball per entry. npm
+10 and 11 prepare a git dependency that has a `build` or install script by
+first installing that package's own development dependencies, which no
+lockfile pins, and no flag stops them. The tree holds one such package today,
+`groestl-hash-js`, so `npm run publish:cli` refuses to publish to npm.
+
+npm 12 is closed for another reason. It ignores the `npm-shrinkwrap.json` of
+a package it installs, so it would resolve the dependencies' ranges afresh
+instead of installing the app's tree, and it refuses git dependencies unless
+its `allow-git` setting lets them in, so the command above fails there. The
+route therefore needs more than a tree without `groestl-hash-js`. Until it
+opens, install a [release from GitHub](#releases-on-github).
 
 Inside this checkout, `node lib/edgeCli.js` is the same program under a
 different name; `edge-cli` throughout this document means either. The app's
@@ -1058,7 +1073,15 @@ refused, as is one whose remote refs could not be refreshed, unless
 `--allow-unpushed` says the links may break. A feature branch does not
 count, since its next force-push drops the commit.
 
-So is a publish while the plugin check knows of a broken family
+While the npm route is closed (`NPM_ROUTE_OPEN` in
+`scripts/util/publishArgs.ts`), every publish to npm is refused, before
+anything is built. One whose shrinkwrap holds a git dependency that npm 10 and
+11 would prepare is refused with the route open too, since their
+`npm install -g` and `npx` would then install that package's development
+dependencies as well, which nothing pins. `--dry-run` and `--out` still work,
+and the GitHub release is not affected.
+
+A publish is also refused while the plugin check knows of a broken family
 (`scripts/util/knownPluginBreakage.js`, the same lists `cli:plugins:check`
 holds the installed packages to): a version is published once and the CLI
 moves in lockstep with the app, so a package missing a chain would burn the
@@ -1132,24 +1155,50 @@ builds its release:
 The dependencies are not in the tarballs. `install.sh` installs them with the
 runtime's own npm, `npm ci --omit=dev --omit=peer --ignore-scripts
 --legacy-peer-deps` against the shrinkwrap, so every install of a release
-gets the app's tree, with the prebuilt binaries for that machine.
+gets the app's tree, with the prebuilt binaries for that machine. It fetches
+one tarball per entry, which holds for `install.sh` only, not for an install
+from npm. A git dependency comes as its pinned commit's tarball, so the
+machine needs no `git`, and `install.sh` tells npm, through npm's
+`_PACOTE_NO_PREPARE_`, not to install that package's own development
+dependencies, which no lockfile pins. `scripts/buildCliRelease.ts` refuses a
+runtime whose npm does not read that variable. npm 10.9.9 still runs a git
+dependency's `prepare` script, whatever `--ignore-scripts` says, so
+`scripts/cliShrinkwrap.ts` refuses to stage a package with such a dependency.
 
 The shrinkwrap is the app's tree. `publish:cli` locks the staged package
 seeded with the app's `package-lock.json` and its overrides, resolving peers
 as the app does, so npm keeps the versions the app locked. Where the app's
 lock leaves out an entry's `resolved` or `integrity`, `scripts/cliShrinkwrap.ts`
-fills it in from the npm registry for that exact version. It then refuses
+fills it in from the npm registry for that exact version. A source the lock
+does record stays, so a git dependency keeps the commit the app's lock pins,
+whatever its upstream's default branch does later. The script then refuses
 any entry whose version the app's lock does not hold, or whose source
-differs from the one the app's lock records, so nothing reaches npm or a
-release that the app's tests did not run on.
+differs from the one the app's lock records, and any git dependency that is
+pinned to no commit or whose address the runtime's npm would not fetch as one
+tarball. That npm needs `git` for a host it does not know and for gitlab.com,
+and rewrites any spelling of a known host but its own, which
+`_PACOTE_NO_PREPARE_` would then not match. It also refuses an override of a
+package in the tree that is not a plain range under a plain name, such as a
+nested one or one for `name@range`: it does not follow those, so one could
+hide a git dependency that is pinned to no commit. So nothing reaches npm or
+a release that the app's tests did not run on. Last, it runs
+`install.sh`'s `npm ci` as a dry run on the finished stage, with the same
+arguments and the version of npm that `CLI_NODE` names, which `npm exec`
+fetches. A package npm would refuse to install fails there, before anything
+is packed or uploaded.
 
 The Node.js runtime is pinned too. `CLI_NODE` names the version and each
 platform's tarball digest. To move it, verify the new release's
 `SHASUMS256.txt.asc` with a key from
 [nodejs/release-keys](https://github.com/nodejs/release-keys)
-(`gpg --verify SHASUMS256.txt.asc`), then copy the four digests into
-`CLI_NODE` in a reviewed commit. The build never takes a digest from
-nodejs.org. On master the version is
+(`gpg --verify SHASUMS256.txt.asc`), then copy the four digests, and the
+version of the npm it carries, into `CLI_NODE` in a reviewed commit. Then
+run the `install.sh` of a release built with it, with `npm_config_logs_dir`
+set to an empty directory, since npm's logs are otherwise deleted with the
+installer's work directory. It should then hold one log (a nested install
+writes a second), with one `http fetch GET` line for each entry of the
+package's `npm-shrinkwrap.json`.
+The build never takes a digest from nodejs.org. On master the version is
 `package.json`'s. On any other branch it is a development version of it,
 `<version>-dev-<branch>` (`4.53.1-dev-paul-cli` for `paul/cli`), which the
 stage stamps into `package.json` before building, so the tarball names and

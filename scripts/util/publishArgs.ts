@@ -419,6 +419,162 @@ export function stagedManifestRefusal(opts: {
   return undefined
 }
 
+/**
+ * Why a publish to npm must stop once the shrinkwrap is final: it holds a git
+ * source npm 10 and 11 prepare, by installing that package's own dev tree. No
+ * lockfile pins that tree, every install from npm would fetch it, and an
+ * install fails when any of it does. Only install.sh can tell them not to, so
+ * a stage or a dry run, which put nothing on npm, are not refused.
+ *
+ * Passing this does not open the route to npm 12, which ignores a published
+ * package's shrinkwrap and refuses git dependencies by default.
+ */
+export function preparedGitRefusal(opts: {
+  flags: PublishFlags
+  /** From `preparedGitSources` in scripts/cliShrinkwrap.ts. */
+  prepared: readonly string[]
+}): string | undefined {
+  const { flags, prepared } = opts
+  if (flags.dryRun || flags.stageOnly != null || prepared.length === 0) return
+  return (
+    'Refusing to publish to npm: npm-shrinkwrap.json holds git sources that ' +
+    '`npm install -g` and `npx` of npm 10 and 11 would prepare, by ' +
+    'installing the development dependencies of each, which nothing pins: ' +
+    `${prepared.join(', ')}. ` +
+    "The GitHub release's install.sh prevents that, and npm offers a " +
+    'package no way to. Nothing has been published.'
+  )
+}
+
+/**
+ * Whether the CLI can be installed from npm. While it cannot, publish:cli
+ * publishes nothing there, and the README offers the GitHub release instead.
+ *
+ * To open the route, set this and rewrite what says it is closed: the
+ * passages of docs/EDGE_CLI.md that `closedRouteClaims` finds, which a test
+ * holds to this, and in scripts/installCli.sh its header and its message to a
+ * machine no release has a tarball for. The case of publishFlags.test.ts that
+ * runs publish:cli against a closed route goes then.
+ */
+export const NPM_ROUTE_OPEN: boolean = false
+
+/** What the guide may say of a CLI that cannot be installed from npm. */
+const CLOSED_ROUTE_CLAIMS = [
+  'not open yet',
+  'once that route opens',
+  'refuses to publish to npm',
+  'Until it opens',
+  'not yet',
+  'Until a package is published',
+  'it is not an npm package name'
+]
+
+/** The claims the guide makes that the CLI cannot be installed from npm. */
+export function closedRouteClaims(guide: string): string[] {
+  // The guide wraps its lines, so a claim can run over the end of one.
+  const text = guide.replace(/\s+/g, ' ')
+  return CLOSED_ROUTE_CLAIMS.filter(claim => text.includes(claim))
+}
+
+/**
+ * Why a publish to npm must stop before anything is built: the route is
+ * closed. A stage and a dry run put nothing on npm, and the GitHub release is
+ * made from a stage.
+ */
+export function closedRouteRefusal(opts: {
+  flags: PublishFlags
+  npmRouteOpen: boolean
+}): string | undefined {
+  const { flags, npmRouteOpen } = opts
+  if (npmRouteOpen || flags.dryRun || flags.stageOnly != null) return
+  return (
+    'Refusing to publish to npm: the CLI is released on GitHub only, until ' +
+    'npm can install its git dependencies as the release does (see ' +
+    'NPM_ROUTE_OPEN in scripts/util/publishArgs.ts, and "Releases on GitHub" ' +
+    'in docs/EDGE_CLI.md). `--out <dir>` stages the package. Nothing has ' +
+    'been built or published.'
+  )
+}
+
+/**
+ * npm's options in the install commands the README's header writes. The guide
+ * has to give the same ones, which publish:cli checks.
+ *
+ * `--omit=peer`: `edge-currency-accountbased` declares React Native modules as
+ * non-optional peers, so a plain `npm install -g` pulls React Native into a
+ * command-line tool, and the first code block on a registry page is the one a
+ * reader copies. `--ignore-scripts`: the CLI needs no dependency's install
+ * script (its native modules have JavaScript fallbacks, and this repository
+ * and the release installer install with scripts off), so an install runs no
+ * code from the dependency tree, but for a git dependency's `prepare` script,
+ * which cliShrinkwrap.ts refuses. `--legacy-peer-deps`: the published
+ * `npm-shrinkwrap.json` is the app's tree, resolved with legacy peers, which
+ * strict peer resolution judges invalid (`npm ci` refuses it).
+ */
+export const INSTALL_FLAGS = '--omit=peer --ignore-scripts --legacy-peer-deps'
+
+/**
+ * The part of the README above the guide, which only makes sense once the
+ * thing has a package name. While the npm route is closed, as in the package
+ * a GitHub release is made from, it offers no npm command, which would fail.
+ */
+export function readmeHeader(opts: {
+  meta: { name: string; description: string; binName: string }
+  npmRouteOpen: boolean
+  /** Whether the package carries the native signer. */
+  signed: boolean
+}): string {
+  const { meta, npmRouteOpen, signed } = opts
+  const install = npmRouteOpen
+    ? [
+        '```sh',
+        `npm install -g ${meta.name} ${INSTALL_FLAGS}`,
+        `${meta.binName} --help`,
+        '```'
+      ]
+    : [
+        'Install it with the `install.sh` of a ' +
+          '[CLI release](https://github.com/EdgeApp/edge-react-gui/releases?q=cli-v), ' +
+          'as the guide below says. It is not on npm.'
+      ]
+  // `npx` resolves the same tree, so it takes the same flags, before the
+  // package name, which is where npm reads its own options rather than
+  // passing them to the command.
+  const npx = npmRouteOpen
+    ? [
+        'Or without installing:',
+        '',
+        '```sh',
+        `npx ${INSTALL_FLAGS} ${meta.name} --help`,
+        '```',
+        ''
+      ]
+    : []
+  return [
+    `# ${meta.name}`,
+    '',
+    meta.description,
+    '',
+    ...install,
+    '',
+    `Commands are listed by \`${meta.binName} help\`, and ` +
+      `\`${meta.binName} help <command>\` explains one: that is the ` +
+      'installed reference. The HTML reference the guide below links to is a ' +
+      'generated file, and GitHub shows it as source.',
+    '',
+    ...npx,
+    signed
+      ? ''
+      : 'This build carries no native HMAC signer, so it makes unsigned ' +
+        'info-server requests and cannot read gated plugin keys. It needs an ' +
+        '`edgeApiKey` of its own — in `./keys.json`, in ' +
+        '`~/.edge-cli/keys.json`, or passed with `-k` — or the engine refuses ' +
+        'to start. `--fake` needs none.\n',
+    '---',
+    ''
+  ].join('\n')
+}
+
 /** An `apiKey` / `apiSecret` pair, as the key files hold it. */
 export interface ApiKeyPair {
   apiKey: string
