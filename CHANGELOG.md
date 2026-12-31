@@ -27,6 +27,7 @@
 - fixed: Partner web pages that write a currency code in lower case, such as eth-usdc, get their code back for the chosen wallet, instead of an error
 - changed: Partner web pages that ask only for tokens no wallet can answer, such as WBNB without its chain, get an error before a wallet picker opens, and the error names the refused codes
 - fixed: The network fee's fiat amount is rounded to the nearest cent instead of cut off when sending, accelerating a transaction, migrating wallets or sweeping a private key
+- fixed: A new account from a referral that names BTC or POL starts with Bitcoin or Polygon selected, instead of another chain with the same code
 
 ## 4.53.3 (staging)
 

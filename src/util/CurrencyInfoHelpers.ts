@@ -20,6 +20,7 @@ import {
 } from '../constants/WalletAndCurrencyConstants'
 import type { EdgeAsset } from '../types/types'
 import { asMaybeContractLocation } from './cleaners'
+import { CHAIN_CODE_PLUGIN_IDS } from './tokenIdTools'
 export { getCurrencyCodeWithAccount } from './txDisplay/currencyCodes'
 
 /**
@@ -261,7 +262,7 @@ export const currencyCodesToEdgeAssets = (
       map[chainCode] ??= pluginId
       return map
     },
-    { BNB: 'binancesmartchain', ETH: 'ethereum' } // HACK: Prefer BNB Smart Chain over Beacon Chain if provided a BNB currency code) and Ethereum over L2s
+    { ...CHAIN_CODE_PLUGIN_IDS }
   )
 
   const edgeTokenIds: EdgeAsset[] = []
