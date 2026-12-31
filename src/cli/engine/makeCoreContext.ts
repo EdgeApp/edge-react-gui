@@ -684,11 +684,7 @@ export async function makeCoreContext(
       if (type !== 'info' || process.env.EDGE_CLI_LOG_LEVEL === 'info') {
         opts.logger?.write(type, event.message, { source: event.source })
       }
-      opts.events.emit('core.log', {
-        source: event.source,
-        message: event.message,
-        type: event.type
-      })
+      opts.events.emitCoreLog(event)
     }
   })
 
