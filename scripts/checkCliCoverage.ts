@@ -86,7 +86,6 @@ const REFUSAL_ONLY: Record<string, string> = {
   // Login-server flows the fake server does not implement.
   'request-otp-reset': 'needs the login server to start a timed reset',
   'cancel-otp-reset': 'needs a reset in progress on the login server',
-  'delete-remote-account': 'the fake login server cannot serve it yet',
   'fetch-challenge': 'the fake login server cannot issue a CAPTCHA',
   'forget-account':
     'the one local user is the logged-in one, so only the refusal is ' +
