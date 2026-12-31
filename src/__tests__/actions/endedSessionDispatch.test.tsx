@@ -14,6 +14,7 @@ import { markContactsPermissionShown } from '../../components/modals/ContactsPer
 import { SpendingLimitsScene } from '../../components/scenes/SpendingLimitsScene'
 import { lstrings } from '../../locales/strings'
 import { initialState as initialSettings } from '../../reducers/scenes/SettingsReducer'
+import { useSelector } from '../../types/reactRedux'
 import type { ThunkAction } from '../../types/reduxTypes'
 import { makeFakeDiskletAccount } from '../../util/fake/fakeDisklet'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
@@ -182,19 +183,34 @@ describe('a setting saved as the session ends', () => {
       const { account, release } = makeHeldAccount()
       const initialState: FakeState = {
         core: { account },
-        ui: { settings: initialSettings }
+        ui: {
+          settings: {
+            ...initialSettings,
+            spendingLimits: { transaction: { isEnabled: true, amount: 5 } }
+          }
+        }
+      }
+      let shownAmount: number | undefined
+      const ShownAmount = (): null => {
+        shownAmount = useSelector(
+          state => state.ui.settings.spendingLimits.transaction.amount
+        )
+        return null
       }
       const props = fakeEdgeAppSceneProps('spendingLimits', undefined)
       const pop = jest.spyOn(props.navigation, 'pop').mockReturnValue()
       const rendered = render(
         <FakeProviders initialState={initialState}>
           <SpendingLimitsScene {...props} />
+          <ShownAmount />
         </FakeProviders>
       )
 
+      fireEvent.changeText(rendered.getByDisplayValue('5'), '7')
       fireEvent.press(rendered.getByText(lstrings.save))
       await act(flush)
       expect(pop).not.toHaveBeenCalled()
+      expect(shownAmount).toBe(5)
       if (isLoggedOut) await logInNextAccount(account)
       await act(async () => {
         release()
@@ -202,6 +218,7 @@ describe('a setting saved as the session ends', () => {
       })
 
       expect(pop).toHaveBeenCalledTimes(isLoggedOut ? 0 : 1)
+      expect(shownAmount).toBe(isLoggedOut ? 5 : 7)
       pop.mockRestore()
       rendered.unmount()
     }
