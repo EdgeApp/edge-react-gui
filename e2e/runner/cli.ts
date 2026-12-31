@@ -4,10 +4,11 @@
 //   run e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app]
 //       [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…]
 //       [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] [--app <kind>=<id>…]
-//       [--production]
+//       [--build <name>=<commit>…] [--production]
 //                                   one scenario on leased phones (run.ts), with the
 //                                   develop app (app.edge.develop), or the production
-//                                   app (co.edgesecure.app) with --production
+//                                   app (co.edgesecure.app) with --production; --build
+//                                   installs a commit's build (namedBuilds.ts)
 //   lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
 //                                   one lane of e2e/lanes.json: its scenarios, in
 //                                   order, on one stack and one phone (lanes.ts)
@@ -64,7 +65,11 @@ import {
   buildComposition,
   type BuildContext
 } from './compositions/build/compose'
-import { buildsClient, GUI_PROJECT } from './compositions/build/mason'
+import {
+  buildsClient,
+  findCommitBuild,
+  GUI_PROJECT
+} from './compositions/build/mason'
 import { type CacheContext, remoteOf } from './compositions/cache'
 import {
   MODULES,
@@ -115,6 +120,7 @@ import { type MasonTarget, secretsKeyOf, workKeyOf, workTarget } from './mason'
 import { masonCliBin } from './masonCli'
 import { downloadBuild, type Master, openMaster } from './masonClient'
 import { excludedSet, isExcluded } from './mesh'
+import { buildFlags } from './namedBuilds'
 import { hide } from './redact'
 import { type RunDeps, runTest } from './run'
 import {
@@ -203,7 +209,7 @@ export interface CliDeps {
   harness?: HarnessModule
 }
 
-export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app] [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
+export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app] [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] [--app <kind>=<id>…] [--build <name>=<commit>…] [--production]
        e2e lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
        e2e lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]
        e2e devices
@@ -243,7 +249,14 @@ interface Parsed {
 /** Flags that take no value. */
 const SWITCHES = ['dry-run', 'production', 'secret']
 /** Flags that repeat, each value kept. */
-const REPEATS = ['app', 'exclude-devices', 'accept-goldens', 'forward', 'lanes']
+const REPEATS = [
+  'app',
+  'build',
+  'exclude-devices',
+  'accept-goldens',
+  'forward',
+  'lanes'
+]
 /** Flags whose value runs on through the next words that are not flags. */
 const GREEDY = ['accept-goldens']
 
@@ -747,6 +760,20 @@ export function runDepsOf(
       )
       return answer
     },
+    compose: async (withs, checkout, options) =>
+      await resolveComposition(
+        buildContextOf(config, wiring, deps, print),
+        parseWiths(withs),
+        checkout,
+        { ...options, noBuild: true }
+      ),
+    findBuild: async (commit, platform, app) =>
+      await findCommitBuild(
+        buildContextOf(config, wiring, deps, print).mason,
+        commit,
+        platform,
+        app
+      ),
     stackUp: async (checkout, withs, push, options = {}) => {
       const servers = parseWiths(withs)
         .filter(item => MODULES[item.module].kind === 'server')
@@ -1032,6 +1059,7 @@ export async function main(
         'accept-goldens',
         'run-dir',
         'app',
+        'build',
         'fixed-rates',
         'production'
       ])
@@ -1055,6 +1083,7 @@ export async function main(
           acceptGoldens: parsed.lists['accept-goldens'] ?? [],
           runDir: parsed.flags['run-dir'],
           apps: appIds(parsed.lists.app ?? []),
+          builds: buildFlags(parsed.lists.build ?? []),
           production: parsed.flags.production === 'true'
         }
       )

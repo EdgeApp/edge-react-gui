@@ -204,7 +204,8 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
 
   /**
    * What each device was last attached with. Mason keeps the options of a
-   * session it already has, so an attach that wants others detaches first.
+   * session it already has, so an attach that wants others detaches first. The
+   * app file is one: an iPhone's clearState installs the session's own.
    */
   const attachedWith = new Map<string, string>()
 
@@ -323,13 +324,20 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
 
   const detach = async (deviceId: string): Promise<void> => {
     const client = await connected()
-    await call(
-      'detach',
-      async () => {
-        await client.detach(deviceId)
-      },
-      { deviceId }
-    )
+    try {
+      await call(
+        'detach',
+        async () => {
+          await client.detach(deviceId)
+        },
+        { deviceId }
+      )
+    } catch (error) {
+      // The session had already ended, so the next attach has none to detach:
+      if (masonCodeOf(error) === 'DEVICE_NOT_ATTACHED')
+        attachedWith.delete(deviceId)
+      throw error
+    }
     attachedWith.delete(deviceId)
   }
 
@@ -338,8 +346,8 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
   ): Promise<DeviceHandle> => {
     const client = await connected()
     const { device: deviceId } = opts
-    const { artifacts, alertMonitor } = opts
-    const wanted = JSON.stringify({ artifacts, alertMonitor })
+    const { appFile, artifacts, alertMonitor } = opts
+    const wanted = JSON.stringify({ appFile, artifacts, alertMonitor })
     if (deviceId != null) {
       const has = attachedWith.get(deviceId)
       if (has != null && has !== wanted)

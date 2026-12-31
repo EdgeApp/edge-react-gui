@@ -171,6 +171,8 @@ export interface NormalizedNeeds {
   stack: 'isolated'
   /** Scenario name → what its stack needs beyond the default. */
   stackOptions: Record<string, StackOptions>
+  /** Name → the build it stands for: `run`, or a commit. */
+  builds: Record<string, string>
   /** Scenario name → its own minutes, for every scenario. */
   minutes: Record<string, number>
 }
@@ -196,6 +198,7 @@ export function normalizedNeeds(spec: EdgeE2eSpec): NormalizedNeeds {
     showsKeys: spec.showsKeys === true,
     stack: spec.stack,
     stackOptions: { ...(spec.stackOptions ?? {}) },
+    builds: { ...(spec.builds ?? {}) },
     minutes: Object.fromEntries(
       Object.keys(spec.scenarios).map(name => [name, minutesOf(spec, name)])
     )

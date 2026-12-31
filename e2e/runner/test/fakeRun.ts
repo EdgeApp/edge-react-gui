@@ -59,6 +59,7 @@ export function normalizedNeeds(spec) {
     showsKeys: spec.showsKeys === true,
     stack: 'isolated',
     stackOptions: { ...(spec.stackOptions ?? {}) },
+    builds: { ...(spec.builds ?? {}) },
     minutes: Object.fromEntries(Object.keys(spec.scenarios).map(name => [name, spec.minutes ?? 5]))
   }
 }
@@ -298,6 +299,13 @@ export function runDeps(
     build: async () => {
       events.push('build')
       return BUILD
+    },
+    compose: async () => {
+      events.push('compose')
+      return BUILD.composition
+    },
+    findBuild: async (commit: string, platform: string) => {
+      throw new Error(`no build of ${commit} for ${platform}`)
     },
     stackUp: async (
       _checkout: string,

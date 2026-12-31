@@ -16,6 +16,7 @@ import type {
   RunStatus
 } from '@edge.app/mason'
 
+import { masonCodeOf } from '../../../core/device'
 import { Blocked, HarnessFault, sentenceOf, wireStatusOf } from '../../errors'
 import { isNotJson, type Master, outcomeOf } from '../../masonClient'
 import { masterAwayOf, networkCode } from '../../masonOutage'
@@ -179,6 +180,8 @@ export type MasonBuild = Pick<
   platform: string
   /** The id of the app the build installs, as Mason recorded it from the build. */
   bundleId?: string
+  version?: string
+  buildNumber?: string
 }
 
 export type E2eBuilds = Partial<Record<Platform, MasonBuild>>
@@ -200,6 +203,35 @@ function newestPerPlatform(rows: MasonBuild[]): E2eBuilds {
   return out
 }
 
+/** Whether an error is a failed read's own: a refusal, an outage or a broken answer. */
+const isReadFailure = (error: unknown): boolean =>
+  error instanceof Blocked ||
+  error instanceof HarnessFault ||
+  masonCodeOf(error) != null
+
+/** The most builds Mason lists at once. */
+export const BUILD_PAGE = 500
+
+/** Lists the GUI's e2e builds, the newest first. */
+async function listE2eBuilds(
+  client: BuildsClient,
+  limit: number,
+  { branch, platform }: { branch?: string; platform?: Platform } = {}
+): Promise<MasonBuild[]> {
+  return await client.read(
+    'the build list',
+    'builds.read',
+    async master =>
+      await master.builds.list({
+        project: GUI_PROJECT,
+        branch,
+        platform,
+        variant: 'e2e',
+        limit
+      })
+  )
+}
+
 /**
  * The e2e builds of `app` at a commit on a branch, newest per platform: a
  * develop build is never reused for a production run, nor the reverse. A
@@ -211,19 +243,77 @@ export async function findE2eBuilds(
   commit: string,
   app: string
 ): Promise<E2eBuilds> {
-  const rows: MasonBuild[] = await client.read(
-    'the build list',
-    'builds.read',
-    async master =>
-      await master.builds.list({
-        project: GUI_PROJECT,
-        branch,
-        variant: 'e2e',
-        limit: 50
-      })
-  )
+  const rows = await listE2eBuilds(client, 50, { branch })
   return newestPerPlatform(
     rows.filter(row => row.commit === commit && row.bundleId === app)
+  )
+}
+
+/**
+ * The newest e2e build of `app` for one platform at a commit, whole or its
+ * first digits, on any branch. One Mason does not have is a block, saying what
+ * it has instead: nothing is requested for it.
+ */
+export async function findCommitBuild(
+  client: BuildsClient,
+  commit: string,
+  platform: Platform,
+  app: string
+): Promise<MasonBuild> {
+  const rows = await listE2eBuilds(client, BUILD_PAGE, { platform })
+  const isAtCommit = (row: MasonBuild): boolean => row.commit.startsWith(commit)
+  const atCommit = rows.filter(isAtCommit)
+  const ofApp = atCommit.filter(row => row.bundleId === app)
+  const commits = [...new Set(ofApp.map(row => row.commit))]
+  if (commits.length > 1)
+    throw new Blocked(
+      `${commit} is the start of several commits with an e2e build for ${platform}: ${commits.join(
+        ', '
+      )}. Give more of it`
+    )
+  const build = newestPerPlatform(ofApp)[platform]
+  if (build != null) return build
+  const missing = `no e2e build of ${commit} for ${platform}`
+  // Past a full page there may be older ones, so its message says how far the
+  // look-up went, and not that Mason has none:
+  const looked = `only the newest ${BUILD_PAGE} e2e builds were looked at`
+  if (atCommit.length > 0) {
+    const apps = new Set(
+      atCommit.map(row => row.bundleId ?? 'an app not recorded')
+    )
+    throw new Blocked(
+      `${missing} of the app ${app}: Mason has one of ${[...apps].join(
+        ', '
+      )} (add or drop --production)${
+        rows.length >= BUILD_PAGE ? `; ${looked}` : ''
+      }`
+    )
+  }
+  // Only for the message, whether the other platform has one. A listing that
+  // fails leaves that out, since the block is already known:
+  const all = await listE2eBuilds(client, BUILD_PAGE).catch(
+    (error: unknown) => {
+      if (isReadFailure(error)) return undefined
+      throw error
+    }
+  )
+  const other = all?.find(isAtCommit)
+  const isFull = [rows, all].some(list => (list?.length ?? 0) >= BUILD_PAGE)
+  const found =
+    all == null
+      ? []
+      : other != null
+      ? [`Mason has one for ${other.platform}`]
+      : isFull
+      ? ['none was found']
+      : ['Mason has none of that commit']
+  const said = [...found, ...(isFull ? [looked] : [])].join('; ')
+  throw new Blocked(
+    `${missing}${
+      said === '' ? '' : `: ${said}`
+    }. Mason keeps a build two weeks. To make one, check out a branch that is on origin and whose HEAD is that commit, and run npm run -s e2e -- build${
+      app === PRODUCTION_APP ? ' --production' : ''
+    }`
   )
 }
 

@@ -179,6 +179,18 @@ export interface PhotoLibraryMaker {
   ) => Promise<Record<string, LibraryImage>>
 }
 
+/** A build on a phone, as a scenario and `result.json` see it. */
+export interface InstalledBuild {
+  /** Its name in the spec's `builds`; `app` is the first one installed. */
+  name: string
+  commit: string
+  /** Mason's id of it. */
+  id: string
+  /** What the app's Help shows after "Build"; absent when Mason has none. */
+  buildNumber?: string
+  version?: string
+}
+
 /** What a scenario sees: its devices, apps, accounts and stack, checkpoints and media. */
 export interface EdgeE2eContext {
   device: (role?: string) => EdgeDevice
@@ -265,10 +277,12 @@ export interface EdgeE2eContext {
     control: ControlClient
   }
   /**
-   * The modules the app was built from, as result.json records them: module
-   * → commit, or `npm:<version>` for one pinned from npm. A module the run
-   * did not name with `--with` may be absent, on the version this checkout
-   * pins.
+   * The modules the first build, `app`, was built from, as result.json
+   * records them: module → commit, or `npm:<version>` for one pinned from
+   * npm. When `app` is the run's own build, a module the run did not name with
+   * `--with` may be absent, on the version this checkout pins. When it is
+   * another commit's, only `edge-react-gui` is here, and any other module is on
+   * what that commit pins, which the run does not know.
    */
   composition: Record<string, string>
   /** A third-party key the spec declares in `secrets`. */

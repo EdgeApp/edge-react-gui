@@ -846,6 +846,45 @@ describe('validate', () => {
     expect(findSpecFiles(join(dir, 'none'))).toEqual([])
   })
 
+  it("lets a commit through as one of a spec's builds, and nowhere else", () => {
+    const commit = '2cbcbead805589e1998a74088fd7449a6b74f9d8'
+    const rules = (text: string): string[] =>
+      lintText('a.e2e.ts', text).map(({ rule }) => rule)
+    expect(rules(`builds: { app: '${commit}', upgrade: 'run' }`)).toEqual([])
+    expect(rules(`builds: {\n  app: 'run',\n  old: '${commit}'\n}`)).toEqual([])
+    for (const text of [
+      `const udid = '${commit}'`,
+      `builds: { app: 'run' }, udid: '${commit}'`,
+      `builds: { app: '0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d' }`
+    ]) {
+      expect(rules(text)).toEqual(['device-id'])
+    }
+  })
+
+  it('checks the builds a spec names', () => {
+    const file = writeTree()
+    const problemsOf = (builds: unknown): string[] =>
+      validateSpec({ ...good, builds }, file, dir, loaders)
+    expect(problemsOf(undefined)).toEqual([])
+    expect(problemsOf({ app: 'run', upgrade: 'a'.repeat(40) })).toEqual([])
+    for (const list of [['run'], 'run'])
+      expect(problemsOf(list)).toEqual([
+        'builds must map names to run or a commit'
+      ])
+    expect(
+      problemsOf({ short: 'abc1234', branch: 'develop', none: null })
+    ).toEqual(
+      ['short', 'branch', 'none'].map(
+        name => `builds.${name} must be run or a full 40-digit commit`
+      )
+    )
+    const notAName =
+      'builds has a name that is not a letter followed by letters and digits: '
+    expect(
+      problemsOf({ 'old-one': 'run', '': 'run', '2nd': 'run', v2: 'run' })
+    ).toEqual(['old-one', '', '2nd'].map(name => notAName + name))
+  })
+
   it("checks each scenario's stack options", () => {
     const file = writeTree()
     expect(

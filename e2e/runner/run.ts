@@ -16,9 +16,13 @@
 //      not the one the scenario's `stackOptions` ask for. A secret world
 //      (secretWorlds.ts) is fetched here, into memory only, and a wrong hash
 //      blocks;
-//   4. resolve and build the composition (the builds server), and take each
-//      app's id (appIdsOf); a missing one, or an override naming another app
-//      than the build's, blocks;
+//   4. look up each build that is another commit's (namedBuilds.ts), which
+//      blocks when Mason has none, before the CLI or any build is made; then
+//      resolve the composition and build it (the builds server), or only
+//      resolve it when no build is the run's own. Each app's id is the first
+//      build's (appIdsOf); a missing one, or an override naming another app
+//      than the build's, blocks. With several builds, each one's file is
+//      checked against the first one's, and a pair no phone takes blocks;
 //   5. bring up the stack with the composition's servers, or read the
 //      `--stack` handle again (the build can take until its timeout, and
 //      the stack can go meanwhile) and check its push mode once more;
@@ -26,7 +30,8 @@
 //   7. lease each role's device, noting its `model`, `os` and `osMajor` for the
 //      handoff and its goldens;
 //   8. fetch the pins for each leased device's model and OS major into
-//      `<runDir>/goldens-in/`, then install and point (apps.ts);
+//      `<runDir>/goldens-in/`, then install the first build and point it at
+//      the stack (apps.ts);
 //   9. build the Handoff and call `runScenario(spec, scenario, handoff,
 //      { mason, edgeDevice })` inside its own containment scope;
 //  10. with `--accept-goldens`, accept the named checkpoints' candidates
@@ -37,10 +42,11 @@
 //
 // A lane (lanes.ts) calls this once per scenario with the phone its scenarios
 // share (`RunOptions.phone`). The phone is leased once, and the app installed
-// by the first scenario whose install succeeds, and again by the one after a
-// scenario whose `clearState` broke; a scenario that finds it installed stops
-// it before step 6. The lane releases the phone itself, and its scenarios
-// listen for no signal: what a SIGINT or SIGTERM would let go is the lane's.
+// by the first scenario whose install succeeds, and again by one whose build is
+// not the one the phone has, or after a `clearState` that broke; a scenario
+// that finds it installed stops it before step 6. The lane releases the phone
+// itself, and its scenarios listen for no signal: what a SIGINT or SIGTERM
+// would let go is the lane's.
 //
 // `runScenario` writes `result.json`; the run then merges its own `runner`
 // object into it (`devices`, `apps`, `setupFailed`, `masonOutage`). When
@@ -57,7 +63,8 @@ import { join } from 'node:path'
 
 import { errorMessage } from '../../src/util/errorMessage'
 import { NPM_PIN } from '../core/composition'
-import type { EdgeE2eSpec } from '../core/e2eSpec'
+import type { InstalledBuild } from '../core/context'
+import { type EdgeE2eSpec, FIRST_BUILD, RUN_BUILD } from '../core/e2eSpec'
 import { lintSecretSpends, lintStandingSpends } from '../core/lint'
 import type { GoldenRecord } from '../core/result'
 import { isSecretWorld } from '../core/worlds'
@@ -80,7 +87,18 @@ import {
   platformOf
 } from './capabilities'
 import type { BuildAnswer } from './compositions/build/compose'
-import type { Platform } from './compositions/build/mason'
+import {
+  DEVELOP_APP,
+  type MasonBuild,
+  type Platform,
+  PRODUCTION_APP
+} from './compositions/build/mason'
+import {
+  type Composition,
+  GUI,
+  MODULES,
+  parseWiths
+} from './compositions/compositions'
 import { setLockRunId } from './compositions/dirLock'
 import type { RunnerConfig } from './config'
 import { Containment, settles } from './contain'
@@ -132,6 +150,13 @@ import {
   type Timers
 } from './mesh'
 import {
+  chosenBuilds,
+  installOverProblem,
+  type NamedBuild,
+  readNamed,
+  recordOf
+} from './namedBuilds'
+import {
   findRunKeys,
   makeOneRunKeys,
   makeOneRunSeed,
@@ -176,10 +201,12 @@ export interface LanePhone {
   /** The lane's app, once it is installed on the phone. */
   app?: InstalledApp
   /**
-   * Its clearState broke: on an iPhone that uninstalls the app and installs it
-   * again, so the app may be gone, and the next scenario installs it.
+   * Mason's id of the build it has. Absent from before an install is sent
+   * until it has answered, and after a clearState that broke: on an iPhone that
+   * uninstalls the app and installs it again, so the app may be gone. A
+   * scenario installs its own build on a phone that has another or none here.
    */
-  reinstall?: boolean
+  build?: number
   /**
    * A scenario that a stray error ended was still running its own code after
    * ABANDONED_WAIT_MS, so nothing else may run on the lane's stack.
@@ -214,9 +241,12 @@ export interface RunOptions {
   apps: Record<string, string>
   /** `--production`: the production app's build, not the develop app's. */
   production?: boolean
+  /** `--build`: name → commit or `run`, over the spec's `builds` (namedBuilds.ts). */
+  builds?: Record<string, string>
   /**
    * A lane's phone: leased once, and never released here. The app is installed
-   * on it once, and again after a scenario whose `clearState` broke.
+   * on it once, and again after a scenario whose `clearState` broke or that
+   * left another build on it.
    */
   phone?: LanePhone
   /** A lane's shared fresh account, in memory only. */
@@ -260,6 +290,18 @@ export interface RunDeps {
     checkout: string,
     options?: { production?: boolean }
   ) => Promise<BuildAnswer>
+  /** Resolves the run's composition and builds nothing: every build is a commit's. */
+  compose: (
+    withs: string[],
+    checkout: string,
+    options: { production: boolean }
+  ) => Promise<Composition>
+  /** Mason's e2e build of a commit; one it does not have blocks. */
+  findBuild: (
+    commit: string,
+    platform: Platform,
+    app: string
+  ) => Promise<MasonBuild>
   stackUp: (
     checkout: string,
     withs: string[],
@@ -316,7 +358,15 @@ export interface RunnerRecord {
   acceptInterrupted?: string
   /** App kind → the app id the run used (appIdsOf: --app, the settings' apps, else the build's bundle id). */
   apps?: Partial<Record<AppKind, string>>
+  /** Name → the build it stood for in this run. */
+  builds?: Record<string, BuildRecord>
   runDir: string
+}
+
+/** One of a run's builds. */
+export interface BuildRecord extends Omit<InstalledBuild, 'name'> {
+  /** What the run's own build was made from; a commit's was made from it alone. */
+  composition?: Record<string, string>
 }
 
 export interface RunAnswer {
@@ -324,6 +374,8 @@ export interface RunAnswer {
   exitCode: number
   runDir: string
   reason?: string
+  /** The phase its set-up broke in; absent when that did not break, or in no phase. */
+  setupPhase?: SetupPhase
   /** The secret worlds its own code ran on; absent when that code never ran. */
   secretWorlds?: string[]
   /** The role of each account it asked for; absent when the harness left no record. */
@@ -350,7 +402,7 @@ const KIND_PLATFORM: Record<AppKind, Platform> = {
  */
 export function appIdsOf(
   kinds: readonly string[],
-  build: Pick<BuildAnswer, 'builds'>,
+  build: { builds: Partial<BuildAnswer['builds']> },
   given: Record<string, string>,
   settings: Record<string, string>
 ): Partial<Record<AppKind, string>> {
@@ -851,6 +903,7 @@ export async function runTest(
       exitCode: EXIT_CODES[status],
       runDir,
       reason,
+      setupPhase: runner.setupFailed?.phase,
       secretWorlds: ranOn,
       accountRoles: Array.isArray(result?.accountRoles)
         ? result.accountRoles
@@ -914,6 +967,10 @@ export async function runTest(
     // 2–3. The needs, the keys, the surface and the secrets:
     const needs = readNeeds(harness, spec)
     const push = pushModeOf(needs, scenario)
+    const chosen = chosenBuilds(spec.id, needs.builds, options.builds)
+    /** Whether a name's build is the run's own, not another commit's. */
+    const isOwn = (name: string): boolean => chosen[name] === RUN_BUILD
+    const names = Object.keys(chosen)
     const suite = readSuite(checkout)
     const prefix = scenarioPrefix(spec.id, scenario)
     client = deps.devices(runDir)
@@ -1014,6 +1071,43 @@ export async function runTest(
       throw new Blocked(
         `--accept-goldens is refused with --production: a stage's goldens are the develop app's`
       )
+    if (options.acceptGoldens.length > 0 && !names.every(isOwn))
+      throw new Blocked(
+        `--accept-goldens is refused with another commit's build: a stage's goldens are its own branch's`
+      )
+    // A lane's modules are the lane's own, given to its every scenario:
+    if (phone == null && !names.some(isOwn)) {
+      const unused = parseWiths(options.withs).filter(
+        ({ module }) => MODULES[module].kind !== 'server'
+      )
+      if (unused.length > 0)
+        throw new Blocked(
+          `--with ${unused
+            .map(({ module }) => module)
+            .join(
+              ', '
+            )} changes only the run's own build, and this run installs none`
+        )
+    }
+
+    // Another commit's builds, which Mason has or the run ends here, before
+    // it builds anything:
+    setPhase('build')
+    const production = options.production === true
+    const found = new Map<string, MasonBuild>()
+    for (const name of names) {
+      if (isOwn(name)) continue
+      const build = await deps.findBuild(
+        chosen[name],
+        platform,
+        production ? PRODUCTION_APP : DEVELOP_APP
+      )
+      found.set(name, build)
+      say(
+        `build ${name}: ${build.commit} (Mason's ${platform} build ${build.id})`
+      )
+    }
+    phase = undefined
 
     // The checkout's own CLI, for a spec that calls ctx.cli, before anything
     // is procured: a CLI that does not build costs no build, stack or lease.
@@ -1024,24 +1118,69 @@ export async function runTest(
       phase = undefined
     }
 
-    // 4. The composition's build, and the app ids from it:
+    // 4. The composition's build, when a name is the run's own, and the app
+    // ids from the first build:
     setPhase('build')
-    const build = await deps.build(options.withs, checkout, {
-      production: options.production === true
-    })
-    const platformBuild = build.builds[platform]
-    partial.composition = compositionOf(build)
+    const own = names.some(isOwn)
+      ? await deps.build(options.withs, checkout, { production })
+      : undefined
+    const composition =
+      own?.composition ??
+      (await deps.compose(options.withs, checkout, { production }))
+    const builds: Record<string, MasonBuild> = {}
+    for (const name of names)
+      builds[name] = isOwn(name) ? own!.builds[platform] : found.get(name)!
+    const firstBuild = builds[FIRST_BUILD]
+    runner.builds = Object.fromEntries(
+      Object.entries(builds).map(([name, build]) => [
+        name,
+        {
+          ...recordOf(build),
+          ...(isOwn(name) ? { composition: compositionOf(own!) } : {})
+        }
+      ])
+    )
+    partial.composition = isOwn(FIRST_BUILD)
+      ? compositionOf(own!)
+      : { [GUI]: firstBuild.commit }
     partial.build = {
-      masonRunId: build.run,
-      buildId: String(platformBuild.id),
-      branch: build.branch
+      masonRunId: isOwn(FIRST_BUILD) ? own!.run : firstBuild.run ?? '-',
+      buildId: String(firstBuild.id),
+      branch: isOwn(FIRST_BUILD) ? own!.branch : firstBuild.branch
     }
-    const stage = stageOf(build.composition.gui.ref)
+    const stage = stageOf(composition.gui.ref)
     checkAccept(stage, options.acceptGoldens)
-    const apps = appIdsOf(surface.apps, build, options.apps, config.apps)
+    const apps = appIdsOf(
+      surface.apps,
+      { builds: { [platform]: firstBuild } },
+      options.apps,
+      config.apps
+    )
     const appId = apps[surface.apps[0] as AppKind]!
     runner.apps = apps
     for (const [kind, id] of Object.entries(apps)) say(`app ${kind}: ${id}`)
+
+    // The builds that go over the first one, each checked against it on its
+    // own file, so that no stack or phone is taken for a pair no phone takes:
+    const named: Record<string, NamedBuild> = {}
+    const buildsCtx = {
+      buildsDir: config.buildsDir,
+      download: deps.download,
+      say
+    }
+    if (names.length > 1) {
+      for (const [name, build] of Object.entries(builds))
+        named[name] = await readNamed(
+          name,
+          build,
+          platform,
+          async ({ id }) => await localBuild(buildsCtx, { id, platform })
+        )
+      for (const to of Object.values(named)) {
+        const problem = installOverProblem(named[FIRST_BUILD], to, platform)
+        if (problem != null) throw new Blocked(problem)
+      }
+    }
 
     // 5. The stack:
     setPhase('stack')
@@ -1069,11 +1208,9 @@ export async function runTest(
 
     noCaptures = needsNoCaptures(needs)
     const appsCtx = {
+      ...buildsCtx,
       noCaptures: noCaptures || phone?.noCaptures === true,
-      devices,
-      buildsDir: config.buildsDir,
-      download: deps.download,
-      say
+      devices
     }
     // 6. The fixtures. The app a lane's last scenario left running, signed
     // in, would sync into a world while it is restored, so it stops first:
@@ -1100,9 +1237,11 @@ export async function runTest(
     // 8. Lease, install and point:
     const taken = new Set<string>()
     let file: string | undefined
-    if (phone?.app == null || phone.reinstall === true) {
+    if (phone?.build !== firstBuild.id) {
       setPhase('installApp')
-      file = await localBuild(appsCtx, { id: platformBuild.id, platform })
+      file =
+        named[FIRST_BUILD]?.file ??
+        (await localBuild(buildsCtx, { id: firstBuild.id, platform }))
     }
     const handoffDevices: Handoff['devices'] = {}
     const variants: string[] = []
@@ -1198,12 +1337,14 @@ export async function runTest(
         }
       }
       if (file != null) {
+        // It may uninstall and then fail, or its answer may be lost:
+        if (phone != null) phone.build = undefined
         await installBuild(ctx, device.device.id, file, { appId })
         if (phone == null)
           installed.push({ deviceId: device.device.id, platform, appId })
         else {
           phone.app = { deviceId: device.device.id, platform, appId }
-          phone.reinstall = false
+          phone.build = firstBuild.id
         }
       }
       // The harness's attach names what was installed, as the setup's does:
@@ -1428,7 +1569,7 @@ export async function runTest(
     if (!settled || !interrupt.signal.aborted) {
       status = setupStatusOf(error)
       reason = (error as Error)?.message ?? String(error)
-      if (phone != null && phase === 'clearState') phone.reinstall = true
+      if (phone != null && phase === 'clearState') phone.build = undefined
       if (phase != null)
         runner.setupFailed = {
           phase,

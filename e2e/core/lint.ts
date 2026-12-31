@@ -4,7 +4,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 
 import { KEY_EXPORT_COMMANDS, SPEND_COMMANDS } from './cliCalls'
-import type { EdgeE2eSpec } from './e2eSpec'
+import { type EdgeE2eSpec, isFullCommit } from './e2eSpec'
 import { walkFiles } from './files'
 import {
   DEFAULT_MAX_DIFFERING_PERCENT,
@@ -160,6 +160,11 @@ function isSelectorValue(text: string, index: number): boolean {
   return call == null || !NOT_SELECTOR_CALLS.has(call)
 }
 
+/** Whether a match at `index` is a commit in a spec's `builds`, which names builds, not devices. */
+const isBuildCommit = (text: string, index: number, found: string): boolean =>
+  isFullCommit(found) &&
+  /\bbuilds\s*:\s*\{[^{}]*:\s*['"`]$/.test(text.slice(0, index))
+
 /** Checks one file's text against every rule, across line breaks, reporting each match's line. */
 export function lintText(file: string, text: string): LintViolation[] {
   const out: LintViolation[] = []
@@ -172,6 +177,11 @@ export function lintText(file: string, text: string): LintViolation[] {
       if (
         SELECTOR_EXEMPT.includes(rule) &&
         isSelectorValue(text, match.index ?? 0)
+      )
+        continue
+      if (
+        rule === 'device-id' &&
+        isBuildCommit(text, match.index ?? 0, match[0])
       )
         continue
       const line = text.slice(0, match.index).split('\n').length

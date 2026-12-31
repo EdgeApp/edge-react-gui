@@ -1,4 +1,4 @@
-// Installing the composition's build on a leased device and pointing it at
+// Installing a run's first build on a leased device and pointing it at
 // the stack (over devices.ts), in order:
 //
 //   1. the build is downloaded from the builds server once per build id into

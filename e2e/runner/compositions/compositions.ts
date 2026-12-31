@@ -204,11 +204,16 @@ export function checkPinTargets(
   }
 }
 
-/** The GUI ref: the named branch, or the checkout's branch at its HEAD. */
+/**
+ * The GUI ref: the named branch, or the checkout's branch at its HEAD. A run
+ * that builds nothing (`noBuild`) needs it for its goldens' stage alone, and
+ * refuses a named one.
+ */
 export async function guiRefOf(
   ctx: CompositionContext,
   named: NamedRef[],
-  checkout: string | undefined
+  checkout: string | undefined,
+  noBuild: boolean = false
 ): Promise<{ ref: string; commit: string }> {
   const gui = named.find(item => item.module === GUI)
   if (gui != null) {
@@ -234,7 +239,9 @@ export async function guiRefOf(
   )
   if (symbolic.code !== 0) {
     throw new Blocked(
-      `check out a branch, or name --with ${GUI}=<branch> (${checkout} is detached)`
+      noBuild
+        ? `check out a branch that is on origin (${checkout} is detached): the run builds nothing from it, but compares its checkpoints with the goldens of the branch's stage`
+        : `check out a branch, or name --with ${GUI}=<branch> (${checkout} is detached)`
     )
   }
   const branch = symbolic.stdout.trim()
@@ -257,11 +264,11 @@ export async function resolveComposition(
   ctx: CompositionContext,
   named: NamedRef[],
   checkout?: string,
-  options: { production?: boolean } = {}
+  options: { production?: boolean; noBuild?: boolean } = {}
 ): Promise<Composition> {
   const modules = ctx.modules ?? MODULES
   checkPinTargets(named, modules)
-  const gui = await guiRefOf(ctx, named, checkout)
+  const gui = await guiRefOf(ctx, named, checkout, options.noBuild)
   const out: ResolvedModule[] = []
   for (const item of named) {
     const spec = modules[item.module]
