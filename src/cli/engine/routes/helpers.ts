@@ -87,7 +87,9 @@ export function requireOwnedHandle<T>(
   if (owner != null && owner.sessionId !== ctx.params.sessionId) {
     throw engineError(
       'OBJECT_SESSION_MISMATCH',
-      // Without the id, which the caller has, since this message is logged.
+      // Without the id when there is no session: the handle may then be a
+      // waiting login, whose id is enough to collect its session, and this
+      // message is logged. The id of a session's own handle is no such key.
       owner.sessionId == null
         ? 'This objectId belongs to no session; use the un-scoped path for it'
         : `objectId ${objectId} belongs to a different session`,
