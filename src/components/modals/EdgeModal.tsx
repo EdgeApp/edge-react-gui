@@ -18,6 +18,7 @@ import {
 import { cacheStyles } from 'react-native-patina'
 import Animated, {
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
@@ -181,10 +182,16 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   // comes late and has no duration, so its padding jumps. The sheet stands in
   // a frame of its own there, outside that padding, whose foot follows the
   // keyboard on the UI thread. An iPhone's layer animates by itself.
-  const { height: keyboardHeight } = useReanimatedKeyboardAnimation()
+  // The hook's height is negative, and counts the navigation bar that the
+  // keyboard covers. The sheet rests that much lower, so leave it out:
+  const insetBottom = insets.bottom
+  const { height: keyboardOffset } = useReanimatedKeyboardAnimation()
+  const keyboardHeight = useDerivedValue(
+    () => Math.max(0, -keyboardOffset.value - insetBottom),
+    [insetBottom]
+  )
   const frameStyle = useAnimatedStyle(() => ({
-    // This height is negative while the keyboard is open:
-    paddingBottom: -keyboardHeight.value
+    paddingBottom: keyboardHeight.value
   }))
 
   const underlayStyle = useAnimatedStyle(() => ({
@@ -206,10 +213,9 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
 
   // The same on Android, on the UI thread. The margin and the padding that
   // makes up for it change in one style, so they always cancel out:
-  const insetBottom = insets.bottom
   const androidFootStyle = useAnimatedStyle(() => {
     const gap = (keyboardHeight.value === 0 ? safeAreaGap : 0) + dragSlop
-    const inset = Math.max(0, insetBottom + keyboardHeight.value)
+    const inset = Math.max(0, insetBottom - keyboardHeight.value)
     return { marginBottom: -gap, paddingBottom: gap + inset + footPadding }
   }, [dragSlop, footPadding, insetBottom])
 
