@@ -14,9 +14,9 @@ import {
   installOverProblem,
   type NamedBuild
 } from './namedBuilds'
-import { runTest } from './run'
+import { type LanePhone, runTest } from './run'
 import { makeApk, makeIpa } from './test/fakeBuilds'
-import { type FakeMason, fakeMason } from './test/fakeMason'
+import { envelope, type FakeMason, fakeMason } from './test/fakeMason'
 import { BUILD, fixtureCheckout, runDeps } from './test/fakeRun'
 
 const IOS = 'phone-1@lab'
@@ -123,6 +123,18 @@ const installs = (fake: FakeMason): string[] =>
     .map(({ method, path }) =>
       `${method} ${path.replace(/^devices\/[^/]+\/apps\/?/, '')}`.trim()
     )
+
+/** Refuses the nth install a phone is sent. */
+function refuseInstall(fake: FakeMason, nth: number): void {
+  const { answer } = fake
+  let seen = 0
+  fake.answer = async request =>
+    request.method === 'POST' &&
+    request.url.pathname.endsWith('/apps') &&
+    ++seen === nth
+      ? envelope({ status: 502, code: 'DEVICE_ERROR', message: 'no room' })
+      : await answer(request)
+}
 
 const named = (
   name: string,
@@ -375,5 +387,162 @@ describe('a run on chosen builds', () => {
     )
     for (const { status } of [unknown, goldens, module])
       assert.equal(status, 'blocked')
+  })
+})
+
+describe('installing a build over another', () => {
+  const BUILDS = "builds: { app: 'run', upgrade: 'run', third: 'run' },"
+  const CHOSEN = { app: OLD, upgrade: NEW, third: OLD }
+
+  it('puts it on without an uninstall, and the device the scenario holds drives it', async () => {
+    const { fake, deps, run } = await bench(
+      spec(
+        BUILDS,
+        `async ctx => {
+          const device = ctx.device('phone')
+          const before = ctx.build()
+          const upgrade = await ctx.installOver('upgrade')
+          await device.tapOn({ text: 'after' })
+          if (before.name !== 'app' || ctx.build().id !== upgrade.id) return 'failed'
+          if (upgrade.commit !== '${NEW}' || upgrade.buildNumber !== '150') return 'failed'
+        }`
+      )
+    )
+    const { status, reason } = await run({ builds: CHOSEN })
+    assert.equal(status, 'passed', reason)
+    const sent = fake.devices.seen
+      .filter(row => row.method !== 'GET' && !row.path.includes('/blobs/'))
+      .map(row => `${row.method} ${row.path.replace(`devices/${IOS}/`, '')}`)
+    // From the scenario's own attach:
+    assert.deepEqual(
+      sent.slice(sent.lastIndexOf('POST commands/launchApp') + 1),
+      [
+        'POST attach',
+        'POST detach',
+        'POST apps',
+        'POST attach',
+        'POST commands/tapOn',
+        'DELETE leases/lease-1@lab'
+      ]
+    )
+    const lines = deps.lines.filter(line => line.includes(' over '))
+    assert.deepEqual(lines, [
+      `${IOS}: installing upgrade (${'b'.repeat(10)}) over app (${'a'.repeat(
+        10
+      )})`
+    ])
+  })
+
+  it('checks each build against the one the phone has by then', async () => {
+    const { run } = await bench(
+      spec(
+        BUILDS,
+        "async ctx => { await ctx.installOver('upgrade'); await ctx.installOver('third') }"
+      )
+    )
+    const { status, reason } = await run({
+      surface: 'android-app',
+      builds: CHOSEN
+    })
+    // The harness makes it blocked by its name; the fixture's does not:
+    assert.notEqual(status, 'passed')
+    assert.match(
+      reason ?? '',
+      /third \(a{10}\) cannot be installed over upgrade \(b{10}\): its version code 30 is lower than 50/
+    )
+  })
+
+  it('is refused for a build the run does not have', async () => {
+    const { run } = await bench(
+      spec('', "async ctx => { await ctx.installOver('app') }")
+    )
+    const { reason } = await run()
+    assert.equal(reason, 'this run has no build app to install over another')
+  })
+
+  it('names both builds when the phone refuses it', async () => {
+    const { fake, run } = await bench(
+      spec(BUILDS, "async ctx => { await ctx.installOver('upgrade') }")
+    )
+    refuseInstall(fake, 2)
+    const { status, reason } = await run({ builds: CHOSEN })
+    assert.notEqual(status, 'passed')
+    assert.match(
+      reason ?? '',
+      /^installing upgrade \(b{10}\) over app \(a{10}\) on phone-1@lab failed: .*no room/
+    )
+  })
+
+  describe("on a lane's phone", () => {
+    const OVER = "async ctx => { await ctx.installOver('upgrade') }"
+    /** Runs `hello`, which installs over, then `next`, on one phone. */
+    const twice = async (
+      builds: Record<string, string>,
+      before: (fake: FakeMason) => void = () => {}
+    ): Promise<{ apps: string[]; phone: LanePhone }> => {
+      const { fake, deps, run } = await bench(
+        spec(BUILDS, OVER, ', next: async () => {}')
+      )
+      before(fake)
+      const client = deps.devices(mkdtempSync(join(tmpdir(), 'named-lane-')))
+      deps.devices = () => client
+      const phone: LanePhone = { label: 'edge-e2e lane' }
+      const args = { builds, phone, stack: 'p07' }
+      await run({ ...args, scenario: 'hello' })
+      const until = installs(fake).length
+      const { status, reason } = await run({ ...args, scenario: 'next' })
+      assert.equal(status, 'passed', reason)
+      await client.close()
+      return { apps: installs(fake).slice(until), phone }
+    }
+    const FRESH = [
+      'DELETE co.edgesecure.app',
+      'DELETE app.edge.develop',
+      'POST'
+    ]
+
+    it("installs the next scenario's own build after another one", async () => {
+      const { apps, phone } = await twice(CHOSEN)
+      assert.deepEqual(apps, FRESH)
+      assert.equal(phone.build, 130)
+    })
+
+    it('installs nothing after the same build', async () => {
+      const { apps, phone } = await twice({
+        app: OLD,
+        upgrade: OLD,
+        third: OLD
+      })
+      assert.deepEqual(apps, [])
+      assert.equal(phone.build, 130)
+    })
+
+    it('installs again after an install that failed, whatever the phone took', async () => {
+      const same = { app: OLD, upgrade: OLD, third: OLD }
+      const { apps } = await twice(same, fake => {
+        refuseInstall(fake, 2)
+      })
+      assert.deepEqual(apps, FRESH)
+    })
+
+    it("installs again after a scenario's own first install failed", async () => {
+      const { fake, deps, run } = await bench(spec(BUILDS))
+      const client = deps.devices(mkdtempSync(join(tmpdir(), 'named-lane-')))
+      deps.devices = () => client
+      const phone: LanePhone = { label: 'edge-e2e lane' }
+      const old = { builds: { app: OLD, upgrade: OLD, third: OLD } }
+      const args = { phone, stack: 'p07' }
+      await run({ ...args, ...old })
+      assert.equal(phone.build, 130)
+      refuseInstall(fake, 1)
+      const newer = { app: NEW, upgrade: NEW, third: NEW }
+      await run({ ...args, builds: newer })
+      assert.equal(phone.build, undefined)
+      const until = installs(fake).length
+      const { status, reason } = await run({ ...args, ...old })
+      await client.close()
+      assert.equal(status, 'passed', reason)
+      assert.deepEqual(installs(fake).slice(until), FRESH)
+    })
   })
 })

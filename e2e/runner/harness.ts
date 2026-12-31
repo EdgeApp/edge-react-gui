@@ -5,8 +5,9 @@
 
 import type { DeviceAttachOptions } from '@edge.app/mason'
 
-import type { PhotoLibraryMaker } from '../core/context'
+import type { InstalledBuild, PhotoLibraryMaker } from '../core/context'
 import type { WorldAccount } from '../stack/world'
+import type { InstalledAttach } from './devices'
 import { Blocked, HarnessFault } from './errors'
 
 export type DeviceClass = string
@@ -131,6 +132,13 @@ export interface HarnessModule {
       oneRunPrivateKey?: unknown
       standingKeys?: unknown
       photoLibrary?: PhotoLibraryMaker
+      builds?: {
+        current: (role: string) => InstalledBuild
+        over: (
+          role: string,
+          name: string
+        ) => Promise<{ build: InstalledBuild; attach: InstalledAttach }>
+      }
       /** Secret world → its accounts. */
       worlds?: Record<string, WorldAccount[]>
       hide?: (value: unknown) => unknown

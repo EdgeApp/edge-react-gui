@@ -8,6 +8,7 @@ import { checkpointStatus, makeCheckpoint } from './checkpoint'
 import type { CliRunner } from './cliCalls'
 import {
   type AccountMaker,
+  type InstalledBuild,
   makeContext,
   type OneRunPrivateKey,
   type OneRunSeed,
@@ -85,6 +86,18 @@ export interface Live {
   oneRunPrivateKey?: OneRunPrivateKey
   /** What imports the scenario's standing keys; given with `cli`. */
   standingKeys?: StandingKeys
+  /**
+   * The builds on the phones, by role. `over` installs a named one over the
+   * other and answers it with what the next attach adds, since it ends the
+   * session the phone had.
+   */
+  builds?: {
+    current: (role: string) => InstalledBuild
+    over: (
+      role: string,
+      name: string
+    ) => Promise<{ build: InstalledBuild; attach: HandoffDevice['attach'] }>
+  }
   /** What puts images in the phones' libraries; given when the spec declares `photos: true`. */
   photoLibrary?: PhotoLibraryMaker
   /**
@@ -425,11 +438,18 @@ export async function runScenario(
         osMajor: number
       }
     > = {}
-    for (const role of roles) {
-      const { id, model, os, osMajor, attach } = handoff.devices[role.role]
-      result.devices[role.role] = { id, deviceClass: role.needs.class }
-      const device = await live.mason
-        .attach({ device: id, platform, appId, noAppInstall: true, ...attach })
+    const attachRole = async (
+      role: string,
+      attach: HandoffDevice['attach']
+    ): Promise<EdgeDevice> =>
+      await live.mason
+        .attach({
+          device: handoff.devices[role].id,
+          platform,
+          appId,
+          noAppInstall: true,
+          ...attach
+        })
         .then(attached => live.edgeDevice(attached))
         .then(attached =>
           spec.photos === true
@@ -437,10 +457,13 @@ export async function runScenario(
             : attached
         )
         .catch((error: unknown) => {
-          throw new HarnessError(`Attaching ${role.role}: ${String(error)}`)
+          throw new HarnessError(`Attaching ${role}: ${String(error)}`)
         })
+    for (const role of roles) {
+      const { id, model, os, osMajor, attach } = handoff.devices[role.role]
+      result.devices[role.role] = { id, deviceClass: role.needs.class }
       devices[role.role] = {
-        device,
+        device: await attachRole(role.role, attach),
         deviceClass: role.needs.class,
         model,
         os,
@@ -454,13 +477,38 @@ export async function runScenario(
     const launchOffset = (await control.serverLog('caddy', 'end')).to
     const names = roles.map(role => role.role)
     const deviceOf = (role: string): EdgeDevice => ctx.device(role)
-    const { photoLibrary } = live
+    const { photoLibrary, builds } = live
     const ctx = makeContext({
       devices,
       apps: handoff.apps,
       accounts,
       stack: { name: handoff.stack.name, hosts: handoff.stack.hosts, control },
       composition: handoff.composition ?? {},
+      buildNames: Object.keys(spec.builds ?? {}),
+      builds:
+        builds == null
+          ? undefined
+          : {
+              current: builds.current,
+              over: async (role, name) => {
+                const { build, attach } = await builds
+                  .over(role, name)
+                  .catch((error: unknown) => {
+                    // The runner's own class, for a build that does not fit:
+                    if (error instanceof Error && error.name === 'Blocked') {
+                      throw new BlockedError(error.message)
+                    }
+                    throw error
+                  })
+                // The scenario may hold the device from before, so that one
+                // drives the new session:
+                Object.assign(
+                  devices[role].device,
+                  await attachRole(role, attach)
+                )
+                return build
+              }
+            },
       declaredSecrets: spec.secrets ?? [],
       secrets: handoff.secrets ?? {},
       ...(spec.cli === true ? { cli: live.cli } : {}),

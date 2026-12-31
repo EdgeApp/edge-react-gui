@@ -36,7 +36,7 @@ checkout's root.
 npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--scenario s] [--surface ios-app|android-app] [--stack <stack id|handle file>] [--with <module>=<ref>…] \
   [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] \
-  [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
+  [--fixed-rates <file>] [--app <kind>=<id>…] [--build <name>=<commit>…] [--production]
 npm run -s e2e -- lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
 npm run -s e2e -- lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]
 npm run -s e2e -- devices                    # the test devices' phones, classes and holders
@@ -196,6 +196,23 @@ A stage's goldens are drawn by the develop app. A `--production` run is
 checked against the same pins, so a checkpoint the two apps draw
 differently fails on it, and it cannot `--accept-goldens` (refused before
 the build).
+
+### Which commit a run installs
+
+A run installs its own build, unless `--build <name>=<commit>` or the spec's
+`builds` names another commit's (`namedBuilds.ts`; `e2e/README.md`, Installing
+another build). `app` is the build installed first, on every spec, and any
+other name is one the scenario installs over it with `ctx.installOver`.
+
+- The runner looks for a commit's e2e build of the run's app and platform on every branch, and takes the newest. It never requests one. A commit with none blocks, naming the commit and the platform, before the run builds, brings up or leases anything. `npm run -s e2e -- build`, in a checkout of the commit's branch, makes one. Mason keeps a build two weeks, and the look-up reads its newest 500 e2e builds.
+- A run whose every build is a commit's makes no build of its own. `--with` an app module then changes nothing, so it blocks. `--with` a server still changes the stack.
+- With a second build, each one's file is read (`appFile.ts`) and checked against `app` before a stack or a phone is taken, and again at each `ctx.installOver` against what the phone has by then. The run blocks when the app id differs, when the signing differs (the team on an iPhone, the certificate on Android), or when an Android build's version code is lower, saying which. An iPhone takes an older build.
+- `ctx.installOver` sends one install, with no uninstall, and never again: one that fails is a harness error naming both builds.
+- `--accept-goldens` is refused with another commit's build. A checkpoint is still checked against the checkout's stage.
+
+`result.json` has each build in `runner.builds`, by name: `commit`, `id`,
+`buildNumber`, `version` and, for the run's own, its `composition`. The
+top-level `composition` and `build` are those of `app`.
 
 ### App ids
 
@@ -707,7 +724,8 @@ it; a test file of another checkout blocks. In order:
    not fit the CLI's, is a harness error with `setupFailed.phase` `cli`, before
    any app build, stack or lease.
 3. The composition's build, as `npm run -s e2e -- build` makes it (`--with`),
-   and each app's id from it (App ids).
+   or another commit's (Which commit a run installs), and each app's id from
+   it (App ids).
 4. The stack: `--stack <stack id or handle file>` takes one already up
    (a stack id is read off your own machine, as `stack handle` reads it).
    Its handle is read again here, after the build, so a stack that went
@@ -942,7 +960,9 @@ installed once:
    stack's end when it makes it: a lane's lasts two hours.
 5. Each scenario as a run on that stack (The run). The phone is leased once,
    and the app is installed by the first scenario whose install succeeds, and
-   again by the one after a scenario whose `clearState` broke.
+   again when the phone holds another build than the scenario's `app`, or may:
+   after a `ctx.installOver`, an install that failed, or a `clearState` that
+   broke.
    Each one after that stops the app the last one left running, so it cannot sync into a world while it is restored, and then
    restores its fixtures, clears the app and links it to the stack like any
    run. A scenario that does not pass does not stop the next, but for three:

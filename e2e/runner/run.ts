@@ -37,10 +37,11 @@
 //
 // A lane (lanes.ts) calls this once per scenario with the phone its scenarios
 // share (`RunOptions.phone`). The phone is leased once, and the app installed
-// by the first scenario whose install succeeds, and again by the one after a
-// scenario whose `clearState` broke; a scenario that finds it installed stops
-// it before step 6. The lane releases the phone itself, and its scenarios
-// listen for no signal: what a SIGINT or SIGTERM would let go is the lane's.
+// by the first scenario whose install succeeds, and again by one whose build is
+// not the one the phone has, or after a `clearState` that broke; a scenario
+// that finds it installed stops it before step 6. The lane releases the phone
+// itself, and its scenarios listen for no signal: what a SIGINT or SIGTERM
+// would let go is the lane's.
 //
 // `runScenario` writes `result.json`; the run then merges its own `runner`
 // object into it (`devices`, `apps`, `setupFailed`, `masonOutage`). When
@@ -96,6 +97,7 @@ import type { CliSession, EdgeCli } from './edgeCli'
 import {
   Blocked,
   EXIT_CODES,
+  HarnessFault,
   isRunStatus,
   type RunStatus,
   setupStatusOf
@@ -143,6 +145,7 @@ import {
   FIRST_BUILD,
   installedOf,
   installOverProblem,
+  makeInstalls,
   type NamedBuild,
   readNamed,
   RUN_BUILD
@@ -1406,6 +1409,20 @@ export async function runTest(
       })
       if (phone != null) phone.photoLibrary = photoLibrary
     }
+    const phones = Object.fromEntries(
+      leased.map(({ role, device }) => [role, device.device.id])
+    )
+    const installs = makeInstalls({
+      platform,
+      first: { name: FIRST_BUILD, build: firstBuild },
+      builds: named,
+      phones,
+      devices,
+      say,
+      onHeld: buildId => {
+        if (phone != null) phone.build = buildId
+      }
+    })
     stopIfInterrupted()
     if (needs.showsKeys === true) {
       const { takeOver } = watch
@@ -1421,6 +1438,7 @@ export async function runTest(
         }
     }
     watch.startScenario()
+    const scenarioWatch = watch
     let containment: Containment
     let uninstall: () => void
     try {
@@ -1472,6 +1490,23 @@ export async function runTest(
               ])
             ),
             photoLibrary,
+            builds: {
+              current: role => installedOf(installs.current(role)),
+              over: async (role, name) => {
+                stopIfInterrupted()
+                // A stray error can end a scenario whose own code goes on:
+                if (scenarioWatch.ended)
+                  throw new HarnessFault(
+                    `installing ${name}: the scenario that asked for it has ended`
+                  )
+                return {
+                  build: installedOf(await installs.over(role, name)),
+                  attach: devices.attachOptionsOf(phones[role], platform, {
+                    noCaptures
+                  })
+                }
+              }
+            },
             hide: hideValues
           },
           { log: say }

@@ -87,6 +87,18 @@ export async function runScenario(spec, scenario, handoff, live, opts) {
       })
     )
   }
+  const installOver = async (name, role = 'phone') => {
+    const { build, attach } = await live.builds.over(role, name)
+    const attached = await live.mason.attach({
+      device: handoff.devices[role].id,
+      platform: PLATFORM[handoff.surface],
+      appId: handoff.apps[APP[handoff.surface]],
+      noAppInstall: true,
+      ...attach
+    })
+    Object.assign(devices[role], live.edgeDevice(attached))
+    return build
+  }
   let status = 'passed'
   let reason
   const accountRoles = []
@@ -108,7 +120,7 @@ export async function runScenario(spec, scenario, handoff, live, opts) {
       accountRoles.push(role)
       return Object.values(live.worlds ?? {}).flat().find(row => row.role === role)
     }
-    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts, oneRunSeed: live.oneRunSeed, oneRunPrivateKey: live.oneRunPrivateKey, standingKeys: live.standingKeys, photoLibrary: { addAll: async (texts, role = 'phone') => await live.photoLibrary.add(role, devices[role], texts) }, log: opts?.log, account, capture })
+    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts, oneRunSeed: live.oneRunSeed, oneRunPrivateKey: live.oneRunPrivateKey, standingKeys: live.standingKeys, photoLibrary: { addAll: async (texts, role = 'phone') => await live.photoLibrary.add(role, devices[role], texts) }, build: (role = 'phone') => live.builds.current(role), installOver, log: opts?.log, account, capture })
     if (typeof answer === 'string') status = answer
   } catch (error) {
     status = error.status ?? 'failed'

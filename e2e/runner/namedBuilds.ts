@@ -12,10 +12,12 @@
 // lower. That is checked on the builds' own files (appFile.ts), before a stack
 // or a phone is taken and again at each install.
 
+import { errorMessage } from '../../src/util/errorMessage'
 import type { InstalledBuild } from '../core/context'
 import { type AppFile, readAppFile } from './appFile'
 import type { MasonBuild, Platform } from './compositions/build/mason'
-import { Blocked } from './errors'
+import type { DevicesClient } from './devices'
+import { Blocked, HarnessFault } from './errors'
 
 /** The build installed before the scenario starts. */
 export const FIRST_BUILD = 'app'
@@ -120,4 +122,66 @@ export function installOverProblem(
     b.versionCode < a.versionCode
   )
     return `${start}: its version code ${b.versionCode} is lower than ${a.versionCode}, and Android refuses a downgrade`
+}
+
+/** What is installed on a run's phones, and how another build goes over it. */
+export interface Installs {
+  /** The build on a role's phone. */
+  current: (role: string) => Pick<NamedBuild, 'name' | 'build'>
+  /** Installs a named build over it, with no uninstall. The app is not running after. */
+  over: (role: string, name: string) => Promise<NamedBuild>
+}
+
+export function makeInstalls(options: {
+  platform: Platform
+  /** What each phone starts with. */
+  first: Pick<NamedBuild, 'name' | 'build'>
+  /** The builds that were read, the first among them; none when it is the only one. */
+  builds: Record<string, NamedBuild>
+  /** Role → its phone. */
+  phones: Record<string, string>
+  devices: Pick<DevicesClient, 'detach' | 'install'>
+  say: (line: string) => void
+  /**
+   * Hears the id of the build a phone holds: none from before an install is
+   * sent until it has answered, since Mason may have run one whose answer was
+   * lost.
+   */
+  onHeld?: (buildId: number | undefined) => void
+}): Installs {
+  const { platform, first, builds, phones, devices, say, onHeld } = options
+  const held = new Map<string, NamedBuild>()
+  return {
+    current: role => held.get(role) ?? first,
+    over: async (role, name) => {
+      const from = held.get(role) ?? builds[FIRST_BUILD]
+      const to = builds[name]
+      if (from == null || to == null)
+        throw new HarnessFault(
+          `this run has no build ${name} to install over another`
+        )
+      const problem = installOverProblem(from, to, platform)
+      if (problem != null) throw new Blocked(problem)
+      const phone = phones[role]
+      say(`${phone}: installing ${said(to)} over ${said(from)}`)
+      // An open session keeps the options it was opened with, among them the
+      // file an iPhone's clearState installs:
+      await devices.detach(phone)
+      onHeld?.(undefined)
+      try {
+        await devices.install(phone, { app: to.file })
+      } catch (error) {
+        if (error instanceof Blocked) throw error
+        throw new HarnessFault(
+          `installing ${said(to)} over ${said(
+            from
+          )} on ${phone} failed: ${errorMessage(error)}`
+        )
+      }
+      held.set(role, to)
+      onHeld?.(to.build.id)
+      say(`${phone}: installed ${said(to)}`)
+      return to
+    }
+  }
 }

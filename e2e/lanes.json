@@ -254,6 +254,14 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["navigation/home/shortcuts#everyTile"]
+    },
+    {
+      "id": "LANE33",
+      "name": "platform-install",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["platform/install/upgrade#keepsAccount"]
     }
   ]
 }
