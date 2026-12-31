@@ -2835,6 +2835,8 @@ const strings = {
   unknown_error_message: 'An unknown error occurred.',
 
   // Wallet sharing
+  send_view_only_warning:
+    'This wallet was shared as view only, so it cannot send funds.',
   wallet_share_button_hint: 'Share Wallets',
   wallet_share_chooser_title: 'Share wallets as',
   wallet_share_chooser_share_title: 'Share your wallets',
