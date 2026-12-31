@@ -15,7 +15,7 @@
 import fs from 'fs'
 import http, { type IncomingMessage, type ServerResponse } from 'http'
 
-import { endsInSecret, isPendingLoginId } from '../secretPath'
+import { endsInLobbyId, endsInSecret, isPendingLoginId } from '../secretPath'
 import { API_VERSION, API_VERSION_HEADER } from './apiVersion'
 import { EngineError, engineError, errorMessage, toErrorBody } from './errors'
 import { readJsonBody, stringifyJson } from './json'
@@ -75,10 +75,13 @@ export function redactUrl(url: string): string {
     parts[2] = redactSessionId(parts[2])
   }
   // `engine-<profile>.log` is kept for seven days and ends up in bug reports.
-  // Truncated like a session id, so a line still correlates with a request.
+  // Truncated like a session id, so a line still correlates with a request,
+  // except for a `lobbyId`, which is too short for that.
   if (endsInSecret(parts)) {
     const last = parts.length - 1
-    parts[last] = redactSessionId(parts[last])
+    parts[last] = endsInLobbyId(parts)
+      ? '{redacted}'
+      : redactSessionId(parts[last])
   }
   const safePath = parts.join('/')
   if (query == null) return safePath
