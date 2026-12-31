@@ -90,6 +90,15 @@ export const ROUTING_LINKS: readonly RoutingLink[] = [
   { kind: 'recovery', platforms: BOTH }
 ]
 
+/**
+ * A link the CLI answers, such as a wallet share's `uri`, in the app's own
+ * scheme. A phone gives the web link to its browser unless the build has
+ * claimed the host.
+ */
+export function appSchemeLinkOf(uri: string): string {
+  return uri.replace(/^https:\/\/deep\.edge\.app\//, 'edge://')
+}
+
 /** A Bitcoin payment link, `bitcoin:<address>`, which opens the Send scene. */
 export function bitcoinLinkOf(address: string): string {
   return `bitcoin:${address}`
