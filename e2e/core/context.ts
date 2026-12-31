@@ -223,6 +223,11 @@ export interface EdgeE2eContext {
    */
   oneRunPrivateKey: OneRunPrivateKey
   /**
+   * Refuses to go on unless the spec declares `showsKeys: true`, for a rig
+   * whose screen can show a secret. `what` names the rig in the failure.
+   */
+  requireShowsKeys: (what: string) => void
+  /**
    * Imports a stored key of the type (such as `wallet:bitcoin`), of a wallet
    * that already holds transactions, into the account the scenario's CLI is
    * signed in to, names the wallet "Standing keys", and answers its id, name
@@ -377,6 +382,12 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
   // Set by the first `ctx.standingKeys`; from then on nothing spends:
   let standing = false
 
+  function requireShowsKeys(what: string): void {
+    if (parts.showsKeys !== true) {
+      throw new HarnessError(`${what} needs the spec's showsKeys: true`)
+    }
+  }
+
   const platform = (role?: string): Platform =>
     SURFACE_PLATFORM[classSurface(pick(role).deviceClass)]
 
@@ -409,11 +420,7 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       if (parts.cli == null) {
         throw new HarnessError("ctx.oneRunSeed needs the spec's cli: true")
       }
-      if (parts.showsKeys !== true) {
-        throw new HarnessError(
-          "ctx.oneRunSeed needs the spec's showsKeys: true"
-        )
-      }
+      requireShowsKeys('ctx.oneRunSeed')
       if (parts.oneRunSeed == null) {
         throw new HarnessError('The runner gave no one-run seeds')
       }
@@ -425,16 +432,13 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
           "ctx.oneRunPrivateKey needs the spec's cli: true"
         )
       }
-      if (parts.showsKeys !== true) {
-        throw new HarnessError(
-          "ctx.oneRunPrivateKey needs the spec's showsKeys: true"
-        )
-      }
+      requireShowsKeys('ctx.oneRunPrivateKey')
       if (parts.oneRunPrivateKey == null) {
         throw new HarnessError('The runner gave no one-run private keys')
       }
       return await parts.oneRunPrivateKey(walletType)
     },
+    requireShowsKeys,
     async standingKeys(walletType) {
       if (parts.cli == null) {
         throw new HarnessError("ctx.standingKeys needs the spec's cli: true")
