@@ -5,7 +5,7 @@ import { asErrorBody } from '../engine/errors'
 import { stringifyJson } from '../engine/json'
 import { SHUTDOWN_WAIT_MS } from '../engine/shutdownTiming'
 import { REQUEST_BUDGET_HEADER, requestBudgetFor } from '../requestBudget'
-import { endsInSecret, isPendingLoginId } from '../secretPath'
+import { endsInSecret, isPendingLoginId, lastSegmentIndex } from '../secretPath'
 
 /**
  * The error envelope every failure arrives in, on both transports.
@@ -145,7 +145,7 @@ function describePath(path: string): string {
   if (parts[1] === 'account' && parts[2] != null && parts[2] !== '') {
     parts[2] = '{sessionId}'
   }
-  if (endsInSecret(parts)) parts[parts.length - 1] = '{redacted}'
+  if (endsInSecret(parts)) parts[lastSegmentIndex(parts)] = '{redacted}'
   return parts.join('/')
 }
 

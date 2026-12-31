@@ -49,9 +49,9 @@ describe('redactUrl', () => {
     '/admin/fetch-lobby-request/',
     '/admin/send-lobby-reply/'
   ])('leaves out the lobby id that ends %s', prefix => {
-    expect(redactUrl(prefix + '3vQB7B6MrGQZaX')).toBe(
-      prefix.replace(ID, redactSessionId(ID)) + '{redacted}'
-    )
+    const shown = prefix.replace(ID, redactSessionId(ID)) + '{redacted}'
+    expect(redactUrl(prefix + '3vQB7B6MrGQZaX')).toBe(shown)
+    expect(redactUrl(prefix + '3vQB7B6MrGQZaX/')).toBe(shown + '/')
   })
 
   it.each(['/pending-edge-login/', '/pending-edge-login/cancel-request/'])(
@@ -172,7 +172,10 @@ describe('redactUrl on an admin path', () => {
       'repo-delete',
       'sync-repo'
     ]) {
-      expect(redactUrl(`/admin/${route}/${SYNC_KEY}`)).not.toContain(SYNC_KEY)
+      const path = `/admin/${route}/${SYNC_KEY}`
+      const shown = `/admin/${route}/${redactSessionId(SYNC_KEY)}`
+      expect(redactUrl(path)).toBe(shown)
+      expect(redactUrl(path + '/')).toBe(shown + '/')
     }
     // And both lobby ids, each a capability of its own.
     for (const route of ['fetch-lobby-request', 'send-lobby-reply']) {
