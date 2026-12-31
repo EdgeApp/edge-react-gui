@@ -266,7 +266,8 @@ export const go = async (ctx: any) => {
       ["const { swap } = require('../../../rigs/swap')", 'swap'],
       ["const rig = import('../../../rigs/swap')", 'swap'],
       ["import rig = require('../../../rigs/stakeAll')", 'stakeAll'],
-      ["import { all } from '../../../rigs/sweep/all'", 'all']
+      ["import { all } from '../../../rigs/sweep/all'", 'all'],
+      ["import { share } from '../../../rigs/walletShare'", 'walletShare']
     ]
     for (const [line, rig] of imports) {
       write(SPEC, `${READS}${line}\n`)
@@ -316,7 +317,9 @@ export const go = async (ctx: any) => {
       'get-wallet-info',
       'get-login-key',
       'otp-key',
-      'approve-login-request'
+      'approve-login-request',
+      'approve-wallet-share',
+      'offer-wallet-share'
     ]) {
       expect(KEY_COMMANDS.has(command)).toBe(true)
     }
