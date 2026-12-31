@@ -1677,7 +1677,10 @@ describe('e2e secrets check', () => {
       'TESTING_SPACE',
       'DEV_SPACE',
       'IP_API',
-      'PUSH_FIREBASE_ADMIN'
+      'PUSH_FIREBASE_ADMIN',
+      'E2E_POOL_URL',
+      'E2E_POOL_KEY',
+      'E2E_ESCROW_SPACE'
     ])
       assert.ok(lines.includes(`${name}: present`), name)
     assert.ok(!lines.some(line => line.includes('DIGITALOCEAN')))
@@ -1809,6 +1812,20 @@ describe('e2e secrets check', () => {
     })
     assert.equal(missing.code, 2)
     assert.ok(missing.lines.includes('IP_API: missing'))
+
+    const noFunds = await check(MASON_ENV, mason => {
+      for (const name of ['E2E_POOL_URL', 'E2E_POOL_KEY', 'E2E_ESCROW_SPACE'])
+        without(mason, name)
+    })
+    assert.equal(noFunds.code, 2)
+    assert.deepEqual(
+      noFunds.lines.filter(line => line.startsWith('E2E_')),
+      [
+        'E2E_POOL_URL: missing',
+        'E2E_POOL_KEY: missing',
+        'E2E_ESCROW_SPACE: missing'
+      ]
+    )
 
     const noTarget = await check({})
     assert.equal(noTarget.code, 2)

@@ -185,8 +185,11 @@ describe('a run with a one-run seed', () => {
     await fake.target()
     fake.devices.addPhone({ id: 'phone-1@lab', platform: 'ios' })
     // Nothing of the fund pool's or the escrow's is there to be read:
-    for (const secret of Object.values(fake.secrets).flat())
-      assert.doesNotMatch(secret.name, /pool|escrow|fund/i)
+    const isOfFunds = /pool|escrow|fund/i
+    for (const [project, secrets] of Object.entries(fake.secrets))
+      fake.secrets[project] = secrets.filter(
+        ({ name }) => !isOfFunds.test(name)
+      )
 
     const { checkout, testFile, harness } = fixtureCheckout({
       spec: `

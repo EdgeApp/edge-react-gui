@@ -21,12 +21,15 @@ import { createPrivateKey } from 'node:crypto'
 import type { MasonMaster, SecretVariant } from '@edge.app/mason'
 import {
   asArray,
+  asJSON,
   asMaybe,
   asNumber,
   asObject,
   asString,
+  asUnknown,
   type Cleaner
 } from 'cleaners'
+import { base64 } from 'rfc4648'
 
 import { Blocked, HarnessFault, wireStatusOf } from './errors'
 import type { PushMode } from './harness'
@@ -48,7 +51,13 @@ export const SECRETS = {
    * server sends with, as the app key's `adminsdk`. Fetched only for a
    * `push: 'deliver'` stack.
    */
-  pushFirebaseAdmin: 'PUSH_FIREBASE_ADMIN'
+  pushFirebaseAdmin: 'PUSH_FIREBASE_ADMIN',
+  /** Where the fund pool's service is, and its certificate's pin. */
+  poolUrl: 'E2E_POOL_URL',
+  /** The runner's client key of that service. */
+  poolKey: 'E2E_POOL_KEY',
+  /** The private bucket that a funded scenario's keys are kept in. */
+  escrowSpace: 'E2E_ESCROW_SPACE'
 } as const
 
 export type SecretName = (typeof SECRETS)[keyof typeof SECRETS]
@@ -69,7 +78,8 @@ const REGION = /^[a-z0-9-]+$/
 
 /**
  * Parses a Space secret as the module Masonfiles' `spaceKey` does: JSON with
- * accessKeyId, secretAccessKey, bucket and region.
+ * accessKeyId, secretAccessKey, bucket and region. The escrow's bucket is
+ * hidden too, since nothing public may name it.
  */
 export function spaceKeyOf(
   name: string,
@@ -91,6 +101,7 @@ export function spaceKeyOf(
   for (const field of [accessKeyId, secretAccessKey, bucket, region])
     if (typeof field !== 'string' || field === '') throw refuse()
   remember(secretAccessKey)
+  if (name === SECRETS.escrowSpace) remember(bucket)
   if (!BUCKET.test(bucket))
     throw new Blocked(
       `secret ${name} in Mason's ${project} project names a bucket outside ${String(
@@ -109,6 +120,55 @@ export function spaceKeyOf(
     region,
     endpoint: `https://${region}.digitaloceanspaces.com`
   }
+}
+
+const asBase64: Cleaner<Uint8Array> = raw => base64.parse(asString(raw))
+
+/**
+ * Parses E2E_POOL_URL, `{ url, pin }`: the service's `https:` origin, and the
+ * pin of its certificate as `curl --pinnedpubkey` takes it. Both are
+ * remembered for redaction, and the host by itself. A refusal names the field
+ * at fault and never its value.
+ */
+export function poolUrlOf(value: string): { url: string; pin: string } {
+  const refuse = (why: string): Blocked =>
+    new Blocked(
+      `secret ${SECRETS.poolUrl} is not the fund pool's { url, pin }: ${why}`
+    )
+  const raw = asMaybe(asJSON(asObject({ url: asUnknown, pin: asUnknown })))(
+    value
+  )
+  if (raw == null) throw refuse('it is no JSON object')
+  // Also one that is refused, before anything can quote it:
+  remember(raw)
+  const url = asMaybe(asString, '')(raw.url)
+  const pin = asMaybe(asString, '')(raw.pin)
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch (error) {
+    throw refuse('its url is no URL')
+  }
+  const { origin, host, hostname } = parsed
+  remember([origin, host, hostname])
+  if (parsed.protocol !== 'https:' || parsed.href !== `${origin}/`)
+    throw refuse('its url is not an https origin with no path')
+  const [, hash = ''] = /^sha256\/\/(.+)$/.exec(pin) ?? []
+  const bytes = asMaybe(asBase64)(hash)
+  if (bytes?.length !== 32 || base64.stringify(bytes) !== hash)
+    throw refuse('its pin is not sha256// and 32 bytes of base64')
+  remember(hash)
+  return { url: origin, pin }
+}
+
+/** Checks E2E_POOL_KEY, which a header has to carry. */
+export function poolKeyOf(value: string): string {
+  if (!/^[\x21-\x7e]+$/.test(value))
+    throw new Blocked(
+      `secret ${SECRETS.poolKey} is not a client key of the fund pool: it is empty, or holds a space, a line's end or another character that no key has`
+    )
+  remember(value)
+  return value
 }
 
 /**
@@ -185,6 +245,9 @@ export function firebaseAdminOf(value: string): object {
   return json
 }
 
+/** What paying a scenario and bringing its money home takes. */
+const FUNDS_SECRETS = [SECRETS.poolUrl, SECRETS.poolKey, SECRETS.escrowSpace]
+
 export type SecretsCommand =
   | 'run'
   | 'build'
@@ -196,6 +259,7 @@ export type SecretsCommand =
   | 'stack handle'
   | 'stack ssh'
   | 'stack image'
+  | 'open funds'
 
 /**
  * The names a command fetches. `stack` is a run's stack: `up` when it brings
@@ -203,7 +267,10 @@ export type SecretsCommand =
  * packs a module locally. A stack is a Mason machine on the work key, so
  * only `up` (its servers' IP_API, its certificate's TESTING_SPACE, and a
  * delivering stack's PUSH_FIREBASE_ADMIN) needs a testing secret; every
- * other stack command runs on the work key alone.
+ * other stack command runs on the work key alone. `funds` is true for a run
+ * of a scenario or a lane that declares it. `open funds` is what `openFunds`
+ * (fundsAccess.ts) needs for the pool and the escrow, whoever calls it: a run, a
+ * lane, `lanes run` at its end, `escrow sweep` and `escrow selftest`.
  */
 export function neededSecrets(options: {
   command: SecretsCommand
@@ -212,8 +279,10 @@ export function neededSecrets(options: {
   specSecrets?: string[]
   /** The stack's push mode; only `deliver` needs the Firebase key. */
   push?: PushMode
+  funds?: boolean
 }): string[] {
   const { command, stack, packs = false, specSecrets = [] } = options
+  const { funds = false } = options
   const deliver = options.push === 'deliver'
   const names: string[] = []
   switch (command) {
@@ -222,6 +291,7 @@ export function neededSecrets(options: {
       if (stack === 'up') names.push(SECRETS.ipApi)
       if (stack === 'up' && deliver) names.push(SECRETS.pushFirebaseAdmin)
       if (packs) names.push(SECRETS.devSpace)
+      if (funds) names.push(...FUNDS_SECRETS)
       break
     case 'build':
       if (packs) names.push(SECRETS.testingSpace, SECRETS.devSpace)
@@ -232,6 +302,9 @@ export function neededSecrets(options: {
     case 'stack up':
       names.push(SECRETS.ipApi, SECRETS.testingSpace)
       if (deliver) names.push(SECRETS.pushFirebaseAdmin)
+      break
+    case 'open funds':
+      names.push(...FUNDS_SECRETS)
       break
     default:
       break
@@ -504,7 +577,9 @@ export interface TestingSecrets {
   /** Fetches the names not fetched yet; answers every name asked. */
   get: (names: string[], declared?: string[]) => Promise<Record<string, string>>
   /** A Space secret, parsed. */
-  space: (name: 'TESTING_SPACE' | 'DEV_SPACE') => Promise<Space>
+  space: (
+    name: 'TESTING_SPACE' | 'DEV_SPACE' | 'E2E_ESCROW_SPACE'
+  ) => Promise<Space>
   /** One secret's value. */
   value: (name: string) => Promise<string>
 }

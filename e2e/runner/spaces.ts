@@ -19,6 +19,28 @@ const hmac = (key: string | Buffer, text: string): Buffer =>
 const encodePath = (path: string): string =>
   path.split('/').map(encodeURIComponent).join('/')
 
+const ENTITIES: Record<string, string> = {
+  amp: '&',
+  apos: "'",
+  gt: '>',
+  lt: '<',
+  quot: '"'
+}
+
+/** The texts of an XML answer's elements of one name, entities read. */
+const elementsOf = (xml: string, name: string): string[] =>
+  [...xml.matchAll(new RegExp(`<${name}>([^<]+)</${name}>`, 'g'))].map(
+    ([, text]) =>
+      text.replace(
+        /&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi,
+        (whole, hex?: string, decimal?: string, entity?: string) => {
+          if (hex != null) return String.fromCodePoint(parseInt(hex, 16))
+          if (decimal != null) return String.fromCodePoint(Number(decimal))
+          return ENTITIES[entity ?? ''] ?? whole
+        }
+      )
+  )
+
 /** An AWS Signature Version 4 header set for one request. */
 export function signRequest(options: {
   method: string
@@ -106,7 +128,7 @@ export interface SpacesClient {
     object: string
   ) => Promise<boolean>
   deleteObject: (key: SpaceKey, bucket: string, object: string) => Promise<void>
-  /** Object names under a prefix (the first thousand). */
+  /** Every object name under a prefix, however many pages they take. */
   listObjects: (
     key: SpaceKey,
     bucket: string,
@@ -232,13 +254,30 @@ export function spacesClient(options: {
       if (answer.status !== 404) need(answer, `deleting ${object}`)
     },
     listObjects: async (key, bucket, prefix) => {
-      const answer = await call(key, 'GET', bucket, {
-        query: `?list-type=2&prefix=${encodeURIComponent(prefix)}`
-      })
-      need(answer, `listing ${bucket}/${prefix}`)
-      return [
-        ...answer.body.toString('utf8').matchAll(/<Key>([^<]+)<\/Key>/g)
-      ].map(m => m[1])
+      const names: string[] = []
+      let token: string | undefined
+      for (;;) {
+        const next: string =
+          token == null
+            ? ''
+            : `&continuation-token=${encodeURIComponent(token)}`
+        const answer = await call(key, 'GET', bucket, {
+          query: `?list-type=2&prefix=${encodeURIComponent(prefix)}${next}`
+        })
+        need(answer, `listing ${bucket}/${prefix}`)
+        const page = answer.body.toString('utf8')
+        names.push(...elementsOf(page, 'Key'))
+        const [truncated] = elementsOf(page, 'IsTruncated')
+        if (truncated === 'false') return names
+        // Never a short list, which would pass for a whole one:
+        const [following] = elementsOf(page, 'NextContinuationToken')
+        if (truncated !== 'true' || following == null || following === token) {
+          throw new HarnessFault(
+            `listing ${bucket}/${prefix} ended before the list was whole`
+          )
+        }
+        token = following
+      }
     }
   }
 }

@@ -276,12 +276,13 @@ export const WORK_PERMISSIONS = [
 /** A Space secret's JSON, as J11 wrote TESTING_SPACE and DEV_SPACE. */
 export const spaceJson = (
   accessKeyId: string,
-  secretAccessKey: string
+  secretAccessKey: string,
+  bucket = 'fixture-bucket'
 ): string =>
   JSON.stringify({
     accessKeyId,
     secretAccessKey,
-    bucket: 'fixture-bucket',
+    bucket,
     region: 'fixture-1'
   })
 
@@ -325,7 +326,17 @@ export const TEST_SECRETS = {
   TESTING_SPACE: spaceJson('TESTACCESS', 'test-space-secret-0001'),
   DEV_SPACE: spaceJson('DEVACCESS', 'test-dev-secret-0001'),
   IP_API: 'test-ip-key-0001',
-  PUSH_FIREBASE_ADMIN: JSON.stringify(TEST_FIREBASE_ADMIN)
+  PUSH_FIREBASE_ADMIN: JSON.stringify(TEST_FIREBASE_ADMIN),
+  E2E_POOL_URL: JSON.stringify({
+    url: 'https://pool.example.test:8443',
+    pin: `sha256//${Buffer.alloc(32, 9).toString('base64')}`
+  }),
+  E2E_POOL_KEY: 'test-pool-key-0001',
+  E2E_ESCROW_SPACE: spaceJson(
+    'ESCROWACCESS',
+    'test-escrow-secret-0001',
+    'fixture-escrow'
+  )
 }
 
 /** The work target the tests use: the fake's address and the work key. */

@@ -184,6 +184,35 @@ export class Service {
     }
   }
 
+  /**
+   * The pool's clock for a client that has its own connections: when it is, a
+   * pause, and a request's limit, which it cancels when the request is over.
+   */
+  clientTime(): {
+    now: () => Date
+    sleep: (ms: number) => Promise<void>
+    after: (ms: number, run: () => void) => () => void
+  } {
+    const { clock } = this.pool
+    return {
+      now: clock.now,
+      sleep: async ms => {
+        await new Promise<void>(resolve => clock.after(ms, resolve))
+      },
+      after: (ms, run) => {
+        this.move(1)
+        const stop = clock.after(ms, run)
+        let isOver = false
+        return () => {
+          if (isOver) return
+          isOver = true
+          this.move(-1)
+          stop()
+        }
+      }
+    }
+  }
+
   /** The same, and the clock runs until it is answered. */
   async run(name: string, body?: unknown): Promise<Reply> {
     return await this.pool.clock.run(this.call(name, { body }))

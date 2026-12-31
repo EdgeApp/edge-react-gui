@@ -140,11 +140,22 @@ writes none of them to disk.
 | `DEV_SPACE`           | Space JSON, as above                                          | a build that packs a module locally                                                                           |
 | `IP_API`              | the ip-api key a stack's servers use                          | `stack up`, and a run that brings its own stack                                                               |
 | `PUSH_FIREBASE_ADMIN` | a Firebase service account's JSON key, FCM only               | `stack up --push deliver`, and a run of a deliver scenario that brings its own stack                          |
+| `E2E_POOL_URL`        | JSON `{ url, pin }` of the fund pool's service                | the client of the fund pool, which no command opens yet                                                       |
+| `E2E_POOL_KEY`        | the runner's client key of that service                       | the same                                                                                                      |
+| `E2E_ESCROW_SPACE`    | Space JSON, as above, of the private escrow bucket            | nothing yet                                                                                                   |
 
 `stack down`, `status`, `reap`, `handle`, `ssh` and `image` fetch none, so
 they run with the work key alone. A secret a spec declares is read from the
 same project. A missing name blocks, naming it and the project: `secret ipApi
 is not among Mason's <secrets project> secrets (IP_API)`.
+
+Of the [fund pool's service](../fundPool/README.md), `url` is its `https:`
+origin with no path, and `pin` is its certificate's: `sha256//` and 32 bytes of
+base64. The escrow bucket is for the keys of funded wallets and nothing else, and its
+Space key is limited to it. A value that does not fit blocks, naming
+the secret and the field at fault and never the value. The service's address,
+pin and client key and the escrow bucket's name are hidden like any secret, in
+all that the runner prints and writes.
 
 `npm run -s e2e -- secrets check` prints, by name only: the work key's source and
 origin; `testDevices.read` with the number of devices listed;

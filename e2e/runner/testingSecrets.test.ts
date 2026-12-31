@@ -24,6 +24,8 @@ import {
   firebaseAdminOf,
   neededSecrets,
   oneProject,
+  poolKeyOf,
+  poolUrlOf,
   SECRETS,
   secretsProjectOf,
   spaceKeyOf,
@@ -508,6 +510,138 @@ describe('neededSecrets for a delivering stack', () => {
   })
 })
 
+describe('neededSecrets for funds', () => {
+  const all = ['E2E_POOL_URL', 'E2E_POOL_KEY', 'E2E_ESCROW_SPACE']
+
+  it('names the three for a funded run, and none of them for any other', () => {
+    assert.deepEqual(neededSecrets({ command: 'run', funds: true }), [
+      'TESTING_SPACE',
+      ...all
+    ])
+    for (const options of [
+      { command: 'run', funds: false },
+      { command: 'run', stack: 'up', packs: true },
+      { command: 'build', packs: true, funds: true },
+      { command: 'goldens' },
+      { command: 'stack up', funds: true }
+    ] as const)
+      assert.ok(
+        !neededSecrets(options).some(name => all.includes(name)),
+        JSON.stringify(options)
+      )
+  })
+
+  it('names the three, and nothing else, for what opens the pool and the escrow', () => {
+    assert.deepEqual(neededSecrets({ command: 'open funds' }), all)
+  })
+})
+
+describe("the fund pool's secrets", () => {
+  const PIN = `sha256//${Buffer.alloc(32, 9).toString('base64')}`
+  const text = (over: object = {}): string =>
+    JSON.stringify({
+      url: 'https://pool.example.test:8443',
+      pin: PIN,
+      ...over
+    })
+
+  it('are parsed, and hidden with the host by itself', () => {
+    for (const url of [
+      'https://pool.example.test:8443',
+      'https://pool.example.test:8443/'
+    ])
+      assert.deepEqual(poolUrlOf(text({ url })), {
+        url: 'https://pool.example.test:8443',
+        pin: PIN
+      })
+    for (const secret of [
+      'https://pool.example.test:8443',
+      'pool.example.test:8443',
+      'pool.example.test',
+      PIN,
+      PIN.slice('sha256//'.length)
+    ])
+      assert.equal(hide(secret), '<hidden>')
+    assert.equal(poolKeyOf('test-pool-key-0002'), 'test-pool-key-0002')
+    assert.equal(hide('test-pool-key-0002'), '<hidden>')
+  })
+
+  it('are refused by the name and the field, with no value', () => {
+    const refused = (value: string, why: string): void => {
+      assert.throws(() => poolUrlOf(value), {
+        name: 'Blocked',
+        message: `secret E2E_POOL_URL is not the fund pool's { url, pin }: ${why}`
+      })
+    }
+    for (const value of ['https://pool.example.test', 'null', '"text"'])
+      refused(value, 'it is no JSON object')
+    for (const value of ['[]', text({ url: undefined }), text({ url: [] })])
+      refused(value, 'its url is no URL')
+    refused(text({ url: 'pool.example.test' }), 'its url is no URL')
+    for (const url of [
+      'http://pool.example.test',
+      'https://pool.example.test/fund',
+      'https://pool.example.test/?a=1',
+      'https://pool.example.test/#a',
+      'https://somebody:word@pool.example.test',
+      'file:///pool'
+    ])
+      refused(text({ url }), 'its url is not an https origin with no path')
+    for (const pin of [
+      undefined,
+      7,
+      // No text, though it reads as one:
+      [PIN],
+      PIN.slice('sha256//'.length),
+      'sha256//',
+      `sha256//${Buffer.alloc(31).toString('base64')}`,
+      `${PIN}\n`,
+      PIN.replace('sha256', 'sha1'),
+      // The same bytes, not written as base64 writes them:
+      PIN.replace(/.=$/, 'l=')
+    ])
+      refused(text({ pin }), 'its pin is not sha256// and 32 bytes of base64')
+    // Also a value that is refused is hidden:
+    refused(
+      text({ url: 'http://other.example.test' }),
+      'its url is not an https origin with no path'
+    )
+    assert.equal(hide('other.example.test'), '<hidden>')
+
+    for (const key of ['', 'a key', 'a-key\n', 'cl\u00e9'])
+      assert.throws(
+        () => poolKeyOf(key),
+        (error: Error) =>
+          error.name === 'Blocked' &&
+          error.message.startsWith('secret E2E_POOL_KEY is not a client key') &&
+          (key === '' || !error.message.includes(key))
+      )
+  })
+
+  it("hide the escrow's bucket, and no other Space's", async () => {
+    const master = await masterOf(fakeMason())
+    const secrets = testingSecrets({ master: () => master })
+    const { bucket } = await secrets.space('E2E_ESCROW_SPACE')
+    assert.equal(bucket, 'fixture-escrow')
+    assert.equal(hide(bucket), '<hidden>')
+    const testing = await secrets.space('TESTING_SPACE')
+    assert.equal(hide(testing.bucket), testing.bucket)
+    // Also when the bucket is refused:
+    const refused = 'Fixture_Escrow'
+    assert.throws(
+      () =>
+        spaceKeyOf(
+          'E2E_ESCROW_SPACE',
+          spaceJson('ESCROWACCESS', 'test-escrow-secret-0001', refused),
+          SECRETS_PROJECT
+        ),
+      (error: Error) =>
+        error.name === 'Blocked' && !error.message.includes(refused)
+    )
+    assert.equal(hide(refused), '<hidden>')
+  })
+})
+
 describe('firebaseAdminOf', () => {
   it('parses the service account and hides its value and its secret fields', () => {
     const admin = firebaseAdminOf(TEST_SECRETS.PUSH_FIREBASE_ADMIN) as Record<
@@ -619,7 +753,10 @@ describe('checkTestingSecrets', () => {
         { name: 'TESTING_SPACE', state: 'present' },
         { name: 'DEV_SPACE', state: 'missing' },
         { name: 'IP_API', state: 'no default variant' },
-        { name: 'PUSH_FIREBASE_ADMIN', state: 'present' }
+        { name: 'PUSH_FIREBASE_ADMIN', state: 'present' },
+        { name: 'E2E_POOL_URL', state: 'present' },
+        { name: 'E2E_POOL_KEY', state: 'present' },
+        { name: 'E2E_ESCROW_SPACE', state: 'present' }
       ]
     )
     // Only the list was read:

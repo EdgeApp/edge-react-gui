@@ -20,7 +20,23 @@ interface FakeS3 {
     acl?: string
   }>
   failBucketCreate: boolean
+  /** The answer to a listing in place of the fake's own, by its page. */
+  listing?: (page: number) => string
 }
+
+const PAGE = 1000
+
+const escapeXml = (text: string): string =>
+  text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/\r/g, '&#xD;')
+
+/** A page's token has each character that a query must encode. */
+const tokenOf = (start: number): string => `+/${start}/+==`
 
 /** An in-memory S3 that checks every signature by recomputing it. */
 function fakeS3(
@@ -106,11 +122,23 @@ function fakeS3(
         const keys = [...objects.keys()]
           .filter(name => name.startsWith(prefix))
           .sort()
+        const token = url.searchParams.get('continuation-token')
+        const start = token == null ? 0 : Number(token.split('/')[1])
+        if (token != null && token !== tokenOf(start))
+          return reply(400, '<Error>InvalidArgument</Error>')
+        if (s3.listing != null) return reply(200, s3.listing(start / PAGE))
+        const end = start + PAGE
+        const more = end < keys.length
         return reply(
           200,
-          `<ListBucketResult>${keys
-            .map(name => `<Contents><Key>${name}</Key></Contents>`)
-            .join('')}</ListBucketResult>`
+          `<ListBucketResult><IsTruncated>${String(more)}</IsTruncated>${keys
+            .slice(start, end)
+            .map(name => `<Contents><Key>${escapeXml(name)}</Key></Contents>`)
+            .join('')}${
+            more
+              ? `<NextContinuationToken>${tokenOf(end)}</NextContinuationToken>`
+              : ''
+          }</ListBucketResult>`
         )
       }
       if (method === 'PUT') {
@@ -246,6 +274,68 @@ describe('spacesClient', () => {
     assert.deepEqual(await client.listObjects(key, BUCKET, 'runs/'), [
       'runs/two.bin'
     ])
+  })
+
+  it('lists more than a thousand objects, page by page', async () => {
+    const { s3, client } = setup()
+    const names = Array.from(
+      { length: 2 * PAGE + 1 },
+      (_, i) => `open/${String(i).padStart(5, '0')}`
+    )
+    s3.buckets.set(
+      BUCKET,
+      new Map([...names, 'swept/x'].map(name => [name, Buffer.from('x')]))
+    )
+    assert.deepEqual(await client.listObjects(key, BUCKET, 'open/'), names)
+    assert.deepEqual(
+      s3.requests.map(({ path }) => path.split('&').slice(2)),
+      [
+        [],
+        ['continuation-token=%2B%2F1000%2F%2B%3D%3D'],
+        ['continuation-token=%2B%2F2000%2F%2B%3D%3D']
+      ]
+    )
+    // A list that just fills its page has no other one:
+    s3.buckets.set(
+      BUCKET,
+      new Map(names.slice(0, PAGE).map(name => [name, Buffer.from('x')]))
+    )
+    assert.equal((await client.listObjects(key, BUCKET, 'open/')).length, PAGE)
+    assert.equal(s3.requests.length, 4)
+    assert.deepEqual(await client.listObjects(key, BUCKET, 'none/'), [])
+  })
+
+  it('reads the entities in a name', async () => {
+    const { s3, client } = setup()
+    const names = ['a "b" & c', "d'e <f>", 'g&amp;h', 'line\rend']
+    s3.buckets.set(BUCKET, new Map(names.map(name => [name, Buffer.from('x')])))
+    assert.deepEqual(await client.listObjects(key, BUCKET, ''), names)
+    s3.listing = () =>
+      '<IsTruncated>false</IsTruncated><Key>&apos;&unknown;&#128512;</Key>'
+    assert.deepEqual(await client.listObjects(key, BUCKET, ''), [
+      "'&unknown;\u{1F600}"
+    ])
+  })
+
+  it('refuses a list that is not whole', async () => {
+    const { s3, client } = setup()
+    s3.buckets.set(BUCKET, new Map())
+    const token = `<NextContinuationToken>${tokenOf(
+      PAGE
+    )}</NextContinuationToken>`
+    for (const page of [
+      // No token, no end, no list, and the same token again:
+      '<IsTruncated>true</IsTruncated><Key>open/1</Key>',
+      '<Key>open/1</Key>',
+      '<html></html>',
+      `<IsTruncated>true</IsTruncated><Key>open/1</Key>${token}`
+    ]) {
+      s3.listing = () => page
+      await assert.rejects(client.listObjects(key, BUCKET, 'open/'), {
+        name: 'HarnessFault',
+        message: `listing ${BUCKET}/open/ ended before the list was whole`
+      })
+    }
   })
 
   it('writes private unless asked for public-read', async () => {
