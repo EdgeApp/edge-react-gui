@@ -666,7 +666,11 @@ export const WITHHELD_FLAGS: readonly string[] = [
   'addresses',
   'public-address',
   'destination-address',
-  'uri'
+  'uri',
+  // The cursor of query-transactions, base64 of a transaction id and a wallet
+  // id. This checkout's CLI has no such command yet: it comes with the branch
+  // paul/txDatabaseCli, and the flag is withheld ahead of it.
+  'after'
 ]
 
 /**
