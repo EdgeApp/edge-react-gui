@@ -65,8 +65,8 @@ export interface FakeDiskletAccountOpts {
   localError?: Error
   /** The same, for the *synced* disklet — `Categories.json` lives there. */
   syncedError?: Error
-  /** Counts each synced read, for a test measuring repeat reads. */
-  onSyncedRead?: () => void
+  /** Runs before each synced read, so a test can count them or hold one. */
+  onSyncedRead?: () => void | Promise<void>
   /**
    * Every write, so a suite can assert what reached the disklet without
    * replacing the fixture's own `setText` through a cast, which is the
@@ -139,7 +139,7 @@ export function makeFakeDiskletAccount(
     waitForAllWallets: async () => {},
     disklet: {
       getText: async () => {
-        opts.onSyncedRead?.()
+        await opts.onSyncedRead?.()
         if (opts.syncedError != null) throw opts.syncedError
         return await read(opts.synced)
       },

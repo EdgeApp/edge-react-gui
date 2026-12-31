@@ -51,7 +51,8 @@ import {
 } from './DeviceSettingsActions'
 import {
   readLocalAccountSettings,
-  resetLocalAccountSettingsCache
+  resetLocalAccountSettingsCache,
+  startLocalSettingsSession
 } from './LocalSettingsActions'
 import {
   registerNotificationsV2,
@@ -107,12 +108,20 @@ export function initializeAccount(
     const { newAccount } = account
 
     // Load all settings upfront so we can navigate immediately after LOGIN
-    const [syncedSettings, localSettings] = await Promise.all([
+    const [syncedSettings, loadedSettings] = await Promise.all([
       // The read that fills Redux, so it is also the one whose outcome
       // `syncedSettingsAreTrusted` reports.
       readSyncedSettingsForLogin(account),
       readLocalAccountSettings(account)
     ])
+
+    // Another login may have finished while those reads were pending, so the
+    // cache of local settings has to follow Redux to this account:
+    const localSettings = startLocalSettingsSession(
+      account,
+      getState().core.account,
+      loadedSettings
+    )
 
     // Dispatch LOGIN with all settings - this enables immediate navigation
     dispatch({
