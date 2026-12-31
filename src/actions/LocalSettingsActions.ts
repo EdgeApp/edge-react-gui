@@ -70,7 +70,8 @@ let cachedKey: string | undefined
  *
  * The cache belongs to whoever is logged in now. Work that outlives its
  * session, whether it was queued before the end or starts after it, still
- * reads and writes its own account's file and stays out of this cache.
+ * reads and writes its own account's file and stays out of this cache, unless
+ * the same account has logged in again and the cache holds that very file.
  */
 const endedSessions = new WeakSet<EdgeAccount>()
 
