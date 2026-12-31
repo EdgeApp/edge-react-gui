@@ -129,6 +129,14 @@ export interface FilledTextInputBaseProps extends LayoutStyleProps {
    */
   transformInput?: (input: string) => string
 
+  /**
+   * Set for ordinary text a person writes, such as notes, so Android offers
+   * dictation. Never set it for a secret or an identifier. Without it, Android
+   * gets the `visible-password` keyboard, which has no dictation or
+   * suggestions.
+   */
+  allowDictation?: boolean // Defaults to 'false'
+
   // Other React Native TextInput properties:
   /**  Defaults to 'sentences' */
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters'
@@ -247,6 +255,7 @@ export const FilledTextInput = React.forwardRef<
     onSubmitEditing,
 
     // TextInput:
+    allowDictation = false,
     autoCapitalize = props.secureTextEntry === true ? 'none' : undefined,
     autoComplete,
     autoCorrect = false,
@@ -449,12 +458,13 @@ export const FilledTextInput = React.forwardRef<
   // Check if below minimum length
   const isBelowMinLength = minLength !== undefined && textLength < minLength
 
-  // HACK: Some Android devices/versions, mostly Samsung, have a bug where the
-  // text input always blurs immediately after focusing.
-  const hackKeyboardType =
+  // Android keyboards offer dictation and suggestions in an ordinary text
+  // field, and learn from what is typed there. A field that did not ask for
+  // that gets the keyboard that does neither:
+  const androidKeyboardType =
     isAndroid &&
-    !secureTextEntry && // Don't apply this hack if we are intentionally doing a secure text entry
-    !hidePassword &&
+    !allowDictation &&
+    !secureTextEntry &&
     (keyboardType == null || keyboardType === 'default')
       ? 'visible-password'
       : keyboardType
@@ -514,7 +524,7 @@ export const FilledTextInput = React.forwardRef<
               accessible
               editable={!disabled}
               ref={inputRef}
-              keyboardType={hackKeyboardType}
+              keyboardType={androidKeyboardType}
               returnKeyType={returnKeyType}
               accessibilityState={{ disabled }}
               autoFocus={autoFocus}

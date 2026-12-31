@@ -1,0 +1,79 @@
+import { describe, expect, it } from '@jest/globals'
+import { fireEvent, render } from '@testing-library/react-native'
+import * as React from 'react'
+
+import { CountryListModal } from '../../components/modals/CountryListModal'
+import { ListModal } from '../../components/modals/ListModal'
+import { EdgeText } from '../../components/themed/EdgeText'
+import { ModalFilledTextInput } from '../../components/themed/FilledTextInput'
+import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
+import { FakeProviders } from '../../util/fake/FakeProviders'
+
+const renderRow = (name: string): React.ReactElement => (
+  <EdgeText>{name}</EdgeText>
+)
+
+describe('ListModal', () => {
+  it('allows dictation in its search, without correction', () => {
+    const rendered = render(
+      <FakeProviders>
+        <ListModal bridge={fakeAirshipBridge} title="Pick" />
+      </FakeProviders>
+    )
+    expect(rendered.UNSAFE_getByType(ModalFilledTextInput).props).toMatchObject(
+      { allowDictation: true, autoCorrect: false }
+    )
+    rendered.unmount()
+  })
+
+  it('hands on the keyboard type it is given', () => {
+    const rendered = render(
+      <FakeProviders>
+        <ListModal
+          bridge={fakeAirshipBridge}
+          keyboardType="visible-password"
+          title="Pick"
+        />
+      </FakeProviders>
+    )
+    const { keyboardType } =
+      rendered.UNSAFE_getByType(ModalFilledTextInput).props
+    expect(keyboardType).toBe('visible-password')
+    rendered.unmount()
+  })
+
+  it('has no text field when told so', () => {
+    const rendered = render(
+      <FakeProviders>
+        <ListModal
+          bridge={fakeAirshipBridge}
+          rowComponent={renderRow}
+          rowsData={['Alpha']}
+          textInput={false}
+        />
+      </FakeProviders>
+    )
+    expect(rendered.UNSAFE_queryByType(ModalFilledTextInput)).toBeNull()
+    expect(rendered.getByText('Alpha')).toBeTruthy()
+    rendered.unmount()
+  })
+
+  // Android's ordinary keyboard starts each word with a capital here:
+  it('still finds a row by a word with a capital', () => {
+    const rendered = render(
+      <FakeProviders>
+        <CountryListModal bridge={fakeAirshipBridge} countryCode="US" />
+      </FakeProviders>
+    )
+    const field = rendered.UNSAFE_getByType(ModalFilledTextInput)
+    const search = (text: string): void => {
+      fireEvent(field, 'changeText', text)
+    }
+    search('Germ')
+    expect(rendered.getByText('Germany')).toBeTruthy()
+    expect(rendered.queryByText('France')).toBeNull()
+    search('germ')
+    expect(rendered.getByText('Germany')).toBeTruthy()
+    rendered.unmount()
+  })
+})
