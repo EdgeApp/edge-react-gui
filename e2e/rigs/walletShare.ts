@@ -64,6 +64,15 @@ export const HISTORY_TITLE = 'Wallet sharing history'
 export const SPEND = 'Spend'
 export const VIEW_ONLY = 'View only'
 
+export const RECEIVE_TITLE = `Receive wallets as ${PHONE_NAME}`
+export const ACCEPT_TITLE = 'Accept shared wallets'
+export const RECEIVED_TITLE = `You have received access to the following wallets from ${CLI_NAME}`
+export const VIEW_ONLY_WARNING =
+  'This wallet was shared as view only, so it cannot send funds.'
+
+/** The start of the path of the link that requests wallets. */
+export const REQUEST_LINK = /\brequest-wallets\//
+
 /** The mark on the balance card of a wallet that has been shared. */
 export const SHARED_PILL = { id: 'walletSharedPill' }
 
@@ -161,6 +170,58 @@ export async function cliRequestShare(
     'request-wallet-share',
     `--display-name=${CLI_NAME}`
   ])
+}
+
+/**
+ * The CLI offers wallets. Its link is a secret until the offer is over: the
+ * first account to answer it gets the wallets.
+ */
+export async function cliOfferShare(
+  ctx: EdgeE2eContext,
+  wallets: ShareSpec[]
+): Promise<PendingShare> {
+  return await shareCall(ctx, [
+    'offer-wallet-share',
+    `--wallets=${JSON.stringify(wallets)}`,
+    `--display-name=${CLI_NAME}`
+  ])
+}
+
+/** The arguments with which the CLI answers a request, from its link. */
+const approveArgs = (link: string, wallets: ShareSpec[]): string[] => [
+  'approve-wallet-share',
+  new URL(link).pathname.split('/').pop() ?? '',
+  `--wallets=${JSON.stringify(wallets)}`,
+  `--display-name=${CLI_NAME}`,
+  `--counterparty-name=${PHONE_NAME}`
+]
+
+/** The CLI answers the phone's request with these wallets. */
+export async function cliApproveShare(
+  ctx: EdgeE2eContext,
+  link: string,
+  wallets: ShareSpec[]
+): Promise<void> {
+  const args = approveArgs(link, wallets)
+  cliJudge(args, await ctx.cli(args), asObject({ ok: asValue(true) }), {
+    withheld: true
+  })
+}
+
+/** Fails unless the CLI is told that the phone has closed this request. */
+export async function cliApproveRefused(
+  ctx: EdgeE2eContext,
+  link: string,
+  wallets: ShareSpec[]
+): Promise<void> {
+  const args = approveArgs(link, wallets)
+  const answer = await ctx.cli(args)
+  if (answer.code !== 0 && cliSaid(answer).includes(CLOSED_REQUEST)) return
+  // Throws for a call that failed in any other way:
+  cliJudge(args, answer, asObject({}), { withheld: true })
+  throw new CheckpointFailure(
+    'edge-cli could answer a request that the phone had closed'
+  )
 }
 
 /** The CLI closes a share before anybody has answered it. */
@@ -335,6 +396,37 @@ export async function openShareChooser(
   role?: string
 ): Promise<void> {
   await tapFirm(ctx.device(role), { id: 'shareButton' })
+}
+
+/** Closes the sheet in front with its close button. */
+export async function closeSheet(
+  ctx: EdgeE2eContext,
+  title: string,
+  role?: string
+): Promise<void> {
+  await tapFirm(ctx.device(role), { id: 'modal-close-button' })
+  await waitGone(ctx, { text: title }, role)
+}
+
+/** On the chooser, has the phone ask for wallets, with a QR code. */
+export async function openReceive(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await tapFirm(device, { text: 'Receive shared wallets' })
+  await device.assertVisible({ text: RECEIVE_TITLE, timeout: SHARE_MS })
+}
+
+/** Accepts the wallets of an offer, and waits until the phone lists them. */
+export async function acceptOffer(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await tapFirm(device, { text: whole('Accept') })
+  await device.assertVisible({ text: RECEIVED_TITLE, timeout: SHARE_MS })
+  await device.waitForAnimationToEnd({})
 }
 
 /** On the chooser, opens the scanner, past the warning its first use raises. */
