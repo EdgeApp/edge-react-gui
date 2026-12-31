@@ -319,7 +319,8 @@ describe('EdgeCoreManager boot order', () => {
         loginServer: props.loginServer,
         infoServer: props.infoServer,
         syncServer: props.syncServer,
-        changeServer: props.changeServer
+        changeServer: props.changeServer,
+        ratesServer: props.ratesServer
       }).toEqual(P07_SERVERS)
       // Every server is down, so the keys are the baked-in tier, which
       // never rebuilds the plugins itself. The swap plugins still get the
@@ -357,7 +358,8 @@ describe('EdgeCoreManager boot order', () => {
         'loginServer',
         'infoServer',
         'syncServer',
-        'changeServer'
+        'changeServer',
+        'ratesServer'
       ])
         expect(props[key]).toBe(undefined)
       for (const request of requests)
