@@ -11,27 +11,36 @@ import { settle } from '../test/settle'
 import { SCAM_WARNING } from './links'
 import { SCANNER_OPEN } from './scan'
 import {
+  ACCEPT_TITLE,
+  acceptOffer,
   allowSpending,
   cancelConfirmation,
   CLI_NAME,
+  cliApproveRefused,
+  cliApproveShare,
   cliCancelShare,
   cliCanSign,
   cliMakeWallet,
+  cliOfferShare,
   cliRequestShare,
   cliRequireNone,
   cliSharedWallet,
   cliShareState,
   cliWaitForShare,
+  closeSheet,
   closeWithOk,
   CONFIRM_SLIDE,
   HISTORY_TITLE,
   MODE_TITLE,
   NICKNAME_TITLE,
+  openReceive,
   openShareChooser,
   openShareHistory,
   openShareLink,
   openShareScanner,
   PHONE_NAME,
+  RECEIVE_TITLE,
+  RECEIVED_TITLE,
   requireShared,
   SELECT_TITLE,
   selectShared,
@@ -201,6 +210,43 @@ describe("the CLI's side of a share", () => {
     )
   })
 
+  const SPEC = [{ walletId: 'w1', mode: 'spend' as const }]
+  const WALLETS = '--wallets=[{"walletId":"w1","mode":"spend"}]'
+  const LINK = edgeLoginLinkOf(LOBBY)
+
+  it('offers wallets, and answers a request by the lobby in its link', async () => {
+    const { ctx, calls } = makeCliContext(([command]) =>
+      answered(command === 'offer-wallet-share' ? share() : { ok: true })
+    )
+    expect((await cliOfferShare(ctx, SPEC)).shareId).toBe('share_1')
+    await cliApproveShare(ctx, LINK, SPEC)
+    expect(calls).toEqual([
+      ['offer-wallet-share', WALLETS, `--display-name=${CLI_NAME}`],
+      [
+        'approve-wallet-share',
+        LOBBY,
+        WALLETS,
+        `--display-name=${CLI_NAME}`,
+        `--counterparty-name=${PHONE_NAME}`
+      ]
+    ])
+  })
+
+  it('takes only a closed request for a refusal', async () => {
+    const closed = refused('This request is no longer open')
+    await cliApproveRefused(makeCliContext(() => closed).ctx, LINK, SPEC)
+    const other = makeCliContext(() => refused(`no lobby ${LOBBY}`))
+    await expect(cliApproveRefused(other.ctx, LINK, SPEC)).rejects.toThrow(
+      new CheckpointFailure(
+        'edge-cli approve-wallet-share exited 5: INTERNAL_ERROR'
+      )
+    )
+    const open = makeCliContext(() => answered({ ok: true }))
+    await expect(cliApproveRefused(open.ctx, LINK, SPEC)).rejects.toThrow(
+      'could answer a request that the phone had closed'
+    )
+  })
+
   it('says how a wallet differs from what was shared', () => {
     requireShared('the wallet', { canSign: true }, { canSign: true })
     expect(() => {
@@ -313,6 +359,31 @@ describe("the phone's side of a share", () => {
     expect(await stepsOf(device, openShareHistory)).toContain(
       `tapOn ${SHARED_PILL.id}`
     )
+  })
+
+  it('accepts an offer, or closes its sheet', async () => {
+    const offer = makeFakeDevice({ screen: ['^Accept$', RECEIVED_TITLE] })
+    expect(await stepsOf(offer, acceptOffer)).toEqual([
+      'tapOn ^Accept$',
+      `assertVisible ${RECEIVED_TITLE}`,
+      'waitForAnimationToEnd'
+    ])
+    const sheet = makeFakeDevice({ screen: ['modal-close-button'] })
+    expect(
+      await stepsOf(sheet, async ctx => {
+        await closeSheet(ctx, ACCEPT_TITLE)
+      })
+    ).toContain('tapOn modal-close-button')
+  })
+
+  it('has the phone ask for wallets', async () => {
+    const device = makeFakeDevice({
+      screen: ['Receive shared wallets', RECEIVE_TITLE]
+    })
+    expect(await stepsOf(device, openReceive)).toEqual([
+      'tapOn Receive shared wallets',
+      `assertVisible ${RECEIVE_TITLE}`
+    ])
   })
 
   it('opens the scanner from the chooser', async () => {

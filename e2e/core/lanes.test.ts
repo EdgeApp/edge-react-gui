@@ -291,10 +291,10 @@ describe('readLanes', () => {
 })
 
 describe("this checkout's lanes.json", () => {
-  it('holds 26 lanes with no problem, and each manifest scenario in one', () => {
+  it('holds 27 lanes with no problem, and each manifest scenario in one', () => {
     expect(checkTree(E2E_DIR, true).problems).toEqual([])
     const { lanes } = readLanes(E2E_DIR)
-    expect(lanes).toHaveLength(26)
+    expect(lanes).toHaveLength(27)
     const manifest: { scenarios: Array<{ id: string }> } = JSON.parse(
       readFileSync(join(E2E_DIR, 'manifest.json'), 'utf8')
     )

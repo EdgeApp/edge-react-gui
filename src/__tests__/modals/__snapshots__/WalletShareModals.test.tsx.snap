@@ -2509,7 +2509,19 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
         </Text>
       </View>
     </View>
-    <RCTScrollView>
+    <RCTScrollView
+      scrollIndicatorInsets={
+        {
+          "right": 1,
+        }
+      }
+      style={
+        {
+          "flexGrow": 0,
+          "flexShrink": 1,
+        }
+      }
+    >
       <View>
         <View
           style={

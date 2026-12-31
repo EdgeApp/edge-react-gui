@@ -228,7 +228,7 @@ export default defineHarness({
     },
 
     async byQr(ctx) {
-      const { bitcoin } = await signInBoth(ctx)
+      const { bitcoin, ethereum } = await signInBoth(ctx)
       const share = await cliRequestShare(ctx)
       const image = await ctx.photoLibrary.add('share', share.uri, 'phone')
       await openShareChooser(ctx, 'phone')
@@ -242,7 +242,7 @@ export default defineHarness({
         expect: [
           { text: BITCOIN.name },
           { text: VIEW_ONLY },
-          { text: ETHEREUM.name, absent: true }
+          { text: SPEND, absent: true }
         ]
       })
       await slideToShare(ctx, 'phone')
@@ -257,6 +257,7 @@ export default defineHarness({
         { canSign, viewOnly },
         { canSign: false, viewOnly: true }
       )
+      await cliRequireNone(ctx, [ethereum])
     },
 
     async cancelled(ctx) {
