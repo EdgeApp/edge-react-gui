@@ -1,8 +1,8 @@
 import type { EdgeCurrencyWallet, EdgeWalletShareSpec } from 'edge-core-js'
 import * as React from 'react'
-import { View } from 'react-native'
+import { type ListRenderItem, View } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
-import { ScrollView } from 'react-native-gesture-handler'
+import { FlatList } from 'react-native-gesture-handler'
 
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useHandler } from '../../hooks/useHandler'
@@ -60,6 +60,16 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
     }
   })
 
+  const renderRow: ListRenderItem<EdgeCurrencyWallet> = useHandler(
+    ({ item, index }) => (
+      <WalletShareSummaryRow
+        wallet={item}
+        mode={modeById.get(item.id) ?? 'viewOnly'}
+        isLast={index === wallets.length - 1}
+      />
+    )
+  )
+
   return (
     <EdgeModal
       bridge={bridge}
@@ -74,19 +84,15 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
       }
       onCancel={handleCancel}
     >
-      <ScrollView
-        style={styles.list}
+      <FlatList
+        data={wallets}
+        // Enough to fill the sheet at once, so it does not grow later:
+        initialNumToRender={20}
+        keyExtractor={keyExtractor}
+        renderItem={renderRow}
         scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
-      >
-        {wallets.map((wallet, index) => (
-          <WalletShareSummaryRow
-            key={wallet.id}
-            wallet={wallet}
-            mode={modeById.get(wallet.id) ?? 'viewOnly'}
-            isLast={index === wallets.length - 1}
-          />
-        ))}
-      </ScrollView>
+        style={styles.list}
+      />
       <View style={styles.footer}>
         <AlertCardUi4
           type="warning"
@@ -113,6 +119,8 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
     </EdgeModal>
   )
 }
+
+const keyExtractor = (wallet: EdgeCurrencyWallet): string => wallet.id
 
 const getStyles = cacheStyles((theme: Theme) => ({
   list: {

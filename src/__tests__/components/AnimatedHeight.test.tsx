@@ -70,6 +70,27 @@ describe('AnimatedHeight', () => {
     rendered.unmount()
   })
 
+  it('moves to the height it is given, once it is known', () => {
+    const makeElement = (height?: number): React.ReactElement => (
+      <AnimatedHeight height={height}>
+        <Text>Content</Text>
+      </AnimatedHeight>
+    )
+    const rendered = render(makeElement())
+    wait(20)
+    expect(getHeight(rendered)).toBeUndefined()
+    rendered.rerender(makeElement(100))
+    wait(20)
+    expect(getHeight(rendered)).toBe(100)
+    rendered.rerender(makeElement(200))
+    wait(150)
+    expect(getHeight(rendered)).toBeGreaterThan(100)
+    expect(getHeight(rendered)).toBeLessThan(200)
+    wait(300)
+    expect(getHeight(rendered)).toBe(200)
+    rendered.unmount()
+  })
+
   it('changes at once when animations are off', () => {
     jest.spyOn(DeviceSettingsActions, 'getDeviceSettings').mockReturnValue({
       ...asDeviceSettings({}),

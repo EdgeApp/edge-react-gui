@@ -1,0 +1,68 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest
+} from '@jest/globals'
+import { makeMemoryDisklet } from 'disklet'
+import type { EdgeAccount } from 'edge-core-js'
+
+import { resetLocalAccountSettingsCache } from '../../actions/LocalSettingsActions'
+import {
+  editWalletShareNickname,
+  ensureWalletShareNickname,
+  getWalletShareNickname
+} from '../../actions/WalletShareNickname'
+import { Airship } from '../../components/services/AirshipInstance'
+
+describe('wallet share nickname', () => {
+  let account: EdgeAccount
+  /** What the user enters each time, where undefined closes the prompt. */
+  let entries: Array<string | undefined>
+  let initialValues: string[]
+
+  beforeEach(() => {
+    resetLocalAccountSettingsCache()
+    const fakeAccount: any = { localDisklet: makeMemoryDisklet() }
+    account = fakeAccount
+    entries = []
+    initialValues = []
+    jest.spyOn(Airship, 'show').mockImplementation(async (render: any) => {
+      initialValues.push(render({}).props.initialValue)
+      return entries.shift()
+    })
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  it('is asked for once, and then remembered', async () => {
+    entries = [' Alice ']
+    expect(await ensureWalletShareNickname(account)).toBe('Alice')
+    expect(await ensureWalletShareNickname(account)).toBe('Alice')
+    expect(await getWalletShareNickname(account)).toBe('Alice')
+    expect(initialValues).toEqual([''])
+  })
+
+  it('can be edited', async () => {
+    entries = ['Alice', 'Alicia']
+    await ensureWalletShareNickname(account)
+    expect(await editWalletShareNickname(account, 'Alice')).toBe('Alicia')
+    expect(await ensureWalletShareNickname(account)).toBe('Alicia')
+    expect(initialValues).toEqual(['', 'Alice'])
+  })
+
+  it('stays as it was when the user backs out', async () => {
+    entries = [undefined, 'Alice', undefined, '  ']
+    expect(await ensureWalletShareNickname(account)).toBeUndefined()
+    expect(await getWalletShareNickname(account)).toBe('')
+
+    await ensureWalletShareNickname(account)
+    expect(await editWalletShareNickname(account, 'Alice')).toBeUndefined()
+    expect(await editWalletShareNickname(account, 'Alice')).toBeUndefined()
+    expect(await getWalletShareNickname(account)).toBe('Alice')
+  })
+})

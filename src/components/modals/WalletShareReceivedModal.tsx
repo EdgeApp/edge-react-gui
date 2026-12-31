@@ -1,7 +1,8 @@
 import type { EdgeCurrencyWallet, EdgeWalletShareMode } from 'edge-core-js'
 import * as React from 'react'
+import type { ListRenderItem } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
-import { ScrollView } from 'react-native-gesture-handler'
+import { FlatList } from 'react-native-gesture-handler'
 
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useHandler } from '../../hooks/useHandler'
@@ -43,6 +44,16 @@ export const WalletShareReceivedModal: React.FC<Props> = props => {
     bridge.resolve()
   })
 
+  const renderRow: ListRenderItem<ReceivedWalletEntry> = useHandler(
+    ({ item, index }) => (
+      <WalletShareSummaryRow
+        wallet={item.wallet}
+        mode={item.mode}
+        isLast={index === entries.length - 1}
+      />
+    )
+  )
+
   return (
     <EdgeModal
       bridge={bridge}
@@ -65,25 +76,23 @@ export const WalletShareReceivedModal: React.FC<Props> = props => {
       }
       onCancel={handleClose}
     >
-      <ScrollView
-        style={styles.list}
+      <FlatList
+        data={entries}
+        // Enough to fill the sheet at once, so it does not grow later:
+        initialNumToRender={20}
+        keyExtractor={keyExtractor}
+        renderItem={renderRow}
         scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
-      >
-        {entries.map((entry, index) => (
-          <WalletShareSummaryRow
-            key={entry.wallet.id}
-            wallet={entry.wallet}
-            mode={entry.mode}
-            isLast={index === entries.length - 1}
-          />
-        ))}
-      </ScrollView>
+        style={styles.list}
+      />
       <ModalButtons
         primary={{ label: lstrings.string_ok, onPress: handleClose }}
       />
     </EdgeModal>
   )
 }
+
+const keyExtractor = (entry: ReceivedWalletEntry): string => entry.wallet.id
 
 const getStyles = cacheStyles((theme: Theme) => ({
   list: {

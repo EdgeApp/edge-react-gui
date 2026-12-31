@@ -7,7 +7,6 @@ import type {
 import * as React from 'react'
 
 import { ButtonsModal } from '../components/modals/ButtonsModal'
-import { ScanModal } from '../components/modals/ScanModal'
 import {
   type WalletShareChoice,
   WalletShareChooserModal
@@ -26,7 +25,9 @@ import {
   showToastSpinner
 } from '../components/services/AirshipInstance'
 import { lstrings } from '../locales/strings'
+import type { Dispatch } from '../types/reduxTypes'
 import { parseDeepLink } from '../util/DeepLinkParser'
+import { showScanModal } from './ScanActions'
 import {
   editWalletShareNickname,
   ensureWalletShareNickname
@@ -39,7 +40,10 @@ import {
  * The nickname is asked for once and remembered, so the chooser is the first
  * thing a returning user sees.
  */
-export async function startWalletShare(account: EdgeAccount): Promise<void> {
+export async function startWalletShare(
+  account: EdgeAccount,
+  dispatch: Dispatch
+): Promise<void> {
   let nickname: string | undefined = await ensureWalletShareNickname(account)
   if (nickname == null) return
 
@@ -62,7 +66,7 @@ export async function startWalletShare(account: EdgeAccount): Promise<void> {
       nickname = (await editWalletShareNickname(account, name)) ?? name
       continue
     }
-    if (choice === 'share') await scanForWalletShare(account, name)
+    if (choice === 'share') await scanForWalletShare(account, dispatch, name)
     else if (choice === 'receive') await receiveSharedWallets(account)
     return
   }
@@ -74,17 +78,17 @@ export async function startWalletShare(account: EdgeAccount): Promise<void> {
  */
 async function scanForWalletShare(
   account: EdgeAccount,
+  dispatch: Dispatch,
   nickname: string
 ): Promise<void> {
-  const result = await Airship.show<string | undefined>(bridge => (
-    <ScanModal
-      bridge={bridge}
-      scanModalTitle={lstrings.wallet_share_scan_title}
-      textModalTitle={lstrings.wallet_share_scan_text_title}
-      textModalHint={lstrings.wallet_share_scan_text_hint}
-      textModalAutoFocus
-    />
-  ))
+  const result = await dispatch(
+    showScanModal({
+      scanModalTitle: lstrings.wallet_share_scan_title,
+      textModalTitle: lstrings.wallet_share_scan_text_title,
+      textModalHint: lstrings.wallet_share_scan_text_hint,
+      textModalAutoFocus: true
+    })
+  )
   if (result == null) return
 
   let link
@@ -184,9 +188,9 @@ export async function receiveSharedWallets(
     const rename = await awaitPendingShare(account, pending, true, nickname)
     if (rename == null) return
 
-    await pending.cancelRequest().catch(() => {
-      // The lobby expires on its own; nothing to do if closing it fails.
-    })
+    // Close the old lobby in the background, so a slow network does not hold
+    // up the editor. The lobby expires on its own if this fails:
+    pending.cancelRequest().catch(() => {})
     nickname = (await editWalletShareNickname(account, nickname)) ?? nickname
   }
 }
