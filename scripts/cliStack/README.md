@@ -90,7 +90,7 @@ What `ctx` offers:
 | `ctx.secrets.makePin()` | A PIN. It is hidden and searched for only as a `pin` field or after `pin=`, so never make it the `actual` or `expected` of a check. |
 | `ctx.secrets.remember(kind, value)` | Hides a secret the suite cannot know by itself, such as a part cut out of an answer. |
 | `ctx.sleep(ms)` | A wait that ends at once on Ctrl-C, which a plain timer does not. |
-| `ctx.check`, `equal`, `succeeded`, `refused`, `poll` | The checks. Give `refused` the text the message must have too when the code is `INTERNAL_ERROR`, which any fault in the engine answers. `poll` looks again for up to 90 seconds, for a change made on another device: call `sync` or `wallet-sync` in its `look`. |
+| `ctx.check`, `equal`, `succeeded`, `refused`, `poll` | The checks. Give `refused` the text the message must have too when the code is `INTERNAL_ERROR`, which any fault in the engine answers. `poll` looks again for up to 90 seconds, for a change made on another device: call `sync` or `wallet-sync` in its `look`. The core syncs by itself every 30 seconds, so only a few looks, set by `looks`, prove those commands, as in `groups/walletData.ts`. On a slow computer even two looks can outlast those 30 seconds, and one change then proves little: have several changes each arrive within them. `sync` does not show a wallet archived or restored elsewhere: see `listingReaches` in `groups/wallets.ts`. |
 | `ctx.knownBug(url, symptom, checks)` | Checks that a filed product bug makes fail. It fails once they pass. |
 | `ctx.proved(command)` | For a command that does not exit 0 when it works. |
 | `device.ok(args)`, `read(args, cleaner)`, `run(args)` | A command that must succeed, the same with its answer cleaned, and one that may be refused. |
