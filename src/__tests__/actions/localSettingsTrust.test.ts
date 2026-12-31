@@ -3,6 +3,7 @@ import type { EdgeAccount } from 'edge-core-js'
 
 import {
   getLocalAccountSettings,
+  hasCachedLocalSettings,
   resetLocalAccountSettingsCache,
   updateLocalAccountSettings
 } from '../../actions/LocalSettingsActions'
@@ -339,6 +340,40 @@ describe('settings trust', () => {
     expect(savedSettings(files).developerModeOn).toBe(true)
     const next = await getLocalAccountSettings(nextAccount)
     expect(next.developerModeOn).toBe(false)
+  })
+
+  it('answers a second account from its own file, with no logout', async () => {
+    // Two logins overlap: the first has cached its settings and is still
+    // loading when the second reads and changes its own.
+    const files = settingsFiles({ developerModeOn: true })
+    const otherFiles = settingsFiles({ isAccountBalanceVisible: false })
+    const account = makeFakeDiskletAccount({ localFiles: files })
+    const other = makeFakeDiskletAccount({
+      localFiles: otherFiles,
+      rootLoginId: 'root456'
+    })
+    await getLocalAccountSettings(account)
+
+    expect(await getLocalAccountSettings(other)).toMatchObject({
+      developerModeOn: false,
+      isAccountBalanceVisible: false
+    })
+    await updateLocalAccountSettings(other, turnOffSpamFilter)
+    expect(savedSettings(otherFiles)).toMatchObject({
+      developerModeOn: false,
+      isAccountBalanceVisible: false,
+      spamFilterOn: false
+    })
+
+    // And the first account's cache is still its own:
+    expect(hasCachedLocalSettings(account)).toBe(true)
+    expect(hasCachedLocalSettings(other)).toBe(false)
+    await updateLocalAccountSettings(account, latest => latest)
+    expect(savedSettings(files)).toMatchObject({
+      developerModeOn: true,
+      isAccountBalanceVisible: true,
+      spamFilterOn: true
+    })
   })
 
   it('waits for a change that is still being settled', async () => {
