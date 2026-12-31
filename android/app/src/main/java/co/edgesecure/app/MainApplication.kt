@@ -35,6 +35,8 @@ class MainApplication :
         // example:
         // packages.add(new MyReactNativePackage());
         val packages = PackageList(this).packages
+        // First, since React Native takes the first text field it is offered:
+        packages.add(0, EdgeTextInputPackage())
         packages.add(EdgeAttestationPackage())
         packages.add(EdgeApiSignerPackage())
         packages.add(EdgeClipboardPackage())

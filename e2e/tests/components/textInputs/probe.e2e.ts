@@ -466,6 +466,112 @@ export default defineHarness({
       })
     },
 
+    // Taps each field's microphone. Never agrees to anything: it only reads
+    // what came up, and goes back.
+    async refuse(ctx) {
+      const { attempt, device, height, save } = makeProbe(ctx, 'refuse')
+      const ids = [
+        'micControl',
+        'micVoiceInput',
+        'micNm',
+        'micGoogle',
+        'micPlain',
+        'appFilledPassword',
+        'micControl'
+      ]
+      for (const [index, id] of ids.entries()) {
+        const what = `${index}-${id}`
+        await attempt(what, async () => {
+          await launchComponent(ctx, TEXT_INPUTS_FIXTURE, 'phone')
+          await bring(ctx, id)
+          await tapFirm(device, { id: `${id}.textInput` })
+          await pause(1800)
+          const mic = flat(await device.hierarchy()).find(
+            n => n.bounds != null && /Samsung voice input/.test(n.text ?? '')
+          )
+          if (mic?.bounds == null) throw new Error('no microphone node')
+          const { x, y, width, height: h } = mic.bounds
+          await device.tapOn({
+            point: `${Math.round(x + width / 2)}, ${Math.round(y + h / 2)}`
+          })
+          await pause(2500)
+          const texts = flat(await device.hierarchy()).flatMap(n =>
+            n.text ? [n.text] : []
+          )
+          const notice = texts.some(text => /Privacy Notice/.test(text))
+          const app = await device.foregroundApp()
+          writeFileSync(
+            join(ctx.runDir, `refuse-${what}.png`),
+            await device.screenshot()
+          )
+          save({ what, mic: mic.bounds, notice, app, keyboard: await height(), texts })
+          ctx.log(`PROBE ${what}: notice=${String(notice)} front=${app ?? '?'}`)
+          for (let back = 0; back < 3; ++back) {
+            const front = await device.foregroundApp()
+            if (front === ctx.app('phone')) break
+            await device.back()
+            await pause(1200)
+          }
+        })
+      }
+    },
+
+    // One field keeps its focus while its password is shown and hidden. Taps
+    // the microphone in each state, and agrees to nothing.
+    async switching(ctx) {
+      const { attempt, device, height, look, save } = makeProbe(ctx, 'switching')
+      const tapMic = async (what: string): Promise<void> => {
+        const field = findInHierarchy(await device.hierarchy(), {
+          id: 'appFilledPassword.textInput'
+        })
+        const mic = flat(await device.hierarchy()).find(
+          n => n.bounds != null && /Samsung voice input/.test(n.text ?? '')
+        )
+        writeFileSync(
+          join(ctx.runDir, `switching-${what}-typed.png`),
+          await device.screenshot()
+        )
+        if (mic?.bounds == null) throw new Error('no microphone node')
+        const { x, y, width, height: h } = mic.bounds
+        await device.tapOn({
+          point: `${Math.round(x + width / 2)}, ${Math.round(y + h / 2)}`
+        })
+        await pause(2500)
+        const texts = flat(await device.hierarchy()).flatMap(n =>
+          n.text ? [n.text] : []
+        )
+        const notice = texts.some(text => /Privacy Notice/.test(text))
+        save({ what, focused: field?.focused, notice, keyboard: await height() })
+        ctx.log(`PROBE ${what}: notice=${String(notice)} focused=${String(field?.focused)}`)
+        for (let back = 0; back < 3; ++back) {
+          if ((await device.foregroundApp()) === ctx.app('phone')) break
+          await device.back()
+          await pause(1200)
+        }
+      }
+      await attempt('password', async () => {
+        await launchComponent(ctx, TEXT_INPUTS_FIXTURE, 'phone')
+        await bring(ctx, 'appFilledPassword')
+        await tapFirm(device, { id: 'appFilledPassword.textInput' })
+        await device.inputText({ text: 'abc', keyPress: true })
+        await pause(1500)
+        for (const what of ['hidden', 'shown', 'hidden-2', 'shown-2', 'hidden-3', 'shown-3']) {
+          if (what !== 'hidden') {
+            await tapFirm(device, { id: 'appFilledPassword.eyeIcon' })
+            await pause(1500)
+          }
+          await tapMic(what)
+        }
+      })
+      for (const id of ['micControl', 'appFilled']) {
+        await attempt(`look-${id}`, async () => {
+          await launchComponent(ctx, TEXT_INPUTS_FIXTURE, 'phone')
+          await bring(ctx, id)
+          await look(id, id)
+        })
+      }
+    },
+
     async focusNotes(ctx) {
       const { attempt, tapping } = makeProbe(ctx, 'focusNotes')
       const open = await openNotesScene(ctx)

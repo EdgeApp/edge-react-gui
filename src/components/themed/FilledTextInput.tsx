@@ -294,6 +294,24 @@ export const FilledTextInput = React.forwardRef<
     setHidePassword(!hidePassword)
   }
 
+  const isPasswordShown = secureTextEntry && !hidePassword
+  const [protectShown, setProtectShown] = React.useState(false)
+  React.useEffect(() => {
+    if (!isAndroid) return
+    if (!isPasswordShown) {
+      setProtectShown(false)
+      return
+    }
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        setProtectShown(true)
+      })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+    }
+  }, [isPasswordShown])
+
   // Imperative methods:
   const inputRef = useAnimatedRef<TextInput>()
   const { getText, reportText, textProgress, textProps } = useTextInputSync(
@@ -504,7 +522,11 @@ export const FilledTextInput = React.forwardRef<
               accessible
               editable={!disabled}
               ref={inputRef}
-              keyboardType={keyboardType}
+              keyboardType={
+                isPasswordShown && protectShown
+                  ? 'visible-password'
+                  : keyboardType
+              }
               returnKeyType={returnKeyType}
               accessibilityState={{ disabled }}
               autoFocus={autoFocus}
