@@ -183,20 +183,17 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   // Its own padding holds its content above the keyboard, on the UI thread, so
   // the scene behind never shows between the two. An iPhone's layer animates
   // by itself.
-  const { height: keyboardOffset } = useReanimatedKeyboardAnimation()
+  const { height, progress } = useReanimatedKeyboardAnimation()
   const footPadding = scroll ? 0 : halfRem // Ignore padding on bottom for scrollable content so we don't have a cutoff gap when scrolling content
   const insetBottom = insets.bottom
   const androidFootStyle = useAnimatedStyle(() => {
-    // This height is negative, and counts the navigation bar that the keyboard
-    // covers. The content rests that much lower, so leave the bar out:
-    const keyboardHeight = -keyboardOffset.value - insetBottom
+    // The content rests on the navigation bar, and then one such bar below the
+    // keyboard's top edge. It goes from one to the other in step with the
+    // keyboard, whose height is negative here:
+    const foot = -height.value + insetBottom * (1 - 2 * progress.value)
     return {
       marginBottom: -safeAreaGap - dragSlop,
-      paddingBottom:
-        safeAreaGap +
-        dragSlop +
-        Math.max(insetBottom, keyboardHeight) +
-        footPadding
+      paddingBottom: safeAreaGap + dragSlop + foot + footPadding
     }
   }, [dragSlop, footPadding, insetBottom])
 

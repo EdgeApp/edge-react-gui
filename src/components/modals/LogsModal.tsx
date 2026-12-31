@@ -1,5 +1,6 @@
 import * as React from 'react'
 import {
+  Keyboard,
   type LayoutChangeEvent,
   Platform,
   StyleSheet,
@@ -7,7 +8,7 @@ import {
 } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 import RNFS from 'react-native-fs'
-import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
+import { useKeyboardHandler } from 'react-native-keyboard-controller'
 import Animated, {
   useAnimatedStyle,
   useSharedValue
@@ -45,7 +46,20 @@ export const LogsModal: React.FC<Props> = props => {
 
   // The directions make room for the keyboard. They go and come back with it,
   // frame by frame like the sheet's foot, so what is below them moves along:
-  const { progress } = useReanimatedKeyboardAnimation()
+  const progress = useSharedValue(Keyboard.isVisible() ? 1 : 0)
+  useKeyboardHandler(
+    {
+      onMove(event) {
+        'worklet'
+        progress.value = event.progress
+      },
+      onEnd(event) {
+        'worklet'
+        progress.value = event.progress
+      }
+    },
+    []
+  )
   const directionsHeight = useSharedValue<number | undefined>(undefined)
   const directionsStyle = useAnimatedStyle(() => {
     const shown = 1 - progress.value

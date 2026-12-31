@@ -10,13 +10,18 @@ import { FakeProviders } from '../../util/fake/FakeProviders'
 
 const NAVIGATION_BAR = 24
 const mockInsets = { top: 40, right: 0, bottom: NAVIGATION_BAR, left: 0 }
-const mockKeyboard = { value: 0 }
+const KEYBOARD = 324
+const mockHeight = { value: 0 }
+const mockProgress = { value: 0 }
 
 jest.mock('react-native-keyboard-controller', () => ({
   KeyboardProvider: async (props: { children: React.ReactNode }) =>
     await props.children,
   useKeyboardHandler: () => {},
-  useReanimatedKeyboardAnimation: () => ({ height: mockKeyboard })
+  useReanimatedKeyboardAnimation: () => ({
+    height: mockHeight,
+    progress: mockProgress
+  })
 }))
 jest.mock('react-native-safe-area-context', () => ({
   ...jest.requireActual<{ default: object }>(
@@ -35,7 +40,8 @@ const stylesAround = (
 ): ViewStyle[] => {
   Platform.OS = os
   // The library's height is negative, and counts the navigation bar:
-  mockKeyboard.value = -keyboard
+  mockHeight.value = -keyboard
+  mockProgress.value = keyboard / KEYBOARD
   const rendered = render(
     <FakeProviders>
       <EdgeModal bridge={fakeAirshipBridge} title="title" scroll={scroll}>
@@ -125,26 +131,31 @@ describe('EdgeModal', () => {
     expect(sheet.marginTop).toBe(mockInsets.top)
   })
 
-  it('follows the keyboard on Android, and never below the navigation bar', () => {
-    const feet = [0, 10, 24, 30, 48, 49, 100, 200, 324].map(height =>
-      contentFoot(height, true)
+  it('rests on the navigation bar, and one bar into the open keyboard, on Android', () => {
+    expect(contentFoot(0, true)).toBe(NAVIGATION_BAR)
+    expect(contentFoot(KEYBOARD, true)).toBe(KEYBOARD - NAVIGATION_BAR)
+  })
+
+  it('moves evenly with the keyboard from its first frame, on Android', () => {
+    const feet = [0, 0.25, 0.5, 0.75, 1].map(part =>
+      contentFoot(part * KEYBOARD, true)
     )
-    expect(feet).toEqual([24, 24, 24, 24, 24, 25, 76, 176, 300])
+    expect(feet).toEqual([24, 93, 162, 231, 300])
   })
 
   it('keeps its padding under content that does not scroll, on Android', () => {
     const extra = contentFoot(0) - contentFoot(0, true)
     expect(extra).toBeGreaterThan(0)
-    expect(contentFoot(324) - contentFoot(324, true)).toBe(extra)
+    expect(contentFoot(KEYBOARD) - contentFoot(324, true)).toBe(extra)
   })
 
   it('reaches past the bottom of the screen at every height, on Android', () => {
-    for (const height of [0, 100, 324]) {
+    for (const height of [0, 100, KEYBOARD]) {
       expect(layOut('android', height).sheet.marginBottom).toBeLessThan(-64)
     }
   })
 
   it('has no frame on iPhone, where the layer moves the sheet', () => {
-    expect(layOut('ios', 324).frame).toBeUndefined()
+    expect(layOut('ios', KEYBOARD).frame).toBeUndefined()
   })
 })

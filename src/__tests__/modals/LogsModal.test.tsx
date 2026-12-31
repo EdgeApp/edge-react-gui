@@ -1,5 +1,10 @@
 import { describe, expect, it, jest } from '@jest/globals'
-import { act, fireEvent, render } from '@testing-library/react-native'
+import {
+  act,
+  fireEvent,
+  render,
+  type RenderResult
+} from '@testing-library/react-native'
 import * as React from 'react'
 import { getAnimatedStyle } from 'react-native-reanimated'
 
@@ -8,14 +13,18 @@ import { LogsModal } from '../../components/modals/LogsModal'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 
-const mockProgress = { value: 0 }
+let mockKeyboardHandler: Record<string, (event: { progress: number }) => void> =
+  {}
 jest.mock('react-native-keyboard-controller', () => ({
   KeyboardProvider: async (props: { children: React.ReactNode }) =>
     await props.children,
-  useKeyboardHandler: () => {},
+  // The modal around this one listens too, for other events:
+  useKeyboardHandler: (handler: typeof mockKeyboardHandler) => {
+    mockKeyboardHandler = { ...mockKeyboardHandler, ...handler }
+  },
   useReanimatedKeyboardAnimation: () => ({
     height: { value: 0 },
-    progress: mockProgress
+    progress: { value: 0 }
   })
 }))
 
@@ -71,58 +80,58 @@ describe('LogsModal', () => {
     rendered.unmount()
   })
 
-  /** The style of the box around the directions, if there is one. */
-  const directionsStyle = (
-    logs: MultiLogOutput,
-    keyboardProgress: number,
-    height?: number
-  ): unknown => {
-    mockProgress.value = keyboardProgress
-    const rendered = render(
+  const open = (logs: MultiLogOutput): RenderResult =>
+    render(
       <FakeProviders initialState={fakeState}>
         <LogsModal bridge={fakeAirshipBridge} logs={logs} />
       </FakeProviders>
     )
-    if (height != null) {
-      fireEvent(rendered.getByTestId('logsDirections.text'), 'layout', {
-        nativeEvent: { layout: { height } }
-      })
+  const directionsOf = (rendered: RenderResult): unknown =>
+    getAnimatedStyle(rendered.getByTestId('logsDirections') as any)
+
+  it('gives its directions their own height until it is measured', () => {
+    const rendered = open(fakeLogs)
+    expect(directionsOf(rendered)).toMatchObject({ height: undefined })
+    rendered.unmount()
+  })
+
+  it('takes its directions away with the keyboard and back, in step', () => {
+    jest.useFakeTimers()
+    const rendered = open(fakeLogs)
+    const settle = (): void => {
       act(() => {
         jest.advanceTimersByTime(50)
       })
     }
-    const box = rendered.queryByTestId('logsDirections')
-    const out = box == null ? undefined : getAnimatedStyle(box as any)
+    fireEvent(rendered.getByTestId('logsDirections.text'), 'layout', {
+      nativeEvent: { layout: { height: 80 } }
+    })
+    settle()
+    expect(directionsOf(rendered)).toMatchObject({ height: 80, opacity: 1 })
+
+    for (const [name, progress] of [
+      ['onMove', 0.5],
+      ['onEnd', 1],
+      ['onMove', 0.25],
+      ['onEnd', 0]
+    ] as const) {
+      mockKeyboardHandler[name]({ progress })
+      settle()
+      expect(directionsOf(rendered)).toMatchObject({
+        height: 80 * (1 - progress),
+        opacity: 1 - progress
+      })
+    }
     rendered.unmount()
-    return out
-  }
-
-  it('gives its directions their own height until it is measured', () => {
-    expect(directionsStyle(fakeLogs, 0)).toMatchObject({ height: undefined })
-  })
-
-  it('takes its directions away with the keyboard, in step', () => {
-    jest.useFakeTimers()
-    expect(directionsStyle(fakeLogs, 0, 80)).toMatchObject({
-      height: 80,
-      opacity: 1
-    })
-    expect(directionsStyle(fakeLogs, 0.5, 80)).toMatchObject({
-      height: 40,
-      opacity: 0.5
-    })
-    expect(directionsStyle(fakeLogs, 1, 80)).toMatchObject({
-      height: 0,
-      opacity: 0
-    })
     jest.useRealTimers()
   })
 
   it('has no directions to move when the logs hold a key', () => {
-    const logs = {
+    const rendered = open({
       ...fakeLogs,
       info: { ...fakeLogs.info, data: '"loginKey"' }
-    }
-    expect(directionsStyle(logs, 0)).toBeUndefined()
+    })
+    expect(rendered.queryByTestId('logsDirections')).toBeNull()
+    rendered.unmount()
   })
 })
