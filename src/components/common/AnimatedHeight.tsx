@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { type LayoutChangeEvent, View } from 'react-native'
+import { type LayoutChangeEvent, View, type ViewStyle } from 'react-native'
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -13,6 +13,15 @@ import { DEFAULT_ANIMATION_DURATION_MS } from './EdgeAnim'
 
 interface Props {
   children: React.ReactNode
+
+  /**
+   * The height to take, for content such as a list, which fills the space it
+   * gets. Pass undefined until it is known. Without this prop, the view
+   * measures its content.
+   */
+  height?: number
+
+  style?: ViewStyle
 }
 
 /**
@@ -20,13 +29,15 @@ interface Props {
  * content grows or shrinks. The height it opens with does not animate.
  */
 export const AnimatedHeight: React.FC<Props> = props => {
-  const { children } = props
+  const { children, height: givenHeight, style } = props
+
+  // The height can be given but not known yet:
+  const isMeasuring = !('height' in props)
 
   const isMeasured = React.useRef(false)
   const height = useSharedValue<number | undefined>(undefined)
 
-  const handleLayout = useHandler((event: LayoutChangeEvent) => {
-    const newHeight = event.nativeEvent.layout.height
+  const setHeight = useHandler((newHeight: number) => {
     if (!isMeasured.current || getDeviceSettings().disableAnimations) {
       height.value = newHeight
     } else {
@@ -38,11 +49,19 @@ export const AnimatedHeight: React.FC<Props> = props => {
     isMeasured.current = true
   })
 
+  const handleLayout = useHandler((event: LayoutChangeEvent) => {
+    setHeight(event.nativeEvent.layout.height)
+  })
+
+  React.useEffect(() => {
+    if (givenHeight != null) setHeight(givenHeight)
+  }, [givenHeight, setHeight])
+
   const heightStyle = useAnimatedStyle(() => ({ height: height.value }))
 
   return (
-    <Animated.View style={[clipStyle, heightStyle]}>
-      <View onLayout={handleLayout}>{children}</View>
+    <Animated.View style={[clipStyle, style, heightStyle]}>
+      {isMeasuring ? <View onLayout={handleLayout}>{children}</View> : children}
     </Animated.View>
   )
 }

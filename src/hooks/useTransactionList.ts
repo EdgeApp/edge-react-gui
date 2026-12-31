@@ -10,6 +10,8 @@ import { useHandler } from './useHandler'
 
 interface Output {
   atEnd: boolean
+  /** The search these transactions answer, which can lag the current one. */
+  searchString: string
   transactions: EdgeTransaction[]
   requestMore: () => void
 }
@@ -51,6 +53,7 @@ export function useTransactionList(
   // and then calls `setOutput` to expose it atomically.
   const [output, setOutput] = React.useState<Omit<Output, 'requestMore'>>({
     atEnd: false,
+    searchString,
     transactions: []
   })
 
@@ -72,6 +75,7 @@ export function useTransactionList(
 
       setOutput({
         atEnd,
+        searchString,
         transactions: mergedTxs
       })
     }
