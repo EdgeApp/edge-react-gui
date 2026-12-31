@@ -6,6 +6,7 @@
 import fs from 'fs'
 import path from 'path'
 
+import { hideLobbyUrls } from '../secretPath'
 import { cliLogsDir, cliRunRoot } from './cliHome'
 import { errorMessage } from './errors'
 import { readRunFileAt, RUN_FILE_NAME } from './runFile'
@@ -195,7 +196,8 @@ export class EngineLogger {
       message,
       ...extra
     })
-    const text = line + '\n'
+    // Core puts the login server's URLs in its messages:
+    const text = hideLobbyUrls(line) + '\n'
     // Nothing is counted that was not written. The `'error'` handler nulls
     // the stream, and counting past that would keep the ceiling climbing on
     // text being discarded, so every further `maxBytes` of dropped lines

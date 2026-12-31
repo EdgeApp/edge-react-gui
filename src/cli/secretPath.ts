@@ -26,6 +26,34 @@ export function isPendingLoginId(segment: string): boolean {
 }
 
 /**
+ * True when the last segment of a path, split the same way as for
+ * `endsInSecret`, is a `lobbyId`. One is only 13 or 14 characters long, so
+ * the engine's log leaves it out rather than shortening it.
+ */
+export function endsInLobbyId(parts: string[]): boolean {
+  const last = parts.length - 1
+  if (parts[last] === '') return false
+  switch (parts[1]) {
+    case 'admin':
+      return (
+        last > 2 &&
+        ['fetch-lobby-request', 'send-lobby-reply'].includes(parts[2])
+      )
+    case 'account':
+      return (
+        last > 3 && ['fetch-lobby', 'approve-login-request'].includes(parts[3])
+      )
+    default:
+      return false
+  }
+}
+
+/** The same text without the lobby ids in the login server's URLs. */
+export function hideLobbyUrls(text: string): string {
+  return text.replace(/(\/v2\/lobby\/)[^\s/?#"\\]+/g, '$1{redacted}')
+}
+
+/**
  * True when the last segment of a path is a secret, given the path split at
  * its slashes, without its query: `['', 'admin', 'repo-get', '<syncKey>']`.
  *
@@ -53,9 +81,7 @@ export function endsInSecret(parts: string[]): boolean {
     case 'admin':
       return last > 2
     case 'account':
-      return (
-        last > 3 && ['fetch-lobby', 'approve-login-request'].includes(parts[3])
-      )
+      return endsInLobbyId(parts)
     case 'pending-edge-login':
       return last > 1 && parts[last] !== 'cancel-request'
     default:
