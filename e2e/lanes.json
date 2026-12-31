@@ -254,6 +254,30 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["navigation/home/shortcuts#everyTile"]
+    },
+    {
+      "id": "LANE34",
+      "name": "components-textInputs",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["components/textInputs/launch#opens"]
+    },
+    {
+      "id": "LANE35",
+      "name": "components-typing-form",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["components/textInputs/typing#appFilled"]
+    },
+    {
+      "id": "LANE36",
+      "name": "components-typing-search",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["components/textInputs/typing#appSimple"]
     }
   ]
 }
