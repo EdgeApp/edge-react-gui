@@ -28,7 +28,8 @@ describe('upgradeCurrencyCodes', () => {
     ['BTC-BTC', 'bitcoin'],
     ['ETH-ETH', 'ethereum'],
     ['BNB-BNB', 'binancesmartchain'],
-    ['POL-POL', 'polygon']
+    ['POL-POL', 'polygon'],
+    ['FIL-FIL', 'filecoin']
   ])('gives only the chain that %s means', (code, pluginId) => {
     expect(upgradeCurrencyCodes(makeLookup(), [code])).toEqual([
       { pluginId, tokenId: null }
@@ -81,7 +82,7 @@ describe('upgradeCurrencyCodes', () => {
 })
 
 describe('the plugins that share a code', () => {
-  it.each(['BTC', 'ETH', 'BNB', 'POL'])('exist for %s', code => {
+  it.each(['BTC', 'ETH', 'BNB', 'POL', 'FIL'])('exist for %s', code => {
     const known = Object.keys(
       buildCurrencyPlugins({ corePlugins: {}, swapPlugins: {} })
     )

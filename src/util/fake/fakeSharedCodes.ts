@@ -20,6 +20,7 @@ export const SHARED_CODES: Record<string, string[]> = {
   POL: ['amoy', 'polygon'],
   BNB: ['binancesmartchain', 'opbnb', 'binance'],
   BTC: ['botanix', 'bitcoin'],
+  FIL: ['filecoinfevm', 'filecoin'],
   RUNE: ['thorchainrune', 'thorchainrunestagenet']
 }
 

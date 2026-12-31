@@ -5,14 +5,14 @@ import type { CurrencyConfigMap } from './utils'
  * The chain a code means when several chains use it for their own coin.
  * A code that is not here means the first loaded chain that has it, in the order
  * the plugin packages export them. So a shared code needs an entry when its
- * first chain is not the one meant. `FIL` is undecided: with no entry, it gives
- * Filecoin FEVM ahead of Filecoin when both are loaded.
+ * first chain is not the one meant.
  */
 export const CHAIN_CODE_PLUGIN_IDS: Record<string, string> = {
   // Already the first; the entry keeps it so if the packages' order changes:
   BNB: 'binancesmartchain',
   BTC: 'bitcoin',
   ETH: 'ethereum',
+  FIL: 'filecoin',
   POL: 'polygon'
 }
 

@@ -21,6 +21,8 @@
 - fixed: Letters lost while typing fast in search fields on Android
 - fixed: Letters lost while typing fast in form fields
 - fixed: Address request links that ask for BTC, ETH or POL offer Bitcoin, Ethereum or Polygon wallets, instead of another chain's or none
+- fixed: Address request links that ask for FIL, and partner web pages that ask for FIL-FIL, offer Filecoin wallets, instead of Filecoin FEVM's
+- fixed: A new account from a referral that names FIL starts with Filecoin selected, instead of Filecoin FEVM
 - fixed: Partner web pages that ask for a chain and token, such as ETH-USDC or BTC-BTC, are offered that chain's wallets, instead of another chain's or none
 - fixed: Partner web pages that ask only for BNB or POL are offered BNB Smart Chain or Polygon wallets, instead of none of the user's wallets
 - changed: Partner web pages that ask only for assets the app does not have get an error, instead of a wallet picker
