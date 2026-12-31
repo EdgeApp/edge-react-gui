@@ -1,0 +1,45 @@
+/**
+ * Which request paths end in a secret.
+ *
+ * Shared by the client, whose messages show the path of a request that
+ * failed, and the engine, whose log does: a route that takes a secret as its
+ * positional goes here once, and both hide it.
+ */
+
+/**
+ * True when the last segment of a path is a secret, given the path split at
+ * its slashes, without its query: `['', 'admin', 'repo-get', '<syncKey>']`.
+ *
+ * The admin routes carry their secret in the path, not the query: five of
+ * them take a `syncKey` as the positional, two a `lobbyId` and one an
+ * `objectId`. A `syncKey` with its `dataKey` is full offline read of an
+ * account repo.
+ *
+ * The *last* segment, not segment 3: `routePath` appends the positional
+ * after the whole command path, and `admin-lobby-handle-delete` is
+ * `/admin/lobby-handle/delete/{objectId}`, two segments of command, so
+ * segment 3 is the literal word `delete`. An admin route with no
+ * positional is `/admin/<command>`, which is why the length test is for a
+ * fourth segment; a future two-segment command with no positional loses
+ * the tail of its own name to this and keeps enough to correlate, which is
+ * the safe direction for a rule about credentials.
+ *
+ * Two account routes take a `lobbyId` the same way, and a `pendingId` is
+ * all it takes to collect the session of a QR login once it is approved.
+ */
+export function endsInSecret(parts: string[]): boolean {
+  const last = parts.length - 1
+  if (parts[last] === '') return false
+  switch (parts[1]) {
+    case 'admin':
+      return last > 2
+    case 'account':
+      return (
+        last > 3 && ['fetch-lobby', 'approve-login-request'].includes(parts[3])
+      )
+    case 'pending-edge-login':
+      return last > 1 && parts[last] !== 'cancel-request'
+    default:
+      return false
+  }
+}
