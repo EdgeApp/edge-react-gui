@@ -96,6 +96,8 @@ describe('redactUrl', () => {
     // not be the thing that fails.
     expect(redactUrl('/account')).toBe('/account')
     expect(redactUrl('/account/')).toBe('/account/')
+    // Nor must an escape that does not decode:
+    expect(redactUrl('/object/%zz')).toBe('/object/%zz')
   })
 })
 
