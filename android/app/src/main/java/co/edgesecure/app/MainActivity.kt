@@ -3,6 +3,9 @@ package co.edgesecure.app
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
@@ -44,6 +47,40 @@ class MainActivity : ReactActivity() {
     // Lock the app to portrait mode:
     if (resources.getBoolean(R.bool.portrait_only)) {
       requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+
+    probeMicrophone()
+  }
+
+  // Throwaway probe: asks the keyboard for no microphone, one way a field.
+  private fun probeMicrophone() {
+    val requests =
+      mapOf(
+        "micVoiceInput" to "disableVoiceInput=true",
+        "micVoice" to "disableVoice=true",
+        "micNm" to "nm",
+        "micGoogle" to "com.google.android.inputmethod.latin.noMicrophoneKey",
+        "micAll" to
+          "disableVoiceInput=true;disableVoice=true;nm," +
+          "com.google.android.inputmethod.latin.noMicrophoneKey",
+        "micPlain" to "disableVoiceInput=true"
+      )
+    window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, view ->
+      if (view !is EditText) return@addOnGlobalFocusChangeListener
+      val testId = view.getTag(com.facebook.react.R.id.react_test_id) as? String
+      val id = testId?.removeSuffix(".textInput") ?: return@addOnGlobalFocusChangeListener
+      if (!id.startsWith("mic")) return@addOnGlobalFocusChangeListener
+      requests[id]?.let { view.privateImeOptions = it }
+      if (id == "micNoLearn" || id == "micAll") {
+        view.imeOptions =
+          view.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+      }
+      val manager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+      manager.restartInput(view)
+      android.util.Log.i(
+        "EdgeMicProbe",
+        "$id private=${view.privateImeOptions} ime=${view.imeOptions} type=${view.inputType}"
+      )
     }
   }
 

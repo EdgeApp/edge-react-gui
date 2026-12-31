@@ -250,7 +250,15 @@ export default defineHarness({
         'appFilledPassword',
         'loginFilled',
         'probeCorrect',
-        'probeNoClass'
+        'probeNoClass',
+        'micControl',
+        'micVoiceInput',
+        'micVoice',
+        'micNm',
+        'micGoogle',
+        'micNoLearn',
+        'micAll',
+        'micPlain'
       ]
       const here = (process.env.PROBE_SECTIONS ?? all.join()).split(',')
       for (const id of here) {

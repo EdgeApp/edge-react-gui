@@ -58,6 +58,7 @@ export type Machine = Pick<
   | 'id'
   | 'state'
   | 'reason'
+  | 'diskGb'
   | 'region'
   | 'purpose'
   | 'labels'
@@ -75,6 +76,7 @@ export type MachineRequest = Pick<
   | 'fromSnapshot'
   | 'minCores'
   | 'minMemoryGb'
+  | 'minDiskGb'
   | 'ttlMinutes'
   | 'purpose'
   | 'labels'
@@ -92,7 +94,15 @@ export type AddressPair = Pick<
 /** A snapshot, by id and by the name of a live one (the fields the runner reads). */
 export type Snapshot = Pick<
   MasonSnapshot,
-  'id' | 'name' | 'machine' | 'region' | 'regions' | 'state' | 'mode' | 'reason'
+  | 'id'
+  | 'name'
+  | 'machine'
+  | 'region'
+  | 'regions'
+  | 'state'
+  | 'mode'
+  | 'reason'
+  | 'minDiskGb'
 >
 
 /** How many times a read is asked again, and the pause between. */

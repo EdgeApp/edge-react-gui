@@ -175,6 +175,29 @@ const ProbeNoClassField: React.FC<AppFieldProps> = props => {
   )
 }
 
+const MicProtectedField: React.FC<FieldProps> = props => (
+  <FilledTextInput
+    horizontalRem={1}
+    verticalRem={0.5}
+    keyboardType="visible-password"
+    placeholder="Type here"
+    testID={props.id}
+    value={props.text}
+    onChangeText={props.onChangeText}
+  />
+)
+
+const MicPlainField: React.FC<FieldProps> = props => (
+  <FilledTextInput
+    horizontalRem={1}
+    verticalRem={0.5}
+    placeholder="Type here"
+    testID={props.id}
+    value={props.text}
+    onChangeText={props.onChangeText}
+  />
+)
+
 const LoginSimpleField: React.FC<FieldProps> = props => (
   <LoginSimpleTextInput
     horizontal={1}
@@ -203,6 +226,18 @@ const LoginFilledField: React.FC<FieldProps> = props => (
 // reach it, and none may contain the word "Error", which a checkpoint takes for
 // a failure:
 const sections: Section[] = [
+  { id: 'micControl', title: 'Probe micControl', Field: MicProtectedField },
+  {
+    id: 'micVoiceInput',
+    title: 'Probe micVoiceInput',
+    Field: MicProtectedField
+  },
+  { id: 'micVoice', title: 'Probe micVoice', Field: MicProtectedField },
+  { id: 'micNm', title: 'Probe micNm', Field: MicProtectedField },
+  { id: 'micGoogle', title: 'Probe micGoogle', Field: MicProtectedField },
+  { id: 'micNoLearn', title: 'Probe micNoLearn', Field: MicProtectedField },
+  { id: 'micAll', title: 'Probe micAll', Field: MicProtectedField },
+  { id: 'micPlain', title: 'Probe micPlain', Field: MicPlainField },
   { id: 'appSimple', title: 'App search field', Field: AppSimpleField },
   { id: 'appFilled', title: 'App form field', Field: AppFilledField },
   {
