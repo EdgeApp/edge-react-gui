@@ -1,10 +1,14 @@
 import type { EdgeAccount } from 'edge-core-js'
 import * as React from 'react'
+import { Keyboard } from 'react-native'
 
 import { TextInputModal } from '../components/modals/TextInputModal'
 import { Airship } from '../components/services/AirshipInstance'
 import { lstrings } from '../locales/strings'
 import { getLocalAccountSettings, writeNickname } from './LocalSettingsActions'
+
+/** Longer than any keyboard takes to close. */
+const KEYBOARD_HIDE_MS = 1000
 
 /**
  * The name this device shows the other party when sharing wallets.
@@ -17,6 +21,34 @@ export async function getWalletShareNickname(
 ): Promise<string> {
   const settings = await getLocalAccountSettings(account)
   return settings.nickname
+}
+
+/**
+ * Lets go of the text field of a modal that has just answered.
+ *
+ * Android hands the focus of a field that goes away to the next one it finds,
+ * which can be the search bar of the wallet list behind, and that opens the
+ * search. A modal answers before it slides out, so this comes in time.
+ *
+ * Resolves once the keyboard is gone. A modal that opens while the keyboard
+ * closes takes it to be open, and then stops short of the screen's bottom.
+ */
+export async function releaseFocus(): Promise<void> {
+  if (!Keyboard.isVisible()) {
+    Keyboard.dismiss()
+    return
+  }
+  await new Promise<void>(resolve => {
+    const finish = (): void => {
+      clearTimeout(timer)
+      subscription.remove()
+      resolve()
+    }
+    const subscription = Keyboard.addListener('keyboardDidHide', finish)
+    // The next step has to come, even if the system never reports this:
+    const timer = setTimeout(finish, KEYBOARD_HIDE_MS)
+    Keyboard.dismiss()
+  })
 }
 
 /**
@@ -43,6 +75,7 @@ export async function editWalletShareNickname(
       maxLength={64}
     />
   ))
+  await releaseFocus()
   if (entered == null) return undefined
 
   const nickname = entered.trim()
