@@ -3,7 +3,6 @@ import { asMaybe } from 'cleaners'
 import {
   asMaybeInsufficientFundsError,
   asMaybeNoAmountSpecifiedError,
-  asMaybePendingFundsError,
   asMaybeSwapCurrencyError,
   type EdgeAccount,
   type EdgeAddress,
@@ -53,6 +52,7 @@ import { formatFiatString } from '../../hooks/useFiatText'
 import { useHandler } from '../../hooks/useHandler'
 import { useIconColor } from '../../hooks/useIconColor'
 import { useMount } from '../../hooks/useMount'
+import { usePendingTxWarning } from '../../hooks/usePendingTxWarning'
 import { useUnmount } from '../../hooks/useUnmount'
 import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
@@ -124,6 +124,7 @@ import {
   parseOwnNetworkPayment,
   peekPaymentUri
 } from '../../util/paymentUri'
+import { isPendingTransactionError } from '../../util/pendingTransactions'
 import {
   disableAssetsCover,
   getStealthDisableAssets,
@@ -135,7 +136,10 @@ import {
   getSendSwapMode,
   makeSwapConversionValues
 } from '../../util/swapConversionValues'
-import { processSwapQuoteError } from '../../util/swapErrorDisplay'
+import {
+  getPendingFundsMessage,
+  processSwapQuoteError
+} from '../../util/swapErrorDisplay'
 import { logEvent } from '../../util/tracking'
 import {
   convertTransactionFeeToDisplayFee,
@@ -369,7 +373,6 @@ const SendComponent: React.FC<Props> = props => {
   const [lastAddressEntryMethod, setLastAddressEntryMethod] = useState<
     AddressEntryMethod | undefined
   >(undefined)
-  const [hasPendingTx, setHasPendingTx] = useState<boolean>(false)
   // Once a broadcast has been attempted, the confirm slider never re-arms on
   // this scene, whether the broadcast reported success or failure. A failure
   // report does not prove the transaction is absent from the network, and a
@@ -863,85 +866,12 @@ const SendComponent: React.FC<Props> = props => {
   /** The floor this send must clear for the route it would actually take. */
   const belowActiveFloor = stealth ? belowPrivateFloor : belowStandardFloor
 
-  const updatePendingTxState = React.useCallback(async (): Promise<void> => {
-    if (coreWallet == null || !isEvmWallet(coreWallet)) {
-      setHasPendingTx(false)
-      return
-    }
-
-    try {
-      const transactions = await coreWallet.getTransactions({ tokenId })
-      const hasPending = transactions.some(tx => {
-        if (tx.tokenId !== tokenId) return false
-        if (!tx.isSend) return false
-        if (
-          tx.confirmations === 'unconfirmed' ||
-          (typeof tx.confirmations === 'number' && tx.confirmations === 0)
-        ) {
-          return true
-        }
-        return false
-      })
-      setHasPendingTx(hasPending)
-    } catch (err: unknown) {
-      console.warn('Error checking for pending transactions:', err)
-      setHasPendingTx(false)
-    }
-  }, [coreWallet, tokenId])
-
-  React.useEffect(() => {
-    if (coreWallet == null || !isEvmWallet(coreWallet)) {
-      setHasPendingTx(false)
-      return
-    }
-
-    let isMounted = true
-
-    const handleTxUpdate = (txs: EdgeTransaction[]): void => {
-      if (!isMounted) return
-      if (isSendingRef.current) return
-
-      let relevantPending = false
-      for (const tx of txs) {
-        if (tx.tokenId !== tokenId) continue
-        if (!tx.isSend) continue
-        if (
-          tx.confirmations === 'unconfirmed' ||
-          (typeof tx.confirmations === 'number' && tx.confirmations === 0)
-        ) {
-          relevantPending = true
-          break
-        }
-      }
-
-      if (relevantPending) {
-        setHasPendingTx(true)
-      } else {
-        updatePendingTxState().catch((err: unknown) => {
-          console.warn('Error refreshing pending transaction state:', err)
-        })
-      }
-    }
-
-    updatePendingTxState().catch((err: unknown) => {
-      console.warn('Error initializing pending transaction state:', err)
-    })
-
-    const cleanupNew = coreWallet.on('newTransactions', handleTxUpdate)
-    const cleanupChanged = coreWallet.on('transactionsChanged', handleTxUpdate)
-    const cleanupRemoved = coreWallet.on('transactionsRemoved', () => {
-      updatePendingTxState().catch((err: unknown) => {
-        console.warn('Error refreshing pending transaction state:', err)
-      })
-    })
-
-    return () => {
-      isMounted = false
-      cleanupNew()
-      cleanupChanged()
-      cleanupRemoved()
-    }
-  }, [coreWallet, tokenId, updatePendingTxState])
+  // The send is built or quoted again when `settledNonce` goes up:
+  const { hasPendingTx, settledNonce, onSpendRefused } = usePendingTxWarning(
+    coreWallet,
+    tokenId,
+    isSendingRef
+  )
 
   if (initialMount.current) {
     if (hiddenFeaturesMap.scamWarning === false) {
@@ -3479,17 +3409,13 @@ const SendComponent: React.FC<Props> = props => {
           console.log(err)
           const errorCasted =
             err instanceof Error ? err : new Error(String(err))
-          if (asMaybePendingFundsError(err) != null) {
+          const pendingFundsMessage = getPendingFundsMessage(err)
+          if (pendingFundsMessage != null) {
             // The wallet refused the deposit before submitting it, the same
             // refusal the plain-send path re-arms on, so nothing was sent:
             broadcastAttemptedRef.current = false
             setSwapError(
-              new I18nError(
-                lstrings.transaction_failure,
-                errorCasted.message !== ''
-                  ? errorCasted.message
-                  : lstrings.send_funds_not_spendable_error_message
-              )
+              new I18nError(lstrings.transaction_failure, pendingFundsMessage)
             )
           } else {
             logActivity(
@@ -3771,6 +3697,7 @@ const SendComponent: React.FC<Props> = props => {
       } catch (err: unknown) {
         console.log(err)
         const errorCasted = err instanceof Error ? err : new Error(String(err))
+        const pendingFundsMessage = getPendingFundsMessage(err)
         let error = err
 
         if (errorCasted.name === 'ErrorAlgoRecipientNotActivated') {
@@ -3823,7 +3750,7 @@ const SendComponent: React.FC<Props> = props => {
             lstrings.transaction_failure,
             lstrings.transaction_failure_504_message
           )
-        } else if (asMaybePendingFundsError(error) != null) {
+        } else if (pendingFundsMessage != null) {
           // A wallet that was spendable when the transaction was built can
           // still refuse it at broadcast, which the plugin reports this way.
           // The plugin's own text names the reason (syncing, rescanning,
@@ -3834,9 +3761,7 @@ const SendComponent: React.FC<Props> = props => {
           broadcastAttemptedRef.current = false
           error = new I18nError(
             lstrings.transaction_failure,
-            errorCasted.message !== ''
-              ? errorCasted.message
-              : lstrings.send_funds_not_spendable_error_message
+            pendingFundsMessage
           )
         }
 
@@ -4058,31 +3983,25 @@ const SendComponent: React.FC<Props> = props => {
           }
         }
 
-        const isTxPending =
-          error instanceof Error &&
-          error.message === 'Unexpected pending transactions'
+        const isTxPending = isPendingTransactionError(error)
 
         // A wallet whose balance exists but is not spendable yet reports it
         // this way, and the generic error card blames the network for it.
         // Ethereum's pending-transaction case is excluded because it has its
         // own warning card below:
-        const pendingFundsError = isTxPending
+        const pendingFundsMessage = isTxPending
           ? undefined
-          : asMaybePendingFundsError(error)
-        if (pendingFundsError != null) {
+          : getPendingFundsMessage(error)
+        if (pendingFundsMessage != null) {
           error = new I18nError(
             lstrings.transaction_failure,
-            pendingFundsError.message !== ''
-              ? pendingFundsError.message
-              : lstrings.send_funds_not_spendable_error_message
+            pendingFundsMessage
           )
         }
 
-        // Only set hasPendingTx to true when pending tx error occurs;
-        // don't clear it for other errors as it may have been legitimately
-        // set by handleTxUpdate or updatePendingTxState
+        // Other errors say nothing about the pending transaction warning:
         if (isTxPending) {
-          setHasPendingTx(true)
+          onSpendRefused(coreWallet)
         }
 
         // Omit unexpected pending transactions error from being displayed,
@@ -4107,7 +4026,8 @@ const SendComponent: React.FC<Props> = props => {
       walletId,
       pinSpendingLimitsEnabled,
       pinValue,
-      swapSendActive
+      swapSendActive,
+      settledNonce
     ],
     'SendComponent'
   )
@@ -4290,6 +4210,13 @@ const SendComponent: React.FC<Props> = props => {
       } catch (err: unknown) {
         if (generation !== swapQuoteGeneration.current) return
         setSwapQuote(undefined)
+        // The warning card explains this one, and the quote runs again once
+        // the wallet settles:
+        if (isPendingTransactionError(err)) {
+          clearSwapError()
+          onSpendRefused(coreWallet)
+          return
+        }
         // A missing route is a capability of the PAIR, not a transient fault:
         // remember it, degrade to what the provider does offer, and say so.
         // Amount errors (below/above limit) fall through to the error card,
@@ -4395,7 +4322,8 @@ const SendComponent: React.FC<Props> = props => {
       recipientWalletAddresses,
       swapDisablePlugins,
       swapDisableAssets,
-      swapQuoteNonce
+      swapQuoteNonce,
+      settledNonce
     ],
     'SendComponent:swapQuote'
   )

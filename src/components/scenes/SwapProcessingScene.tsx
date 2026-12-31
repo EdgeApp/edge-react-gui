@@ -1,5 +1,6 @@
 import {
   asMaybeInsufficientFundsError,
+  asMaybePendingFundsError,
   asMaybeSwapAddressError,
   asMaybeSwapCurrencyError,
   type EdgeSwapQuote,
@@ -13,7 +14,7 @@ import { useDisplayDenom } from '../../hooks/useDisplayDenom'
 import { lstrings } from '../../locales/strings'
 import { useSelector } from '../../types/reactRedux'
 import type { NavigationBase, SwapTabSceneProps } from '../../types/routerTypes'
-import { getCurrencyCode } from '../../util/CurrencyInfoHelpers'
+import { getCurrencyCode, isEvmWallet } from '../../util/CurrencyInfoHelpers'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
 import { processSwapQuoteError } from '../../util/swapErrorDisplay'
 import { withAssetDisabledPlugins } from '../../util/swapRequestOptions'
@@ -241,11 +242,12 @@ export const SwapProcessingScene: React.FC<Props> = (props: Props) => {
       }
     }
 
-    // Check for pending transaction error first
+    // One pending transaction blocks an EVM wallet, and the user can open it.
+    // Other wallets have funds that are not spendable yet, which shows as an
+    // error below:
     if (
-      error != null &&
-      error instanceof Error &&
-      error.name === 'PendingFundsError'
+      asMaybePendingFundsError(error) != null &&
+      isEvmWallet(swapRequest.fromWallet)
     ) {
       navigation.navigate('swapTab', {
         screen: 'swapCreate',
@@ -256,11 +258,15 @@ export const SwapProcessingScene: React.FC<Props> = (props: Props) => {
           toTokenId: swapRequest.toTokenId
         }
       })
-      await showPendingTxModal(
-        swapRequest.fromWallet,
-        swapRequest.fromTokenId,
-        navigation as NavigationBase
+      const pendingTransaction = await showPendingTxModal(
+        swapRequest.fromWallet
       )
+      if (pendingTransaction != null) {
+        navigation.navigate('transactionDetails', {
+          edgeTransaction: pendingTransaction,
+          walletId: swapRequest.fromWallet.id
+        })
+      }
       return
     }
 
