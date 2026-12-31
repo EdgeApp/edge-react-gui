@@ -878,6 +878,19 @@ describe('runScenario checks the handoff first', () => {
       })
     })
 
+    it('lets a rig ask for showsKeys: true', async () => {
+      const asks = async (ctx: EdgeE2eContext): Promise<void> => {
+        ctx.requireShowsKeys('readScreenQr')
+      }
+      expect(await runWith(asks)).toMatchObject({
+        status: 'harness-error',
+        reason: "readScreenQr needs the spec's showsKeys: true"
+      })
+      expect(await runWith(asks, {}, true, true)).toMatchObject({
+        status: 'passed'
+      })
+    })
+
     describe('ctx.oneRunPrivateKey', () => {
       const made = { key: 'k', importsInto: [], isAddress: () => true }
       const asks = async (ctx: EdgeE2eContext): Promise<void> => {
