@@ -7,7 +7,7 @@ import {
   jest
 } from '@jest/globals'
 import { makeMemoryDisklet } from 'disklet'
-import { AppState } from 'react-native'
+import { AppState, Keyboard } from 'react-native'
 import * as RNPermissions from 'react-native-permissions'
 
 import {
@@ -151,6 +151,29 @@ describe('wallet share actions', () => {
       { wallet: walletB, mode: 'viewOnly' }
     ])
     expect(shownErrors).toEqual([])
+  })
+
+  it('lets go of a text field before the next step opens', async () => {
+    jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => {
+      opened.push({ name: 'released', props: {} })
+    })
+    answers = {
+      WalletShareChooserModal: ['share'],
+      ScanScamWarningModal: [true],
+      ScanModal: [`https://deep.edge.app/request-wallets/${LOBBY}?name=Alice`],
+      WalletShareSelectModal: [[walletA]],
+      WalletShareModeModal: [undefined]
+    }
+    await startWalletShare(account, dispatch)
+    expect(openedNames()).toEqual([
+      'WalletShareChooserModal',
+      'ScanScamWarningModal',
+      'ScanModal',
+      'released',
+      'WalletShareSelectModal',
+      'released',
+      'WalletShareModeModal'
+    ])
   })
 
   it('sends nothing when the user stops at any step', async () => {

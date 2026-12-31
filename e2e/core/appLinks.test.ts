@@ -3,6 +3,7 @@ import { describe, expect, it } from '@jest/globals'
 import { parseDeepLink } from '../../src/util/DeepLinkParser'
 import { base58 } from '../../src/util/encoding'
 import {
+  appSchemeLinkOf,
   ASSET_LINKS,
   assetUriOf,
   bitcoinLinkOf,
@@ -24,6 +25,17 @@ describe('edgeLoginLinkOf', () => {
     })
     // One path part:
     expect(new URL(edgeLoginLinkOf('a/b')).pathname).toBe('/a%2Fb')
+  })
+})
+
+describe('appSchemeLinkOf', () => {
+  it("puts a web link in the app's own scheme, and leaves others", () => {
+    const path = 'request-wallets/7pVvZ3Ksd2Nq?name=Bob%20Peer'
+    const web = `https://deep.edge.app/${path}`
+    expect(appSchemeLinkOf(web)).toBe(`edge://${path}`)
+    expect(appSchemeLinkOf(`edge://${path}`)).toBe(`edge://${path}`)
+    // The app's parser reads the two as one:
+    expect(parseDeepLink(appSchemeLinkOf(web))).toEqual(parseDeepLink(web))
   })
 })
 
