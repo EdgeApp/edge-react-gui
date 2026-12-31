@@ -131,6 +131,27 @@ describe('fetchDfxSessionQuery', () => {
     })
   })
 
+  it('logs a firo wallet in by signing the message text', async () => {
+    signBlockchains = ['Firo']
+    const { wallet, signMessage, signBytes } = makeWallet('zcoin', [
+      { addressType: 'publicAddress', publicAddress: 'aFiroLegacy' }
+    ])
+    const message = MESSAGE_PREFIX + 'aFiroLegacy'
+
+    const query = await fetchDfxSessionQuery({ wallet, walletName: 'Edge' })
+
+    expect(query).toEqual({ session: 'jwt-token' })
+    expect(signBytes).not.toHaveBeenCalled()
+    expect(signMessage).toHaveBeenCalledWith(message, {
+      otherParams: { publicAddress: 'aFiroLegacy' }
+    })
+    expect(fakeFetch.calls[1].body).toEqual({
+      address: 'aFiroLegacy',
+      signature: 'sig-' + message,
+      wallet: 'Edge'
+    })
+  })
+
   it('signs the message bytes on EVM chains', async () => {
     signBlockchains = ['Ethereum', 'Polygon', 'Base']
     const { wallet, signMessage, signBytes } = makeWallet('polygon', [
@@ -173,9 +194,37 @@ describe('fetchDfxSessionQuery', () => {
     })
   })
 
+  it.each([
+    ['solana', 'Solana', '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV'],
+    ['tron', 'Tron', 'TZ1EafTG8FRtE6ef3H2dhaucDdjv36fzPY'],
+    ['zano', 'Zano', 'ZxDfxTestAddress']
+  ])(
+    'logs a %s wallet in by signing the message bytes',
+    async (pluginId, blockchain, address) => {
+      signBlockchains = [blockchain]
+      const { wallet, signMessage, signBytes } = makeWallet(pluginId, [
+        { addressType: 'publicAddress', publicAddress: address }
+      ])
+      const message = MESSAGE_PREFIX + address
+
+      const query = await fetchDfxSessionQuery({ wallet, walletName: 'Edge' })
+
+      expect(query).toEqual({ session: 'jwt-token' })
+      expect(signMessage).not.toHaveBeenCalled()
+      expect(Buffer.from(signBytes.mock.calls[0][0]).toString('utf8')).toBe(
+        message
+      )
+      expect(fakeFetch.calls[1].body).toEqual({
+        address,
+        signature: '0xsig-' + message,
+        wallet: 'Edge'
+      })
+    }
+  )
+
   it('skips chains without a session login', async () => {
-    const { wallet, signMessage } = makeWallet('solana', [
-      { addressType: 'publicAddress', publicAddress: 'So1ana' }
+    const { wallet, signMessage } = makeWallet('cardano', [
+      { addressType: 'publicAddress', publicAddress: 'addr1cardano' }
     ])
 
     const query = await fetchDfxSessionQuery({ wallet, walletName: 'Edge' })

@@ -13,6 +13,7 @@ import {
   createExternalRampPlugin,
   type DirectionSupportData
 } from '../utils/createExternalRampPlugin'
+import { makeDfxLiveCheck } from './dfxAssetFlags'
 import { fetchDfxSellCryptoAmount } from './dfxQuote'
 import { asInitOptions } from './dfxRampTypes'
 import { openDfxSell } from './dfxSell'
@@ -66,7 +67,7 @@ const DFX_FIAT_CURRENCY_CODES = ['EUR', 'CHF']
 const DFX_LANGUAGES = ['en', 'de', 'fr', 'it']
 
 // DFX is offered only on the chains where Edge logs the wallet in to DFX.
-// DFX also supports other chains, such as Solana, but Edge does not log
+// DFX also supports other chains, such as Cardano, but Edge does not log
 // wallets on those chains in to DFX, so DFX would open without the wallet's
 // address.
 const DFX_CRYPTO_ASSETS = Object.keys(DFX_SESSION_CHAINS).map(pluginId => ({
@@ -239,10 +240,32 @@ export const dfxRampPlugin: RampPluginFactory = config => {
     config
   )
 
+  // DFX opens buys and sells of each asset on its own schedule, so DFX is
+  // offered only for the ones its live flags have turned on. The flags are
+  // read only once the country, fiat and asset checks and the info server's
+  // ramp quote filter pass, so a request DFX can't take anyway waits on no
+  // network request:
+  const isDfxLive = makeDfxLiveCheck()
+
   return {
     ...plugin,
+    checkSupport: async request => {
+      const result = await plugin.checkSupport(request)
+      if (!result.supported) return result
+      const isLive = await isDfxLive(
+        request.cryptoAsset.pluginId,
+        request.direction
+      )
+      return isLive ? result : { supported: false }
+    },
     fetchQuotes: async (request, opts) => {
       const quotes = await plugin.fetchQuotes(request, opts)
+      if (quotes.length === 0) return quotes
+      const isLive = await isDfxLive(
+        request.wallet.currencyInfo.pluginId,
+        request.direction
+      )
+      if (!isLive) return []
       if (request.direction !== 'sell') return quotes
       return quotes.map(quote => ({
         ...quote,

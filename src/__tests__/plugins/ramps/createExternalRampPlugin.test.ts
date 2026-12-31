@@ -176,4 +176,19 @@ describe('createExternalRampPlugin constraints', () => {
       paymentTypes: []
     })
   })
+
+  it('turns off for the assets the info server filters out', async () => {
+    setFilter({
+      $nor: [{ rampPluginId: 'test-ramp', 'cryptoAsset.pluginId': 'bitcoin' }]
+    })
+    expect(await offered('DE')).toEqual({ supported: false, paymentTypes: [] })
+  })
+
+  it('drops only the payment types the info server filters out', async () => {
+    setFilter({ $nor: [{ rampPluginId: 'test-ramp', paymentType: 'sepa' }] })
+    expect(await offered('US')).toEqual({
+      supported: true,
+      paymentTypes: ['venmo']
+    })
+  })
 })

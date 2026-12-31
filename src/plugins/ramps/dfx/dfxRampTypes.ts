@@ -1,5 +1,6 @@
 import {
   asArray,
+  asBoolean,
   asEither,
   asJSON,
   asNumber,
@@ -54,6 +55,22 @@ export const asDfxAssets = asJSON(
       id: asNumber,
       name: asString,
       blockchain: asString
+    })
+  )
+)
+
+/**
+ * GET /v1/asset: whether users can buy (`buyable`) and sell (`sellable`)
+ * each asset through DFX now. DFX turns these flags on as it opens buys
+ * and sells of an asset.
+ */
+export const asDfxAssetFlags = asJSON(
+  asArray(
+    asObject({
+      name: asString,
+      blockchain: asString,
+      buyable: asBoolean,
+      sellable: asBoolean
     })
   )
 )
