@@ -76,7 +76,7 @@ export interface FakeDiskletAccountOpts {
    */
   onLocalWrite?: (path: string, text: string) => void | Promise<void>
   /** The same for the synced disklet, where `Categories.json` lives. */
-  onSyncedWrite?: (path: string, text: string) => void
+  onSyncedWrite?: (path: string, text: string) => void | Promise<void>
   /**
    * Every delete on the *local* disklet.
    *
@@ -145,7 +145,7 @@ export function makeFakeDiskletAccount(
       },
       setText: async (path: string, text: string) => {
         if (opts.writeError != null) throw opts.writeError
-        opts.onSyncedWrite?.(path, text)
+        await opts.onSyncedWrite?.(path, text)
       },
       delete: async () => {
         if (opts.deleteError != null) throw opts.deleteError
