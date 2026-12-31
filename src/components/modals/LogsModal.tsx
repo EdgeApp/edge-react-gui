@@ -66,16 +66,19 @@ export const LogsModal: React.FC<Props> = props => {
   const account = useSelector(state => state.core.account)
 
   React.useEffect(() => {
-    const keyboardDidShowListener = Keyboard.addListener(
-      'keyboardDidShow',
+    // An iPhone says it early, so the directions start along with the sheet.
+    // Android has no such event:
+    const isIos = Platform.OS === 'ios'
+    const showListener = Keyboard.addListener(
+      isIos ? 'keyboardWillShow' : 'keyboardDidShow',
       () => {
         directionsShown.value = withTiming(0, {
           duration: EXIT_ANIMATION_DURATION_MS
         })
       }
     )
-    const keyboardDidHideListener = Keyboard.addListener(
-      'keyboardDidHide',
+    const hideListener = Keyboard.addListener(
+      isIos ? 'keyboardWillHide' : 'keyboardDidHide',
       () => {
         directionsShown.value = withTiming(1, {
           duration: DEFAULT_ANIMATION_DURATION_MS
@@ -84,8 +87,8 @@ export const LogsModal: React.FC<Props> = props => {
     )
 
     return () => {
-      keyboardDidShowListener.remove()
-      keyboardDidHideListener.remove()
+      showListener.remove()
+      hideListener.remove()
     }
   }, [directionsShown])
 
@@ -167,8 +170,15 @@ export const LogsModal: React.FC<Props> = props => {
           marginRem={0.5}
         />
       ) : (
-        <Animated.View style={[styles.directions, directionsStyle]}>
-          <View style={styles.directionsText} onLayout={handleDirectionsLayout}>
+        <Animated.View
+          style={[styles.directions, directionsStyle]}
+          testID="logsDirections"
+        >
+          <View
+            style={styles.directionsText}
+            onLayout={handleDirectionsLayout}
+            testID="logsDirections.text"
+          >
             <Paragraph>
               {lstrings.settings_modal_export_logs_directions}
             </Paragraph>

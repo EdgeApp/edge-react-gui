@@ -308,31 +308,77 @@ exports[`LogsModal should render with a logs modal 1`] = `
       }
     >
       <View>
-        <Text
-          adjustsFontSizeToFit={false}
-          allowFontScaling={false}
-          numberOfLines={0}
+        <View
+          collapsable={false}
+          jestAnimatedProps={
+            {
+              "value": {},
+            }
+          }
+          jestAnimatedStyle={
+            {
+              "value": {
+                "height": undefined,
+                "opacity": 1,
+              },
+            }
+          }
+          jestInlineStyle={
+            [
+              {
+                "overflow": "hidden",
+              },
+            ]
+          }
           style={
             [
               {
-                "color": "#FFFFFF",
-                "fontFamily": "Quicksand-Regular",
-                "fontSize": 22,
-                "includeFontPadding": false,
+                "overflow": "hidden",
               },
               {
-                "marginBottom": 11,
-                "marginLeft": 11,
-                "marginRight": 11,
-                "marginTop": 11,
+                "height": undefined,
+                "opacity": 1,
               },
-              false,
-              null,
             ]
           }
+          testID="logsDirections"
         >
-          Select whether to share logs with Edge or export logs to your device.
-        </Text>
+          <View
+            onLayout={[Function]}
+            style={
+              {
+                "flexShrink": 0,
+              }
+            }
+            testID="logsDirections.text"
+          >
+            <Text
+              adjustsFontSizeToFit={false}
+              allowFontScaling={false}
+              numberOfLines={0}
+              style={
+                [
+                  {
+                    "color": "#FFFFFF",
+                    "fontFamily": "Quicksand-Regular",
+                    "fontSize": 22,
+                    "includeFontPadding": false,
+                  },
+                  {
+                    "marginBottom": 11,
+                    "marginLeft": 11,
+                    "marginRight": 11,
+                    "marginTop": 11,
+                  },
+                  false,
+                  null,
+                ]
+              }
+            >
+              Select whether to share logs with Edge or export logs to your device.
+            </Text>
+          </View>
+        </View>
         <View
           style={
             [
