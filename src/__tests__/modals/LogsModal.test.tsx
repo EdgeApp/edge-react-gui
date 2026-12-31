@@ -109,17 +109,28 @@ describe('LogsModal', () => {
     settle()
     expect(directionsOf(rendered)).toMatchObject({ height: 80, opacity: 1 })
 
-    for (const [name, progress] of [
-      ['onMove', 0.5],
-      ['onEnd', 1],
-      ['onMove', 0.25],
-      ['onEnd', 0]
+    for (const [name, progress, shown] of [
+      ['onStart', 1, 1],
+      ['onMove', 0.5, 0.5],
+      ['onMove', 1.15, 0],
+      ['onEnd', 1, 0],
+      // The open keyboard changes height:
+      ['onStart', 1, 0],
+      ['onMove', 0.87, 0],
+      ['onMove', 1.15, 0],
+      ['onEnd', 1, 0],
+      // It closes:
+      ['onStart', 0, 0],
+      ['onMove', 0.25, 0.75],
+      ['onEnd', 0, 1]
     ] as const) {
-      mockKeyboardHandler[name]({ progress })
+      act(() => {
+        mockKeyboardHandler[name]({ progress })
+      })
       settle()
       expect(directionsOf(rendered)).toMatchObject({
-        height: 80 * (1 - progress),
-        opacity: 1 - progress
+        height: 80 * shown,
+        opacity: shown
       })
     }
     rendered.unmount()

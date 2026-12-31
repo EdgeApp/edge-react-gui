@@ -47,15 +47,24 @@ export const LogsModal: React.FC<Props> = props => {
   // The directions make room for the keyboard. They go and come back with it,
   // frame by frame like the sheet's foot, so what is below them moves along:
   const progress = useSharedValue(Keyboard.isVisible() ? 1 : 0)
+  // An open keyboard can change height, as for emoji, and an iPhone then
+  // reports its progress all over again. They stay away until it closes:
+  const isHeld = useSharedValue(Keyboard.isVisible())
   useKeyboardHandler(
     {
+      onStart(event) {
+        'worklet'
+        if (event.progress === 0) isHeld.value = false
+      },
       onMove(event) {
         'worklet'
-        progress.value = event.progress
+        if (isHeld.value) return
+        progress.value = Math.min(1, Math.max(0, event.progress))
       },
       onEnd(event) {
         'worklet'
-        progress.value = event.progress
+        isHeld.value = event.progress > 0
+        progress.value = isHeld.value ? 1 : 0
       }
     },
     []
