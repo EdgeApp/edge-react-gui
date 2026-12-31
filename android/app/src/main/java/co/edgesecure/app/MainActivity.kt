@@ -32,6 +32,10 @@ class MainActivity : ReactActivity() {
 
   // Edge addition
   override fun onCreate(savedInstanceState: Bundle?) {
+    // A debug build takes its Metro address from the launch, before the React
+    // host reads it:
+    DebugServerHost.applyFromIntent(this, intent)
+
     // Keep the splash screen around until we are ready to hide it:
     RNBootSplash.init(this, R.style.BootTheme)
     super.onCreate(null)
