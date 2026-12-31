@@ -15,7 +15,7 @@
 import fs from 'fs'
 import http, { type IncomingMessage, type ServerResponse } from 'http'
 
-import { endsInSecret } from '../secretPath'
+import { endsInSecret, isPendingLoginId } from '../secretPath'
 import { API_VERSION, API_VERSION_HEADER } from './apiVersion'
 import { EngineError, engineError, errorMessage, toErrorBody } from './errors'
 import { readJsonBody, stringifyJson } from './json'
@@ -67,7 +67,9 @@ export function redactUrl(url: string): string {
   // matches, and so is answered 404 and logged — is redacted like
   // `/account/<id>/…`.
   const path = rawPath.replace(/\/{2,}/g, '/')
-  const parts = path.split('/')
+  const parts = path
+    .split('/')
+    .map(part => (isPendingLoginId(part) ? redactSessionId(part) : part))
   // ['', 'account', '<id>', …]
   if (parts[1] === 'account' && parts[2] != null && parts[2] !== '') {
     parts[2] = redactSessionId(parts[2])

@@ -5,7 +5,7 @@ import { asErrorBody } from '../engine/errors'
 import { stringifyJson } from '../engine/json'
 import { SHUTDOWN_WAIT_MS } from '../engine/shutdownTiming'
 import { REQUEST_BUDGET_HEADER, requestBudgetFor } from '../requestBudget'
-import { endsInSecret } from '../secretPath'
+import { endsInSecret, isPendingLoginId } from '../secretPath'
 
 /**
  * The error envelope every failure arrives in, on both transports.
@@ -135,10 +135,13 @@ export const DEFAULT_TIMEOUT_MS = 120_000
  * the account to anyone who can reach the engine, and the query string
  * carries what the user searched for, so neither is printed. Nor is the id
  * that ends an admin, lobby or pending login path, which the engine's
- * `redactUrl` finds with the same `endsInSecret`.
+ * `redactUrl` finds with the same `endsInSecret`, or a `pendingId` anywhere.
  */
 function describePath(path: string): string {
-  const parts = path.replace(/\?.*$/s, '').split('/')
+  const parts = path
+    .replace(/\?.*$/s, '')
+    .split('/')
+    .map(part => (isPendingLoginId(part) ? '{redacted}' : part))
   if (parts[1] === 'account' && parts[2] != null && parts[2] !== '') {
     parts[2] = '{sessionId}'
   }
