@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 
-import { endsInSecret } from '../../cli/secretPath'
+import { endsInSecret, lastSegmentIndex } from '../../cli/secretPath'
 
 describe('endsInSecret', () => {
   it.each([
@@ -11,12 +11,16 @@ describe('endsInSecret', () => {
     '/pending-edge-login/id',
     '/pending-edge-login/cancel-request/id'
   ])('finds the id at the end of %s', path => {
-    expect(endsInSecret(path.split('/'))).toBe(true)
+    for (const end of ['', '/', '//']) {
+      const parts = (path + end).split('/')
+      expect(endsInSecret(parts)).toBe(true)
+      expect(parts[lastSegmentIndex(parts)]).toBe('id')
+    }
     // And nothing to hide when the id is missing:
-    expect(endsInSecret(path.replace(/id$/, '').split('/'))).toBe(false)
-    expect(endsInSecret(path.replace(/\/id$/, '').split('/'))).toBe(
-      path === '/admin/lobby-handle/delete/id'
-    )
+    for (const end of ['', '/', '//']) {
+      const parts = path.replace(/\/id$/, end).split('/')
+      expect(endsInSecret(parts)).toBe(path === '/admin/lobby-handle/delete/id')
+    }
   })
 
   it.each(['', '/', '/engine/status', '/account/sess', '/account/sess/uri/id'])(
