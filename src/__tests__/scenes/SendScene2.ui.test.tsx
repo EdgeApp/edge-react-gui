@@ -14,6 +14,8 @@ import {
   type EdgeAccount,
   type EdgeContext,
   type EdgeCurrencyWallet,
+  type EdgeTokenId,
+  type EdgeTransaction,
   lockEdgeCorePlugins,
   makeFakeEdgeWorld
 } from 'edge-core-js'
@@ -842,6 +844,109 @@ describe('SendScene2 saved Stealth Send choice', () => {
       expect(mockSetStealthSendEnabled).not.toHaveBeenCalled()
       rendered.unmount()
     })
+  })
+})
+
+describe('SendScene2 pending transaction check', () => {
+  const makeTx = (
+    tokenId: EdgeTokenId,
+    confirmations: EdgeTransaction['confirmations'] = 'confirmed'
+  ): EdgeTransaction =>
+    ({ tokenId, confirmations, isSend: true } as unknown as EdgeTransaction)
+
+  /** Renders the scene on a wallet whose events and history the test holds. */
+  const setup = async (): Promise<{
+    change: (txs: EdgeTransaction[]) => Promise<void>
+    getTransactions: jest.Mock<() => Promise<EdgeTransaction[]>>
+    rendered: ReturnType<typeof render>
+    settle: () => Promise<void>
+  }> => {
+    if (account == null || ethWallet == null) throw new Error('No wallet')
+    const listeners = new Map<string, (txs: EdgeTransaction[]) => void>()
+    const getTransactions = jest.fn(async (): Promise<EdgeTransaction[]> => [])
+    const wallet = Object.create(ethWallet, {
+      getTransactions: { value: getTransactions },
+      on: {
+        value: (name: string, f: (txs: EdgeTransaction[]) => void) => {
+          listeners.set(name, f)
+          return () => {}
+        }
+      }
+    })
+    const fakeAccount = Object.create(account, {
+      currencyWallets: {
+        value: { ...account.currencyWallets, [ethWallet.id]: wallet }
+      }
+    })
+    const settle = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 700))
+      })
+    }
+
+    const rendered = render(
+      <FakeProviders
+        initialState={{
+          ...fakeRootState,
+          core: { account: fakeAccount },
+          ui: { ...fakeRootState.ui, houdiniChains }
+        }}
+      >
+        <SendScene2
+          {...fakeEdgeAppSceneProps('send2', {
+            walletId: ethWallet.id,
+            tokenId: null,
+            doCheckAndShowGetCryptoModal: false
+          })}
+        />
+      </FakeProviders>
+    )
+    await settle()
+    expect(getTransactions).toHaveBeenCalledTimes(1)
+    getTransactions.mockClear()
+
+    return {
+      change: async txs => {
+        await act(async () => {
+          listeners.get('transactionsChanged')?.(txs)
+        })
+      },
+      getTransactions,
+      rendered,
+      settle
+    }
+  }
+
+  const warning = lstrings.pending_transaction_modal_title
+
+  it("reads nothing for the wallet's other assets", async () => {
+    const { change, getTransactions, rendered, settle } = await setup()
+    await change([makeTx(USDT_TOKEN_ID)])
+    await settle()
+    expect(getTransactions).not.toHaveBeenCalled()
+    rendered.unmount()
+  })
+
+  it('reads the history twice for a batch of many events', async () => {
+    const { change, getTransactions, rendered, settle } = await setup()
+    for (let i = 0; i < 20; ++i) await change([makeTx(null)])
+    expect(getTransactions).toHaveBeenCalledTimes(1)
+
+    // The last read is the one that counts:
+    getTransactions.mockResolvedValue([makeTx(null, 'unconfirmed')])
+    expect(rendered.queryByText(warning)).toBeNull()
+    await settle()
+    expect(getTransactions).toHaveBeenCalledTimes(2)
+    expect(rendered.getByText(warning)).toBeTruthy()
+    rendered.unmount()
+  })
+
+  it('shows a pending send without a read', async () => {
+    const { change, getTransactions, rendered } = await setup()
+    await change([makeTx(null, 'unconfirmed')])
+    expect(rendered.getByText(warning)).toBeTruthy()
+    expect(getTransactions).not.toHaveBeenCalled()
+    rendered.unmount()
   })
 })
 

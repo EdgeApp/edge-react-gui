@@ -69,6 +69,7 @@ import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
 import type { GradientColors } from '../../types/Theme'
 import type { EdgeAsset, FioRequest } from '../../types/types'
 import { describeAddressRejection } from '../../util/addressRejection'
+import { makeBurstRunner } from '../../util/burstRunner'
 import {
   getCurrencyCode,
   isEvmWallet,
@@ -863,32 +864,6 @@ const SendComponent: React.FC<Props> = props => {
   /** The floor this send must clear for the route it would actually take. */
   const belowActiveFloor = stealth ? belowPrivateFloor : belowStandardFloor
 
-  const updatePendingTxState = React.useCallback(async (): Promise<void> => {
-    if (coreWallet == null || !isEvmWallet(coreWallet)) {
-      setHasPendingTx(false)
-      return
-    }
-
-    try {
-      const transactions = await coreWallet.getTransactions({ tokenId })
-      const hasPending = transactions.some(tx => {
-        if (tx.tokenId !== tokenId) return false
-        if (!tx.isSend) return false
-        if (
-          tx.confirmations === 'unconfirmed' ||
-          (typeof tx.confirmations === 'number' && tx.confirmations === 0)
-        ) {
-          return true
-        }
-        return false
-      })
-      setHasPendingTx(hasPending)
-    } catch (err: unknown) {
-      console.warn('Error checking for pending transactions:', err)
-      setHasPendingTx(false)
-    }
-  }, [coreWallet, tokenId])
-
   React.useEffect(() => {
     if (coreWallet == null || !isEvmWallet(coreWallet)) {
       setHasPendingTx(false)
@@ -897,51 +872,55 @@ const SendComponent: React.FC<Props> = props => {
 
     let isMounted = true
 
-    const handleTxUpdate = (txs: EdgeTransaction[]): void => {
-      if (!isMounted) return
-      if (isSendingRef.current) return
+    const isPendingSend = (tx: EdgeTransaction): boolean =>
+      tx.tokenId === tokenId &&
+      tx.isSend &&
+      (tx.confirmations === 'unconfirmed' || tx.confirmations === 0)
 
-      let relevantPending = false
-      for (const tx of txs) {
-        if (tx.tokenId !== tokenId) continue
-        if (!tx.isSend) continue
-        if (
-          tx.confirmations === 'unconfirmed' ||
-          (typeof tx.confirmations === 'number' && tx.confirmations === 0)
-        ) {
-          relevantPending = true
-          break
-        }
-      }
-
-      if (relevantPending) {
-        setHasPendingTx(true)
-      } else {
-        updatePendingTxState().catch((err: unknown) => {
-          console.warn('Error refreshing pending transaction state:', err)
-        })
+    const updatePendingTxState = async (): Promise<void> => {
+      try {
+        const transactions = await coreWallet.getTransactions({ tokenId })
+        if (!isMounted) return
+        const hasPending = transactions.some(isPendingSend)
+        // This can finish during a send, and may have found that very send:
+        if (hasPending && isSendingRef.current) return
+        setHasPendingTx(hasPending)
+      } catch (error: unknown) {
+        console.warn('Error checking for pending transactions:', error)
+        if (isMounted) setHasPendingTx(false)
       }
     }
 
-    updatePendingTxState().catch((err: unknown) => {
-      console.warn('Error initializing pending transaction state:', err)
-    })
+    // Each update reads the asset's whole history, and a large batch of
+    // transactions arrives as many events, so those share their updates:
+    const updater = makeBurstRunner(updatePendingTxState)
+
+    const handleTxUpdate = (txs: EdgeTransaction[]): void => {
+      if (isSendingRef.current) return
+
+      if (txs.some(isPendingSend)) {
+        setHasPendingTx(true)
+      } else if (txs.some(tx => tx.tokenId === tokenId)) {
+        updater.run()
+      }
+    }
+
+    updater.run()
 
     const cleanupNew = coreWallet.on('newTransactions', handleTxUpdate)
     const cleanupChanged = coreWallet.on('transactionsChanged', handleTxUpdate)
     const cleanupRemoved = coreWallet.on('transactionsRemoved', () => {
-      updatePendingTxState().catch((err: unknown) => {
-        console.warn('Error refreshing pending transaction state:', err)
-      })
+      updater.run()
     })
 
     return () => {
       isMounted = false
+      updater.stop()
       cleanupNew()
       cleanupChanged()
       cleanupRemoved()
     }
-  }, [coreWallet, tokenId, updatePendingTxState])
+  }, [coreWallet, tokenId])
 
   if (initialMount.current) {
     if (hiddenFeaturesMap.scamWarning === false) {
