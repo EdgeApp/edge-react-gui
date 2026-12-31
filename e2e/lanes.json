@@ -261,12 +261,7 @@
       "world": "fixture",
       "funds": false,
       "push": "capture",
-      "scenarios": [
-        "components/textInputs/launch#opens",
-        "components/textInputs/keyboard#userText",
-        "components/textInputs/keyboard#protected",
-        "components/textInputs/keyboard#passwords"
-      ]
+      "scenarios": ["components/textInputs/launch#opens"]
     },
     {
       "id": "LANE35",
@@ -294,6 +289,18 @@
         "wallets/transactions/notesKeyboard#notes",
         "accounts/login/keyboard#credentials",
         "wallets/import/keyboard#secrets"
+      ]
+    },
+    {
+      "id": "LANE55",
+      "name": "components-keyboards",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "components/textInputs/keyboard#userText",
+        "components/textInputs/keyboard#protected",
+        "components/textInputs/keyboard#passwords"
       ]
     }
   ]

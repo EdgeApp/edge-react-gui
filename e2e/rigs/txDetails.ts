@@ -443,9 +443,8 @@ async function notesInReach(
  * leaves it up, since its `hideKeyboard` on a multiline field types a
  * newline into it. Android's is a back press that types nothing; the field
  * is read again after it all the same. `typeNotes` types the notes in place
- * of the plain step, for a caller that looks at the keyboard. Returns once the scene shows exactly
- * the notes. A tap that opens no modal
- * fails saying where the title was and what was around the tiles. A scene
+ * of the plain step, for a caller that looks at the keyboard. Returns once
+ * the scene shows exactly the notes. A tap that opens no modal fails saying where the title was and what was around the tiles. A scene
  * that shows other notes once saved fails too. Either failure quotes a
  * value the scene shows, in its own words or in `near`, only when it is
  * `notes` or one of `quotable` (values the scenario wrote): the notes

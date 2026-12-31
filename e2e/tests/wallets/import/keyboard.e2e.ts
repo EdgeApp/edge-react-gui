@@ -8,7 +8,7 @@ import {
   closeKeyboard,
   expectOffer,
   focusField,
-  focusLowestField,
+  focusNthField,
   OFFERS_NONE,
   requireOffers,
   typeInField,
@@ -21,7 +21,11 @@ import { openAssets } from '../../../rigs/navigation'
 import { tapFirm } from '../../../rigs/tap'
 import { WALLET_TYPES, walletTypeGroups } from '../../../rigs/walletTypes'
 
-/** The create list's search and both fields of the import scene have no name. */
+/**
+ * The create list's search and both fields of the import scene have no
+ * `testID`, so all share this one. `rigs/createWallet.ts` finds them by it
+ * too: a scene that names its fields changes both.
+ */
 const UNNAMED = 'undefined'
 /** No key and no passphrase of anything. */
 const NOT_A_KEY = 'not a key at all'
@@ -29,7 +33,10 @@ const NOT_A_PASSPHRASE = 'nor a passphrase'
 
 /**
  * Zano is the asset whose seed can have a passphrase. The words are made up
- * and never submitted. Even so no picture is taken of the import scene.
+ * and never submitted. Even so no picture is saved of the import scene.
+ *
+ * Gboard refuses dictation for these fields' keyboard type alone. Only Samsung
+ * Keyboard proves the app's own request, so a release needs a run on each.
  */
 export default defineHarness({
   id: 'wallets/import/keyboard',
@@ -37,9 +44,12 @@ export default defineHarness({
     'An Android keyboard offers no dictation and no suggestions for a private key, a seed or its passphrase',
   kind: 'integration',
   covers: [
+    'android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt',
     'android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt',
+    'android/app/src/main/java/co/edgesecure/app/MainApplication.kt',
     'src/components/scenes/CreateWalletImportScene.tsx',
     'src/components/themed/FilledTextInput.tsx',
+    'src/constants/WalletAndCurrencyConstants.ts',
     'e2e/core/keyboards.ts',
     'e2e/rigs/createWallet.ts',
     'e2e/rigs/keyboard.ts'
@@ -60,7 +70,7 @@ export default defineHarness({
   cli: true,
   showsKeys: true,
   apps: ['edge-android'],
-  minutes: 8,
+  minutes: 4,
   scenarios: {
     async secrets(ctx) {
       const device = ctx.device('phone')
@@ -88,7 +98,7 @@ export default defineHarness({
       await tapFirm(device, { text: 'Import Wallets' })
       await device.waitForAnimationToEnd({})
 
-      await focusLowestField(ctx, UNNAMED, 2, 'phone')
+      await focusNthField(ctx, UNNAMED, 1, 'phone')
       await typeInField(ctx, UNNAMED, NOT_A_PASSPHRASE, {}, 'phone')
       await expectOffer(ctx, UNNAMED, OFFERS_NONE, 'phone')
       await closeKeyboard(ctx, 'phone')

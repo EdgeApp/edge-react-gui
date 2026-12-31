@@ -24,6 +24,9 @@ const fieldOf = (input: string): string => input.replace(/\.textInput$/, '')
  * The words are made up and never submitted. The login scenes have no field
  * that may be dictated, so the fixture first proves that the keyboard does
  * offer dictation on this phone.
+ *
+ * Gboard refuses dictation for these fields' keyboard type alone. Only Samsung
+ * Keyboard proves the app's own request, so a release needs a run on each.
  */
 export default defineHarness({
   id: 'accounts/login/keyboard',
@@ -31,7 +34,9 @@ export default defineHarness({
     'An Android keyboard offers no dictation and no suggestions for a username or a password at login',
   kind: 'integration',
   covers: [
+    'android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt',
     'android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt',
+    'android/app/src/main/java/co/edgesecure/app/MainApplication.kt',
     'src/components/scenes/LoginScene.tsx',
     'e2e/core/keyboards.ts',
     'e2e/rigs/keyboard.ts'
@@ -50,8 +55,9 @@ export default defineHarness({
   stack: 'isolated',
   world: 'fresh',
   cli: true,
+  showsKeys: true,
   apps: ['edge-android'],
-  minutes: 7,
+  minutes: 3,
   scenarios: {
     async credentials(ctx) {
       await openProvenFixture(ctx, 'phone')

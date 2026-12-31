@@ -572,7 +572,9 @@
       "title": "An Android keyboard offers no dictation and no suggestions for a username or a password at login",
       "kind": "integration",
       "covers": [
+        "android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt",
         "android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt",
+        "android/app/src/main/java/co/edgesecure/app/MainApplication.kt",
         "src/components/scenes/LoginScene.tsx",
         "e2e/core/keyboards.ts",
         "e2e/rigs/keyboard.ts"
@@ -599,7 +601,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 7,
+      "minutes": 3,
       "spec": "accounts/login/keyboard",
       "file": "e2e/tests/accounts/login/keyboard.e2e.ts"
     },
@@ -933,6 +935,7 @@
         "src/testing/fixtures/TextInputsFixture.tsx",
         "android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt",
         "android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt",
+        "android/app/src/main/java/co/edgesecure/app/MainApplication.kt",
         "e2e/core/keyboards.ts",
         "e2e/core/textInputs.ts",
         "e2e/rigs/component.ts",
@@ -960,7 +963,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 3,
       "spec": "components/textInputs/keyboard",
       "file": "e2e/tests/components/textInputs/keyboard.e2e.ts"
     },
@@ -973,6 +976,7 @@
         "src/testing/fixtures/TextInputsFixture.tsx",
         "android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt",
         "android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt",
+        "android/app/src/main/java/co/edgesecure/app/MainApplication.kt",
         "e2e/core/keyboards.ts",
         "e2e/core/textInputs.ts",
         "e2e/rigs/component.ts",
@@ -1000,7 +1004,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 3,
       "spec": "components/textInputs/keyboard",
       "file": "e2e/tests/components/textInputs/keyboard.e2e.ts"
     },
@@ -1013,6 +1017,7 @@
         "src/testing/fixtures/TextInputsFixture.tsx",
         "android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt",
         "android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt",
+        "android/app/src/main/java/co/edgesecure/app/MainApplication.kt",
         "e2e/core/keyboards.ts",
         "e2e/core/textInputs.ts",
         "e2e/rigs/component.ts",
@@ -1040,7 +1045,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 3,
       "spec": "components/textInputs/keyboard",
       "file": "e2e/tests/components/textInputs/keyboard.e2e.ts"
     },
@@ -2468,9 +2473,12 @@
       "title": "An Android keyboard offers no dictation and no suggestions for a private key, a seed or its passphrase",
       "kind": "integration",
       "covers": [
+        "android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt",
         "android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt",
+        "android/app/src/main/java/co/edgesecure/app/MainApplication.kt",
         "src/components/scenes/CreateWalletImportScene.tsx",
         "src/components/themed/FilledTextInput.tsx",
+        "src/constants/WalletAndCurrencyConstants.ts",
         "e2e/core/keyboards.ts",
         "e2e/rigs/createWallet.ts",
         "e2e/rigs/keyboard.ts"
@@ -2497,7 +2505,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 4,
       "spec": "wallets/import/keyboard",
       "file": "e2e/tests/wallets/import/keyboard.e2e.ts"
     },
@@ -2695,6 +2703,9 @@
       "title": "An Android keyboard offers dictation and suggestions for transaction notes, which save as typed",
       "kind": "e2e",
       "covers": [
+        "android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt",
+        "android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt",
+        "android/app/src/main/java/co/edgesecure/app/MainApplication.kt",
         "src/components/scenes/TransactionDetailsScene.tsx",
         "src/components/modals/TextInputModal.tsx",
         "src/components/themed/FilledTextInput.tsx",
@@ -2724,7 +2735,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 5,
       "spec": "wallets/transactions/notesKeyboard",
       "file": "e2e/tests/wallets/transactions/notesKeyboard.e2e.ts"
     }

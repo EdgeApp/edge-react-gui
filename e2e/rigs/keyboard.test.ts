@@ -6,7 +6,13 @@ import { CheckpointFailure, HarnessError } from '../core/result'
 import { TEXT_INPUT_SECTIONS } from '../core/textInputs'
 import { makeFakeClock } from '../test/fakeClock'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
-import { gboardNodes } from '../test/keyboardScreens'
+import {
+  gboardNodes,
+  pngOf,
+  SAMSUNG_DIMMED,
+  samsungImage,
+  samsungNodes
+} from '../test/keyboardScreens'
 import { settle } from '../test/settle'
 import type * as Component from './component'
 import {
@@ -15,7 +21,7 @@ import {
   closeKeyboard,
   expectOffer,
   focusField,
-  focusLowestField,
+  focusNthField,
   OFFERS_ALL,
   OFFERS_NONE,
   openProvenFixture,
@@ -140,46 +146,13 @@ describe('focusField and closeKeyboard', () => {
   })
 })
 
-describe('focusLowestField', () => {
-  /** Two fields with one id, of which a tap focuses the one under it. */
-  function twoFields(shown = 2): { ctx: EdgeE2eContext; focused: number[] } {
-    const { ctx, device, state } = makePhone()
-    const focused: number[] = []
-    const bounds = [200, 900].slice(0, shown).map(y => ({
-      x: 0,
-      y,
-      width: 100,
-      height: 50
-    }))
-    device.hierarchy = async () => ({
-      children: bounds.map((bounds, i) => ({
-        id: `${FIELD}.textInput`,
-        bounds,
-        focused: focused.at(-1) === i
-      }))
-    })
-    device.tapOn = async (...args) => {
-      const { point = '' } = args[0] as { point?: string }
-      const y = Number(point.split(',')[1])
-      focused.push(bounds.findIndex(at => y > at.y && y < at.y + at.height))
-      state.open = true
-      return await device.command('pressKey', { key: 'x' })
-    }
-    return { ctx, focused }
-  }
-
-  it('taps the lower of two fields', async () => {
-    const { ctx, focused } = twoFields()
-    await focusLowestField(ctx, FIELD, 2, 'phone', clock())
-    expect(focused).toEqual([1])
-  })
-
-  it('fails when the scene lacks one', async () => {
-    const { ctx, focused } = twoFields(1)
-    await expect(
-      focusLowestField(ctx, FIELD, 2, 'phone', clock())
-    ).rejects.toThrow('The scene shows 1 fields named notes, not 2')
-    expect(focused).toEqual([])
+describe('focusNthField', () => {
+  it('has Mason tap the field at that place, by no coordinates', async () => {
+    const { ctx, device } = makePhone()
+    await focusNthField(ctx, FIELD, 1, 'phone', clock())
+    expect(
+      device.log.find(({ command }) => command === 'tapOn')?.params
+    ).toMatchObject({ id: `${FIELD}.textInput`, index: '1' })
   })
 })
 
@@ -250,12 +223,39 @@ describe('reading what the keyboard offers', () => {
     )
   })
 
-  it('throws any other fault as it is', async () => {
+  /** The same phone with Samsung Keyboard, which only a picture tells of. */
+  function samsungPhone(opts: Parameters<typeof samsungImage>[0]): Phone {
+    const phone = makePhone(OPEN)
+    const { device } = phone
+    device.hierarchy = async () => ({
+      children: [{ id: `${FIELD}.textInput`, focused: true }, ...samsungNodes()]
+    })
+    const png = pngOf(samsungImage(opts))
+    device.screenshot = async () => png
+    return phone
+  }
+
+  it.each([
+    [{}, OFFERS_ALL],
+    [SAMSUNG_DIMMED, OFFERS_NONE]
+  ])('reads Samsung Keyboard from the picture: %j', async (opts, expected) => {
+    const { ctx } = samsungPhone(opts)
+    await expectOffer(ctx, FIELD, expected, 'phone', clock())
+  })
+
+  it('takes no picture of a screen with Gboard', async () => {
     const { ctx, device } = makePhone(OPEN)
-    device.screenshot = async () => new Uint8Array(3)
-    await expect(readKeyboardOffer(ctx, 'phone', clock())).rejects.not.toThrow(
-      CheckpointFailure
-    )
+    await readKeyboardOffer(ctx, 'phone', clock())
+    expect(device.steps()).not.toContain('screenshot')
+  })
+
+  it('throws any other fault as it is', async () => {
+    const { ctx, device } = samsungPhone({})
+    const fault = new Error('no picture')
+    device.screenshot = async () => {
+      throw fault
+    }
+    await expect(readKeyboardOffer(ctx, 'phone', clock())).rejects.toBe(fault)
   })
 
   it('passes on what is expected, and says what it saw', async () => {
@@ -292,6 +292,24 @@ describe('reading what the keyboard offers', () => {
     const required = requireOffers(silent, FIELD, 'phone', clock())
     await expect(required).rejects.toThrow(HarnessError)
     await expect(required).rejects.toThrow(/its own settings/)
+  })
+
+  it.each([
+    ['microphone', { tools: SAMSUNG_DIMMED.tools }],
+    ['suggestions', { microphone: SAMSUNG_DIMMED.microphone }]
+  ])('proves nothing on a phone that offers only its %s', async (_, opts) => {
+    const { ctx } = samsungPhone(opts)
+    await expect(requireOffers(ctx, FIELD, 'phone', clock())).rejects.toThrow(
+      /its own settings/
+    )
+  })
+
+  it('fails when the field loses the focus under the keyboard', async () => {
+    const { ctx, state } = makePhone({ open: true, focused: false })
+    await expect(
+      expectOffer(ctx, FIELD, OFFERS_ALL, 'phone', clock())
+    ).rejects.toThrow(new CheckpointFailure('notes does not have the focus'))
+    expect(state.open).toBe(true)
   })
 })
 
@@ -428,7 +446,9 @@ describe('checkPasswordField and openProvenFixture', () => {
       await skipping(async () => {
         await checkPasswordField(ctx, FIELD, check)
       })
-    ).toEqual(new CheckpointFailure('notes, shown: its text is not shown'))
+    ).toEqual(
+      new CheckpointFailure('notes shows 8 letters that are not the 8 typed')
+    )
     const { ctx: leaky } = passwordPhone({ leaks: true })
     expect(
       await skipping(async () => {

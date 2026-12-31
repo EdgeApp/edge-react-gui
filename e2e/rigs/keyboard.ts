@@ -1,6 +1,6 @@
 import type { EdgeE2eContext } from '../core/context'
 import { findInHierarchy, type HierarchyNode } from '../core/device'
-import { decodePng } from '../core/imageMask'
+import { decodePng, type Image } from '../core/imageMask'
 import {
   type KeyboardOffer,
   type KeyboardReading,
@@ -10,7 +10,7 @@ import { CheckpointFailure, HarnessError } from '../core/result'
 import { TEXT_INPUT_SECTIONS, TEXT_INPUTS_FIXTURE } from '../core/textInputs'
 import { dragScreen, launchComponent } from './component'
 import { pollUntil, type WaitClock } from './pollUntil'
-import { tapCenter, tapFirm } from './tap'
+import { tapFirm } from './tap'
 
 /**
  * Made-up words, to type in any field. The capital is there because an
@@ -116,41 +116,21 @@ export async function focusField(
   role?: string,
   clock?: WaitClock
 ): Promise<void> {
-  await tapFirm(ctx.device(role), { id: `${id}.textInput` })
-  await waitForKeyboard(ctx, true, role, clock)
-  await requireFocus(ctx, id, role)
+  await focusNthField(ctx, id, 0, role, clock)
 }
 
-/**
- * Taps the lowest of the fields that share an id, with the keyboard closed.
- * `count` is how many the scene has; it must show them all.
- */
-export async function focusLowestField(
+/** Taps one of the fields that share an id, counted from the top. */
+export async function focusNthField(
   ctx: EdgeE2eContext,
   id: string,
-  count: number,
+  index: number,
   role?: string,
   clock?: WaitClock
 ): Promise<void> {
-  const device = ctx.device(role)
-  const placed = await pollUntil(
-    async () =>
-      allNodes(await device.hierarchy()).flatMap(node =>
-        node.id === `${id}.textInput` && node.bounds != null
-          ? [node.bounds]
-          : []
-      ),
-    fields => (fields.length === count ? fields : undefined),
-    {
-      timeoutMs: KEYBOARD_MS,
-      intervalMs: 300,
-      failure: fields =>
-        `The scene shows ${fields.length} fields named ${id}, not ${count}`,
-      clock
-    }
-  )
-  const [bounds] = placed.sort((a, b) => b.y - a.y)
-  await tapCenter(device, { bounds })
+  await tapFirm(ctx.device(role), {
+    id: `${id}.textInput`,
+    ...(index === 0 ? {} : { index: String(index) })
+  })
   await waitForKeyboard(ctx, true, role, clock)
   await requireFocus(ctx, id, role)
 }
@@ -170,6 +150,19 @@ export async function typeInField(
   const { hidden = false } = opts
   const device = ctx.device(role)
   await device.inputText({ text, keyPress: true })
+  await waitForText(ctx, id, text, hidden, role, clock)
+}
+
+/** Waits until the focused field shows exactly this text, or hides it. */
+async function waitForText(
+  ctx: EdgeE2eContext,
+  id: string,
+  text: string,
+  hidden: boolean,
+  role?: string,
+  clock?: WaitClock
+): Promise<void> {
+  const device = ctx.device(role)
   await pollUntil(
     async () => focusedField(await device.hierarchy(), id)?.text ?? '',
     shown =>
@@ -190,8 +183,10 @@ export async function typeInField(
 
 /**
  * What the keyboard offers for the focused field, once two looks in a row
- * agree: it redraws itself a moment after a field changes. The picture is
- * read and let go, never saved, since the screen may show a key.
+ * agree: it redraws itself a moment after a field changes. On a keyboard that
+ * needs a picture, the picture is read and let go, never saved. A spec that
+ * calls this where a real key or transaction shows still declares
+ * `showsKeys: true`, so that Mason saves nothing of a step that fails there.
  */
 export async function readKeyboardOffer(
   ctx: EdgeE2eContext,
@@ -203,9 +198,10 @@ export async function readKeyboardOffer(
   return await pollUntil(
     async (): Promise<KeyboardReading | HarnessError> => {
       const nodes = allNodes(await device.hierarchy())
-      const image = decodePng(await device.screenshot())
+      const picture = async (): Promise<Image> =>
+        decodePng(await device.screenshot())
       try {
-        return readKeyboard({ nodes, image })
+        return await readKeyboard({ nodes, picture })
       } catch (error: unknown) {
         if (error instanceof HarnessError) return error
         throw error
@@ -366,16 +362,12 @@ export async function checkPasswordField(
   await focusField(ctx, id, role)
   await typeInField(ctx, id, password, { hidden: true }, role)
   for (const state of ['hidden', 'shown', 'hidden-again']) {
-    if (state !== 'hidden') await tapFirm(device, { id: `${id}.eyeIcon` })
-    await expectOffer(ctx, id, OFFERS_NONE, role)
-    const text = focusedField(await device.hierarchy(), id)?.text
-    if ((text === password) !== (state === 'shown')) {
-      throw new CheckpointFailure(
-        `${id}, ${state}: its text is ${
-          state === 'shown' ? 'not shown' : 'readable'
-        }`
-      )
+    if (state !== 'hidden') {
+      await tapFirm(device, { id: `${id}.eyeIcon` })
+      // Until the text has turned, the keyboard may be the one from before:
+      await waitForText(ctx, id, password, state !== 'shown', role)
     }
+    await expectOffer(ctx, id, OFFERS_NONE, role)
     await check(state)
   }
 }

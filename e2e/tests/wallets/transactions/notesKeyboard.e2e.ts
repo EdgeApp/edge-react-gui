@@ -40,6 +40,9 @@ export default defineHarness({
     'An Android keyboard offers dictation and suggestions for transaction notes, which save as typed',
   kind: 'e2e',
   covers: [
+    'android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt',
+    'android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt',
+    'android/app/src/main/java/co/edgesecure/app/MainApplication.kt',
     'src/components/scenes/TransactionDetailsScene.tsx',
     'src/components/modals/TextInputModal.tsx',
     'src/components/themed/FilledTextInput.tsx',
@@ -63,7 +66,7 @@ export default defineHarness({
   cli: true,
   showsKeys: true,
   apps: ['edge-android'],
-  minutes: 10,
+  minutes: 5,
   scenarios: {
     async notes(ctx) {
       const account = await ctx.freshAccount()
