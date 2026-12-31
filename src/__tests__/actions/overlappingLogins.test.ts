@@ -10,7 +10,11 @@ import {
 import { initializeAccount } from '../../actions/LoginActions'
 import { defaultAccount } from '../../reducers/CoreReducer'
 import type { LocalAccountSettings } from '../../types/types'
-import { makeFakeDiskletAccount } from '../../util/fake/fakeDisklet'
+import {
+  flush,
+  makeFakeDiskletAccount,
+  makeHeldAccount
+} from '../../util/fake/fakeDisklet'
 
 jest.mock('../../components/services/AirshipInstance', () => ({
   Airship: { show: jest.fn() },
@@ -18,41 +22,9 @@ jest.mock('../../components/services/AirshipInstance', () => ({
   showToast: jest.fn()
 }))
 
-/** An account whose reads of one of its files wait for `release`. */
-const makeHeldAccount = (
-  held: 'local' | 'synced',
-  rootLoginId: string,
-  settings: object
-): {
-  account: EdgeAccount
-  files: Map<string, string>
-  release: () => void
-} => {
-  let release = (): void => {}
-  const released = new Promise<void>(resolve => {
-    release = resolve
-  })
-  const files = new Map([['Settings.json', JSON.stringify(settings)]])
-  const hold = async (): Promise<void> => {
-    await released
-  }
-  const account = makeFakeDiskletAccount({
-    localFiles: files,
-    rootLoginId,
-    synced: '{}',
-    onLocalRead: held === 'local' ? hold : undefined,
-    onSyncedRead: held === 'synced' ? hold : undefined
-  })
-  return { account, files, release }
-}
-
 const limit = (amount: number): Partial<LocalAccountSettings> => ({
   spendingLimits: { transaction: { isEnabled: true, amount } }
 })
-
-const flush = async (): Promise<void> => {
-  for (let i = 0; i < 100; ++i) await Promise.resolve()
-}
 
 /**
  * The login screen is up until `LOGIN`, so a second account can log in while
@@ -98,12 +70,18 @@ describe('two logins that overlap', () => {
     logins = []
   })
 
-  it.each(['local', 'synced'] as const)(
-    'keeps their settings apart, with the first %s read pending',
+  it.each(['onLocalRead', 'onSyncedRead'] as const)(
+    'keeps their settings apart, with the first held at %s',
     async held => {
-      const first = makeHeldAccount(held, 'root123', {
-        ...limit(1),
-        developerModeOn: true
+      const firstFiles = new Map([
+        [
+          'Settings.json',
+          JSON.stringify({ ...limit(1), developerModeOn: true })
+        ]
+      ])
+      const first = makeHeldAccount(held, {
+        localFiles: firstFiles,
+        synced: '{}'
       })
       const second = makeFakeDiskletAccount({
         localFiles: new Map([['Settings.json', JSON.stringify(limit(2))]]),
@@ -136,7 +114,7 @@ describe('two logins that overlap', () => {
         developerModeOn: true
       })
       await changeLimit(first.account, 10)
-      expect(savedSettings(first.files)).toMatchObject({
+      expect(savedSettings(firstFiles)).toMatchObject({
         ...limit(10),
         developerModeOn: true
       })
@@ -150,7 +128,10 @@ describe('two logins that overlap', () => {
   it('leaves the cache to the account that is logged in', async () => {
     // The first account's read lands after the second has logged in, and its
     // login still waits for the synced settings.
-    const first = makeHeldAccount('local', 'root123', limit(1))
+    const first = makeHeldAccount('onLocalRead', {
+      local: JSON.stringify(limit(1)),
+      synced: '{}'
+    })
     const second = makeFakeDiskletAccount({
       local: JSON.stringify(limit(2)),
       rootLoginId: 'root456',
