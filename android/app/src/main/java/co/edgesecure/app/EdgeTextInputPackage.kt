@@ -31,11 +31,46 @@ private fun refusesDictation(inputType: Int): Boolean {
   }
 }
 
+private fun isHidden(inputType: Int): Boolean {
+  val kind = inputType and InputType.TYPE_MASK_CLASS
+  val variation = inputType and InputType.TYPE_MASK_VARIATION
+  return if (kind == InputType.TYPE_CLASS_NUMBER) {
+    variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+  } else {
+    variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
+  }
+}
+
+/**
+ * What a field that has held a hidden secret uses for a type asked of it. It
+ * always keeps a class: Android hides nothing in a password type without one.
+ */
+private fun secretType(inputType: Int): Int {
+  val kind = inputType and InputType.TYPE_MASK_CLASS
+  if (kind != 0 && kind != InputType.TYPE_CLASS_TEXT) return inputType
+  val text = inputType or InputType.TYPE_CLASS_TEXT
+  return if (inputType and InputType.TYPE_MASK_VARIATION == 0) {
+    text or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+  } else {
+    text
+  }
+}
+
 class EdgeEditText(context: ThemedReactContext) : ReactEditText(context) {
+  // Once hidden, a field holds a secret for as long as it lives:
+  private var isSecret = false
+
+  override fun setInputType(type: Int) {
+    if (isHidden(type)) isSecret = true
+    val wanted = if (isSecret) secretType(type) else type
+    // The same type again would only restart the keyboard:
+    if (isSecret && wanted == inputType) stagedInputType = wanted
+    else super.setInputType(wanted)
+  }
+
   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
     val connection = super.onCreateInputConnection(outAttrs)
-    if (refusesDictation(inputType)) outAttrs.privateImeOptions = NO_MICROPHONE
-    android.util.Log.i("EdgeMicProbe", "type=$inputType private=${outAttrs.privateImeOptions}")
+    if (isSecret || refusesDictation(inputType)) outAttrs.privateImeOptions = NO_MICROPHONE
     return connection
   }
 }

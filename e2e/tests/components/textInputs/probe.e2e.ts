@@ -572,6 +572,35 @@ export default defineHarness({
       }
     },
 
+    // Films the keyboard's top edge while a throwaway password is shown and
+    // hidden, and as the keyboard closes and opens.
+    async film(ctx) {
+      const { attempt, device, height, save } = makeProbe(ctx, 'film')
+      await attempt('film', async () => {
+        await launchComponent(ctx, TEXT_INPUTS_FIXTURE, 'phone')
+        await bring(ctx, 'appFilledPassword')
+        await tapFirm(device, { id: 'appFilledPassword.textInput' })
+        await device.inputText({ text: 'abc', keyPress: true })
+        await pause(1500)
+        await device.startRecording({ path: 'film' })
+        await pause(1000)
+        for (const what of ['shown', 'hidden', 'shown-2', 'hidden-2', 'shown-3', 'hidden-3']) {
+          await tapFirm(device, { id: 'appFilledPassword.eyeIcon' })
+          await pause(1500)
+          save({ what, keyboard: await height() })
+        }
+        await device.hideKeyboard()
+        await pause(1000)
+        await tapFirm(device, { id: 'appFilledPassword.textInput' })
+        await pause(1500)
+        const stopped = await device.stopRecording({ path: 'film' })
+        const data = stopped.data as any
+        const path = typeof data === 'string' ? data : data?.path
+        writeFileSync(join(ctx.runDir, 'film.mp4'), await device.media.artifact(path))
+        ctx.log(`PROBE film: saved ${String(path)}`)
+      })
+    },
+
     async focusNotes(ctx) {
       const { attempt, tapping } = makeProbe(ctx, 'focusNotes')
       const open = await openNotesScene(ctx)
