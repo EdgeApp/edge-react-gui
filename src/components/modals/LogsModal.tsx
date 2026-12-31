@@ -157,7 +157,6 @@ export const LogsModal: React.FC<Props> = props => {
         type="warning"
       />
       <ModalFilledTextInput
-        allowDictation
         autoCorrect
         autoFocus={false}
         placeholder={lstrings.settings_modal_send_logs_label}

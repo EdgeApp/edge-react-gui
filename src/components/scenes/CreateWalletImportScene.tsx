@@ -235,10 +235,8 @@ const CreateWalletImportComponent = (props: Props): React.JSX.Element => {
 
   // Hack to disable autocomplete since RN sometimes enables it even when not specified
   // https://www.reddit.com/r/reactnative/comments/rt1who/cant_turn_off_autocomplete_in_textinput_android/
-  //
-  // Android offers dictation and suggestions on any other text keyboard, and
-  // these fields can hold a private key, a seed, or a seed's passphrase:
-  const isAndroid = Platform.OS === 'android'
+
+  const keyboardType = Platform.OS === 'ios' ? 'email-address' : undefined
 
   const importOptsEntries = React.useMemo(
     () => [...importOpts.entries()],
@@ -268,7 +266,7 @@ const CreateWalletImportComponent = (props: Props): React.JSX.Element => {
           </Paragraph>
           <FilledTextInput
             aroundRem={0.5}
-            keyboardType={isAndroid ? 'visible-password' : 'email-address'}
+            keyboardType={keyboardType}
             value={importText}
             multiline
             numberOfLines={10}
@@ -324,13 +322,7 @@ const CreateWalletImportComponent = (props: Props): React.JSX.Element => {
                       error={
                         error ? lstrings.create_wallet_invalid_input : undefined
                       }
-                      keyboardType={
-                        // A text option can be a secret, such as a seed's
-                        // passphrase:
-                        isAndroid && opt.inputType === 'default'
-                          ? 'visible-password'
-                          : opt.inputType
-                      }
+                      keyboardType={opt.inputType}
                       autoCapitalize="none"
                       autoCorrect={false}
                       autoComplete="off"

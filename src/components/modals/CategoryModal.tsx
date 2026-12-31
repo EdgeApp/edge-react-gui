@@ -176,7 +176,6 @@ export const CategoryModal: React.FC<Props> = props => {
         ))}
       </View>
       <ModalFilledTextInput
-        allowDictation
         autoFocus
         returnKeyType="done"
         autoCapitalize="words"

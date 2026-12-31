@@ -154,7 +154,6 @@ export function GiftCardSearchModal(props: Props): React.ReactElement {
       onCancel={handleCancel}
     >
       <ModalFilledTextInput
-        allowDictation
         autoCorrect={false}
         autoCapitalize="none"
         returnKeyType="search"

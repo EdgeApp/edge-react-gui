@@ -340,7 +340,6 @@ const ManageTokensSceneComponent: React.FC<Props> = props => {
           {lstrings.managetokens_top_instructions}
         </EdgeText>
         <FilledTextInput
-          allowDictation
           topRem={1}
           placeholder={lstrings.search_tokens}
           returnKeyType="search"
