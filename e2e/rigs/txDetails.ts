@@ -323,8 +323,21 @@ export async function openTxRow(
   role?: string,
   timing: ReadTiming = {}
 ): Promise<void> {
+  const tapRow = async (): Promise<void> => {
+    await tapFirm(ctx.device(role), { id: literal(txRowId(payee)) })
+  }
+  await openTxDetails(ctx, tapRow, role, timing)
+}
+
+/** The same for a row the caller taps itself, having no payee to name. */
+export async function openTxDetails(
+  ctx: EdgeE2eContext,
+  tapRow: () => Promise<void>,
+  role?: string,
+  timing: ReadTiming = {}
+): Promise<void> {
   const device = ctx.device(role)
-  await tapFirm(device, { id: literal(txRowId(payee)) })
+  await tapRow()
   await device.waitForAnimationToEnd({})
   const shows = await readScreen(
     device,
@@ -448,15 +461,17 @@ async function notesInReach(
  * that shows other notes once saved fails too. Either failure quotes a
  * value the scene shows, in its own words or in `near`, only when it is
  * `notes` or one of `quotable` (values the scenario wrote): the notes
- * slot can hold the wallet's own notes, or the real Transaction ID.
+ * slot can hold the wallet's own notes, or the real Transaction ID. Say
+ * `startsEmpty` for a transaction with no notes: the clear button of an empty
+ * field puts the keyboard away instead.
  */
 export async function editTxNotes(
   ctx: EdgeE2eContext,
   notes: string,
   role?: string,
-  opts: ReadTiming & { quotable?: string[] } = {}
+  opts: ReadTiming & { quotable?: string[]; startsEmpty?: boolean } = {}
 ): Promise<void> {
-  const { quotable: also = [], ...timing } = opts
+  const { quotable: also = [], startsEmpty = false, ...timing } = opts
   const quotable = [...also, notes]
   const device = ctx.device(role)
   const place = await notesInReach(ctx, role)
@@ -481,7 +496,7 @@ export async function editTxNotes(
     )
   }
   await tapFirm(device, { id: NOTES_FIELD })
-  await tapFirm(device, { id: NOTES_CLEAR })
+  if (!startsEmpty) await tapFirm(device, { id: NOTES_CLEAR })
   await device.inputText({ text: notes })
   let held: string | undefined
   const typed = await readScreen(
