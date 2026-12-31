@@ -16,6 +16,7 @@ import { useSelector } from '../../types/reactRedux'
 import { ModalButtons } from '../buttons/ModalButtons'
 import { AlertCardUi4 } from '../cards/AlertCard'
 import { WarningCard } from '../cards/WarningCard'
+import { KeyboardCollapse } from '../common/KeyboardCollapse'
 import { showToast } from '../services/AirshipInstance'
 import { Paragraph } from '../themed/EdgeText'
 import { ModalFilledTextInput } from '../themed/FilledTextInput'
@@ -131,6 +132,12 @@ export const LogsModal: React.FC<Props> = props => {
           footer={lstrings.settings_modal_send_unsafe}
           marginRem={0.5}
         />
+      ) : Platform.OS === 'android' ? (
+        <KeyboardCollapse>
+          <Paragraph>
+            {lstrings.settings_modal_export_logs_directions}
+          </Paragraph>
+        </KeyboardCollapse>
       ) : isKeyboardVisible ? null : (
         <Paragraph>{lstrings.settings_modal_export_logs_directions}</Paragraph>
       )}
