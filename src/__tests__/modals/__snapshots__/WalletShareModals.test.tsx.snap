@@ -2861,7 +2861,19 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
         </Text>
       </View>
     </View>
-    <RCTScrollView>
+    <RCTScrollView
+      scrollIndicatorInsets={
+        {
+          "right": 1,
+        }
+      }
+      style={
+        {
+          "flexGrow": 0,
+          "flexShrink": 1,
+        }
+      }
+    >
       <View>
         <View
           style={
@@ -2946,7 +2958,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
-                  minimumFontSize={14.3}
+                  minimumFontSize={13}
                   numberOfLines={1}
                   style={
                     [
@@ -2958,6 +2970,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
                       },
                       {
                         "fontFamily": "Quicksand-Bold",
+                        "fontSize": 20,
                       },
                       null,
                     ]
@@ -2967,34 +2980,39 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
                 </Text>
               </Text>
             </View>
-            <Text
-              adjustsFontSizeToFit={true}
-              allowFontScaling={false}
-              selectable={false}
-              style={
-                [
-                  {
-                    "color": undefined,
-                    "fontSize": 12,
-                  },
+            <View
+              accessibilityLabel="Spend"
+              accessible={true}
+            >
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                selectable={false}
+                style={
                   [
                     {
-                      "color": "#F1AA19",
-                      "fontSize": 28,
+                      "color": undefined,
+                      "fontSize": 12,
                     },
-                    undefined,
-                  ],
-                  {
-                    "fontFamily": "Ionicons",
-                    "fontStyle": "normal",
-                    "fontWeight": "normal",
-                  },
-                  {},
-                ]
-              }
-            >
-              
-            </Text>
+                    [
+                      {
+                        "color": "#F1AA19",
+                        "fontSize": 28,
+                      },
+                      undefined,
+                    ],
+                    {
+                      "fontFamily": "Ionicons",
+                      "fontStyle": "normal",
+                      "fontWeight": "normal",
+                    },
+                    {},
+                  ]
+                }
+              >
+                
+              </Text>
+            </View>
           </View>
           <ExpoLinearGradient
             colors={
@@ -3097,7 +3115,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
-                  minimumFontSize={14.3}
+                  minimumFontSize={13}
                   numberOfLines={1}
                   style={
                     [
@@ -3109,6 +3127,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
                       },
                       {
                         "fontFamily": "Quicksand-Bold",
+                        "fontSize": 20,
                       },
                       null,
                     ]
@@ -3118,34 +3137,39 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
                 </Text>
               </Text>
             </View>
-            <Text
-              adjustsFontSizeToFit={true}
-              allowFontScaling={false}
-              selectable={false}
-              style={
-                [
-                  {
-                    "color": undefined,
-                    "fontSize": 12,
-                  },
+            <View
+              accessibilityLabel="View only"
+              accessible={true}
+            >
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                selectable={false}
+                style={
                   [
                     {
-                      "color": "#3dd9f4",
-                      "fontSize": 28,
+                      "color": undefined,
+                      "fontSize": 12,
                     },
-                    undefined,
-                  ],
-                  {
-                    "fontFamily": "Ionicons",
-                    "fontStyle": "normal",
-                    "fontWeight": "normal",
-                  },
-                  {},
-                ]
-              }
-            >
-              
-            </Text>
+                    [
+                      {
+                        "color": "#3dd9f4",
+                        "fontSize": 28,
+                      },
+                      undefined,
+                    ],
+                    {
+                      "fontFamily": "Ionicons",
+                      "fontStyle": "normal",
+                      "fontWeight": "normal",
+                    },
+                    {},
+                  ]
+                }
+              >
+                
+              </Text>
+            </View>
           </View>
         </View>
       </View>
@@ -4003,6 +4027,7 @@ exports[`Wallet sharing modals mode modal lists a wallet's tokens beneath it 1`]
                 </Text>
               </View>
               <RCTSwitch
+                accessibilityLabel="Has tokens"
                 accessibilityRole="switch"
                 disabled={false}
                 onChange={[Function]}
@@ -4014,12 +4039,18 @@ exports[`Wallet sharing modals mode modal lists a wallet's tokens beneath it 1`]
                     {
                       "alignSelf": "flex-start",
                     },
-                    {
-                      "backgroundColor": "#888888",
-                      "borderRadius": 16,
-                    },
+                    [
+                      {
+                        "alignSelf": "center",
+                      },
+                      {
+                        "backgroundColor": "#888888",
+                        "borderRadius": 16,
+                      },
+                    ],
                   ]
                 }
+                testID="walletShareModeSwitch_Has tokens_BTC"
                 tintColor="#888888"
                 value={false}
               />
@@ -5430,6 +5461,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                 </Text>
               </View>
               <RCTSwitch
+                accessibilityLabel="Spending"
                 accessibilityRole="switch"
                 disabled={false}
                 onChange={[Function]}
@@ -5441,12 +5473,18 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                     {
                       "alignSelf": "flex-start",
                     },
-                    {
-                      "backgroundColor": "#888888",
-                      "borderRadius": 16,
-                    },
+                    [
+                      {
+                        "alignSelf": "center",
+                      },
+                      {
+                        "backgroundColor": "#888888",
+                        "borderRadius": 16,
+                      },
+                    ],
                   ]
                 }
+                testID="walletShareModeSwitch_Spending_BTC"
                 tintColor="#888888"
                 value={false}
               />
@@ -5623,6 +5661,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                 </Text>
               </View>
               <RCTSwitch
+                accessibilityLabel="My Monero"
                 accessibilityRole="switch"
                 disabled={false}
                 onChange={[Function]}
@@ -5634,12 +5673,18 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                     {
                       "alignSelf": "flex-start",
                     },
-                    {
-                      "backgroundColor": "#888888",
-                      "borderRadius": 16,
-                    },
+                    [
+                      {
+                        "alignSelf": "center",
+                      },
+                      {
+                        "backgroundColor": "#888888",
+                        "borderRadius": 16,
+                      },
+                    ],
                   ]
                 }
+                testID="walletShareModeSwitch_My Monero_XMR"
                 tintColor="#888888"
                 value={true}
               />
@@ -5816,6 +5861,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                 </Text>
               </View>
               <RCTSwitch
+                accessibilityLabel="Shared to me"
                 accessibilityRole="switch"
                 disabled={true}
                 onChange={[Function]}
@@ -5827,12 +5873,18 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                     {
                       "alignSelf": "flex-start",
                     },
-                    {
-                      "backgroundColor": "#888888",
-                      "borderRadius": 16,
-                    },
+                    [
+                      {
+                        "alignSelf": "center",
+                      },
+                      {
+                        "backgroundColor": "#888888",
+                        "borderRadius": 16,
+                      },
+                    ],
                   ]
                 }
+                testID="walletShareModeSwitch_Shared to me_BTC"
                 tintColor="#888888"
                 value={false}
               />

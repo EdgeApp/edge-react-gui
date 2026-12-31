@@ -7,7 +7,7 @@ import {
   jest
 } from '@jest/globals'
 import { makeMemoryDisklet } from 'disklet'
-import { AppState } from 'react-native'
+import { AppState, Keyboard } from 'react-native'
 import * as RNPermissions from 'react-native-permissions'
 
 import {
@@ -41,6 +41,8 @@ describe('wallet share actions', () => {
   let answers: Answers
   let opened: Array<{ name: string; props: any }>
   let shownErrors: unknown[]
+  /** What each spinner said while the network was busy. */
+  let spinners: string[]
   let account: any
   let pendings: any[]
 
@@ -66,6 +68,7 @@ describe('wallet share actions', () => {
     answers = {}
     opened = []
     shownErrors = []
+    spinners = []
     pendings = []
     account = {
       localDisklet: makeMemoryDisklet(),
@@ -104,7 +107,10 @@ describe('wallet share actions', () => {
       })
     jest
       .spyOn(AirshipInstance, 'showToastSpinner')
-      .mockImplementation(async (message, promise) => await promise)
+      .mockImplementation(async (message, promise) => {
+        spinners.push(message)
+        return await promise
+      })
     jest
       .spyOn(PermissionsManager, 'checkAndRequestPermission')
       .mockReturnValue(async () => RNPermissions.RESULTS.GRANTED)
@@ -151,6 +157,29 @@ describe('wallet share actions', () => {
       { wallet: walletB, mode: 'viewOnly' }
     ])
     expect(shownErrors).toEqual([])
+  })
+
+  it('lets go of a text field before the next step opens', async () => {
+    jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => {
+      opened.push({ name: 'released', props: {} })
+    })
+    answers = {
+      WalletShareChooserModal: ['share'],
+      ScanScamWarningModal: [true],
+      ScanModal: [`https://deep.edge.app/request-wallets/${LOBBY}?name=Alice`],
+      WalletShareSelectModal: [[walletA]],
+      WalletShareModeModal: [undefined]
+    }
+    await startWalletShare(account, dispatch)
+    expect(openedNames()).toEqual([
+      'WalletShareChooserModal',
+      'ScanScamWarningModal',
+      'ScanModal',
+      'released',
+      'WalletShareSelectModal',
+      'released',
+      'WalletShareModeModal'
+    ])
   })
 
   it('sends nothing when the user stops at any step', async () => {
@@ -358,6 +387,7 @@ describe('wallet share actions', () => {
     await receiveSharedWallets(account)
     expect(shownErrors).toEqual([error])
     expect(opened).toEqual([])
+    expect(spinners).toEqual([lstrings.loading])
   })
 
   it('accepts or declines a scanned offer', async () => {
@@ -395,5 +425,6 @@ describe('wallet share actions', () => {
     answers = { ButtonsModal: ['accept'] }
     await acceptOfferedWallets(account, LOBBY)
     expect(shownErrors).toEqual([error])
+    expect(spinners).toEqual([lstrings.loading])
   })
 })
