@@ -5,6 +5,7 @@ import { asErrorBody } from '../engine/errors'
 import { stringifyJson } from '../engine/json'
 import { SHUTDOWN_WAIT_MS } from '../engine/shutdownTiming'
 import { REQUEST_BUDGET_HEADER, requestBudgetFor } from '../requestBudget'
+import { endsInSecret } from '../secretPath'
 
 /**
  * The error envelope every failure arrives in, on both transports.
@@ -133,22 +134,16 @@ export const DEFAULT_TIMEOUT_MS = 120_000
  * Messages end up in terminals, logs and bug reports. The session id opens
  * the account to anyone who can reach the engine, and the query string
  * carries what the user searched for, so neither is printed. Nor is the id
- * that ends an admin, lobby or pending login path: `redactUrl` in the
- * engine's `server.ts` hides the same ones.
+ * that ends an admin, lobby or pending login path, which the engine's
+ * `redactUrl` finds with the same `endsInSecret`.
  */
 function describePath(path: string): string {
-  return path
-    .replace(/\?.*$/s, '')
-    .replace(/^\/account\/[^/]+/, '/account/{sessionId}')
-    .replace(/^(\/admin\/.+)\/[^/]+$/, '$1/{redacted}')
-    .replace(
-      /^(\/account\/[^/]+\/(?:fetch-lobby|approve-login-request))\/[^/]+$/,
-      '$1/{redacted}'
-    )
-    .replace(
-      /^(\/pending-edge-login(?:\/cancel-request)?)\/(?!cancel-request$)[^/]+$/,
-      '$1/{redacted}'
-    )
+  const parts = path.replace(/\?.*$/s, '').split('/')
+  if (parts[1] === 'account' && parts[2] != null && parts[2] !== '') {
+    parts[2] = '{sessionId}'
+  }
+  if (endsInSecret(parts)) parts[parts.length - 1] = '{redacted}'
+  return parts.join('/')
 }
 
 /**
