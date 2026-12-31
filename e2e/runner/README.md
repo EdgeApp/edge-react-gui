@@ -36,7 +36,7 @@ checkout's root.
 npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--scenario s] [--surface ios-app|android-app] [--stack <stack id|handle file>] [--with <module>=<ref>…] \
   [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] \
-  [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
+  [--fixed-rates <file>] [--app <kind>=<id>…] [--build <name>=<commit>…] [--production]
 npm run -s e2e -- lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
 npm run -s e2e -- lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]
 npm run -s e2e -- devices                    # the test devices' phones, classes and holders
@@ -202,14 +202,15 @@ the build).
 A run installs its own build, unless `--build <name>=<commit>` or the spec's
 `builds` names another commit's (`namedBuilds.ts`; `e2e/README.md`, Installing
 another build). `app` is the build installed first, on every spec, and any
-other name is a build that must fit over it.
+other name is one the scenario installs over it with `ctx.installOver`.
 
 - The runner looks for a commit's e2e build of the run's app and platform on every branch, and takes the newest. It never requests one. A commit with none blocks, naming the commit and the platform, before the run builds, brings up or leases anything. To make one, check out a branch that is on origin and whose `HEAD` is that commit, and run `npm run -s e2e -- build`, which builds the checkout's `HEAD`, with `--production` for a `--production` run. Mason keeps a build two weeks, and the look-up reads its newest 500 e2e builds of the platform; past those, the message says that only they were looked at.
 - A run whose every build is a commit's makes no build of its own. `--with` an app module, `edge-react-gui` among them, then changes nothing, so it blocks. `--with` a server still changes the stack.
 - A GUI branch from before the develop app (its Masonfile has no `production` param) builds the production app without the flag. To use its own build beside another commit's, make it with `npm run -s e2e -- build`, then name both by their commits with `--production`.
-- With a second build, each one's file is read (`appFile.ts`) and checked against `app` before a stack or a phone is taken. The run blocks when the app id differs, when the signing differs (the team on an iPhone, the certificate on Android), or when an Android build's version code is lower, saying which. An iPhone takes an older build.
+- With a second build, each one's file is read (`appFile.ts`) and checked against `app` before a stack or a phone is taken, and again at each `ctx.installOver` against what the phone has by then. The run blocks when the app id differs, when the signing differs (the team on an iPhone, the certificate on Android), or when an Android build's version code is lower, saying which. An iPhone takes an older build.
 - Android goes by when the builds were made, not by the age of the commits, since a version code is the day and count of the Mason run that made it. So a build made today of an old commit does not take a newer commit's build of last week over it. Make the old commit's build first, or give the newer code a commit with no build yet (an empty commit on a branch will do): a commit that has its builds is not built again.
 - A lane still builds its own app and takes its stage and stack from it, whatever its scenarios install, and its `with` blocks none of them.
+- `ctx.installOver` sends one install, with no uninstall, and never again: one that fails is a harness error naming both builds.
 - `--accept-goldens` is refused with another commit's build. A checkpoint is still checked against the checkout's stage, so the checkout is on a branch, and its `HEAD` on origin, even when the run builds nothing from it.
 
 `result.json` has each build in `runner.builds`, by name: `commit`, `id`,
@@ -882,7 +883,9 @@ it; a test file of another checkout blocks. In order:
     up is taken down, whatever happened. After a scenario on a secret world,
     the app is cleared first (`clearState`, or an uninstall when that fails),
     so the phone's next holder finds no sign-in; when both fail, the run is
-    a harness error. A SIGINT (Ctrl-C), a SIGTERM (a
+    a harness error. An install a scenario has sent is waited for first, up
+    to 3 minutes; one that takes longer makes the run a harness error naming
+    the phone, which is then let go, after a signal too. A SIGINT (Ctrl-C), a SIGTERM (a
     job's time limit) or a SIGHUP (a closed terminal or SSH session) mid-run
     does the same at once, says so, and exits 130, 143 or 129, with
     `result.json` written first: a `harness-error` whose reason is
@@ -965,7 +968,9 @@ installed once, or again as step 5 says:
    stack's end when it makes it: a lane's lasts two hours.
 5. Each scenario as a run on that stack (The run). The phone is leased once,
    and the app is installed by the first scenario whose install succeeds, and
-   again by the one after a scenario whose `clearState` broke.
+   again when the phone holds another build than the scenario's `app`, or may:
+   after a `ctx.installOver`, an install that failed, or a `clearState` that
+   broke.
    Each one after that stops the app the last one left running, so it cannot sync into a world while it is restored, and then
    restores its fixtures, clears the app and links it to the stack like any
    run. A scenario that does not pass does not stop the next, but for three:

@@ -39,6 +39,7 @@ import largePhone from '../tests/platform/devices/largePhone.e2e'
 import type { EdgeE2eContext } from './context'
 import { type ControlClient, ControlError } from './control'
 import { type EdgeDevice, type StepResult, WAIT_STEP_MS } from './device'
+import type { DeviceRole } from './e2eSpec'
 import {
   ControlError as HarnessControlError,
   deviceSpecProblem,
@@ -909,6 +910,206 @@ describe('runScenario checks the handoff first', () => {
           reason: expect.stringContaining(
             'The runner gave no one-run private keys'
           )
+        })
+      })
+    })
+
+    describe('ctx.build and ctx.installOver', () => {
+      const old = { name: 'app', commit: 'a'.repeat(40), id: '1' }
+      const newer = { name: 'upgrade', commit: 'b'.repeat(40), id: '2' }
+      const runBuilds = async (
+        scenario: (ctx: EdgeE2eContext) => Promise<void>,
+        builds?: Live['builds'],
+        extra: Partial<Live> = {}
+      ): Promise<Awaited<ReturnType<typeof runScenario>>> =>
+        await runScenario(
+          {
+            ...hello,
+            builds: { app: 'run', upgrade: 'run' },
+            scenarios: { upgrades: scenario }
+          },
+          'upgrades',
+          handoff(),
+          { ...live(), ...extra, builds },
+          { control }
+        )
+      const makeBuilds = (): NonNullable<Live['builds']> => {
+        let now = old
+        return {
+          current: () => now,
+          over: async () => {
+            now = newer
+            return { build: now, attach: { appFile: '/builds/2.ipa' } }
+          }
+        }
+      }
+
+      it('attaches again with the new file, and the device it held drives that session', async () => {
+        const second = makeFakeDevice({ screen: ['after'] })
+        // The fake makes its commands as they are read; a real one lists them:
+        const { assertVisible } = second
+        second.assertVisible = assertVisible
+        const sessions = [device, second]
+        const result = await runBuilds(
+          async ctx => {
+            const held = ctx.device()
+            expect(ctx.build()).toEqual(old)
+            expect(await ctx.installOver('upgrade')).toEqual(newer)
+            expect(ctx.build()).toEqual(newer)
+            expect(ctx.device()).toBe(held)
+            await held.assertVisible({ text: 'after' })
+          },
+          makeBuilds(),
+          { edgeDevice: () => ({ ...sessions.shift()! }) }
+        )
+        expect(result.reason).toBeUndefined()
+        expect(result.status).toBe('passed')
+        expect(attaches).toHaveLength(2)
+        expect(attaches[1]).toMatchObject({
+          device: attaches[0].device,
+          appFile: '/builds/2.ipa',
+          noAppInstall: true
+        })
+        expect(second.log.map(({ command }) => command)).toEqual([
+          'assertVisible'
+        ])
+      })
+
+      it("installs on the phone of the role it names, and leaves the other's session", async () => {
+        const role = (name: string): DeviceRole => ({
+          role: name,
+          needs: { class: 'ios-phone' },
+          simulator: 'never'
+        })
+        const base = handoff()
+        const phone = Object.values(base.devices)[0]
+        const now: Record<string, typeof old> = { a: old, b: old }
+        const asked: string[][] = []
+        const sessions = ['a', 'b', 'b again'].map(text => {
+          const session = makeFakeDevice({ screen: [text] })
+          // As above:
+          const { assertVisible } = session
+          session.assertVisible = assertVisible
+          return session
+        })
+        const left = [...sessions]
+        const result = await runScenario(
+          {
+            ...hello,
+            surfaces: { 'ios-app': { devices: [role('a'), role('b')] } },
+            builds: { app: 'run', upgrade: 'run' },
+            scenarios: {
+              upgrades: async ctx => {
+                const a = ctx.device('a')
+                const b = ctx.device('b')
+                expect(await ctx.installOver('upgrade', 'b')).toEqual(newer)
+                expect(ctx.build('a')).toEqual(old)
+                expect(ctx.build('b')).toEqual(newer)
+                await a.assertVisible({ text: 'a' })
+                await b.assertVisible({ text: 'b again' })
+              }
+            }
+          },
+          'upgrades',
+          handoff({
+            devices: {
+              a: { ...phone, id: 'device-a' },
+              b: { ...phone, id: 'device-b' }
+            }
+          }),
+          {
+            ...live(),
+            edgeDevice: () => ({ ...left.shift()! }),
+            builds: {
+              current: name => now[name],
+              over: async (name, build) => {
+                asked.push([name, build])
+                now[name] = newer
+                return { build: newer, attach: { appFile: '/builds/2.ipa' } }
+              }
+            }
+          },
+          { control }
+        )
+        expect(result.reason).toBeUndefined()
+        expect(result.status).toBe('passed')
+        expect(asked).toEqual([['b', 'upgrade']])
+        expect(attaches.map(({ device }) => device)).toEqual([
+          'device-a',
+          'device-b',
+          'device-b'
+        ])
+        expect(sessions.map(({ log }) => log.length)).toEqual([1, 0, 1])
+      })
+
+      it('ends only once its installs have, and needs each awaited', async () => {
+        const log: string[] = []
+        const slow = (): Live['builds'] => ({
+          ...makeBuilds(),
+          over: async () => {
+            await new Promise(resolve => setTimeout(resolve, 50))
+            log.push('installed')
+            return { build: newer, attach: { appFile: '/builds/2.ipa' } }
+          }
+        })
+        const left = await runBuilds(async ctx => {
+          ctx.installOver('upgrade').catch(() => {})
+        }, slow())
+        expect(log).toEqual(['installed'])
+        expect(attaches).toHaveLength(2)
+        expect(left).toMatchObject({
+          status: 'harness-error',
+          reason: 'the scenario ended before its ctx.installOver did: await it'
+        })
+        // A step that fails beside it stays the reason:
+        const beside = await runBuilds(async ctx => {
+          await Promise.all([
+            ctx.installOver('upgrade'),
+            Promise.reject(new Error('a step failed'))
+          ])
+        }, slow())
+        expect(log).toEqual(['installed', 'installed'])
+        expect(attaches).toHaveLength(4)
+        expect(beside.reason).toBe('a step failed')
+      })
+
+      it('blocks on a build that does not fit, and passes any other fault on', async () => {
+        const upgrade = async (ctx: EdgeE2eContext): Promise<void> => {
+          await ctx.installOver('upgrade')
+        }
+        const failing = (name: string): Live['builds'] => ({
+          ...makeBuilds(),
+          over: async () => {
+            throw Object.assign(new Error('it does not fit'), { name })
+          }
+        })
+        for (const [name, status] of [
+          ['Blocked', 'blocked'],
+          ['HarnessFault', 'harness-error']
+        ]) {
+          expect(await runBuilds(upgrade, failing(name))).toMatchObject({
+            status,
+            reason: 'it does not fit'
+          })
+        }
+      })
+
+      it("needs a name of the spec's builds, and the runner's builds", async () => {
+        expect(
+          await runBuilds(async ctx => {
+            await ctx.installOver('older')
+          }, makeBuilds())
+        ).toMatchObject({
+          status: 'harness-error',
+          reason: "The spec's builds has no older"
+        })
+        expect(
+          await runBuilds(async ctx => {
+            ctx.build()
+          })
+        ).toMatchObject({
+          status: 'harness-error',
+          reason: 'The runner gave no builds'
         })
       })
     })
