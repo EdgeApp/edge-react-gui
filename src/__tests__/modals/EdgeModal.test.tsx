@@ -36,12 +36,13 @@ const originalOs = Platform.OS
 const stylesAround = (
   os: typeof Platform.OS,
   keyboard: number,
-  scroll: boolean = false
+  scroll: boolean = false,
+  progress: number = keyboard / KEYBOARD
 ): ViewStyle[] => {
   Platform.OS = os
   // The library's height is negative, and counts the navigation bar:
   mockHeight.value = -keyboard
-  mockProgress.value = keyboard / KEYBOARD
+  mockProgress.value = progress
   const rendered = render(
     <FakeProviders>
       <EdgeModal bridge={fakeAirshipBridge} title="title" scroll={scroll}>
@@ -65,9 +66,10 @@ const stylesAround = (
 const layOut = (
   os: typeof Platform.OS,
   keyboard: number,
-  scroll?: boolean
+  scroll?: boolean,
+  progress?: number
 ): { frame?: ViewStyle; sheet: ViewStyle } => {
-  const styles = stylesAround(os, keyboard, scroll)
+  const styles = stylesAround(os, keyboard, scroll, progress)
   const index = styles.findIndex(style => style.alignSelf === 'flex-end')
   expect(index).toBeGreaterThanOrEqual(0)
   const frame = styles
@@ -77,8 +79,12 @@ const layOut = (
 }
 
 /** How far the sheet's content stands above the bottom of the screen. */
-const contentFoot = (keyboard: number, scroll?: boolean): number => {
-  const { sheet } = layOut('android', keyboard, scroll)
+const contentFoot = (
+  keyboard: number,
+  scroll?: boolean,
+  progress?: number
+): number => {
+  const { sheet } = layOut('android', keyboard, scroll, progress)
   return Number(sheet.marginBottom) + Number(sheet.paddingBottom)
 }
 
@@ -141,6 +147,11 @@ describe('EdgeModal', () => {
       contentFoot(part * KEYBOARD, true)
     )
     expect(feet).toEqual([24, 93, 162, 231, 300])
+  })
+
+  it('stays above the navigation bar over a floating keyboard, on Android', () => {
+    expect(contentFoot(0, true, 1)).toBe(NAVIGATION_BAR)
+    expect(contentFoot(30, true, 1)).toBe(NAVIGATION_BAR)
   })
 
   it('keeps its padding under content that does not scroll, on Android', () => {

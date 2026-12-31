@@ -189,8 +189,12 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   const androidFootStyle = useAnimatedStyle(() => {
     // The content rests on the navigation bar, and then one such bar below the
     // keyboard's top edge. It goes from one to the other in step with the
-    // keyboard, whose height is negative here:
-    const foot = -height.value + insetBottom * (1 - 2 * progress.value)
+    // keyboard, whose height is negative here. A floating keyboard has next to
+    // no height, so never go below the bar:
+    const foot = Math.max(
+      insetBottom,
+      -height.value + insetBottom * (1 - 2 * progress.value)
+    )
     return {
       marginBottom: -safeAreaGap - dragSlop,
       paddingBottom: safeAreaGap + dragSlop + foot + footPadding
