@@ -129,6 +129,33 @@ const AppPasswordField: React.FC<AppFieldProps> = props => (
   />
 )
 
+const AppNotesField: React.FC<AppFieldProps> = props => (
+  <FilledTextInput
+    allowDictation
+    autoCorrect
+    horizontalRem={1}
+    verticalRem={0.5}
+    disabled={props.disabled}
+    placeholder="Write notes"
+    testID={props.id}
+    value={props.text}
+    onChangeText={props.onChangeText}
+  />
+)
+
+const AppNameField: React.FC<AppFieldProps> = props => (
+  <FilledTextInput
+    allowDictation
+    horizontalRem={1}
+    verticalRem={0.5}
+    disabled={props.disabled}
+    placeholder="Write a name"
+    testID={props.id}
+    value={props.text}
+    onChangeText={props.onChangeText}
+  />
+)
+
 const LoginSimpleField: React.FC<FieldProps> = props => (
   <LoginSimpleTextInput
     horizontal={1}
@@ -189,7 +216,9 @@ const sections: Section[] = [
     mountedText: '500'
   },
   { id: 'loginSimple', title: 'Login search field', Field: LoginSimpleField },
-  { id: 'loginFilled', title: 'Login form field', Field: LoginFilledField }
+  { id: 'loginFilled', title: 'Login form field', Field: LoginFilledField },
+  { id: 'appFilledNotes', title: 'App notes field', Field: AppNotesField },
+  { id: 'appFilledName', title: 'App name field', Field: AppNameField }
 ]
 
 const mountedTexts: Record<string, string> = Object.fromEntries(

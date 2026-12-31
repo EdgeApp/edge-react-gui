@@ -261,7 +261,12 @@
       "world": "fixture",
       "funds": false,
       "push": "capture",
-      "scenarios": ["components/textInputs/launch#opens"]
+      "scenarios": [
+        "components/textInputs/launch#opens",
+        "components/textInputs/keyboard#userText",
+        "components/textInputs/keyboard#protected",
+        "components/textInputs/keyboard#passwords"
+      ]
     },
     {
       "id": "LANE35",

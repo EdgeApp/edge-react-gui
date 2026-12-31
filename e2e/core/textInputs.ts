@@ -15,7 +15,9 @@ export const TEXT_INPUT_SECTIONS = [
   { id: 'appSimpleMounted', title: 'Search field mounted with text' },
   { id: 'appFilledMounted', title: 'Form field mounted with text' },
   { id: 'loginSimple', title: 'Login search field' },
-  { id: 'loginFilled', title: 'Login form field' }
+  { id: 'loginFilled', title: 'Login form field' },
+  { id: 'appFilledNotes', title: 'App notes field' },
+  { id: 'appFilledName', title: 'App name field' }
 ]
 
 export interface FixtureSwitch {
@@ -32,7 +34,12 @@ export const TEXT_INPUT_SWITCHES = {
 }
 
 /** What an empty field reads as on a phone that gives its placeholder. */
-export const PLACEHOLDERS = ['Search here', 'Type here']
+export const PLACEHOLDERS = [
+  'Search here',
+  'Type here',
+  'Write notes',
+  'Write a name'
+]
 
 /** What the `<id>.set` button sets in a plain field, and in the number field. */
 export const SET_TEXT = 'from the app'

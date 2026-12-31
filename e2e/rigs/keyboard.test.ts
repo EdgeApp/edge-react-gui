@@ -1,0 +1,321 @@
+import { describe, expect, it } from '@jest/globals'
+
+import type { EdgeE2eContext } from '../core/context'
+import type { HierarchyNode } from '../core/device'
+import { CheckpointFailure, HarnessError } from '../core/result'
+import { TEXT_INPUT_SECTIONS } from '../core/textInputs'
+import { makeFakeClock } from '../test/fakeClock'
+import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { gboardNodes } from '../test/keyboardScreens'
+import {
+  bringField,
+  closeKeyboard,
+  expectOffer,
+  focusField,
+  OFFERS_ALL,
+  OFFERS_NONE,
+  readKeyboardOffer,
+  requireOffers,
+  typeInField
+} from './keyboard'
+
+const FIELD = 'notes'
+
+interface Phone {
+  ctx: EdgeE2eContext
+  device: FakeDevice
+  logs: string[]
+  /** What may change under a step. */
+  state: {
+    open: boolean
+    focused: boolean
+    text: string
+    /** What the keyboard offers at each look in turn, then the last again. */
+    offers: Array<boolean | undefined>
+  }
+}
+
+/** A phone with one field, whose tap opens the keyboard and Back closes it. */
+function makePhone(start: Partial<Phone['state']> = {}): Phone {
+  const state: Phone['state'] = {
+    open: false,
+    focused: false,
+    text: '',
+    offers: [true],
+    ...start
+  }
+  const device = makeFakeDevice({ elements: [{ id: `${FIELD}.textInput` }] })
+  const { tapOn, back, inputText } = device
+  device.tapOn = async (...args) => {
+    const done = await tapOn(...args)
+    state.open = state.focused = true
+    return done
+  }
+  device.back = async (...args) => {
+    const done = await back(...args)
+    state.open = false
+    return done
+  }
+  device.inputText = async (params, opts) => {
+    const done = await inputText(params, opts)
+    state.text += (params as { text: string }).text
+    return done
+  }
+  device.keyboardVisible = async () =>
+    ({ data: { visible: state.open } } as unknown as Awaited<
+      ReturnType<FakeDevice['keyboardVisible']>
+    >)
+  device.hierarchy = async (): Promise<HierarchyNode> => {
+    const offers =
+      state.offers.length > 1 ? state.offers.shift() : state.offers[0]
+    return {
+      children: [
+        {
+          id: `${FIELD}.textInput`,
+          focused: state.focused,
+          text: state.text
+        },
+        // A look with no answer finds the keyboard's window gone:
+        ...(offers == null ? [] : gboardNodes(offers))
+      ]
+    }
+  }
+  const logs: string[] = []
+  const ctx = {
+    device: () => device,
+    log: (line: string) => logs.push(line)
+  } as unknown as EdgeE2eContext
+  return { ctx, device, logs, state }
+}
+
+const clock = (): ReturnType<typeof makeFakeClock>['clock'] =>
+  makeFakeClock().clock
+
+describe('focusField and closeKeyboard', () => {
+  it('opens the keyboard with a tap, and closes it with Back', async () => {
+    const { ctx, device, state } = makePhone()
+    await focusField(ctx, FIELD, 'phone', clock())
+    expect(state).toMatchObject({ open: true, focused: true })
+    await closeKeyboard(ctx, 'phone', clock())
+    expect(state.open).toBe(false)
+    // Another Back would leave the screen:
+    await closeKeyboard(ctx, 'phone', clock())
+    expect(device.steps().filter(step => step === 'back')).toHaveLength(1)
+  })
+
+  it('fails when the keyboard never opens, or will not close', async () => {
+    const { ctx, device, state } = makePhone()
+    device.tapOn = async () => await device.command('tapOn', { point: '1, 1' })
+    await expect(focusField(ctx, FIELD, 'phone', clock())).rejects.toThrow(
+      new CheckpointFailure('The keyboard did not open')
+    )
+    state.open = true
+    device.back = async () => await device.command('pressKey', { key: 'x' })
+    await expect(closeKeyboard(ctx, 'phone', clock())).rejects.toThrow(
+      new CheckpointFailure('The keyboard did not close')
+    )
+  })
+
+  it('fails when the field lets the focus go', async () => {
+    const { ctx, device, state } = makePhone()
+    const { tapOn } = device
+    device.tapOn = async (...args) => {
+      const done = await tapOn(...args)
+      state.focused = false
+      return done
+    }
+    await expect(focusField(ctx, FIELD, 'phone', clock())).rejects.toThrow(
+      new CheckpointFailure('notes does not have the focus')
+    )
+  })
+})
+
+describe('typeInField', () => {
+  it('types by key events, and waits for the whole text', async () => {
+    const { ctx, device } = makePhone()
+    await typeInField(ctx, FIELD, 'hello', {}, 'phone', clock())
+    expect(
+      device.log.find(({ command }) => command === 'inputText')?.params
+    ).toEqual({ text: 'hello', keyPress: true })
+  })
+
+  it('fails on a lost letter, without quoting the text', async () => {
+    const { ctx, device, state } = makePhone()
+    device.inputText = async () => {
+      state.text = 'helo'
+      return await device.command('pressKey', { key: 'x' })
+    }
+    await expect(
+      typeInField(ctx, FIELD, 'hello', {}, 'phone', clock())
+    ).rejects.toThrow(
+      new CheckpointFailure('notes shows 4 letters that are not the 5 typed')
+    )
+  })
+
+  it('wants a hidden text hidden', async () => {
+    const { ctx, device, state } = makePhone()
+    const hidden = { hidden: true }
+    await expect(
+      typeInField(ctx, FIELD, 'hello', hidden, 'phone', clock())
+    ).rejects.toThrow(
+      new CheckpointFailure('notes does not hide its text of 5 letters')
+    )
+    device.inputText = async () => {
+      state.text = '•••••'
+      return await device.command('pressKey', { key: 'x' })
+    }
+    await typeInField(ctx, FIELD, 'hello', hidden, 'phone', clock())
+  })
+})
+
+describe('reading what the keyboard offers', () => {
+  const OPEN = { open: true, focused: true }
+
+  it('waits until two looks in a row agree', async () => {
+    const { ctx } = makePhone({
+      ...OPEN,
+      offers: [true, undefined, true, false, false]
+    })
+    expect(await readKeyboardOffer(ctx, 'phone', clock())).toEqual({
+      keyboard: 'Gboard',
+      ...OFFERS_NONE
+    })
+  })
+
+  it('ends the run when it cannot read the keyboard', async () => {
+    const { ctx } = makePhone({ ...OPEN, offers: [undefined] })
+    const read = readKeyboardOffer(ctx, 'phone', clock())
+    await expect(read).rejects.toThrow(HarnessError)
+    await expect(read).rejects.toThrow(/its window is not in the hierarchy/)
+  })
+
+  it('ends the run when the keyboard never comes to rest', async () => {
+    const offers = Array.from({ length: 200 }, (_, i) => i % 2 === 0)
+    const { ctx } = makePhone({ ...OPEN, offers })
+    await expect(readKeyboardOffer(ctx, 'phone', clock())).rejects.toThrow(
+      new HarnessError('The keyboard never came to rest')
+    )
+  })
+
+  it('throws any other fault as it is', async () => {
+    const { ctx, device } = makePhone(OPEN)
+    device.screenshot = async () => new Uint8Array(3)
+    await expect(readKeyboardOffer(ctx, 'phone', clock())).rejects.not.toThrow(
+      CheckpointFailure
+    )
+  })
+
+  it('passes on what is expected, and says what it saw', async () => {
+    const { ctx, logs } = makePhone(OPEN)
+    await expectOffer(ctx, FIELD, OFFERS_ALL, 'phone', clock())
+    expect(logs).toEqual([
+      'notes: Gboard offers a microphone and its suggestions'
+    ])
+  })
+
+  it.each([
+    [true, OFFERS_NONE, 'a microphone and its suggestions'],
+    [false, OFFERS_ALL, 'no microphone and no suggestions']
+  ])('fails on anything else: %s', async (offers, expected, seen) => {
+    const { ctx } = makePhone({ ...OPEN, offers: [offers] })
+    await expect(
+      expectOffer(ctx, FIELD, expected, 'phone', clock())
+    ).rejects.toThrow(`notes: Gboard offers ${seen}, not `)
+  })
+
+  it('fails when the keyboard closes under the field', async () => {
+    const { ctx } = makePhone({ focused: true })
+    await expect(
+      expectOffer(ctx, FIELD, OFFERS_ALL, 'phone', clock())
+    ).rejects.toThrow(
+      new CheckpointFailure('The keyboard closed while notes had the focus')
+    )
+  })
+
+  it('proves nothing on a phone that offers nothing anywhere', async () => {
+    const { ctx } = makePhone(OPEN)
+    await requireOffers(ctx, FIELD, 'phone', clock())
+    const { ctx: silent } = makePhone({ ...OPEN, offers: [false] })
+    const required = requireOffers(silent, FIELD, 'phone', clock())
+    await expect(required).rejects.toThrow(HarnessError)
+    await expect(required).rejects.toThrow(/its own settings/)
+  })
+})
+
+describe('bringField', () => {
+  const IDS = TEXT_INPUT_SECTIONS.map(({ id }) => id)
+  const HEIGHT = 1000
+
+  /** The fixture, a section every 400, which ends `foot` under the last one. */
+  function makeList(
+    offset: number,
+    foot = 300
+  ): {
+    ctx: EdgeE2eContext
+    device: FakeDevice
+    drags: Array<{ startY: number; endY: number }>
+    topOf: (id: string) => number
+  } {
+    const drags: Array<{ startY: number; endY: number }> = []
+    const device = makeFakeDevice({
+      bounds: { x: 0, y: 0, width: 500, height: HEIGHT }
+    })
+    const end = (IDS.length - 1) * 400 + foot - HEIGHT
+    const swipe = device.swipe
+    device.swipe = async (params, opts) => {
+      const drag = params as { startY: number; endY: number }
+      drags.push(drag)
+      offset = Math.max(0, Math.min(end, offset + drag.startY - drag.endY))
+      return await swipe(params, opts)
+    }
+    const topOf = (id: string): number => IDS.indexOf(id) * 400 - offset + 150
+    device.hierarchy = async () => ({
+      children: IDS.flatMap(id =>
+        topOf(id) < 0 || topOf(id) > HEIGHT
+          ? []
+          : [
+              {
+                id: `${id}.textInput`,
+                bounds: { x: 20, y: topOf(id), width: 400, height: 80 }
+              }
+            ]
+      )
+    })
+    const ctx = {
+      app: () => 'app.edge',
+      device: () => device
+    } as unknown as EdgeE2eContext
+    return { ctx, device, drags, topOf }
+  }
+
+  it('leaves a field that is clear of the keyboard', async () => {
+    const { ctx, drags } = makeList(0)
+    await bringField(ctx, 'appSimple', 'phone')
+    expect(drags).toEqual([])
+  })
+
+  it.each([
+    ['down to', 0, 'appFilledPassword'],
+    ['up to', 2600, 'appFilled'],
+    ['a little up to', 1900, 'appFilledPassword']
+  ])('goes %s a field', async (_, offset, id) => {
+    const { ctx, topOf } = makeList(offset)
+    await bringField(ctx, id, 'phone')
+    expect(topOf(id)).toBeGreaterThanOrEqual(100)
+    expect(topOf(id)).toBeLessThanOrEqual(420)
+  })
+
+  it('takes the last field where the screen ends', async () => {
+    const { ctx, topOf } = makeList(0, 500)
+    await bringField(ctx, 'appFilledName', 'phone')
+    expect(topOf('appFilledName')).toBe(650)
+  })
+
+  it('fails when the field never shows', async () => {
+    const { ctx, device } = makeList(0)
+    device.hierarchy = async () => ({ children: [] })
+    await expect(bringField(ctx, 'appFilled', 'phone')).rejects.toThrow(
+      'The component screen never showed the field appFilled'
+    )
+  })
+})
