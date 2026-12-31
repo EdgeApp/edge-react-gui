@@ -8,7 +8,7 @@ import type { CurrencyConfigMap } from './utils'
  * first chain is not the one meant. `FIL` is undecided: with no entry, it gives
  * Filecoin FEVM ahead of Filecoin when both are loaded.
  */
-const CHAIN_CODE_PLUGIN_IDS: Record<string, string> = {
+export const CHAIN_CODE_PLUGIN_IDS: Record<string, string> = {
   // Already the first; the entry keeps it so if the packages' order changes:
   BNB: 'binancesmartchain',
   BTC: 'bitcoin',

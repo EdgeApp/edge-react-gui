@@ -1,9 +1,21 @@
-import { describe, expect, test } from '@jest/globals'
+import { afterEach, describe, expect, jest, test } from '@jest/globals'
+import type * as React from 'react'
 
+import type { WalletListResult } from '../components/modals/WalletListModal'
+import { Airship } from '../components/services/AirshipInstance'
 import {
+  EdgeProviderServer,
   getReturnCurrencyCode,
   upgradeExtendedCurrencyCodes
 } from '../controllers/edgeProvider/EdgeProviderServer'
+import type { ExtendedCurrencyCode } from '../controllers/edgeProvider/types/edgeProviderTypes'
+import type { EdgeAsset } from '../types/types'
+import {
+  FAKE_USDC,
+  makeFakeWalletAccount,
+  makeSharedCodeConfigs
+} from '../util/fake/fakeSharedCodes'
+import type { CurrencyConfigMap } from '../util/utils'
 
 describe('upgradeExtendedCurrencyCodes', () => {
   describe('string list', () => {
@@ -189,6 +201,273 @@ describe('getReturnCurrencyCode', () => {
       )
       expect(result).toBe('MATIC-USDC')
     })
+    test.each([
+      ['bnb', 'BNB', 'BNB'],
+      ['op', 'ETH', 'OP'],
+      ['eth-usdc', 'ETH', 'USDC']
+    ])('%s comes back as the page wrote it', (code, chainCode, tokenCode) => {
+      expect(getReturnCurrencyCode([code], chainCode, tokenCode)).toBe(code)
+    })
+    test('a plain token on another chain has no answer', () => {
+      expect(getReturnCurrencyCode(['WBNB'], 'BNB', 'WBNB')).toBe(undefined)
+    })
+  })
+})
+
+const ETHEREUM_USDC: EdgeAsset = {
+  pluginId: 'ethereum',
+  tokenId: 'a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
+}
+
+/** The shared fixture, behind other chains whose own coins share its codes. */
+function makeSharedCodeConfig(without: string[] = []): CurrencyConfigMap {
+  const { ethereum, polygon } = currencyConfig
+  const out: CurrencyConfigMap = {
+    ...makeSharedCodeConfigs(
+      { ETH: ['abstract'], POL: ['amoy'], BTC: ['botanix'] },
+      { abstract: { abstractusdc: FAKE_USDC } }
+    ),
+    ...currencyConfig,
+    ethereum: {
+      ...ethereum,
+      allTokens: {
+        ...ethereum.allTokens,
+        ethereumpol: { ...FAKE_USDC, currencyCode: 'POL' }
+      }
+    },
+    polygon: {
+      ...polygon,
+      currencyInfo: { ...polygon.currencyInfo, currencyCode: 'POL' }
+    }
+  }
+  return Object.fromEntries(
+    Object.entries(out).filter(([pluginId]) => !without.includes(pluginId))
+  )
+}
+
+describe('codes that several chains share', () => {
+  test.each<[string, EdgeAsset]>([
+    ['ETH-USDC', ETHEREUM_USDC],
+    ['BTC-BTC', { pluginId: 'bitcoin', tokenId: null }],
+    ['BNB-BNB', { pluginId: 'binancesmartchain', tokenId: null }],
+    ['POL-POL', { pluginId: 'polygon', tokenId: null }]
+  ])('%s gives only the chain it means', (code, asset) => {
+    expect(
+      upgradeExtendedCurrencyCodes(makeSharedCodeConfig(), undefined, [code])
+    ).toEqual([asset])
+  })
+
+  test('a plain code gives every chain', () => {
+    expect(
+      upgradeExtendedCurrencyCodes(makeSharedCodeConfig(), undefined, ['ETH'])
+    ).toEqual([
+      { pluginId: 'abstract', tokenId: null },
+      { pluginId: 'ethereum', tokenId: null }
+    ])
+  })
+
+  test('a fixed code wins over the lookup', () => {
+    const fixed: EdgeAsset = { pluginId: 'abstract', tokenId: 'abstractusdc' }
+    expect(
+      upgradeExtendedCurrencyCodes(
+        makeSharedCodeConfig(),
+        { 'ETH-USDC': fixed },
+        ['ETH-USDC']
+      )
+    ).toEqual([fixed])
+  })
+
+  test('an object gives the chain it names', () => {
+    expect(
+      upgradeExtendedCurrencyCodes(makeSharedCodeConfig(), undefined, [
+        { pluginId: 'abstract', currencyCode: 'USDC' },
+        { pluginId: 'botanix', tokenId: null }
+      ])
+    ).toEqual([
+      { pluginId: 'abstract', tokenId: 'abstractusdc' },
+      { pluginId: 'botanix', tokenId: null }
+    ])
+  })
+})
+
+describe('chooseCurrencyWallet', () => {
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  /**
+   * Asks for a wallet, and answers the picker with `chosen`.
+   * `allowed` collects the assets that each opened picker was given.
+   */
+  async function choose(
+    currencyConfigMap: CurrencyConfigMap,
+    codes: ExtendedCurrencyCode[],
+    chosen: EdgeAsset,
+    allowed: Array<EdgeAsset[] | undefined>
+  ): Promise<ExtendedCurrencyCode> {
+    jest
+      .spyOn(Airship, 'show')
+      .mockImplementation(async (render: any): Promise<any> => {
+        const { props }: React.ReactElement<{ allowedAssets?: EdgeAsset[] }> =
+          render({})
+        allowed.push(props.allowedAssets)
+        const result: WalletListResult = {
+          type: 'wallet',
+          walletId: chosen.pluginId,
+          tokenId: chosen.tokenId
+        }
+        return result
+      })
+
+    const server = new EdgeProviderServer({
+      account: makeFakeWalletAccount(currencyConfigMap),
+      deepLink: {},
+      defaultIsoFiat: 'iso:USD',
+      dispatch: jest.fn() as any,
+      navigation: {} as any,
+      plugin: { storeId: 'test' } as any,
+      reloadWebView: () => {}
+    })
+    return await server.chooseCurrencyWallet(codes)
+  }
+
+  test.each(['ETH-USDC', 'eth-usdc'])(
+    'offers the token on the chain %s means',
+    async code => {
+      const allowed: Array<EdgeAsset[] | undefined> = []
+      expect(
+        await choose(makeSharedCodeConfig(), [code], ETHEREUM_USDC, allowed)
+      ).toBe(code)
+      expect(allowed).toEqual([[ETHEREUM_USDC]])
+    }
+  )
+
+  test.each<[string, ExtendedCurrencyCode]>([
+    ['a scoped code whose chain is not loaded', 'ETH-USDC'],
+    ['an unknown code', 'NOPE'],
+    [
+      'an object whose chain is not loaded',
+      { pluginId: 'ethereum', currencyCode: 'USDC' }
+    ],
+    [
+      'an asset whose chain is not loaded',
+      { pluginId: 'ethereum', tokenId: null }
+    ],
+    [
+      'an asset whose token is not loaded',
+      { pluginId: 'abstract', tokenId: 'gone' }
+    ]
+  ])('refuses %s', async (_name, code) => {
+    const allowed: Array<EdgeAsset[] | undefined> = []
+    await expect(
+      choose(
+        makeSharedCodeConfig(['ethereum']),
+        [code],
+        { pluginId: 'abstract', tokenId: 'abstractusdc' },
+        allowed
+      )
+    ).rejects.toThrow('No allowed assets specified')
+    expect(allowed).toEqual([])
+  })
+
+  test.each([
+    ['BNB', 'binancesmartchain'],
+    ['bnb', 'binancesmartchain'],
+    ['POL', 'polygon']
+  ])('offers only the chain a plain %s means', async (code, pluginId) => {
+    const coin: EdgeAsset = { pluginId, tokenId: null }
+    const allowed: Array<EdgeAsset[] | undefined> = []
+    expect(await choose(makeSharedCodeConfig(), [code], coin, allowed)).toBe(
+      code
+    )
+    expect(allowed).toEqual([[coin]])
+  })
+
+  test('keeps the other codes of a request that has a plain BNB', async () => {
+    const allowed: Array<EdgeAsset[] | undefined> = []
+    await choose(
+      makeSharedCodeConfig(),
+      ['BNB', 'ETH-USDC'],
+      ETHEREUM_USDC,
+      allowed
+    )
+    expect(allowed).toEqual([[ETHEREUM_USDC]])
+  })
+
+  test.each<[string, string[], EdgeAsset]>([
+    ['BNB', ['binancesmartchain'], { pluginId: 'binance', tokenId: null }],
+    ['POL', ['polygon'], { pluginId: 'amoy', tokenId: null }],
+    ['POL', ['polygon', 'amoy'], { pluginId: 'ethereum', tokenId: null }]
+  ])('refuses a plain %s without %j', async (code, without, other) => {
+    const allowed: Array<EdgeAsset[] | undefined> = []
+    await expect(
+      choose(makeSharedCodeConfig(without), [code], other, allowed)
+    ).rejects.toThrow('No allowed assets specified')
+    expect(allowed).toEqual([])
+  })
+
+  test('a fixed code whose chain is not loaded leaves room for POL', () => {
+    expect(
+      upgradeExtendedCurrencyCodes(
+        makeSharedCodeConfig(),
+        { FLOW: { pluginId: 'flow', tokenId: null } },
+        ['FLOW', 'POL']
+      )
+    ).toEqual([{ pluginId: 'polygon', tokenId: null }])
+  })
+
+  // An empty list offers to create any asset, as before the chain codes:
+  const arcConfig = makeSharedCodeConfigs(
+    {
+      ETH: ['ethereum', 'optimism'],
+      USDC: ['arc'],
+      BNB: ['binancesmartchain']
+    },
+    {
+      ethereum: {
+        usdc: FAKE_USDC,
+        bnb: { ...FAKE_USDC, currencyCode: 'BNB' }
+      },
+      optimism: { op: { ...FAKE_USDC, currencyCode: 'OP' } }
+    }
+  )
+  test.each<[string[], string, EdgeAsset]>([
+    [['USDC'], 'USDC', { pluginId: 'ethereum', tokenId: 'usdc' }],
+    [['BNB', 'USDC'], 'USDC', { pluginId: 'ethereum', tokenId: 'usdc' }],
+    [['BNB', 'OP'], 'OP', { pluginId: 'optimism', tokenId: 'op' }]
+  ])('%j does not limit the picker', async (codes, answer, chosen) => {
+    const allowed: Array<EdgeAsset[] | undefined> = []
+    expect(await choose(arcConfig, codes, chosen, allowed)).toBe(answer)
+    expect(allowed).toEqual([[]])
+  })
+
+  /** Chains with a token of their own that Ethereum does not have. */
+  const makeOwnTokenConfig = (): CurrencyConfigMap =>
+    makeSharedCodeConfigs(
+      {
+        ETH: ['ethereum', 'optimism'],
+        BNB: ['binancesmartchain'],
+        SOL: ['solana']
+      },
+      {
+        optimism: { op: { ...FAKE_USDC, currencyCode: 'OP' } },
+        binancesmartchain: { wbnb: { ...FAKE_USDC, currencyCode: 'WBNB' } },
+        solana: { jup: { ...FAKE_USDC, currencyCode: 'JUP' } }
+      }
+    )
+
+  test('still opens the picker for a token on another ETH chain', async () => {
+    // The real picker hides every existing wallet for an empty list, so this
+    // answer stands for a wallet the user creates from it:
+    const allowed: Array<EdgeAsset[] | undefined> = []
+    const code = await choose(
+      makeOwnTokenConfig(),
+      ['OP'],
+      { pluginId: 'optimism', tokenId: 'op' },
+      allowed
+    )
+    expect(allowed).toEqual([[]])
+    expect(code).toBe('OP')
   })
 })
 

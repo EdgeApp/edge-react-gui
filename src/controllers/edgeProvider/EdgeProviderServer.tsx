@@ -44,7 +44,11 @@ import { getCurrencyIconUris } from '../../util/CdnUris'
 import { CryptoAmount } from '../../util/CryptoAmount'
 import { getCurrencyCode } from '../../util/CurrencyInfoHelpers'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
-import { makeCurrencyCodeTable } from '../../util/tokenIdTools'
+import {
+  CHAIN_CODE_PLUGIN_IDS,
+  lookupScopedCode,
+  makeCurrencyCodeTable
+} from '../../util/tokenIdTools'
 import { logEvent } from '../../util/tracking'
 import { type CurrencyConfigMap, removeIsoPrefix } from '../../util/utils'
 import { asExtendedCurrencyCode } from './types/edgeProviderCleaners'
@@ -197,7 +201,13 @@ export class EdgeProviderServer implements EdgeProviderMethods {
       this._plugin.fixCurrencyCodes,
       allowedCurrencyCodes
     )
-    if (allowedAssets == null) {
+    // Refuse a request that matches no loaded asset. The picker hides every
+    // existing wallet for an empty list, but offers to create one of any asset:
+    if (
+      allowedAssets == null ||
+      (allowedAssets.length === 0 &&
+        !hasLoadedPlainCode(account.currencyConfig, allowedCurrencyCodes))
+    ) {
       throw new Error('No allowed assets specified')
     }
 
@@ -652,6 +662,7 @@ export function upgradeExtendedCurrencyCodes(
   const codeLookup = makeCurrencyCodeTable(currencyConfigMap)
 
   const out: EdgeAsset[] = []
+  const chainCoins: EdgeAsset[] = []
   for (const code of currencyCodes) {
     if (typeof code === 'string') {
       // Check fixCurrencyCodes mapping
@@ -681,21 +692,27 @@ export function upgradeExtendedCurrencyCodes(
           match => match.pluginId === 'ethereum' && match.tokenId != null
         )
 
+        // "BNB" and "POL" are also ETH tokens, but they mean their own chain.
+        // Keep that chain's coin, in case nothing else has an answer:
+        if (
+          ethParent.length > 0 &&
+          CHAIN_CODE_PLUGIN_IDS[parentCode.toUpperCase()] != null
+        ) {
+          chainCoins.push(
+            ...lookupScopedCode(codeLookup, parentCode, parentCode).filter(
+              match => match.tokenId == null
+            )
+          )
+          continue
+        }
+
         // If there is a match for both mainnet coins and ETH tokens, then don't add this currencyCode
         if (mainnets.length > 0 && ethParent.length > 0) continue
 
         out.push(...mainnets, ...ethParent)
       } else {
         // It's a scoped code, like "ETH-REP", so filter using the parent:
-        const parent = codeLookup(parentCode).find(
-          match => match.tokenId == null
-        )
-        if (parent == null) continue
-        out.push(
-          ...codeLookup(tokenCode).filter(
-            match => match.pluginId === parent.pluginId
-          )
-        )
+        out.push(...lookupScopedCode(codeLookup, parentCode, tokenCode))
       }
     } else {
       const { pluginId } = code
@@ -716,7 +733,41 @@ export function upgradeExtendedCurrencyCodes(
     }
   }
 
-  return out
+  // The picker has nothing to show for an asset that is not loaded:
+  const loaded = out.filter(({ pluginId, tokenId }) => {
+    const currencyConfig = currencyConfigMap[pluginId]
+    return (
+      currencyConfig != null &&
+      (tokenId == null || currencyConfig.allTokens[tokenId] != null)
+    )
+  })
+
+  // Offer "BNB" or "POL" when no other code has an answer. An empty list lets
+  // the user create any asset, so one like "OP" beside them is not lost:
+  return loaded.length > 0 ||
+    hasLoadedPlainCode(currencyConfigMap, currencyCodes)
+    ? loaded
+    : chainCoins
+}
+
+/**
+ * True if at least one plain code names a loaded asset, such as "OP" on
+ * Optimism. `upgradeExtendedCurrencyCodes` leaves out a token that Ethereum
+ * does not have, so its empty list can still be a valid request.
+ * Codes with a chain of their own, such as "BNB", do not count: they are in
+ * the list whenever that chain is loaded and no other code has an answer.
+ */
+function hasLoadedPlainCode(
+  currencyConfigMap: CurrencyConfigMap,
+  currencyCodes: ExtendedCurrencyCode[] = []
+): boolean {
+  const codeLookup = makeCurrencyCodeTable(currencyConfigMap)
+  return currencyCodes.some(
+    code =>
+      typeof code === 'string' &&
+      CHAIN_CODE_PLUGIN_IDS[code.toUpperCase()] == null &&
+      codeLookup(code).length > 0
+  )
 }
 
 function unfixCurrencyCode(
@@ -731,33 +782,28 @@ function unfixCurrencyCode(
   )
 }
 
+/**
+ * Finds the requested code that names the chosen asset, in any letter case,
+ * and returns it as the page wrote it.
+ */
 export function getReturnCurrencyCode(
-  allowedCurrencyCodes: string[] | undefined,
+  allowedCurrencyCodes: string[] = [],
   chainCode: string,
   tokenCode: string
 ): string | undefined {
-  let returnCurrencyCode
+  const findCode = (code: string): string | undefined =>
+    allowedCurrencyCodes.find(
+      allowed => allowed.toLowerCase() === code.toLowerCase()
+    )
 
   // See if there's a match with a double code
-  returnCurrencyCode = (allowedCurrencyCodes ?? []).find(
-    m => m === `${chainCode}-${tokenCode}`
-  )
+  const doubleCode = findCode(`${chainCode}-${tokenCode}`)
+  if (doubleCode != null) return doubleCode
 
-  if (returnCurrencyCode == null) {
-    if (chainCode === tokenCode) {
-      // Try to match mainnet single codes if a mainnet coin was chosen
-      returnCurrencyCode = (allowedCurrencyCodes ?? []).find(
-        m => m === chainCode
-      )
-    } else if (chainCode === 'ETH') {
-      // Special case for ETH. Users can specify a single code token
-      returnCurrencyCode = (allowedCurrencyCodes ?? []).find(
-        m => m === tokenCode
-      )
-    }
-  }
-
-  return returnCurrencyCode
+  // A single code can name a mainnet coin, or a token on an ETH chain
+  return chainCode === tokenCode || chainCode === 'ETH'
+    ? findCode(tokenCode)
+    : undefined
 }
 
 function cleanTx(tx: EdgeTransaction): EdgeTransaction {
