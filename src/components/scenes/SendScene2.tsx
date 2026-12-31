@@ -3181,7 +3181,10 @@ const SendComponent: React.FC<Props> = props => {
     if (!hasPendingTx) return null
 
     return (
-      <EdgeAnim enter={{ type: 'fadeInUp', distance: 60 }}>
+      <EdgeAnim
+        enter={{ type: 'fadeInUp', distance: 60 }}
+        exit={{ type: 'fadeOutDown' }}
+      >
         <AlertCardUi4
           type="warning"
           title={lstrings.pending_transaction_modal_title}
