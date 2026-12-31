@@ -55,6 +55,7 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
   - To ask for the larger phone, give the iOS surface's role `{ role: 'phone', needs: { class: 'ios-phone-plus' }, simulator: 'never' }`, as `tests/platform/devices/largePhone.e2e.ts` does. Its goldens are keyed by that class and the phone's model and size (`…-ios-phone-plus-iPhone15Plus-1290x2796-ios26`), so they are never compared with an iPhone 15's.
 - `stack: 'isolated'`, a pool stack of the test's own.
 - `stackOptions` (optional): what a scenario's stack needs beyond the default, `{ <scenario>: { push: 'deliver' } }`. That scenario's stack sends pushes through Firebase to the phone; every other scenario's stack captures them. Validation refuses an entry that names no scenario, or an unknown option or push mode. See the runner README's Delivering push.
+- `builds` (optional): the builds the scenario installs, by name. See Installing another build below.
 - `world`: where the accounts come from. `fixture` is the worlds in `fixtures`, `fresh` is accounts made during the run, and `secret` is a world kept outside the repository. `fresh` and `secret` need `cli: true`.
 - `funds: true` (optional): the scenarios spend real money from the fund pool. It needs `cli: true`.
 - `fixtures`: the worlds the runner restores before the scenario; `apps`: `edge-ios` and `edge-android`, whose ids the caller passes; `secrets`: the third-party keys the test reads with `ctx.secret`, none today.
@@ -67,7 +68,8 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
 Then add each scenario to its lane in `lanes.json` and run `manifest`.
 
 A scenario takes an `EdgeE2eContext`: `ctx.device(role)`, the Mason device the
-runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
+runner leased for the role; `ctx.platform(role)`; `ctx.build(role)` and
+`ctx.installOver(name, role)` ([below](#installing-another-build)); `ctx.app(kind or role)`;
 `ctx.account(role)`, from the world's `accounts.json`; `ctx.freshAccount()` and
 `ctx.newCredentials()`, for an account nobody has used ([below](#fresh-accounts));
 `ctx.oneRunSeed(walletType)`, for a seed nobody has used ([below](#one-run-seeds));
@@ -120,12 +122,37 @@ another commit's build there instead, on any spec, with no change to it:
 npm run -s e2e -- run e2e/tests/platform/devices/tour.e2e.ts --build app=<commit>
 ```
 
-A spec can choose its builds itself, by name, in `builds`:
+To install one build over another and keep the app's data, as an upgrade does,
+a spec names its builds and a scenario installs one by its name:
 
-- `app` is the build installed first, with the app uninstalled before it.
+```ts
+export default defineHarness({
+  // …
+  builds: { app: 'run', upgrade: 'run' },
+  scenarios: {
+    async keepsAccount(ctx) {
+      await launchCleared(ctx, 'phone')
+      await signInWithPassword(ctx, ctx.account('user'), 'phone')
+      const { buildNumber } = await ctx.installOver('upgrade', 'phone')
+      ctx.log(`now on build ${buildNumber}`)
+      await relaunchToPin(ctx, ctx.account('user').username, 'phone')
+    }
+  }
+})
+```
+
+```sh
+npm run -s e2e -- run e2e/tests/platform/install/upgrade.e2e.ts \
+  --build app=<old commit> --build upgrade=<new commit>
+```
+
+- `app` is the build installed first, with the app uninstalled before it. Every other name is one the scenario installs over it.
 - A name is a letter followed by letters and digits.
 - A value is `run`, the run's own build, or a full 40-digit commit. `--build` chooses others for one run, and takes a commit's first 7 digits or more. A lane uses the spec's own values, so prefer `run` there: Mason keeps a build two weeks, and a spec that pins a commit then blocks.
-- The runner README's [Which commit a run installs](runner/README.md#which-commit-a-run-installs) says what stops a run.
+- Await each `ctx.installOver`: a scenario that ends before one has is a harness error.
+- `ctx.installOver` leaves the app not running: launch it with `launchApp` or `relaunchToPin`, never with `clearState`, which would erase what the upgrade must keep. The app stays on the stack.
+- `ctx.build(role)` answers the build the phone has now: its `name`, `commit`, `id`, `buildNumber` (what Help shows after "Build") and `version`.
+- `tests/platform/install/upgrade.e2e.ts` is the sample. The runner README's [Which commit a run installs](runner/README.md#which-commit-a-run-installs) says what stops a run.
 
 ## Lanes
 
@@ -390,7 +417,7 @@ rejects:
 
 - an import (a type-only one included), with or without `node:`, of `child_process`, `net`, `http`, `https`, `http2`, `tls`, `dns`, `dgram`, `worker_threads`, `os`, `fs` or `process`, or of `edge-core-js`, anything from `stack/` or `runner/`, or the Node-only `core/worlds`, `core/edgeNode` and `cli`;
 - any read of `process.env`, through optional chaining, an alias or the global object;
-- a hostname or IP outside a selector's visible text, a port, a device id or serial shape, an app id or a home path;
+- a hostname or IP outside a selector's visible text, a port, a device id or serial shape (a commit in the spec's `builds` is let through), an app id or a home path;
 - a `compare: 'ai'` without a `prompt`, and a golden `maxDifferingPercent` above 0.1 without a `reason` or above 1;
 - a golden pin that names no golden checkpoint of any spec: a key in an old form (`…-<device class>-<os><major>`, whose message says how to rename the pin, or `…-<device class>`) or with an OS its class does not run, an unknown spec, scenario or checkpoint, a class none of the spec's roles need, or a checkpoint with no `golden`.
 

@@ -24,6 +24,7 @@ import {
   requireAsked
 } from '../../../core/serverChecks'
 import { stackLinkOf } from '../../../core/stackLink'
+import { openHelp } from '../../../rigs/help'
 import {
   launchCleared,
   launchOffStack,
@@ -98,26 +99,13 @@ const COINRANK: CoinrankInput = {
   ]
 }
 
-/**
- * From the welcome screen, opens the password sign-in scene's Help and
- * scrolls to the end of the modal, its footer: the version, the build and,
- * when the app runs on a saved stack, "Test stack: <name>" as its last
- * line. It scrolls until `line` shows, then once more, so a footer line
- * below `line` is on screen too.
- */
+/** From the welcome screen, opens the password sign-in scene's Help at its footer. */
 async function openHelpFooter(
   ctx: EdgeE2eContext,
   line: string
 ): Promise<void> {
-  const device = ctx.device('phone')
   await openPasswordSignIn(ctx, 'phone')
-  await tapFirm(device, { text: 'Help' })
-  await device.scrollUntilVisible({
-    element: { text: line },
-    direction: 'DOWN',
-    timeout: 30000
-  })
-  await device.scroll({ direction: 'DOWN' })
+  await openHelp(ctx, line, 'phone')
 }
 
 /**
@@ -244,6 +232,7 @@ export default defineHarness({
     'e2e/fixtures/stack/coinrank.json',
     'e2e/fixtures/stack/fixedRates.json',
     'e2e/rigs/cleanUp.ts',
+    'e2e/rigs/help.ts',
     'e2e/rigs/notifications.ts',
     'e2e/rigs/priceAlert.ts',
     'e2e/stack/routes.ts'

@@ -1317,6 +1317,57 @@
       "file": "e2e/tests/platform/devices/tour.e2e.ts"
     },
     {
+      "id": "platform/install/upgrade#keepsAccount",
+      "title": "A build installed over another keeps the account and its settings",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/help.ts",
+        "e2e/runner/appFile.ts",
+        "e2e/runner/namedBuilds.ts",
+        "e2e/runner/run.ts",
+        "e2e/tests/platform/install/**"
+      ],
+      "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/install/upgrade",
+      "file": "e2e/tests/platform/install/upgrade.e2e.ts"
+    },
+    {
       "id": "platform/permissions/camera#deniedThenSettings",
       "title": "Denying the camera shows why the scanner needs it, with a button to the phone’s settings",
       "kind": "e2e",
@@ -1404,6 +1455,7 @@
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
         "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/help.ts",
         "e2e/rigs/notifications.ts",
         "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
@@ -1483,6 +1535,7 @@
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
         "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/help.ts",
         "e2e/rigs/notifications.ts",
         "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
@@ -1562,6 +1615,7 @@
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
         "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/help.ts",
         "e2e/rigs/notifications.ts",
         "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
@@ -1641,6 +1695,7 @@
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
         "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/help.ts",
         "e2e/rigs/notifications.ts",
         "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
@@ -1720,6 +1775,7 @@
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
         "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/help.ts",
         "e2e/rigs/notifications.ts",
         "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
@@ -1799,6 +1855,7 @@
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
         "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/help.ts",
         "e2e/rigs/notifications.ts",
         "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
@@ -1878,6 +1935,7 @@
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
         "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/help.ts",
         "e2e/rigs/notifications.ts",
         "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
@@ -1957,6 +2015,7 @@
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
         "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/help.ts",
         "e2e/rigs/notifications.ts",
         "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"

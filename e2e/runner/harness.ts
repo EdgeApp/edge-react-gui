@@ -6,6 +6,7 @@
 import type { DeviceAttachOptions } from '@edge.app/mason'
 
 import type { PhotoLibraryMaker } from '../core/context'
+import type { PhoneBuilds } from '../core/harness'
 import type { WorldAccount } from '../stack/world'
 import { Blocked, HarnessFault } from './errors'
 
@@ -131,6 +132,7 @@ export interface HarnessModule {
       oneRunPrivateKey?: unknown
       standingKeys?: unknown
       photoLibrary?: PhotoLibraryMaker
+      builds?: PhoneBuilds
       /** Secret world → its accounts. */
       worlds?: Record<string, WorldAccount[]>
       hide?: (value: unknown) => unknown

@@ -1,8 +1,8 @@
 // `lane run`: one lane of `e2e/lanes.json` on one surface, its scenarios in
 // order on one build, one stack and one leased phone, with the app installed
 // once, and again when the phone holds, or may hold, another build than the
-// scenario's `app`: after a scenario on another one, an install that failed or
-// a `clearState` that broke. In order:
+// scenario's `app`: after a `ctx.installOver`, an install that failed or a
+// `clearState` that broke. In order:
 //
 //   1. read the lane and its specs, and hold it to the lane rules
 //      (core/lanes.ts), to modules --with knows and to one phone on the
@@ -626,6 +626,10 @@ export async function runLane(
       attach: async (...args) => {
         goOn()
         return await devices.attach(...args)
+      },
+      install: async (...args) => {
+        goOn()
+        return await devices.install(...args)
       },
       attachDevice: async opts => {
         // The removal of a scenario's images goes on as the lane ends:

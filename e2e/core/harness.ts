@@ -8,6 +8,7 @@ import { checkpointStatus, makeCheckpoint } from './checkpoint'
 import type { CliRunner } from './cliCalls'
 import {
   type AccountMaker,
+  type InstalledBuild,
   makeContext,
   type OneRunPrivateKey,
   type OneRunSeed,
@@ -68,6 +69,19 @@ export type {
 }
 
 /**
+ * The runner's side of the builds on the phones, by role. `over` installs a
+ * named one over the other and answers it with what the next attach adds,
+ * since it ends the session the phone had.
+ */
+export interface PhoneBuilds {
+  current: (role: string) => InstalledBuild
+  over: (
+    role: string,
+    name: string
+  ) => Promise<{ build: InstalledBuild; attach: HandoffDevice['attach'] }>
+}
+
+/**
  * What the runner hands the harness beside the handoff: the attach of its
  * Mason client, and the device a spec drives over what that answers. The
  * runner holds the leases, and the harness never takes, renews or ends one.
@@ -85,6 +99,8 @@ export interface Live {
   oneRunPrivateKey?: OneRunPrivateKey
   /** What imports the scenario's standing keys; given with `cli`. */
   standingKeys?: StandingKeys
+  /** The builds on the phones. */
+  builds?: PhoneBuilds
   /** What puts images in the phones' libraries; given when the spec declares `photos: true`. */
   photoLibrary?: PhotoLibraryMaker
   /**
@@ -386,6 +402,9 @@ export async function runScenario(
     media
   }
 
+  // The scenario's `installOver` calls that have yet to end:
+  const installs = new Set<Promise<InstalledBuild>>()
+
   try {
     const run = spec.scenarios[scenario]
     if (run == null) {
@@ -425,11 +444,18 @@ export async function runScenario(
         osMajor: number
       }
     > = {}
-    for (const role of roles) {
-      const { id, model, os, osMajor, attach } = handoff.devices[role.role]
-      result.devices[role.role] = { id, deviceClass: role.needs.class }
-      const device = await live.mason
-        .attach({ device: id, platform, appId, noAppInstall: true, ...attach })
+    const attachRole = async (
+      role: string,
+      attach: HandoffDevice['attach']
+    ): Promise<EdgeDevice> =>
+      await live.mason
+        .attach({
+          device: handoff.devices[role].id,
+          platform,
+          appId,
+          noAppInstall: true,
+          ...attach
+        })
         .then(attached => live.edgeDevice(attached))
         .then(attached =>
           spec.photos === true
@@ -437,10 +463,13 @@ export async function runScenario(
             : attached
         )
         .catch((error: unknown) => {
-          throw new HarnessError(`Attaching ${role.role}: ${String(error)}`)
+          throw new HarnessError(`Attaching ${role}: ${String(error)}`)
         })
+    for (const role of roles) {
+      const { id, model, os, osMajor, attach } = handoff.devices[role.role]
+      result.devices[role.role] = { id, deviceClass: role.needs.class }
       devices[role.role] = {
-        device,
+        device: await attachRole(role.role, attach),
         deviceClass: role.needs.class,
         model,
         os,
@@ -454,13 +483,47 @@ export async function runScenario(
     const launchOffset = (await control.serverLog('caddy', 'end')).to
     const names = roles.map(role => role.role)
     const deviceOf = (role: string): EdgeDevice => ctx.device(role)
-    const { photoLibrary } = live
+    const { photoLibrary, builds } = live
     const ctx = makeContext({
       devices,
       apps: handoff.apps,
       accounts,
       stack: { name: handoff.stack.name, hosts: handoff.stack.hosts, control },
       composition: handoff.composition ?? {},
+      buildNames: Object.keys(spec.builds ?? {}),
+      builds:
+        builds == null
+          ? undefined
+          : {
+              current: builds.current,
+              over: async (role, name) => {
+                const installOver = async (): Promise<InstalledBuild> => {
+                  const { build, attach } = await builds
+                    .over(role, name)
+                    .catch((error: unknown) => {
+                      // The runner's own class, for a build that does not fit:
+                      if (error instanceof Error && error.name === 'Blocked') {
+                        throw new BlockedError(error.message)
+                      }
+                      throw error
+                    })
+                  // The scenario may hold the device from before, so that one
+                  // drives the new session:
+                  Object.assign(
+                    devices[role].device,
+                    await attachRole(role, attach)
+                  )
+                  return build
+                }
+                const install = installOver()
+                installs.add(install)
+                try {
+                  return await install
+                } finally {
+                  installs.delete(install)
+                }
+              }
+            },
       declaredSecrets: spec.secrets ?? [],
       secrets: handoff.secrets ?? {},
       ...(spec.cli === true ? { cli: live.cli } : {}),
@@ -534,6 +597,11 @@ export async function runScenario(
     log(`${spec.id}#${scenario} on ${surface}`)
     try {
       await run(ctx)
+      if (installs.size > 0) {
+        throw new HarnessError(
+          'the scenario ended before its ctx.installOver did: await it'
+        )
+      }
       Object.assign(result, finalStatus(checkpoints))
     } catch (error: unknown) {
       // Only a checkpoint, or a device step that found the app wrong, is the
@@ -550,6 +618,9 @@ export async function runScenario(
     result.status = error instanceof BlockedError ? 'blocked' : 'harness-error'
     result.reason = error instanceof Error ? error.message : String(error)
   } finally {
+    // An install a scenario left behind, which a step that failed beside it
+    // can do, would land under whatever uses the phone next:
+    await Promise.allSettled(installs)
     result.durationMs = now() - started
     writeResult(handoff.runDir, result, live.hide)
   }
