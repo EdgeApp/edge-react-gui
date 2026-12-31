@@ -125,6 +125,53 @@ describe('two logins that overlap', () => {
     }
   )
 
+  it.each([true, false])(
+    'keeps a change made while they overlap, already written: %s',
+    async isWritten => {
+      const files = new Map([['Settings.json', JSON.stringify(limit(1))]])
+      let login = Promise.resolve()
+      const first = makeHeldAccount('onSyncedRead', {
+        localFiles: files,
+        synced: '{}',
+        onLocalWrite: async () => {
+          if (!isWritten) await login
+        }
+      })
+      const second = makeFakeDiskletAccount({
+        local: JSON.stringify(limit(2)),
+        rootLoginId: 'root456',
+        synced: '{}'
+      })
+
+      // The first account has loaded its settings when the second one logs in,
+      // and one of them changes before its own login takes the cache back:
+      login = logIn(first.account)
+      await flush()
+      await logIn(second)
+      const change = changeLimit(first.account, 10)
+      await flush()
+      expect(savedSettings(files)).toMatchObject(limit(isWritten ? 10 : 1))
+      first.release()
+      await login
+      // This login read the file before the finished write reached it:
+      expect(logins[1]).toEqual({
+        account: first.account,
+        amount: isWritten ? 1 : 10
+      })
+
+      // The next change keeps the earlier one:
+      await updateLocalAccountSettings(first.account, settings => ({
+        ...settings,
+        developerModeOn: true
+      }))
+      await change
+      expect(savedSettings(files)).toMatchObject({
+        ...limit(10),
+        developerModeOn: true
+      })
+    }
+  )
+
   it('leaves the cache to the account that is logged in', async () => {
     // The first account's read lands after the second has logged in, and its
     // login still waits for the synced settings.
