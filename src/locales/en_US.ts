@@ -2880,8 +2880,6 @@ const strings = {
   wallet_share_accept_body:
     'Another account is offering to share wallets with you. The wallets will be added to this account.',
   wallet_share_accept_button: 'Accept',
-  wallet_share_expired: 'The share link expired before it completed',
-  wallet_share_cancelled: 'Wallet sharing was cancelled',
 
   // Wallet sharing: nickname
   wallet_share_nickname_title: 'Choose a nickname to use when sharing wallets',

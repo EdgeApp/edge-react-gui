@@ -1749,6 +1749,40 @@ function main(): void {
       doomed.json?.shareId ?? ''
     )
 
+    // Nobody can answer it any more, and the sharer keeps no record of trying:
+    const historyBefore = JSON.stringify(cli(asA, 'wallet-info', w).json)
+    const late = cli(
+      asA,
+      'approve-wallet-share',
+      doomed.json?.lobbyId ?? '',
+      `--wallets=[{"walletId":"${walletId}","mode":"viewOnly"}]`,
+      '--counterparty-name=Late'
+    )
+    check(
+      'approving a cancelled request is refused',
+      late.status !== 0 &&
+        String(late.json?.error?.message).includes('no longer open'),
+      late.out.slice(0, 200)
+    )
+    check(
+      'a refused share leaves no history',
+      JSON.stringify(cli(asA, 'wallet-info', w).json) === historyBefore
+    )
+
+    // The login server drops replies past 64 KiB, so core refuses them first:
+    const tooMany = JSON.stringify(
+      Array.from({ length: 400 }, () => ({ walletId, mode: 'spend' }))
+    )
+    const oversized = cli(asA, 'offer-wallet-share', `--wallets=${tooMany}`)
+    check(
+      'a share too large for the login server is refused',
+      oversized.status !== 0 &&
+        String(oversized.json?.error?.message).includes(
+          'Too many wallets to share at once'
+        ),
+      oversized.out.slice(0, 200)
+    )
+
     // Creating the recipient persisted its session. Everything after this
     // acts on the sharer's wallet, so put that session back.
     ok(
