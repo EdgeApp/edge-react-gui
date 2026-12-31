@@ -55,7 +55,13 @@ watchAccountSettings(s => {
 type SettingsTrust = 'unread' | 'trusted' | 'untrusted'
 let settingsTrust: SettingsTrust = 'unread'
 
-/** Whose settings the cache holds, by `settingsKey`, once it holds any. */
+/**
+ * Whose cache this is, by `settingsKey`.
+ *
+ * The first account to use a free cache takes it, and keeps it until it logs
+ * out or `startLocalSettingsSession` gives it to the next login. Any other
+ * account goes to its own file, and leaves the cache alone.
+ */
 let cachedKey: string | undefined
 
 /**
@@ -122,6 +128,41 @@ export const resetLocalAccountSettingsCache = (
   localAccountSettings = asLocalAccountSettings({})
 }
 
+/**
+ * Gives the cache to an account as it becomes the one logged in, and ends the
+ * session of the `previous` one, if no logout has done that yet. Returns the
+ * settings to log in with, which are the `loaded` ones or newer.
+ *
+ * Two logins can overlap, with one still loading its settings while the other
+ * finishes, so the cache may hold an account that is not the one Redux is
+ * about to show. Call this just before the `LOGIN` dispatch, with no `await`
+ * in between, so the cache and Redux always change together.
+ */
+export const startLocalSettingsSession = (
+  account: EdgeAccount,
+  previous: EdgeAccount,
+  loaded: LocalAccountSettings
+): LocalAccountSettings => {
+  if (previous !== account) endedSessions.add(previous)
+  const { settingsKey } = getSettingsFile(account)
+  if (cachedKey !== settingsKey) {
+    emitAccountSettings(pendingSettings.get(settingsKey) ?? loaded)
+    // The file may have changed since it was loaded, so read it again before
+    // building on it:
+    settingsTrust = 'untrusted'
+    cachedKey = settingsKey
+  }
+  return localAccountSettings
+}
+
+/** True while the cache holds what this file does, or something newer. */
+const isFileCached = (file: SettingsFile): boolean =>
+  settingsTrust === 'trusted' && cachedKey === file.settingsKey
+
+/** True when a live session may fill the cache from this file. */
+const canCacheFile = (file: SettingsFile): boolean =>
+  cachedKey == null || cachedKey === file.settingsKey
+
 export const getLocalAccountSettings = async (
   account: EdgeAccount
 ): Promise<LocalAccountSettings> => {
@@ -129,7 +170,7 @@ export const getLocalAccountSettings = async (
 }
 
 /**
- * True while the cache holds this account's settings.
+ * True while the cache is this account's.
  *
  * A write can finish after a logout. Its caller checks this before it copies
  * the setting into Redux, which by then may show another account.
@@ -401,10 +442,10 @@ export const readLocalAccountSettings = async (
   // If we've already read from disk, return the cached settings.
   // This prevents stale disk reads from overwriting newer in-memory writes
   // that may not have been persisted to disk yet.
-  const isCached = (): boolean =>
-    settingsTrust === 'trusted' && !endedSessions.has(account)
-  if (isCached()) return localAccountSettings
   const file = getSettingsFile(account)
+  const isCached = (): boolean =>
+    isFileCached(file) && !endedSessions.has(account)
+  if (isCached()) return localAccountSettings
 
   // Behind any change that is still being settled, which may be one asked for
   // before a logout: reading beside it would cache the file without it.
@@ -423,7 +464,7 @@ export const readLocalAccountSettings = async (
       pending != null
         ? { settings: pending, trusted: true }
         : await readLocalAccountSettingsOrDefaults(file)
-    if (!endedSessions.has(account)) {
+    if (!endedSessions.has(account) && canCacheFile(file)) {
       emitAccountSettings(settings)
       settingsTrust = trusted ? 'trusted' : 'untrusted'
       cachedKey = file.settingsKey
@@ -474,8 +515,8 @@ export const updateLocalAccountSettings = async (
 
 /**
  * The settings `update` makes, applied to the file's real contents, and
- * cached unless a logout has ended this account's session: the cache then
- * belongs to the next session.
+ * cached unless the cache is another account's, or a logout has ended this
+ * account's session: the cache then belongs to the next session.
  */
 const settleLocalAccountSettings = async (
   account: EdgeAccount,
@@ -489,12 +530,13 @@ const settleLocalAccountSettings = async (
     )
   }
   let base = localAccountSettings
-  if (settingsTrust !== 'trusted') {
+  if (!isFileCached(file)) {
     base = await readLocalAccountSettingsBase(file)
     // A logout can land while the file is being read, too.
     if (endedSessions.has(account)) {
       return settleEndedSession(file, update(base))
     }
+    if (!canCacheFile(file)) return update(base)
     settingsTrust = 'trusted'
     cachedKey = file.settingsKey
   }
@@ -513,9 +555,7 @@ const settleEndedSession = (
   file: SettingsFile,
   settings: LocalAccountSettings
 ): LocalAccountSettings => {
-  if (cachedKey === file.settingsKey && settingsTrust === 'trusted') {
-    emitAccountSettings(settings)
-  }
+  if (isFileCached(file)) emitAccountSettings(settings)
   return settings
 }
 
