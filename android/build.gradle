@@ -29,3 +29,9 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+// Edge addition: the end-to-end test builds, and only those, compile in the
+// core's native call that damages its databases (`EDGE_CORE_TESTING`):
+def configJson = file("../config.json")
+ext.edgeCoreTesting = configJson.exists() &&
+    new groovy.json.JsonSlurper().parse(configJson).ENABLE_E2E_STACKS == true
