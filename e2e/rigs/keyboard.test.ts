@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals'
+import { describe, expect, it, jest } from '@jest/globals'
 
 import type { EdgeE2eContext } from '../core/context'
 import type { HierarchyNode } from '../core/device'
@@ -7,17 +7,27 @@ import { TEXT_INPUT_SECTIONS } from '../core/textInputs'
 import { makeFakeClock } from '../test/fakeClock'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import { gboardNodes } from '../test/keyboardScreens'
+import { settle } from '../test/settle'
+import type * as Component from './component'
 import {
   bringField,
+  checkPasswordField,
   closeKeyboard,
   expectOffer,
   focusField,
+  focusLowestField,
   OFFERS_ALL,
   OFFERS_NONE,
+  openProvenFixture,
   readKeyboardOffer,
   requireOffers,
   typeInField
 } from './keyboard'
+
+jest.mock('./component', () => ({
+  ...jest.requireActual<typeof Component>('./component'),
+  launchComponent: jest.fn(async () => {})
+}))
 
 const FIELD = 'notes'
 
@@ -130,9 +140,52 @@ describe('focusField and closeKeyboard', () => {
   })
 })
 
+describe('focusLowestField', () => {
+  /** Two fields with one id, of which a tap focuses the one under it. */
+  function twoFields(shown = 2): { ctx: EdgeE2eContext; focused: number[] } {
+    const { ctx, device, state } = makePhone()
+    const focused: number[] = []
+    const bounds = [200, 900].slice(0, shown).map(y => ({
+      x: 0,
+      y,
+      width: 100,
+      height: 50
+    }))
+    device.hierarchy = async () => ({
+      children: bounds.map((bounds, i) => ({
+        id: `${FIELD}.textInput`,
+        bounds,
+        focused: focused.at(-1) === i
+      }))
+    })
+    device.tapOn = async (...args) => {
+      const { point = '' } = args[0] as { point?: string }
+      const y = Number(point.split(',')[1])
+      focused.push(bounds.findIndex(at => y > at.y && y < at.y + at.height))
+      state.open = true
+      return await device.command('pressKey', { key: 'x' })
+    }
+    return { ctx, focused }
+  }
+
+  it('taps the lower of two fields', async () => {
+    const { ctx, focused } = twoFields()
+    await focusLowestField(ctx, FIELD, 2, 'phone', clock())
+    expect(focused).toEqual([1])
+  })
+
+  it('fails when the scene lacks one', async () => {
+    const { ctx, focused } = twoFields(1)
+    await expect(
+      focusLowestField(ctx, FIELD, 2, 'phone', clock())
+    ).rejects.toThrow('The scene shows 1 fields named notes, not 2')
+    expect(focused).toEqual([])
+  })
+})
+
 describe('typeInField', () => {
   it('types by key events, and waits for the whole text', async () => {
-    const { ctx, device } = makePhone()
+    const { ctx, device } = makePhone({ focused: true })
     await typeInField(ctx, FIELD, 'hello', {}, 'phone', clock())
     expect(
       device.log.find(({ command }) => command === 'inputText')?.params
@@ -140,7 +193,7 @@ describe('typeInField', () => {
   })
 
   it('fails on a lost letter, without quoting the text', async () => {
-    const { ctx, device, state } = makePhone()
+    const { ctx, device, state } = makePhone({ focused: true })
     device.inputText = async () => {
       state.text = 'helo'
       return await device.command('pressKey', { key: 'x' })
@@ -153,7 +206,7 @@ describe('typeInField', () => {
   })
 
   it('wants a hidden text hidden', async () => {
-    const { ctx, device, state } = makePhone()
+    const { ctx, device, state } = makePhone({ focused: true })
     const hidden = { hidden: true }
     await expect(
       typeInField(ctx, FIELD, 'hello', hidden, 'phone', clock())
@@ -317,5 +370,98 @@ describe('bringField', () => {
     await expect(bringField(ctx, 'appFilled', 'phone')).rejects.toThrow(
       'The component screen never showed the field appFilled'
     )
+  })
+})
+
+describe('checkPasswordField and openProvenFixture', () => {
+  /** A phone whose field is a password with an eye, or an ordinary one. */
+  function passwordPhone(
+    opts: { eyeWorks?: boolean; leaks?: boolean } = {}
+  ): Phone {
+    const { eyeWorks = true, leaks = false } = opts
+    const phone = makePhone({ offers: [false] })
+    const { device, state } = phone
+    const { tapOn, hierarchy } = device
+    let shown = false
+    device.tapOn = async (...args) => {
+      const { id } = args[0] as { id?: string }
+      if (id !== `${FIELD}.eyeIcon`) return await tapOn(...args)
+      shown = eyeWorks && !shown
+      return await device.command('pressKey', { key: 'x' })
+    }
+    device.hierarchy = async () => {
+      const text = state.text
+      state.text = shown || leaks ? text : '•'.repeat(text.length)
+      const screen = await hierarchy()
+      state.text = text
+      return screen
+    }
+    return phone
+  }
+
+  /** Runs a step on a clock that skips its waits. */
+  async function skipping(step: () => Promise<void>): Promise<unknown> {
+    jest.useFakeTimers()
+    try {
+      return await settle(step().catch((error: unknown) => error))
+    } finally {
+      jest.useRealTimers()
+    }
+  }
+
+  it('turns the eye twice, and checks each state', async () => {
+    const { ctx } = passwordPhone()
+    const states: string[] = []
+    const failed = await skipping(async () => {
+      await checkPasswordField(ctx, FIELD, async state => {
+        states.push(state)
+      })
+    })
+    expect(failed).toBeUndefined()
+    expect(states).toEqual(['hidden', 'shown', 'hidden-again'])
+  })
+
+  it('fails when the eye does nothing, or the text is never hidden', async () => {
+    const check = async (): Promise<void> => {}
+    const { ctx } = passwordPhone({ eyeWorks: false })
+    expect(
+      await skipping(async () => {
+        await checkPasswordField(ctx, FIELD, check)
+      })
+    ).toEqual(new CheckpointFailure('notes, shown: its text is not shown'))
+    const { ctx: leaky } = passwordPhone({ leaks: true })
+    expect(
+      await skipping(async () => {
+        await checkPasswordField(leaky, FIELD, check)
+      })
+    ).toEqual(
+      new CheckpointFailure('notes does not hide its text of 8 letters')
+    )
+  })
+
+  it('leaves the fixture with the keyboard closed, once it has proved it', async () => {
+    const { ctx, device, state } = makePhone()
+    const { hierarchy } = device
+    device.tapOn = async () => {
+      state.open = state.focused = true
+      return await device.command('pressKey', { key: 'x' })
+    }
+    device.screenSize = async () => ({ width: 500, height: 1000 })
+    device.hierarchy = async () => {
+      const { children = [] } = await hierarchy()
+      const [field, ...keyboard] = children
+      const bounds = { x: 20, y: 150, width: 400, height: 80 }
+      return {
+        bounds: { x: 0, y: 0, width: 500, height: 1000 },
+        children: [{ ...field, id: 'appSimple.textInput', bounds }, ...keyboard]
+      }
+    }
+    Object.assign(ctx, { app: () => 'app.edge' })
+    expect(
+      await skipping(async () => {
+        await openProvenFixture(ctx, 'phone')
+      })
+    ).toBeUndefined()
+    expect(state).toMatchObject({ open: false, text: 'Hello there' })
   })
 })

@@ -1,40 +1,18 @@
-import type { EdgeE2eContext } from '../../../core/context'
-import { findInHierarchy } from '../../../core/device'
 import { defineHarness } from '../../../core/e2eSpec'
-import { CheckpointFailure } from '../../../core/result'
 import { TEXT_INPUTS_FIXTURE } from '../../../core/textInputs'
 import { launchComponent } from '../../../rigs/component'
 import {
   bringField,
+  checkPasswordField,
   closeKeyboard,
   expectOffer,
   focusField,
   OFFERS_ALL,
   OFFERS_NONE,
-  requireOffers,
-  typeInField
+  openProvenFixture,
+  typeInField,
+  WORDS
 } from '../../../rigs/keyboard'
-import { tapFirm } from '../../../rigs/tap'
-
-/** Made-up words, typed and never kept. */
-const WORDS = 'hello there'
-const HIDDEN_WORD = 'vopadimu'
-
-/** An ordinary field of the fixture, whose keyboard offers everything. */
-const ORDINARY = 'appSimple'
-
-/**
- * Opens the fixture, and proves on its ordinary field that this phone's
- * keyboard offers something a protected field can go without.
- */
-async function openFixture(ctx: EdgeE2eContext): Promise<void> {
-  await launchComponent(ctx, TEXT_INPUTS_FIXTURE, 'phone')
-  await bringField(ctx, ORDINARY, 'phone')
-  await focusField(ctx, ORDINARY, 'phone')
-  await typeInField(ctx, ORDINARY, WORDS, {}, 'phone')
-  await requireOffers(ctx, ORDINARY, 'phone')
-  await closeKeyboard(ctx, 'phone')
-}
 
 export default defineHarness({
   id: 'components/textInputs/keyboard',
@@ -80,7 +58,7 @@ export default defineHarness({
     },
 
     async protected(ctx) {
-      await openFixture(ctx)
+      await openProvenFixture(ctx, 'phone')
       for (const id of ['appFilled', 'loginFilled']) {
         await bringField(ctx, id, 'phone')
         await focusField(ctx, id, 'phone')
@@ -93,31 +71,17 @@ export default defineHarness({
 
     async passwords(ctx) {
       const id = 'appFilledPassword'
-      const device = ctx.device('phone')
-      await openFixture(ctx)
+      await openProvenFixture(ctx, 'phone')
       await bringField(ctx, id, 'phone')
-      await focusField(ctx, id, 'phone')
-      await typeInField(ctx, id, HIDDEN_WORD, { hidden: true }, 'phone')
-
-      /** The eye keeps the focus, and turns the field one way or the other. */
-      const check = async (state: string, hidden: boolean): Promise<void> => {
-        await expectOffer(ctx, id, OFFERS_NONE, 'phone')
-        const shown = findInHierarchy(await device.hierarchy(), {
-          id: `${id}.textInput`
-        })?.text
-        if ((shown === HIDDEN_WORD) === hidden) {
-          throw new CheckpointFailure(
-            `${id}, ${state}: its text is ${hidden ? 'readable' : 'not shown'}`
-          )
-        }
-        await ctx.checkpoint(`password-${state}`, { on: 'phone' })
-      }
       await ctx.recordScreen('phone', 'password-show-hide', async () => {
-        await check('hidden', true)
-        await tapFirm(device, { id: `${id}.eyeIcon` })
-        await check('shown', false)
-        await tapFirm(device, { id: `${id}.eyeIcon` })
-        await check('hidden-again', true)
+        await checkPasswordField(
+          ctx,
+          id,
+          async state => {
+            await ctx.checkpoint(`password-${state}`, { on: 'phone' })
+          },
+          'phone'
+        )
       })
     }
   }

@@ -7,10 +7,18 @@ import {
   readKeyboard
 } from '../core/keyboards'
 import { CheckpointFailure, HarnessError } from '../core/result'
-import { TEXT_INPUT_SECTIONS } from '../core/textInputs'
-import { dragScreen } from './component'
+import { TEXT_INPUT_SECTIONS, TEXT_INPUTS_FIXTURE } from '../core/textInputs'
+import { dragScreen, launchComponent } from './component'
 import { pollUntil, type WaitClock } from './pollUntil'
-import { tapFirm } from './tap'
+import { tapCenter, tapFirm } from './tap'
+
+/**
+ * Made-up words, to type in any field. The capital is there because an
+ * ordinary field makes the first letter one by itself.
+ */
+export const WORDS = 'Hello there'
+/** An ordinary field of the `text-inputs` fixture. */
+const ORDINARY = 'appSimple'
 
 /** What an ordinary field gets, and what a protected one does. */
 export const OFFERS_ALL: KeyboardOffer = { microphone: true, suggestions: true }
@@ -75,22 +83,30 @@ export async function closeKeyboard(
   await waitForKeyboard(ctx, false, role, clock)
 }
 
-/** The field with this `testID`, whose keyboard must be open and stay so. */
+/**
+ * The field with this `testID` that has the focus. Fields of one scene can
+ * share an id: the import scene names none of its own.
+ */
+const focusedField = (
+  screen: HierarchyNode,
+  id: string
+): HierarchyNode | undefined =>
+  allNodes(screen).find(
+    node => node.id === `${id}.textInput` && node.focused === true
+  )
+
+/** Fails unless the field has the focus and the keyboard is open. */
 async function requireFocus(
   ctx: EdgeE2eContext,
   id: string,
   role?: string
-): Promise<HierarchyNode> {
-  const field = findInHierarchy(await ctx.device(role).hierarchy(), {
-    id: `${id}.textInput`
-  })
-  if (field?.focused !== true) {
+): Promise<void> {
+  if (focusedField(await ctx.device(role).hierarchy(), id) == null) {
     throw new CheckpointFailure(`${id} does not have the focus`)
   }
   if (!(await isKeyboardOpen(ctx, role))) {
     throw new CheckpointFailure(`The keyboard closed while ${id} had the focus`)
   }
-  return field
 }
 
 /** Taps a field and waits for its keyboard. */
@@ -101,6 +117,40 @@ export async function focusField(
   clock?: WaitClock
 ): Promise<void> {
   await tapFirm(ctx.device(role), { id: `${id}.textInput` })
+  await waitForKeyboard(ctx, true, role, clock)
+  await requireFocus(ctx, id, role)
+}
+
+/**
+ * Taps the lowest of the fields that share an id, with the keyboard closed.
+ * `count` is how many the scene has; it must show them all.
+ */
+export async function focusLowestField(
+  ctx: EdgeE2eContext,
+  id: string,
+  count: number,
+  role?: string,
+  clock?: WaitClock
+): Promise<void> {
+  const device = ctx.device(role)
+  const placed = await pollUntil(
+    async () =>
+      allNodes(await device.hierarchy()).flatMap(node =>
+        node.id === `${id}.textInput` && node.bounds != null
+          ? [node.bounds]
+          : []
+      ),
+    fields => (fields.length === count ? fields : undefined),
+    {
+      timeoutMs: KEYBOARD_MS,
+      intervalMs: 300,
+      failure: fields =>
+        `The scene shows ${fields.length} fields named ${id}, not ${count}`,
+      clock
+    }
+  )
+  const [bounds] = placed.sort((a, b) => b.y - a.y)
+  await tapCenter(device, { bounds })
   await waitForKeyboard(ctx, true, role, clock)
   await requireFocus(ctx, id, role)
 }
@@ -121,9 +171,7 @@ export async function typeInField(
   const device = ctx.device(role)
   await device.inputText({ text, keyPress: true })
   await pollUntil(
-    async () =>
-      findInHierarchy(await device.hierarchy(), { id: `${id}.textInput` })
-        ?.text ?? '',
+    async () => focusedField(await device.hierarchy(), id)?.text ?? '',
     shown =>
       (hidden ? shown.length === text.length && shown !== text : shown === text)
         ? true
@@ -284,4 +332,50 @@ export async function bringField(
         : { from: DRAG_HIGH, to: DRAG_HIGH + 0.2, isLost: false }
     }
   })
+}
+
+/**
+ * Opens the `text-inputs` fixture and proves on its ordinary field that this
+ * phone's keyboard offers something a protected field can go without.
+ */
+export async function openProvenFixture(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  await launchComponent(ctx, TEXT_INPUTS_FIXTURE, role)
+  await bringField(ctx, ORDINARY, role)
+  await focusField(ctx, ORDINARY, role)
+  await typeInField(ctx, ORDINARY, WORDS, {}, role)
+  await requireOffers(ctx, ORDINARY, role)
+  await closeKeyboard(ctx, role)
+}
+
+/**
+ * Types a made-up password in a field and turns its eye twice. In each state
+ * the keyboard offers nothing, and the field shows its text or hides it.
+ * `check` runs in each, for a checkpoint.
+ */
+export async function checkPasswordField(
+  ctx: EdgeE2eContext,
+  id: string,
+  check: (state: string) => Promise<void>,
+  role?: string
+): Promise<void> {
+  const password = 'vopadimu'
+  const device = ctx.device(role)
+  await focusField(ctx, id, role)
+  await typeInField(ctx, id, password, { hidden: true }, role)
+  for (const state of ['hidden', 'shown', 'hidden-again']) {
+    if (state !== 'hidden') await tapFirm(device, { id: `${id}.eyeIcon` })
+    await expectOffer(ctx, id, OFFERS_NONE, role)
+    const text = focusedField(await device.hierarchy(), id)?.text
+    if ((text === password) !== (state === 'shown')) {
+      throw new CheckpointFailure(
+        `${id}, ${state}: its text is ${
+          state === 'shown' ? 'not shown' : 'readable'
+        }`
+      )
+    }
+    await check(state)
+  }
 }
