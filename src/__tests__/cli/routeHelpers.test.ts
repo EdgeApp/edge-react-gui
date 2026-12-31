@@ -149,6 +149,19 @@ describe('requireOwnedHandle', () => {
     expect(closed).toBe(false)
   })
 
+  it('keeps the id of a handle with no session out of the refusal', () => {
+    const objects = new ObjectHandleStore()
+    const { objectId } = objects.create({
+      kind: 'pendingLogin',
+      prefix: 'pending_',
+      value: {}
+    })
+    const ctx = makeCtx({ objects, sessionId: 'live', liveSessionId: 'live' })
+    expect(() => requireOwnedHandle(ctx, objectId)).toThrow(
+      /^This objectId belongs to no session/
+    )
+  })
+
   it('leaves `OBJECT_NOT_FOUND` to the handle store', () => {
     // `peekOwner` says nothing about a missing handle, so there is one place
     // that decides what an unknown id answers.
