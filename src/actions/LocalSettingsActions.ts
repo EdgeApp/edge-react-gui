@@ -517,45 +517,28 @@ export const updateLocalAccountSettings = async (
  * The settings `update` makes, applied to the file's real contents, and
  * cached unless the cache is another account's, or a logout has ended this
  * account's session: the cache then belongs to the next session.
+ *
+ * When the same account has logged in again, the cache holds this very file.
+ * A change from the old session then starts from the cache and goes back into
+ * it, like any other. The cache can hold a setting whose write failed, which
+ * the file does not have, and the new session's next write starts from the
+ * cache, so it would undo a change that went only to the file.
  */
 const settleLocalAccountSettings = async (
   account: EdgeAccount,
   file: SettingsFile,
   update: (settings: LocalAccountSettings) => LocalAccountSettings
 ): Promise<LocalAccountSettings> => {
-  if (endedSessions.has(account)) {
-    return settleEndedSession(
-      file,
-      update(await readLocalAccountSettingsBase(file))
-    )
-  }
   let base = localAccountSettings
   if (!isFileCached(file)) {
     base = await readLocalAccountSettingsBase(file)
-    // A logout can land while the file is being read, too.
-    if (endedSessions.has(account)) {
-      return settleEndedSession(file, update(base))
-    }
-    if (!canCacheFile(file)) return update(base)
+    if (endedSessions.has(account) || !canCacheFile(file)) return update(base)
     settingsTrust = 'trusted'
     cachedKey = file.settingsKey
   }
   const settings = update(base)
   // Refresh cache, notify callers
   emitAccountSettings(settings)
-  return settings
-}
-
-/**
- * A change from a session that has ended. When the same account has logged in
- * again the cache holds this very file, so it takes the change too: the new
- * session's next write starts from the cache and would undo it otherwise.
- */
-const settleEndedSession = (
-  file: SettingsFile,
-  settings: LocalAccountSettings
-): LocalAccountSettings => {
-  if (isFileCached(file)) emitAccountSettings(settings)
   return settings
 }
 
