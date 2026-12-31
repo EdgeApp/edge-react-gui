@@ -3,7 +3,7 @@
 import { FilledTextInput as LoginFilledTextInput } from 'edge-login-ui-rn/lib/components/themed/FilledTextInput'
 import { SimpleTextInput as LoginSimpleTextInput } from 'edge-login-ui-rn/lib/components/themed/SimpleTextInput'
 import * as React from 'react'
-import { View } from 'react-native'
+import { TextInput, View } from 'react-native'
 
 import { EdgeButton } from '../../components/buttons/EdgeButton'
 import { SectionHeader } from '../../components/common/SectionHeader'
@@ -129,6 +129,52 @@ const AppPasswordField: React.FC<AppFieldProps> = props => (
   />
 )
 
+const ProbeCorrectField: React.FC<AppFieldProps> = props => (
+  <FilledTextInput
+    horizontalRem={1}
+    verticalRem={0.5}
+    autoCorrect
+    placeholder="Type here"
+    testID={props.id}
+    value={props.text}
+    onChangeText={props.onChangeText}
+  />
+)
+
+/**
+ * The worst order a shown password can end in: the keyboard type is there from
+ * the start, and two later commits set `secureTextEntry` and clear it, which
+ * leaves Android's field with no text class at all.
+ */
+const ProbeNoClassField: React.FC<AppFieldProps> = props => {
+  const [secure, setSecure] = React.useState<boolean | undefined>(undefined)
+  React.useEffect(() => {
+    const timers = [
+      setTimeout(() => {
+        setSecure(true)
+      }, 500),
+      setTimeout(() => {
+        setSecure(false)
+      }, 1000)
+    ]
+    return () => {
+      timers.forEach(clearTimeout)
+    }
+  }, [])
+  return (
+    <TextInput
+      autoCapitalize="none"
+      autoCorrect={false}
+      keyboardType="visible-password"
+      secureTextEntry={secure}
+      style={{ color: 'white', fontSize: 20, margin: 16 }}
+      testID={`${props.id}.textInput`}
+      value={props.text}
+      onChangeText={props.onChangeText}
+    />
+  )
+}
+
 const LoginSimpleField: React.FC<FieldProps> = props => (
   <LoginSimpleTextInput
     horizontal={1}
@@ -189,7 +235,9 @@ const sections: Section[] = [
     mountedText: '500'
   },
   { id: 'loginSimple', title: 'Login search field', Field: LoginSimpleField },
-  { id: 'loginFilled', title: 'Login form field', Field: LoginFilledField }
+  { id: 'loginFilled', title: 'Login form field', Field: LoginFilledField },
+  { id: 'probeCorrect', title: 'Probe correct', Field: ProbeCorrectField },
+  { id: 'probeNoClass', title: 'Probe no class', Field: ProbeNoClassField }
 ]
 
 const mountedTexts: Record<string, string> = Object.fromEntries(

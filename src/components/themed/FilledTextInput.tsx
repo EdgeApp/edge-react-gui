@@ -61,7 +61,6 @@ import { UnscaledText } from '../text/UnscaledText'
 import { getTextInputTiming, withFocusLoss } from './textInputMotion'
 
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput)
-const isAndroid = Platform.OS === 'android'
 
 export type FilledTextInputReturnKeyType =
   | 'done'
@@ -449,16 +448,6 @@ export const FilledTextInput = React.forwardRef<
   // Check if below minimum length
   const isBelowMinLength = minLength !== undefined && textLength < minLength
 
-  // HACK: Some Android devices/versions, mostly Samsung, have a bug where the
-  // text input always blurs immediately after focusing.
-  const hackKeyboardType =
-    isAndroid &&
-    !secureTextEntry && // Don't apply this hack if we are intentionally doing a secure text entry
-    !hidePassword &&
-    (keyboardType == null || keyboardType === 'default')
-      ? 'visible-password'
-      : keyboardType
-
   return (
     <OuterContainer
       multiline={multiline}
@@ -514,7 +503,7 @@ export const FilledTextInput = React.forwardRef<
               accessible
               editable={!disabled}
               ref={inputRef}
-              keyboardType={hackKeyboardType}
+              keyboardType={keyboardType}
               returnKeyType={returnKeyType}
               accessibilityState={{ disabled }}
               autoFocus={autoFocus}
