@@ -4,6 +4,13 @@ import { Text } from 'react-native'
 import { lstrings } from '../../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 
+/**
+ * The `paddingRem` of a `ModalTitle` with this text, which keeps a name of any
+ * length clear of the modal's close button, as `EdgeModal` does for a title
+ * that is a plain string.
+ */
+export const CLOSE_BUTTON_PADDING = [0, 1.5, 0, 0]
+
 interface Props {
   /**
    * A sprintf template with a single `%1$s`, which the name replaces.

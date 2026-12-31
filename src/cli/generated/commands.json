@@ -419,7 +419,7 @@
       "method": "POST",
       "path": "/account/{sessionId}/cancel-wallet-share/{shareId}",
       "usage": "cancel-wallet-share <shareId>",
-      "help": "Close a wallet share before it completes.",
+      "help": "Cancel a wallet share before it completes.",
       "needsSession": true,
       "pathPositional": "shareId",
       "args": []

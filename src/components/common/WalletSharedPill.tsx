@@ -4,11 +4,13 @@ import * as React from 'react'
 import { StyleSheet, View } from 'react-native'
 
 import { useHandler } from '../../hooks/useHandler'
+import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
 import { WalletShareHistoryModal } from '../modals/WalletShareHistoryModal'
 import { Airship } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { EdgeText } from '../themed/EdgeText'
+import { EdgeAnim, fadeIn } from './EdgeAnim'
 import { EdgeTouchableOpacity } from './EdgeTouchableOpacity'
 
 interface Props {
@@ -33,7 +35,7 @@ export const WalletSharedPill: React.FC<Props> = props => {
   const theme = useTheme()
   const styles = getStyles(theme)
 
-  const sharingState = wallet.sharingState
+  const sharingState = useWatch(wallet, 'sharingState')
   const isShared =
     sharingState != null &&
     (sharingState.sharedWith.length > 0 || sharingState.sharedFrom.length > 0)
@@ -47,32 +49,43 @@ export const WalletSharedPill: React.FC<Props> = props => {
     })
   })
 
+  // A pill that is there from the start appears along with its card:
+  const isMounted = React.useRef(false)
+  React.useEffect(() => {
+    isMounted.current = true
+  }, [])
+
   if (!isShared) return null
 
   return (
-    <EdgeTouchableOpacity
-      accessibilityHint={lstrings.wallet_share_history_title}
-      style={styles.touchable}
-      onPress={handlePress}
-      testID="walletSharedPill"
+    <EdgeAnim
+      enter={isMounted.current ? fadeIn : undefined}
+      style={styles.container}
     >
-      <View style={styles.pill}>
-        <LinearGradient
-          colors={theme.cardGradientWarning.colors}
-          start={GRADIENT_START}
-          end={GRADIENT_END}
-          style={StyleSheet.absoluteFill}
-        />
-        <EdgeText disableFontScaling style={styles.text}>
-          {lstrings.wallet_share_pill}
-        </EdgeText>
-      </View>
-    </EdgeTouchableOpacity>
+      <EdgeTouchableOpacity
+        accessibilityHint={lstrings.wallet_share_history_title}
+        hitSlop={theme.rem(0.5)}
+        onPress={handlePress}
+        testID="walletSharedPill"
+      >
+        <View style={styles.pill}>
+          <LinearGradient
+            colors={theme.cardGradientWarning.colors}
+            start={GRADIENT_START}
+            end={GRADIENT_END}
+            style={StyleSheet.absoluteFill}
+          />
+          <EdgeText disableFontScaling style={styles.text}>
+            {lstrings.wallet_share_pill}
+          </EdgeText>
+        </View>
+      </EdgeTouchableOpacity>
+    </EdgeAnim>
   )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  touchable: {
+  container: {
     // The amount beside this gives up the width instead, so the label always
     // has room to render in full:
     flexShrink: 0,

@@ -1,10 +1,12 @@
-import { describe, expect, it } from '@jest/globals'
-import { render } from '@testing-library/react-native'
+import { afterEach, describe, expect, it, jest } from '@jest/globals'
+import { act, fireEvent, render } from '@testing-library/react-native'
 import type { EdgeCurrencyWallet } from 'edge-core-js'
 import * as React from 'react'
-import { Switch } from 'react-native'
+import { FlatList, StyleSheet, Switch, Text } from 'react-native'
 
+import { AnimatedHeight } from '../../components/common/AnimatedHeight'
 import { WalletSharedPill } from '../../components/common/WalletSharedPill'
+import { EdgeModal } from '../../components/modals/EdgeModal'
 import { WalletShareChooserModal } from '../../components/modals/WalletShareChooserModal'
 import { WalletShareConfirmModal } from '../../components/modals/WalletShareConfirmModal'
 import { WalletShareHistoryModal } from '../../components/modals/WalletShareHistoryModal'
@@ -12,9 +14,18 @@ import { WalletShareModeModal } from '../../components/modals/WalletShareModeMod
 import { WalletShareReceivedModal } from '../../components/modals/WalletShareReceivedModal'
 import { WalletShareSelectModal } from '../../components/modals/WalletShareSelectModal'
 import { WalletShareSelectRow } from '../../components/rows/WalletShareSelectRow'
+import { WalletShareTokenRows } from '../../components/rows/WalletShareTokenRows'
+import { Airship } from '../../components/services/AirshipInstance'
+import * as AirshipInstance from '../../components/services/AirshipInstance'
+import { SharePartyText } from '../../components/text/SharePartyText'
+import { SafeSlider } from '../../components/themed/SafeSlider'
+import { SimpleTextInput } from '../../components/themed/SimpleTextInput'
+import { lstrings } from '../../locales/strings'
+import { useDispatch } from '../../types/reactRedux'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
 import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
+import { countFades, passTime } from '../../util/fake/fakeFades'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { makeTestWalletListItem } from '../../util/fake/fakeSearchTestData'
 
@@ -292,3 +303,467 @@ describe('Wallet sharing modals', () => {
     rendered.unmount()
   })
 })
+
+/** A wallet whose properties can change while it is on the screen. */
+function makeLiveWallet(id: string, extra: object = {}): any {
+  const watchers = new Map<string, Array<(value: unknown) => void>>()
+  const wallet: any = {
+    ...makeWallet(id, id),
+    ...extra,
+    watch: (name: string, callback: (value: unknown) => void) => {
+      watchers.set(name, [...(watchers.get(name) ?? []), callback])
+      return () => {}
+    }
+  }
+  wallet.update = async (name: string, value: unknown) => {
+    await act(async () => {
+      wallet[name] = value
+      for (const callback of watchers.get(name) ?? []) callback(value)
+    })
+  }
+  return wallet
+}
+
+type Rendered = ReturnType<typeof render>
+
+describe('Wallet sharing choices', () => {
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  const makeBridge = (): any => ({ ...fakeAirshipBridge, resolve: jest.fn() })
+
+  it('chooser answers with a side, a rename, or nothing', () => {
+    const bridge = makeBridge()
+    const onEditNickname = jest.fn()
+    const rendered = render(
+      <FakeProviders>
+        <WalletShareChooserModal
+          bridge={bridge}
+          nickname="Alice"
+          onEditNickname={onEditNickname}
+        />
+      </FakeProviders>
+    )
+    fireEvent.press(
+      rendered.getByText(lstrings.wallet_share_chooser_share_title)
+    )
+    fireEvent.press(
+      rendered.getByText(lstrings.wallet_share_chooser_receive_title)
+    )
+    fireEvent.press(rendered.getByTestId('modal-close-button'))
+    expect(bridge.resolve.mock.calls).toEqual([
+      ['share'],
+      ['receive'],
+      [undefined]
+    ])
+    fireEvent.press(rendered.getByTestId('walletShareNickname'))
+    expect(onEditNickname).toHaveBeenCalledTimes(1)
+    rendered.unmount()
+  })
+
+  it('mode modal answers with a mode for each wallet', async () => {
+    const bridge = makeBridge()
+    const show = jest.spyOn(Airship, 'show').mockResolvedValue(undefined)
+    const rendered = render(
+      <FakeProviders initialState={fakeState}>
+        <WalletShareModeModal
+          bridge={bridge}
+          wallets={[walletA, walletB, moneroWallet]}
+        />
+      </FakeProviders>
+    )
+    const getValues = (): boolean[] =>
+      rendered.UNSAFE_getAllByType(Switch).map(({ props }) => props.value)
+    const toggle = (index: number, value: boolean): void => {
+      fireEvent(
+        rendered.UNSAFE_getAllByType(Switch)[index],
+        'valueChange',
+        value
+      )
+    }
+    toggle(0, true)
+    toggle(1, true)
+    toggle(1, false)
+    expect(getValues()).toEqual([true, false, true])
+    expect(show).not.toHaveBeenCalled()
+
+    // This one explains itself, and stays on:
+    toggle(2, false)
+    expect(getValues()).toEqual([true, false, true])
+    const [[renderModal]]: any = show.mock.calls
+    expect(renderModal(fakeAirshipBridge).props.message).toBe(
+      lstrings.wallet_share_mode_spend_only_message
+    )
+
+    fireEvent.press(rendered.getByText(lstrings.string_next_capitalized))
+    await passTime(100)
+    fireEvent.press(rendered.getByTestId('modal-close-button'))
+    expect(bridge.resolve.mock.calls).toEqual([
+      [
+        [
+          { walletId: walletA.id, mode: 'spend' },
+          { walletId: walletB.id, mode: 'viewOnly' },
+          { walletId: moneroWallet.id, mode: 'spend' }
+        ]
+      ],
+      [undefined]
+    ])
+    rendered.unmount()
+  })
+
+  it('confirm modal closes once the share works, and resets if not', async () => {
+    const bridge = makeBridge()
+    const error = new Error('No network')
+    const showError = jest
+      .spyOn(AirshipInstance, 'showError')
+      .mockImplementation(() => {})
+    const onConfirm = jest
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce(undefined)
+    const rendered = render(
+      <FakeProviders initialState={fakeState}>
+        <WalletShareConfirmModal
+          bridge={bridge}
+          wallets={[walletA]}
+          specs={[{ walletId: walletA.id, mode: 'viewOnly' }]}
+          counterpartyName=""
+          onConfirm={onConfirm}
+        />
+      </FakeProviders>
+    )
+    expect(
+      rendered.queryByText(lstrings.wallet_share_confirm_warning_body_view_only)
+    ).not.toBeNull()
+
+    const reset = jest.fn()
+    const slide = async (): Promise<void> => {
+      await act(async () => {
+        await rendered
+          .UNSAFE_getByType(SafeSlider)
+          .props.onSlidingComplete(reset)
+      })
+    }
+    await slide()
+    expect(showError).toHaveBeenCalledWith(error)
+    expect(reset).toHaveBeenCalledTimes(1)
+    expect(bridge.resolve).not.toHaveBeenCalled()
+
+    await slide()
+    expect(bridge.resolve).toHaveBeenCalledWith(true)
+    rendered.unmount()
+  })
+
+  it('confirm modal cannot be cancelled while the share runs', async () => {
+    jest.spyOn(AirshipInstance, 'showError').mockReturnValue(undefined)
+    const bridge = { ...fakeAirshipBridge, resolve: jest.fn() }
+    let fail = (_error: Error): void => {}
+    const rendered = render(
+      <FakeProviders initialState={fakeState}>
+        <WalletShareConfirmModal
+          bridge={bridge}
+          wallets={[walletA]}
+          specs={[{ walletId: walletA.id, mode: 'spend' }]}
+          counterpartyName="Bob"
+          onConfirm={async () => {
+            await new Promise<void>((resolve, reject) => {
+              fail = reject
+            })
+          }}
+        />
+      </FakeProviders>
+    )
+    const cancel = (): void => {
+      fireEvent.press(rendered.getByText(lstrings.string_cancel_cap))
+      // Also by swiping the sheet away, or with the Android back button:
+      act(() => {
+        rendered.UNSAFE_getByType(EdgeModal).props.onCancel()
+      })
+    }
+
+    let sharing: Promise<void> | undefined
+    act(() => {
+      sharing = rendered
+        .UNSAFE_getByType(SafeSlider)
+        .props.onSlidingComplete(() => {})
+    })
+    cancel()
+    expect(bridge.resolve).not.toHaveBeenCalled()
+
+    // It works again once the share has failed:
+    await act(async () => {
+      fail(new Error('Offline'))
+      await sharing
+    })
+    fireEvent.press(rendered.getByText(lstrings.string_cancel_cap))
+    expect(bridge.resolve).toHaveBeenCalledTimes(1)
+    expect(bridge.resolve).toHaveBeenCalledWith(undefined)
+    rendered.unmount()
+  })
+
+  it('names the other party, or uses other words', () => {
+    const getText = (
+      props: React.ComponentProps<typeof SharePartyText>
+    ): string => {
+      const rendered = render(
+        <FakeProviders>
+          <Text testID="text">
+            <SharePartyText {...props} />
+          </Text>
+        </FakeProviders>
+      )
+      const out: string[] = []
+      const visit = (node: unknown): void => {
+        if (typeof node === 'string') out.push(node)
+        else (node as { children?: unknown[] }).children?.forEach(visit)
+      }
+      visit(rendered.toJSON())
+      rendered.unmount()
+      return out.join('|')
+    }
+    expect(getText({ template: 'To %1$s now', name: 'Bob' })).toBe(
+      'To |Bob| now'
+    )
+    expect(
+      getText({ template: 'To %1$s', name: '', fallbackTemplate: 'Share' })
+    ).toBe('Share')
+    expect(getText({ template: 'To %1$s', name: '' })).toContain(
+      lstrings.wallet_share_history_anonymous
+    )
+  })
+
+  it('token rows keep the tokens they opened with', async () => {
+    const wallet = makeLiveWallet('live', {
+      currencyConfig: makeFakeCurrencyConfig(
+        btcCurrencyInfo,
+        Object.fromEntries(
+          Array.from({ length: 8 }, (_, i) => [
+            `token-${i}`,
+            {
+              currencyCode: `T${i}`,
+              displayName: `Token ${i}`,
+              denominations: [{ multiplier: '1', name: `T${i}` }],
+              networkLocation: {}
+            }
+          ])
+        )
+      ),
+      enabledTokenIds: ['token-0', 'token-1', 'gone']
+    })
+    const rendered = render(
+      <FakeProviders>
+        <WalletShareTokenRows wallet={wallet} />
+      </FakeProviders>
+    )
+    await wallet.update('enabledTokenIds', ['token-0', 'token-1', 'token-2'])
+    expect(rendered.queryByText('Token 1')).not.toBeNull()
+    expect(rendered.queryByText('Token 2')).toBeNull()
+    rendered.unmount()
+
+    // Past five rows, the rest are a count:
+    wallet.enabledTokenIds = Object.keys(wallet.currencyConfig.allTokens)
+    const long = render(
+      <FakeProviders>
+        <WalletShareTokenRows wallet={wallet} />
+      </FakeProviders>
+    )
+    expect(long.queryByText('Token 4')).not.toBeNull()
+    expect(long.queryByText('Token 5')).toBeNull()
+    expect(long.queryByText('+3 more')).not.toBeNull()
+    long.unmount()
+  })
+
+  it('shared pill appears when a share completes, and opens the history', async () => {
+    const show = jest.spyOn(Airship, 'show').mockResolvedValue(undefined)
+    const wallet = makeLiveWallet('live', {
+      sharingState: { sharedWith: [], sharedFrom: [] }
+    })
+    const rendered = render(
+      <FakeProviders>
+        <WalletSharedPill wallet={wallet} />
+      </FakeProviders>
+    )
+    expect(rendered.queryByTestId('walletSharedPill')).toBeNull()
+
+    const sharingState = {
+      sharedWith: [
+        {
+          name: 'Bob',
+          shareType: 'spend',
+          sharingDate: '2026-09-01T10:00:00.000Z'
+        }
+      ],
+      sharedFrom: []
+    }
+    await wallet.update('sharingState', sharingState)
+    const pill = rendered.getByTestId('walletSharedPill')
+    let node: typeof pill | null = pill
+    while (node != null && node.props.entering == null) node = node.parent
+    expect(node?.props.entering.constructor.name).toBe('FadeIn')
+
+    fireEvent.press(pill)
+    const [[renderModal]]: any = show.mock.calls
+    expect(renderModal(fakeAirshipBridge).props.sharingState).toBe(sharingState)
+    rendered.unmount()
+  })
+})
+
+describe('WalletShareSelectModal list', () => {
+  const makeItems = (from: number, to: number): any[] =>
+    Array.from({ length: to - from }, (_, i) =>
+      makeTestWalletListItem(
+        makeWallet(`wallet-${from + i}`, `Wallet number ${from + i}`)
+      )
+    )
+
+  const renderSelect = (
+    items: any[]
+  ): {
+    rendered: Rendered
+    resolve: jest.Mock
+    getIds: () => string[]
+    setItems: (items: any[]) => Promise<void>
+    search: (text: string) => void
+  } => {
+    const resolve = jest.fn()
+    const state: FakeState = { sortedWalletList: items as any }
+    const rendered = render(
+      <FakeProviders initialState={state}>
+        <DispatchHook />
+        <WalletShareSelectModal
+          bridge={{ ...fakeAirshipBridge, resolve }}
+          counterpartyName="Bob"
+        />
+      </FakeProviders>
+    )
+    return {
+      rendered,
+      resolve,
+      getIds: () =>
+        rendered
+          .UNSAFE_getByType(FlatList)
+          .props.data.map((item: any) => item.wallet.id),
+      setItems: async items => {
+        await act(async () => {
+          dispatchHook({
+            type: 'UPDATE_SORTED_WALLET_LIST',
+            data: items
+          })
+        })
+      },
+      search: text => {
+        act(() => {
+          rendered.UNSAFE_getByType(SimpleTextInput).props.onChangeText(text)
+        })
+      }
+    }
+  }
+
+  const getListHeight = (rendered: Rendered): number | undefined => {
+    const [view] = rendered
+      .UNSAFE_getByType(AnimatedHeight)
+      .findAll(node => typeof node.type === 'string')
+    const { jestAnimatedStyle, style } = view.props
+    const flat = StyleSheet.flatten([style, jestAnimatedStyle?.value])
+    // The keyboard must be able to shrink it:
+    expect(flat.flexShrink).toBe(1)
+    return flat.height
+  }
+
+  const reportContentHeight = (rendered: Rendered, height: number): void => {
+    act(() => {
+      rendered.UNSAFE_getByType(FlatList).props.onContentSizeChange(300, height)
+    })
+  }
+
+  it('answers with the selected wallets in list order', async () => {
+    const { rendered, resolve, search } = renderSelect(makeItems(0, 5))
+    const press = async (index: number): Promise<void> => {
+      fireEvent.press(
+        rendered.getByTestId(`walletShareSelectRow_Wallet number ${index}_BTC`)
+      )
+      await passTime(40)
+    }
+    for (const index of [3, 1, 2, 2]) await press(index)
+    search('number 4')
+    await passTime(400)
+    fireEvent.press(rendered.getByText(lstrings.string_next_capitalized))
+    await passTime(100)
+    expect(
+      (resolve.mock.calls[0][0] as any[]).map(wallet => wallet.id)
+    ).toEqual(['wallet-1', 'wallet-3'])
+    fireEvent.press(rendered.getByTestId('modal-close-button'))
+    expect(resolve).toHaveBeenLastCalledWith(undefined)
+    rendered.unmount()
+  })
+
+  it('searches 150 wallets behind one fade, at the same height', async () => {
+    const { rendered, getIds, search } = renderSelect(makeItems(0, 150))
+    reportContentHeight(rendered, 9000)
+    await passTime(20)
+    expect(getListHeight(rendered)).toBe(9000)
+
+    search('number 14')
+    expect(getIds().length).toBe(150)
+    expect(await countFades(rendered, 500)).toBe(1)
+    // Number 14, 114, and 140 through 149:
+    expect(getIds().length).toBe(12)
+    reportContentHeight(rendered, 660)
+    await passTime(400)
+    expect(getListHeight(rendered)).toBe(9000)
+    rendered.unmount()
+  })
+
+  it('does not move its rows when the wallet list is sorted again', async () => {
+    const items = makeItems(0, 5)
+    const { rendered, getIds, setItems } = renderSelect(items)
+    const before = getIds()
+    await setItems([...items].reverse())
+    expect(await countFades(rendered, 400)).toBe(0)
+    expect(getIds()).toEqual(before)
+    rendered.unmount()
+  })
+
+  it('adds a wallet that loads late at the end, and grows', async () => {
+    const items = makeItems(0, 2)
+    const { rendered, getIds, setItems } = renderSelect(items)
+    reportContentHeight(rendered, 120)
+    await passTime(20)
+    expect(getListHeight(rendered)).toBe(120)
+
+    await setItems([...makeItems(2, 3), ...items])
+    expect(await countFades(rendered, 500)).toBe(1)
+    expect(getIds()).toEqual(['wallet-0', 'wallet-1', 'wallet-2'])
+    reportContentHeight(rendered, 180)
+    await passTime(140)
+    expect(getListHeight(rendered)).toBeGreaterThan(120)
+    expect(getListHeight(rendered)).toBeLessThan(180)
+    await passTime(300)
+    expect(getListHeight(rendered)).toBe(180)
+    rendered.unmount()
+  })
+
+  it('grows from nothing when it opens empty', async () => {
+    const { rendered, getIds, setItems } = renderSelect([])
+    await passTime(20)
+    expect(getListHeight(rendered)).toBe(0)
+    await setItems(makeItems(0, 1))
+    await passTime(400)
+    expect(getIds()).toEqual(['wallet-0'])
+    reportContentHeight(rendered, 60)
+    await passTime(140)
+    expect(getListHeight(rendered)).toBeGreaterThan(0)
+    expect(getListHeight(rendered)).toBeLessThan(60)
+    await passTime(300)
+    expect(getListHeight(rendered)).toBe(60)
+    rendered.unmount()
+  })
+})
+
+/** Gives a test the store that `FakeProviders` makes. */
+let dispatchHook: (action: any) => void = () => {}
+const DispatchHook: React.FC = () => {
+  dispatchHook = useDispatch() as any
+  return null
+}

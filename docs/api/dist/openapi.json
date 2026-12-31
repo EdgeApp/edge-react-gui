@@ -5166,7 +5166,7 @@
                   },
                   "timeout": {
                     "type": "number",
-                    "description": "How long the lobby stays open, in seconds. Defaults to the core lobby default of 10 minutes."
+                    "description": "How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with `cancel-wallet-share`."
                   }
                 }
               }
@@ -5369,7 +5369,7 @@
                   },
                   "timeout": {
                     "type": "number",
-                    "description": "How long the lobby stays open, in seconds. Defaults to the core lobby default of 10 minutes."
+                    "description": "How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with `cancel-wallet-share`."
                   }
                 },
                 "required": [
@@ -5683,7 +5683,7 @@
                   },
                   "timeout": {
                     "type": "number",
-                    "description": "How long the lobby stays open, in seconds. Defaults to the core lobby default of 10 minutes."
+                    "description": "How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with `cancel-wallet-share`."
                   }
                 }
               }
@@ -5870,8 +5870,8 @@
     "/account/{sessionId}/cancel-wallet-share/{shareId}": {
       "post": {
         "operationId": "cancelWalletShare",
-        "summary": "Close a wallet share before it completes.",
-        "description": "**Core call:** `EdgePendingWalletShare.cancelRequest`\n\n**Command line**\n\n```\ncancel-wallet-share <shareId>\n```\n\nShuts the lobby so a link that was shown by mistake stops working. Keys already delivered are not recalled — nothing can do that.",
+        "summary": "Cancel a wallet share before it completes.",
+        "description": "**Core call:** `EdgePendingWalletShare.cancelRequest`\n\n**Command line**\n\n```\ncancel-wallet-share <shareId>\n```\n\nA request, or an offer this side is accepting, can no longer be answered. A cancelled offer's link still opens on the other device, but no wallet arrives. Keys already delivered are not recalled, and nothing can do that. Cancelling a share that has already ended does nothing.",
         "tags": [
           "Sharing wallets"
         ],
@@ -5926,7 +5926,7 @@
             }
           },
           "default": {
-            "description": "PENDING_SHARE_NOT_FOUND, OBJECT_SESSION_MISMATCH, INVALID_SESSION, SESSION_EXPIRED",
+            "description": "PENDING_SHARE_NOT_FOUND, OBJECT_SESSION_MISMATCH, NETWORK_ERROR, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {

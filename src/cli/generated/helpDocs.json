@@ -76,7 +76,7 @@
         },
         "timeout": {
           "pass": "[--timeout=<timeout>]",
-          "doc": "How long the lobby stays open, in seconds. Defaults to the core lobby default of 10 minutes.",
+          "doc": "How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with `cancel-wallet-share`.",
           "optional": true
         }
       },
@@ -663,11 +663,11 @@
       ]
     },
     "cancel-wallet-share": {
-      "summary": "Close a wallet share before it completes.",
+      "summary": "Cancel a wallet share before it completes.",
       "method": "POST",
       "path": "/account/{sessionId}/cancel-wallet-share/{shareId}",
       "usage": "cancel-wallet-share <shareId>",
-      "description": "Shuts the lobby so a link that was shown by mistake stops working. Keys already delivered are not recalled — nothing can do that.",
+      "description": "A request, or an offer this side is accepting, can no longer be answered. A cancelled offer's link still opens on the other device, but no wallet arrives. Keys already delivered are not recalled, and nothing can do that. Cancelling a share that has already ended does nothing.",
       "core": "EdgePendingWalletShare.cancelRequest",
       "returns": {
         "ok": "boolean — Always true; a failure arrives as an error envelope."
@@ -675,6 +675,7 @@
       "errors": [
         "PENDING_SHARE_NOT_FOUND",
         "OBJECT_SESSION_MISMATCH",
+        "NETWORK_ERROR",
         "INVALID_SESSION",
         "SESSION_EXPIRED"
       ]
@@ -2623,7 +2624,7 @@
         },
         "timeout": {
           "pass": "[--timeout=<timeout>]",
-          "doc": "How long the lobby stays open, in seconds. Defaults to the core lobby default of 10 minutes.",
+          "doc": "How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with `cancel-wallet-share`.",
           "optional": true
         }
       },
@@ -3005,7 +3006,7 @@
         },
         "timeout": {
           "pass": "[--timeout=<timeout>]",
-          "doc": "How long the lobby stays open, in seconds. Defaults to the core lobby default of 10 minutes.",
+          "doc": "How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with `cancel-wallet-share`.",
           "optional": true
         }
       },

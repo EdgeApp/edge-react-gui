@@ -8,6 +8,8 @@ import { useWalletName } from '../../hooks/useWalletName'
 import { useSelector } from '../../types/reactRedux'
 import { triggerHaptic } from '../../util/haptic'
 import { EdgeCard } from '../cards/EdgeCard'
+import { CrossFade } from '../common/CrossFade'
+import { DEFAULT_ANIMATION_DURATION_MS } from '../common/EdgeAnim'
 import { CryptoIcon } from '../icons/CryptoIcon'
 import { CheckmarkCircleIcon } from '../icons/ThemedIcons'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
@@ -45,15 +47,25 @@ const WalletShareSelectRowComponent: React.FC<Props> = props => {
     onPress(wallet.id)
   })
 
-  const icon = selected ? (
-    <View style={styles.checkContainer}>
-      <CheckmarkCircleIcon
-        size={theme.rem(ICON_SIZE_REM)}
-        color={theme.positiveText}
-      />
+  const icon = (
+    <View style={styles.iconContainer}>
+      <CrossFade
+        activeKey={selected ? 'check' : 'asset'}
+        duration={DEFAULT_ANIMATION_DURATION_MS}
+      >
+        <CryptoIcon
+          key="asset"
+          pluginId={pluginId}
+          tokenId={null}
+          sizeRem={ICON_SIZE_REM}
+        />
+        <CheckmarkCircleIcon
+          key="check"
+          size={theme.rem(ICON_SIZE_REM)}
+          color={theme.positiveText}
+        />
+      </CrossFade>
     </View>
-  ) : (
-    <CryptoIcon pluginId={pluginId} tokenId={null} sizeRem={ICON_SIZE_REM} />
   )
 
   return (
@@ -91,12 +103,9 @@ const WalletShareSelectRowComponent: React.FC<Props> = props => {
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  checkContainer: {
-    // Match CryptoIcon's footprint so the row does not shift on toggle:
+  iconContainer: {
     width: theme.rem(ICON_SIZE_REM),
-    height: theme.rem(ICON_SIZE_REM),
-    alignItems: 'center',
-    justifyContent: 'center'
+    height: theme.rem(ICON_SIZE_REM)
   },
   fiatText: {
     fontSize: theme.rem(0.75),

@@ -6,10 +6,17 @@ import type { AirshipBridge } from 'react-native-airship'
 import { useHandler } from '../../hooks/useHandler'
 import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
+import { AnimatedHeight } from '../common/AnimatedHeight'
+import { CrossFade } from '../common/CrossFade'
+import {
+  DEFAULT_ANIMATION_DURATION_MS,
+  EdgeAnim,
+  fadeOut
+} from '../common/EdgeAnim'
 import { EdgeTouchableOpacity } from '../common/EdgeTouchableOpacity'
-import { showError, showToast } from '../services/AirshipInstance'
+import { showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
-import { SharePartyText } from '../text/SharePartyText'
+import { CLOSE_BUTTON_PADDING, SharePartyText } from '../text/SharePartyText'
 import { EdgeText, Paragraph } from '../themed/EdgeText'
 import { ModalTitle } from '../themed/ModalParts'
 import { QrCode } from '../themed/QrCode'
@@ -54,7 +61,7 @@ export const WalletShareReceiveModal: React.FC<Props> = props => {
         bridge.resolve(undefined)
         break
       case 'closed':
-        showToast(lstrings.wallet_share_expired)
+        // Only our own cancel closes a share, so there is nothing to report:
         bridge.resolve(undefined)
         break
       case 'pending':
@@ -64,9 +71,8 @@ export const WalletShareReceiveModal: React.FC<Props> = props => {
   }, [bridge, pending, receivedWalletIds, state])
 
   const handleCancel = useHandler(() => {
-    pending.cancelRequest().catch((error: unknown) => {
-      showError(error)
-    })
+    // The share is over on this side, whether or not the server hears it:
+    pending.cancelRequest().catch(() => {})
     bridge.resolve(undefined)
   })
 
@@ -76,7 +82,7 @@ export const WalletShareReceiveModal: React.FC<Props> = props => {
     <EdgeModal
       bridge={bridge}
       title={
-        <ModalTitle>
+        <ModalTitle paddingRem={CLOSE_BUTTON_PADDING}>
           <SharePartyText
             template={lstrings.wallet_share_receive_title_1s}
             name={nickname}
@@ -86,44 +92,52 @@ export const WalletShareReceiveModal: React.FC<Props> = props => {
       }
       onCancel={handleCancel}
     >
-      {waiting ? (
-        <View style={styles.spinnerContainer}>
-          <ActivityIndicator color={theme.iconTappable} size="large" />
-          <Paragraph center>{lstrings.wallet_share_receive_waiting}</Paragraph>
+      <AnimatedHeight>
+        <View style={styles.statusContainer}>
+          <CrossFade
+            activeKey={waiting ? 'spinner' : 'qr'}
+            duration={DEFAULT_ANIMATION_DURATION_MS}
+          >
+            <View key="qr" style={styles.centered}>
+              <QrCode data={pending.uri} marginRem={0.5} />
+            </View>
+            <View key="spinner" style={styles.centered}>
+              <ActivityIndicator color={theme.iconTappable} size="large" />
+              <Paragraph center>
+                {lstrings.wallet_share_receive_waiting}
+              </Paragraph>
+            </View>
+          </CrossFade>
         </View>
-      ) : (
-        <>
-          <View style={styles.qrContainer}>
-            <QrCode data={pending.uri} marginRem={0.5} />
-          </View>
-          <View style={styles.nicknameContainer}>
-            <EdgeTouchableOpacity
-              accessibilityHint={lstrings.wallet_share_nickname_title}
-              onPress={onEditNickname}
-              testID="walletShareReceiveNickname"
-            >
-              <EdgeText style={styles.nickname}>{nickname}</EdgeText>
-            </EdgeTouchableOpacity>
-          </View>
-          <Paragraph center>
-            {lstrings.wallet_share_receive_instructions}
-          </Paragraph>
-        </>
-      )}
+        {waiting ? null : (
+          <EdgeAnim exit={fadeOut}>
+            <View style={styles.nicknameContainer}>
+              <EdgeTouchableOpacity
+                accessibilityHint={lstrings.wallet_share_nickname_title}
+                onPress={onEditNickname}
+                testID="walletShareReceiveNickname"
+              >
+                <EdgeText style={styles.nickname}>{nickname}</EdgeText>
+              </EdgeTouchableOpacity>
+            </View>
+            <Paragraph center>
+              {lstrings.wallet_share_receive_instructions}
+            </Paragraph>
+          </EdgeAnim>
+        )}
+      </AnimatedHeight>
     </EdgeModal>
   )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  qrContainer: {
+  statusContainer: {
     // QrCode sizes itself from its container's height:
-    height: theme.rem(16),
-    alignItems: 'center',
-    justifyContent: 'center'
+    height: theme.rem(16)
   },
-  spinnerContainer: {
-    height: theme.rem(16),
+  centered: {
     alignItems: 'center',
+    flex: 1,
     justifyContent: 'center'
   },
   nicknameContainer: {
