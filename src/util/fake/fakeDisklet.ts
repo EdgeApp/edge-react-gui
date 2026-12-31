@@ -163,6 +163,33 @@ export function makeFakeDiskletAccount(
 }
 
 /**
+ * The same account, with one kind of read or write waiting for `release`.
+ *
+ * `held` names the callback that waits, in place of any `opts` has for it.
+ */
+export function makeHeldAccount(
+  held: 'onLocalRead' | 'onLocalWrite' | 'onSyncedRead' | 'onSyncedWrite',
+  opts: FakeDiskletAccountOpts = {}
+): { account: EdgeAccount; release: () => void } {
+  let release = (): void => {}
+  const released = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const account = makeFakeDiskletAccount({
+    ...opts,
+    [held]: async () => {
+      await released
+    }
+  })
+  return { account, release }
+}
+
+/** Lets everything that is not held run. */
+export async function flush(): Promise<void> {
+  for (let i = 0; i < 100; ++i) await Promise.resolve()
+}
+
+/**
  * A wallet that is nothing but a disklet, for the per-wallet files.
  *
  * `exportTxInfo.json` lives on `wallet.disklet`, and `mergeExportTxInfo`
