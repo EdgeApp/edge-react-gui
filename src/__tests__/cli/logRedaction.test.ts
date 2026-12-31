@@ -46,15 +46,24 @@ describe('redactUrl', () => {
   it.each([
     `/account/${ID}/fetch-lobby/`,
     `/account/${ID}/approve-login-request/`,
-    '/pending-edge-login/',
-    '/pending-edge-login/cancel-request/'
-  ])('truncates the id that ends %s', prefix => {
-    const secret = 'lobby_0123456789abcdef'
-    const out = redactUrl(prefix + secret)
-    expect(out).toBe(
-      prefix.replace(ID, redactSessionId(ID)) + redactSessionId(secret)
+    '/admin/fetch-lobby-request/',
+    '/admin/send-lobby-reply/'
+  ])('leaves out the lobby id that ends %s', prefix => {
+    expect(redactUrl(prefix + '3vQB7B6MrGQZaX')).toBe(
+      prefix.replace(ID, redactSessionId(ID)) + '{redacted}'
     )
   })
+
+  it.each(['/pending-edge-login/', '/pending-edge-login/cancel-request/'])(
+    'truncates the id that ends %s',
+    prefix => {
+      const secret = 'pending_0123456789abcdef'
+      const out = redactUrl(prefix + secret)
+      expect(out).toBe(
+        prefix.replace(ID, redactSessionId(ID)) + redactSessionId(secret)
+      )
+    }
+  )
 
   it.each(['object', 'object/delete', 'sign-tx'])(
     'truncates a pending login id given to %s',
