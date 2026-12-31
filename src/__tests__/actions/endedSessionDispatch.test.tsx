@@ -112,6 +112,71 @@ describe('a setting saved as the session ends', () => {
   })
 
   it.each([false, true])(
+    'saves a new currency during the synced write, logged out: %s',
+    async isLoggedOut => {
+      let release = (): void => {}
+      const released = new Promise<void>(resolve => {
+        release = resolve
+      })
+      const localFiles = new Map([['Settings.json', '{}']])
+      const account = makeFakeDiskletAccount({
+        localFiles,
+        synced: '{}',
+        onSyncedWrite: async () => {
+          await released
+        }
+      })
+      await getLocalAccountSettings(account)
+      const state: any = {
+        core: { account },
+        exchangeRates: {
+          crypto: {},
+          fiat: {
+            'iso:EUR': {
+              'iso:USD': { current: 2, yesterday: 2, yesterdayTimestamp: 0 }
+            }
+          }
+        },
+        ui: {
+          settings: {
+            ...initialSettings,
+            defaultFiat: 'EUR',
+            defaultIsoFiat: 'iso:EUR',
+            spendingLimits: { transaction: { isEnabled: true, amount: 10 } }
+          }
+        }
+      }
+      const types: string[] = []
+      const dispatch: any = (action: any) => {
+        if (typeof action === 'function') return action(dispatch, () => state)
+        types.push(action.type)
+        return action
+      }
+
+      const change = dispatch(setDefaultFiatRequest('USD'))
+      await flush()
+      expect(types).toEqual([])
+      if (isLoggedOut) await logInNextAccount(account)
+      release()
+      await change
+
+      expect(types).toEqual(
+        isLoggedOut
+          ? []
+          : [
+              'UI/SETTINGS/SET_DEFAULT_FIAT',
+              'SPENDING_LIMITS/NEW_SPENDING_LIMITS'
+            ]
+      )
+      // The account that left still has its limit in its new currency:
+      expect(JSON.parse(localFiles.get('Settings.json') ?? '')).toMatchObject({
+        spendingLimits: { transaction: { isEnabled: true, amount: 20 } }
+      })
+      resetLocalAccountSettingsCache(account)
+    }
+  )
+
+  it.each([false, true])(
     'saves the spending limits scene, logged out: %s',
     async isLoggedOut => {
       const { account, release } = makeHeldAccount()
