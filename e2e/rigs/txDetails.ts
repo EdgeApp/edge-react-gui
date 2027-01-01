@@ -441,22 +441,27 @@ async function notesInReach(
  * so the text is typed with no newline and never submitted by a key: Save
  * is tapped by its label. The modal rises above the keyboard, so an iPhone
  * leaves it up, since its `hideKeyboard` on a multiline field types a
- * newline into it. Android's is a back press that types nothing; the field
- * is read again after it all the same. Returns once the scene shows exactly
- * the notes. A tap that opens no modal
- * fails saying where the title was and what was around the tiles. A scene
- * that shows other notes once saved fails too. Either failure quotes a
- * value the scene shows, in its own words or in `near`, only when it is
- * `notes` or one of `quotable` (values the scenario wrote): the notes
- * slot can hold the wallet's own notes, or the real Transaction ID.
+ * newline into it. Android's types nothing, and the field is read again after
+ * it all the same. Samsung Keyboard stays up through it, which does no harm,
+ * since Save stands above the keyboard there too. `typeNotes` types the notes
+ * in place of the plain step, for a caller that looks at the keyboard. Returns
+ * once the scene shows exactly the notes. A tap that opens no modal fails
+ * saying where the title was and what was around the tiles. A scene that shows
+ * other notes once saved fails too. Either failure quotes a value the scene
+ * shows, in its own words or in `near`, only when it is `notes` or one of
+ * `quotable` (values the scenario wrote): the notes slot can hold the wallet's
+ * own notes, or the real Transaction ID.
  */
 export async function editTxNotes(
   ctx: EdgeE2eContext,
   notes: string,
   role?: string,
-  opts: ReadTiming & { quotable?: string[] } = {}
+  opts: ReadTiming & {
+    quotable?: string[]
+    typeNotes?: () => Promise<void>
+  } = {}
 ): Promise<void> {
-  const { quotable: also = [], ...timing } = opts
+  const { quotable: also = [], typeNotes, ...timing } = opts
   const quotable = [...also, notes]
   const device = ctx.device(role)
   const place = await notesInReach(ctx, role)
@@ -482,7 +487,8 @@ export async function editTxNotes(
   }
   await tapFirm(device, { id: NOTES_FIELD })
   await tapFirm(device, { id: NOTES_CLEAR })
-  await device.inputText({ text: notes })
+  if (typeNotes == null) await device.inputText({ text: notes })
+  else await typeNotes()
   let held: string | undefined
   const typed = await readScreen(
     device,

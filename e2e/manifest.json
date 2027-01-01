@@ -568,6 +568,44 @@
       "file": "e2e/tests/accounts/login/edgeLogin.e2e.ts"
     },
     {
+      "id": "accounts/login/keyboard#credentials",
+      "title": "An Android keyboard offers no dictation and no suggestions for a username or a password at login",
+      "kind": "integration",
+      "covers": [
+        "android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt",
+        "android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt",
+        "android/app/src/main/java/co/edgesecure/app/MainApplication.kt",
+        "src/components/scenes/LoginScene.tsx",
+        "e2e/core/keyboards.ts",
+        "e2e/rigs/keyboard.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "spec": "accounts/login/keyboard",
+      "file": "e2e/tests/accounts/login/keyboard.e2e.ts"
+    },
+    {
       "id": "accounts/login/pin#pinAndSwitch",
       "title": "PIN login after a relaunch, and switching and forgetting saved accounts",
       "kind": "e2e",
@@ -2428,6 +2466,47 @@
       "file": "e2e/tests/wallets/create/allTypes.e2e.ts"
     },
     {
+      "id": "wallets/import/keyboard#secrets",
+      "title": "An Android keyboard offers no dictation and no suggestions for a private key, a seed or its passphrase",
+      "kind": "integration",
+      "covers": [
+        "android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt",
+        "android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt",
+        "android/app/src/main/java/co/edgesecure/app/MainApplication.kt",
+        "src/components/scenes/CreateWalletImportScene.tsx",
+        "src/components/themed/FilledTextInput.tsx",
+        "src/constants/WalletAndCurrencyConstants.ts",
+        "e2e/core/keyboards.ts",
+        "e2e/rigs/createWallet.ts",
+        "e2e/rigs/keyboard.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "spec": "wallets/import/keyboard",
+      "file": "e2e/tests/wallets/import/keyboard.e2e.ts"
+    },
+    {
       "id": "wallets/import/privateKey#nonPrivacy",
       "title": "A private key imports into every kind of chain that takes one",
       "kind": "e2e",
@@ -2615,6 +2694,47 @@
       "minutes": 18,
       "spec": "wallets/manage/lifecycle",
       "file": "e2e/tests/wallets/manage/lifecycle.e2e.ts"
+    },
+    {
+      "id": "wallets/transactions/notesKeyboard#notes",
+      "title": "An Android keyboard offers dictation and suggestions for transaction notes, which save as typed",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt",
+        "android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt",
+        "android/app/src/main/java/co/edgesecure/app/MainApplication.kt",
+        "src/components/scenes/TransactionDetailsScene.tsx",
+        "src/components/modals/TextInputModal.tsx",
+        "src/components/themed/FilledTextInput.tsx",
+        "e2e/core/keyboards.ts",
+        "e2e/rigs/keyboard.ts",
+        "e2e/rigs/txDetails.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "wallets/transactions/notesKeyboard",
+      "file": "e2e/tests/wallets/transactions/notesKeyboard.e2e.ts"
     }
   ]
 }

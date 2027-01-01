@@ -280,6 +280,18 @@
       "scenarios": ["components/textInputs/typing#appSimple"]
     },
     {
+      "id": "LANE37",
+      "name": "keyboards",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/transactions/notesKeyboard#notes",
+        "accounts/login/keyboard#credentials",
+        "wallets/import/keyboard#secrets"
+      ]
+    },
+    {
       "id": "LANE55",
       "name": "components-keyboards",
       "world": "fixture",

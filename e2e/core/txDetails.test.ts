@@ -424,6 +424,24 @@ describe('editTxNotes', () => {
     expect(device.screen).toContain('Phone note')
   })
 
+  it('lets a caller type the note its own way', async () => {
+    const { clock } = makeFakeClock()
+    const { device } = notesScene({ newlineOnHide: false })
+    const typeNotes = async (): Promise<void> => {
+      await device.inputText({ text: 'Phone note', keyPress: true })
+    }
+    await editTxNotes(makeDeviceContext(device), 'Phone note', 'phone', {
+      ...clock,
+      typeNotes
+    })
+    expect(
+      device.log
+        .filter(({ command }) => command === 'inputText')
+        .map(({ params }) => params)
+    ).toEqual([{ text: 'Phone note', keyPress: true }])
+    expect(device.screen).toContain('Phone note')
+  })
+
   it('fails, quoting the newline, when putting the keyboard away types one into the field', async () => {
     const { clock } = makeFakeClock()
     const { device } = notesScene()
