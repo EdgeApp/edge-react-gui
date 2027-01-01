@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals'
+import { describe, expect, it, jest } from '@jest/globals'
 import { fireEvent, render } from '@testing-library/react-native'
 import * as React from 'react'
 
@@ -74,6 +74,39 @@ describe('ListModal', () => {
     expect(rendered.queryByText('France')).toBeNull()
     search('germ')
     expect(rendered.getByText('Germany')).toBeTruthy()
+    rendered.unmount()
+  })
+
+  // A keyboard puts a space after a word picked from its suggestions:
+  it('finds and picks a row by a word with a space after it', () => {
+    const resolve = jest.fn()
+    const bridge: any = { ...fakeAirshipBridge, resolve }
+    const rendered = render(
+      <FakeProviders>
+        <CountryListModal bridge={bridge} countryCode="US" />
+      </FakeProviders>
+    )
+    const field = rendered.UNSAFE_getByType(ModalFilledTextInput)
+    fireEvent(field, 'changeText', 'Germany ')
+    expect(rendered.getByText('Germany')).toBeTruthy()
+    expect(field.props.value).toBe('Germany ')
+    fireEvent(field, 'submitEditing')
+    expect(resolve).toHaveBeenCalledWith('DE')
+    rendered.unmount()
+  })
+
+  it('returns typed text without the spaces around it', () => {
+    const resolve = jest.fn()
+    const bridge: any = { ...fakeAirshipBridge, resolve }
+    const rendered = render(
+      <FakeProviders>
+        <ListModal bridge={bridge} title="Pick" />
+      </FakeProviders>
+    )
+    const field = rendered.UNSAFE_getByType(ModalFilledTextInput)
+    fireEvent(field, 'changeText', 'Green Garden ')
+    fireEvent(field, 'submitEditing')
+    expect(resolve).toHaveBeenCalledWith('Green Garden')
     rendered.unmount()
   })
 })
