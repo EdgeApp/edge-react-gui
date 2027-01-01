@@ -715,7 +715,7 @@ describe('FilledTextInput', () => {
     }
 
     // With one frame, the two changes can reach the phone in the wrong order,
-    // and the password would stay hidden:
+    // and the shown password would lose the `visible-password` type:
     it('waits two frames before it protects a shown password, on Android', () => {
       const Field = loadAndroidField()
       const callbacks: Array<(time: number) => void> = []
