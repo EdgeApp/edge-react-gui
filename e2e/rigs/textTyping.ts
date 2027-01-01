@@ -39,7 +39,7 @@ const SETTLE_LIMIT_MS = 60000
 const DRAG_LOW = 0.8
 const DRAG_HIGH = 0.2
 /** Where a section's held text must be for its field and both buttons to stay above the keyboard. */
-const TYPING_ZONE: Zone = { from: 0.08, to: 0.38 }
+const TYPING_ZONE: Zone = { from: 0.08, to: 0.28 }
 /** Where it must be for its field to be on screen. */
 const READING_ZONE: Zone = { from: 0.05, to: 0.8 }
 const SWITCH_ZONE: Zone = { from: 0.05, to: 0.5 }

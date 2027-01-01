@@ -35,7 +35,8 @@ const SWITCHES = Object.values(TEXT_INPUT_SWITCHES)
 const SECTIONS = TEXT_INPUT_SECTIONS.map(({ id }) => id)
 const HEIGHT = 1000
 const SECTION_HEIGHT = 350
-const KEYBOARD_TOP = 660
+/** As on a Galaxy S23, whose keyboard is taller than the other phones'. */
+const KEYBOARD_TOP = 560
 
 interface Faults {
   /** What the field ends up with for the n-th typed text. */
@@ -180,7 +181,7 @@ class FakePhone {
       )
     })
     SECTIONS.forEach((id, i) => {
-      const y = 330 + SECTION_HEIGHT * i
+      const y = 357 + SECTION_HEIGHT * i
       const hint = id.includes('Simple') ? PLACEHOLDERS[0] : ''
       add(y, { id: `${id}.held`, text: `[${this.held[id]}]` })
       add(y + 60, {
@@ -195,8 +196,8 @@ class FakePhone {
         this.faults.noMessage !== true
       )
         add(y + 90, { text: SHORT_MESSAGE })
-      add(y + 130, { id: `${id}.set`, text: 'Set text' })
-      add(y + 190, { id: `${id}.empty`, text: 'Empty text' })
+      add(y + 145, { id: `${id}.set`, text: 'Set text' })
+      add(y + 212, { id: `${id}.empty`, text: 'Empty text' })
     })
     if (this.focused != null) out.push({ type: 'Keyboard' })
     return out
