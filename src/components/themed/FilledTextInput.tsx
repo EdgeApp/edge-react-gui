@@ -133,7 +133,8 @@ export interface FilledTextInputBaseProps extends LayoutStyleProps {
    * Set for ordinary text a person writes, such as notes, so Android offers
    * dictation. Never set it for a secret or an identifier. Without it, Android
    * gets the `visible-password` keyboard, which has no suggestions. Some of
-   * those keyboards still offer dictation, as Samsung's does.
+   * those keyboards still offer dictation, as Samsung's does, so
+   * `EdgeTextInputPackage.kt` asks for no microphone there.
    */
   allowDictation?: boolean // Defaults to 'false'
 
@@ -480,8 +481,9 @@ export const FilledTextInput = React.forwardRef<
 
   // Android keyboards offer dictation and suggestions in an ordinary text
   // field, and learn from what is typed there. A field that did not ask for
-  // that gets `visible-password`, which stops both on most keyboards. A hidden
-  // password must not ask for it, since it can leave the password readable:
+  // that gets `visible-password`, where `EdgeTextInputPackage.kt` sees to the
+  // microphones that type leaves on. A hidden password must not ask for it,
+  // since it can leave the password readable:
   const androidKeyboardType =
     isAndroid &&
     (secureTextEntry ? isPasswordShown && protectShown : !allowDictation) &&

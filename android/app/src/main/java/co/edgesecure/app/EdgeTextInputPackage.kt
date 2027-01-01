@@ -15,14 +15,15 @@ import com.facebook.react.views.textinput.ReactTextInputManager
 
 /**
  * Asks the keyboard for no microphone: Samsung's option first, which ends with
- * a semicolon, then the two that Google's keyboards read. None of them is an
- * official interface. A keyboard that does not know them ignores them.
+ * a semicolon, then the two that Google's keyboards read, which split the
+ * options at commas. None of them is an official interface. A keyboard that
+ * does not know them ignores them.
  *
  * The `visible-password` type is not enough by itself: Samsung Keyboard leaves
  * its microphone on for it.
  */
 private const val NO_MICROPHONE =
-  "disableVoiceInput=true;nm,com.google.android.inputmethod.latin.noMicrophoneKey"
+  "disableVoiceInput=true;,nm,com.google.android.inputmethod.latin.noMicrophoneKey"
 
 /** React Native's text field, which also keeps the keyboard's microphone off secrets. */
 class EdgeEditText(context: ThemedReactContext) : ReactEditText(context) {
