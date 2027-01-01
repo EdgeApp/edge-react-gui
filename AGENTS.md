@@ -28,6 +28,7 @@
   with `--no-verify` also skips the `tsc` and `jest` that predate the CLI. CI
   runs all of them regardless.
 - `tsc` - TypeScript type checking (via package.json script)
+- `cd android && ./gradlew :app:testReleaseUnitTest --tests '*KeyboardPrivacyTest*' -x generateEdgeApiSigner -x generateEdgeApiKeyHeaders` - Run the Kotlin unit test, after `npm ci` and `npm run prepare`. The two tasks left out need the real `edgeKey.json`
 
 ### Edge CLI
 
