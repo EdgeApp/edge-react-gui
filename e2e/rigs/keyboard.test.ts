@@ -605,9 +605,7 @@ describe('checkPasswordField and openProvenFixture', () => {
       await skipping(async () => {
         await checkPasswordField(ctx, FIELD, check)
       })
-    ).toEqual(
-      new CheckpointFailure('notes shows 8 letters that are not the 8 typed')
-    )
+    ).toEqual(new CheckpointFailure('notes still hides its text of 8 letters'))
     const { ctx: leaky } = passwordPhone({ leaks: true })
     expect(
       await skipping(async () => {

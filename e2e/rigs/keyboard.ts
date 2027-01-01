@@ -215,8 +215,14 @@ async function waitForText(
       intervalMs: 300,
       failure: shown => {
         if (shown == null) return noFocus(id)
-        return hidden && shown === text
-          ? `${id} does not hide its text of ${text.length} letters`
+        if (hidden && shown === text) {
+          return `${id} does not hide its text of ${text.length} letters`
+        }
+        // Dots, or whatever else the phone hides a letter with:
+        const isMasked =
+          shown.length === text.length && new Set(shown).size === 1
+        return !hidden && isMasked
+          ? `${id} still hides its text of ${text.length} letters`
           : `${id} shows ${shown.length} letters that are not the ${text.length} typed`
       },
       clock
