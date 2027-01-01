@@ -97,6 +97,9 @@ export default defineHarness({
   stack: 'isolated',
   world: 'fresh',
   cli: true,
+  // No key is shown, but the history of a real wallet is, and this is what keeps
+  // Mason from saving a picture and the texts of the screen when a step fails:
+  showsKeys: true,
   apps: ['edge-ios', 'edge-android'],
   minutes: 9,
   scenarios: {
