@@ -4,20 +4,18 @@ import {
   DATABASE_NOTE,
   noteNewest,
   openHistory,
-  rowOf,
   signInShowingAll,
   STANDING_BITCOIN,
   STANDING_ZKSYNC,
   type StandingChain,
+  standingHistory,
   waitForRowCount
 } from '../../../rigs/database'
 import {
   cliNewestTxid,
   cliQueryAgrees,
   cliQueryFindsOnly,
-  cliRequirePlugins,
-  cliTxNotesByNewLogins,
-  cliWaitForTransactions
+  cliTxNotesByNewLogins
 } from '../../../rigs/edgeCli'
 
 /**
@@ -28,30 +26,22 @@ async function cliAgreesOn(
   ctx: EdgeE2eContext,
   chain: StandingChain
 ): Promise<void> {
-  const account = await ctx.freshAccount()
-  await cliRequirePlugins(ctx, [chain.pluginId])
-  const standing = await ctx.standingKeys(chain.walletType)
-  const { walletId } = standing
-  const rows = await cliWaitForTransactions(
-    ctx,
-    walletId,
-    standing.transactions
-  )
+  const { account, wallet, walletId, rows } = await standingHistory(ctx, chain)
 
-  await signInShowingAll(ctx, account, rowOf(standing, chain), 'phone')
-  await openHistory(ctx, rowOf(standing, chain), 'phone')
+  await signInShowingAll(ctx, account, wallet, 'phone')
+  await openHistory(ctx, wallet, 'phone')
   await waitForRowCount(ctx, rows, 'phone')
   await cliQueryAgrees(ctx, walletId, rows)
   await ctx.checkpoint('counted', { on: 'phone', screenshot: false })
 
   // The CLI's own login never reads a note the phone writes after it
   // (EdgeApp/edge-core-js#759), so it signs in again until it has the note:
-  const txid = await cliNewestTxid(ctx, walletId)
+  const txid = await cliNewestTxid(ctx, walletId, { showSpam: true })
   await noteNewest(ctx, 'phone')
   await cliTxNotesByNewLogins(
     ctx,
     account,
-    { walletId, txid, transactions: standing.transactions },
+    { walletId, txid, transactions: rows },
     DATABASE_NOTE
   )
   await cliQueryFindsOnly(ctx, DATABASE_NOTE, txid)
@@ -65,9 +55,11 @@ export default defineHarness({
   covers: [
     'src/cli/engine/routes/accountTransactions.ts',
     'src/components/scenes/TransactionListScene.tsx',
+    'src/components/scenes/WalletDetailsScene.tsx',
     'src/hooks/useTransactionList.ts',
     'e2e/rigs/database.ts',
-    'e2e/rigs/edgeCli.ts'
+    'e2e/rigs/edgeCli.ts',
+    'e2e/rigs/txDetails.ts'
   ],
   surfaces: {
     'ios-app': {

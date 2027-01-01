@@ -1,5 +1,10 @@
-import { type EdgeDevice, findInHierarchy } from '../core/device'
+import {
+  type EdgeDevice,
+  findInHierarchy,
+  type HierarchyNode
+} from '../core/device'
 import { CheckpointFailure } from '../core/result'
+import { elementsIn } from './readHierarchy'
 import { noBounds, notInHierarchy } from './tap'
 
 /**
@@ -17,11 +22,31 @@ export const MAX_SCROLLS = 8
 export const TAB_BAR_ABOVE_LABEL = 3
 
 /**
- * Scrolls Home down until `text` lies clear of the tab bar, which covers the
- * foot of the list: a tap on what it covers presses a tab. The bar's top is
+ * Whether `text` lies clear of the tab bar, which covers the foot of a scene: a
+ * tap on what it covers presses a tab. Undefined when the text is not listed.
+ * `covers` tells by id what else lies over the scene's foot. The bar's top is
  * worked out from the Home tab's label. A hierarchy without that label, or
  * that gives `text` no bounds, is a harness error.
  */
+export function isClearOfTabs(
+  screen: HierarchyNode,
+  text: string,
+  covers: (id: string) => boolean = () => false
+): boolean | undefined {
+  const tab = findInHierarchy(screen, { text: 'Home' })?.bounds
+  if (tab == null) throw notInHierarchy('Home tab label with bounds')
+  const node = findInHierarchy(screen, { text })
+  if (node == null) return undefined
+  const { bounds } = node
+  if (bounds == null) throw noBounds(`"${text}"`)
+  const tops = elementsIn(screen).flatMap(({ id, bounds }) =>
+    id != null && bounds != null && covers(id) ? [bounds.y] : []
+  )
+  const foot = Math.min(tab.y - TAB_BAR_ABOVE_LABEL * tab.height, ...tops)
+  return bounds.y + bounds.height < foot
+}
+
+/** Scrolls Home down until `text` lies clear of the tab bar. */
 export async function scrollClearOfTabs(
   device: EdgeDevice,
   text: string
@@ -32,16 +57,9 @@ export async function scrollClearOfTabs(
       await device.scroll({ direction: 'DOWN' })
       await device.waitForAnimationToEnd({})
     }
-    const screen = await device.hierarchy()
-    const tab = findInHierarchy(screen, { text: 'Home' })?.bounds
-    if (tab == null) throw notInHierarchy('Home tab label with bounds')
-    const node = findInHierarchy(screen, { text })
-    if (node == null) continue
-    const { bounds } = node
-    if (bounds == null) throw noBounds(`Home's "${text}"`)
-    seen = true
-    const barTop = tab.y - TAB_BAR_ABOVE_LABEL * tab.height
-    if (bounds.y + bounds.height < barTop) return
+    const clear = isClearOfTabs(await device.hierarchy(), text)
+    if (clear === true) return
+    if (clear === false) seen = true
   }
   throw new CheckpointFailure(
     seen

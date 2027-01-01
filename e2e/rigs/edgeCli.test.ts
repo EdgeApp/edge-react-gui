@@ -17,6 +17,7 @@ import {
   cliRequestEdgeLogin,
   cliSaveTxMetadata,
   cliSessionCount,
+  cliSettledTransactions,
   cliSignIn,
   cliSignInRefused,
   cliSignInWithPin,
@@ -33,7 +34,8 @@ import {
   PEER_POLL_MS,
   PEER_RELOGIN_MS,
   PEER_RELOGIN_PAUSE_MS,
-  PEER_SYNC_MS
+  PEER_SYNC_MS,
+  SETTLED_LOOKS
 } from './edgeCli'
 
 const json = (value: unknown): FakeCliAnswer => ({
@@ -704,6 +706,30 @@ describe('cliWaitForTransactions', () => {
   })
 })
 
+describe('cliSettledTransactions', () => {
+  it('waits until the count stops growing past the stored one', async () => {
+    const counts = inTurn([3, 7, 7, 8, 9])
+    const { ctx, calls } = makeCliContext(() =>
+      json({ numTransactions: counts() })
+    )
+    const { clock } = makeFakeClock()
+    expect(await cliSettledTransactions(ctx, 'wallet1', 7, clock)).toBe(9)
+    expect(calls).toHaveLength(4 + SETTLED_LOOKS)
+  })
+
+  it('fails on a count that settles short of the stored one', async () => {
+    const { ctx } = makeCliContext(() => json({ numTransactions: 4 }))
+    const { clock } = makeFakeClock()
+    await expect(
+      cliSettledTransactions(ctx, 'wallet1', 7, clock)
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        "edge-cli's wallet knows of 4 transactions after 102 s, not a settled count of at least 7"
+      )
+    )
+  })
+})
+
 describe('cliNewestTxid', () => {
   it('reads the txid of the newest with --limit=1', async () => {
     const { ctx, calls } = makeCliContext(() =>
@@ -713,6 +739,14 @@ describe('cliNewestTxid', () => {
     expect(calls).toEqual([
       ['get-transactions', '--wallet-id=wallet1', '--limit=1']
     ])
+  })
+
+  it('turns the spam filter off for a phone that has it off', async () => {
+    const { ctx, calls } = makeCliContext(() =>
+      json({ transactions: [listed(TXID)] })
+    )
+    await cliNewestTxid(ctx, 'wallet1', { showSpam: true })
+    expect(calls[0]).toContain('--spam-threshold=0')
   })
 
   it('fails on an empty list', async () => {

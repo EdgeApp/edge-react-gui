@@ -2370,9 +2370,11 @@
       "covers": [
         "src/cli/engine/routes/accountTransactions.ts",
         "src/components/scenes/TransactionListScene.tsx",
+        "src/components/scenes/WalletDetailsScene.tsx",
         "src/hooks/useTransactionList.ts",
         "e2e/rigs/database.ts",
-        "e2e/rigs/edgeCli.ts"
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/txDetails.ts"
       ],
       "stack": "isolated",
       "world": "fresh",
@@ -2419,9 +2421,11 @@
       "covers": [
         "src/cli/engine/routes/accountTransactions.ts",
         "src/components/scenes/TransactionListScene.tsx",
+        "src/components/scenes/WalletDetailsScene.tsx",
         "src/hooks/useTransactionList.ts",
         "e2e/rigs/database.ts",
-        "e2e/rigs/edgeCli.ts"
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/txDetails.ts"
       ],
       "stack": "isolated",
       "world": "fresh",
@@ -2670,6 +2674,7 @@
       "title": "An upgrade to the database keeps a wallet's history, note and balance",
       "kind": "e2e",
       "covers": [
+        "src/actions/E2eDatabaseActions.ts",
         "src/components/scenes/TransactionListScene.tsx",
         "src/components/scenes/WalletDetailsScene.tsx",
         "src/hooks/useTransactionList.ts",
@@ -2719,6 +2724,7 @@
       "title": "An upgrade to the database keeps a wallet's history, note and balance",
       "kind": "e2e",
       "covers": [
+        "src/actions/E2eDatabaseActions.ts",
         "src/components/scenes/TransactionListScene.tsx",
         "src/components/scenes/WalletDetailsScene.tsx",
         "src/hooks/useTransactionList.ts",
