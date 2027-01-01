@@ -225,6 +225,24 @@ export function formatToNativeNumber(
 }
 
 /**
+ * Reads an amount typed as plain text into native (JS) form. Returns
+ * `undefined` for text that is not one number. Some keyboards type a period in
+ * every locale, so a period is a decimal point everywhere, except where it
+ * could be grouping digits: in a comma locale, `1.000` may mean a thousand.
+ */
+export function parseAmountText(text: string): string | undefined {
+  const { decimalSeparator } = locale
+  if (
+    decimalSeparator !== NATIVE_DECIMAL_SEPARATOR &&
+    /^[1-9]\d{0,2}\.\d{3}$/.test(text)
+  ) {
+    return undefined
+  }
+  const native = text.replace(decimalSeparator, NATIVE_DECIMAL_SEPARATOR)
+  return /^(\d+\.?\d*|\.\d+)$/.test(native) ? native : undefined
+}
+
+/**
  * Returns date string depending on locale
  */
 export function formatDate(

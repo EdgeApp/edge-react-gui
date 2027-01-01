@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, test } from '@jest/globals'
+import { afterEach, beforeEach, describe, expect, test } from '@jest/globals'
 
 import {
   formatNumber,
   formatNumberInput,
   type IntlLocaleType,
   isValidInput,
+  parseAmountText,
   prettifyNumber,
   setIntlLocale,
   truncateDecimalsPeriod
@@ -483,5 +484,40 @@ describe('formatNumber de_DE locale', function () {
       const actual = formatNumber(input, options)
       expect(actual).toBe(expected)
     })
+  })
+})
+
+describe('parseAmountText', () => {
+  afterEach(() => {
+    setIntlLocale(EN_US_LOCALE)
+  })
+
+  test.each([
+    ['1.5', '1.5'],
+    ['.5', '.5'],
+    ['1.000', '1.000'],
+    ['1,5', undefined],
+    ['1,000', undefined],
+    ['', undefined],
+    ['.', undefined],
+    ['-1', undefined],
+    ['0x10', undefined],
+    ['abc', undefined]
+  ])('reads %p in a period locale as %p', (text, expected) => {
+    setIntlLocale(EN_US_LOCALE)
+    expect(parseAmountText(text)).toBe(expected)
+  })
+
+  test.each([
+    ['1,5', '1.5'],
+    ['1,000', '1.000'],
+    ['1.5', '1.5'],
+    ['0.125', '0.125'],
+    ['1.000', undefined],
+    ['1.000,5', undefined],
+    ['1.000.000', undefined]
+  ])('reads %p in a comma locale as %p', (text, expected) => {
+    setIntlLocale(DE_DE_LOCALE)
+    expect(parseAmountText(text)).toBe(expected)
   })
 })

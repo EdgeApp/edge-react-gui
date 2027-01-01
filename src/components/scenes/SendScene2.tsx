@@ -55,7 +55,7 @@ import { useIconColor } from '../../hooks/useIconColor'
 import { useMount } from '../../hooks/useMount'
 import { useUnmount } from '../../hooks/useUnmount'
 import { useWatch } from '../../hooks/useWatch'
-import { locale } from '../../locales/intl'
+import { locale, parseAmountText } from '../../locales/intl'
 import { lstrings } from '../../locales/strings'
 import { getExchangeDenom } from '../../selectors/DenominationSelectors'
 import {
@@ -2396,7 +2396,7 @@ const SendComponent: React.FC<Props> = props => {
             receiveNativeAmount,
             destExchangeDenom.multiplier,
             DECIMAL_PRECISION
-          )
+          ).replace('.', locale.decimalSeparator)
     Airship.show<string | undefined>(bridge => (
       <TextInputModal
         bridge={bridge}
@@ -2407,11 +2407,15 @@ const SendComponent: React.FC<Props> = props => {
       />
     ))
       .then(amount => {
-        if (amount == null) return
-        // The decimal pad types a comma in some locales. Elsewhere a comma
-        // groups digits, and `mul` refuses the text rather than misread it:
-        const decimalAmount =
-          locale.decimalSeparator === ',' ? amount.replace(',', '.') : amount
+        if (amount == null || amount === '') return
+        const decimalAmount = parseAmountText(amount)
+        if (decimalAmount == null) {
+          showError(
+            lstrings.fio_request_by_fio_address_error_invalid_amount_header,
+            { trackError: false }
+          )
+          return
+        }
         const nativeAmount = toFixed(
           mul(decimalAmount, destExchangeDenom.multiplier),
           0,
