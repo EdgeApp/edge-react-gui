@@ -6,6 +6,7 @@ import {
 } from '../core/device'
 import { CheckpointFailure } from '../core/result'
 import { CHALLENGE_TITLE, closeChallenge } from './challengeModal'
+import { elementsIn, READ_PAUSE_MS } from './readHierarchy'
 import { readUntil } from './readUntil'
 import { tapFirm } from './tap'
 import { waitGone } from './waitGone'
@@ -20,8 +21,23 @@ const UNNAMED_CLEAR = 'undefined.clearIcon'
 /** How many times a username is typed before the scene counts as not taking it. */
 export const USERNAME_TRIES = 3
 
-/** The pause between two reads of the username field. */
-const FIELD_PAUSE_MS = 500
+/** The titles of the scenes that make an account, in their order. */
+export const USERNAME_TITLE = 'Choose Username'
+export const PASSWORD_TITLE = 'Set Password'
+export const PIN_TITLE = 'Set PIN'
+export const TERMS_TITLE = 'Account Confirmation'
+
+/** What the username scene says of the name in its field. */
+export const NAME_FREE = 'Username available'
+export const NAME_TAKEN = 'Username already exists'
+export const NAME_SHORT = 'Minimum 3 characters'
+export const NAME_NOT_ASCII = 'Must only be ascii characters'
+
+/**
+ * How long the login server may take to say whether a name is free: once the
+ * scene was still asking after 15 s.
+ */
+export const NAME_CHECK_MS = 30000
 
 /** What every scene that sets a PIN says. */
 export const PIN_SCENE_TEXT = 'Your PIN is a 4 digit code'
@@ -91,6 +107,97 @@ export async function setPassword(
   await device.pressKey({ key: 'Enter' })
 }
 
+/**
+ * Waits for the password scene of a new account. The username scene before it
+ * has a field with the same id, which a tap that comes too early would land
+ * on.
+ */
+export async function reachPasswords(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await device.assertVisible({
+    text: PASSWORD_TITLE,
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+  await device.waitForAnimationToEnd({})
+}
+
+/** Gives the focus to a field that has no `testID`, by its place. */
+export async function focusUnnamed(
+  device: EdgeDevice,
+  index: number = 0
+): Promise<void> {
+  await tapFirm(device, { id: UNNAMED_INPUT, index: String(index) })
+}
+
+/**
+ * Empties a field that has no `testID` of its own, by its place among those
+ * on the screen, and types into it. The field has the focus already, since an
+ * empty one shows its clear button only then. A tap on that button takes the focus of a field
+ * that was empty already, so the field is tapped again.
+ */
+export async function refillUnnamed(
+  device: EdgeDevice,
+  text: string,
+  index: number = 0
+): Promise<void> {
+  await tapFirm(device, { id: UNNAMED_CLEAR, index: String(index) })
+  await focusUnnamed(device, index)
+  await device.inputText({ text })
+}
+
+/**
+ * Types two texts into the password scene's two fields, which may hold
+ * others, and submits them with Enter. The scene stays when it refuses them.
+ */
+export async function typePasswords(
+  ctx: EdgeE2eContext,
+  password: string,
+  confirmation: string,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await reachPasswords(ctx, role)
+  const fields = [password, confirmation]
+  for (const [i, text] of fields.entries()) {
+    // Enter moved the focus on to the second field, clear of the keyboard:
+    if (i === 0) await focusUnnamed(device)
+    await device.waitForAnimationToEnd({})
+    await refillUnnamed(device, text, i)
+    await device.pressKey({ key: 'Enter' })
+  }
+  await device.waitForAnimationToEnd({})
+}
+
+/** Fails unless both fields of the password scene are empty. */
+export async function expectNoPasswords(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  // As the last read found them, and never what they hold:
+  let fields = 0
+  let filled = 0
+  const empty = await readUntil(
+    ctx.device(role),
+    ELEMENT_TIMEOUT_MS,
+    tree => {
+      const found = elementsIn(tree).filter(({ id }) => id === UNNAMED_INPUT)
+      fields = found.length
+      filled = found.filter(({ text }) => (text ?? '') !== '').length
+      return fields === 2 && filled === 0 ? true : undefined
+    },
+    READ_PAUSE_MS
+  )
+  if (empty === true) return
+  throw new CheckpointFailure(
+    fields === 2
+      ? `${filled} of the 2 password fields still hold text`
+      : `The password scene's 2 fields are not on screen, but ${fields}`
+  )
+}
+
 /** The username field as the last read found it. */
 interface UsernameField {
   /** Its text, empty when it has none. */
@@ -125,7 +232,7 @@ async function readUsername(
             }
       return last.field?.text === text ? true : undefined
     },
-    FIELD_PAUSE_MS
+    READ_PAUSE_MS
   )
   if (last.field == null) {
     throw new CheckpointFailure('The username field is not on screen')
@@ -152,11 +259,15 @@ const describeField = (held: string, username: string): string =>
  *
  * The scene then asks the login server whether the name is free, which this
  * does not wait for: a CAPTCHA may come first.
+ *
+ * `held` is the name the field must then hold, when it is not the one typed:
+ * the scene turns capitals into small letters.
  */
 export async function typeUsername(
   ctx: EdgeE2eContext,
   username: string,
-  role?: string
+  role?: string,
+  held: string = username
 ): Promise<void> {
   const device = ctx.device(role)
   let problem = ''
@@ -166,8 +277,8 @@ export async function typeUsername(
     if (field.text === '') {
       await tapFirm(device, { id: UNNAMED_INPUT })
       await device.inputText({ text: username })
-      field = await readUsername(device, username)
-      if (field.text === username) return
+      field = await readUsername(device, held)
+      if (field.text === held) return
       problem = `after the name was typed the field ${describeField(
         field.text,
         username
@@ -201,8 +312,8 @@ export async function acceptUsername(
 ): Promise<void> {
   const device = ctx.device(role)
   await device.assertVisible({
-    text: 'Username available',
-    timeout: ELEMENT_TIMEOUT_MS
+    text: NAME_FREE,
+    timeout: NAME_CHECK_MS
   })
   const { text } = await readUsername(device, username)
   if (text !== username) {

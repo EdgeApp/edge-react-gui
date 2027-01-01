@@ -15,6 +15,9 @@ import { tapFirm } from '../../../rigs/tap'
 /** How long the app may take to delete the account and go back to its login. */
 const LOGIN_SCREEN_MS = 60000
 
+/** From the first sentence of the modal that warns of the deletion. */
+const WARNING_TEXT = 'make any funds in your wallets inaccessible'
+
 export default defineHarness({
   id: 'accounts/delete/account',
   title: 'Deleting an account',
@@ -61,10 +64,15 @@ export default defineHarness({
       await openSideMenu(ctx, 'phone')
       await openSettings(ctx, 'phone', 'Delete Account')
       await confirmPassword(ctx, account.password, 'phone')
-      const agree = { text: 'I understand and agree to the terms' }
-      await device.assertVisible({ ...agree, timeout: ELEMENT_TIMEOUT_MS })
+      // The modal's text comes first, and fills a short screen by itself:
+      await device.assertVisible({
+        text: WARNING_TEXT,
+        timeout: ELEMENT_TIMEOUT_MS
+      })
       // A tap while the modal still slides in is lost:
       await device.waitForAnimationToEnd({})
+      const agree = { text: 'I understand and agree to the terms' }
+      await device.scrollUntilVisible({ element: agree, direction: 'DOWN' })
       await tapFirm(device, agree)
       // The button it brings can lie below the modal's fold:
       const finish = { text: 'Confirm & Finish' }

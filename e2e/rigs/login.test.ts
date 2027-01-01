@@ -4,18 +4,25 @@ import type { EdgeE2eContext } from '../core/context'
 import { CheckpointFailure } from '../core/result'
 import { inTurn, makeFakeClock } from '../test/fakeClock'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { onFakeClock, runOnEdge } from '../test/scenarioOnEdge'
+import { launchCleared } from './launch'
 import {
   APPROVE_LOGIN_SCROLL_MS,
   APPROVE_LOGIN_TEXT,
   ENTER_2FA_TEXT,
   enterBackupCode,
+  expectUsername,
   LOCK_ID_POLL_MS,
   LOGIN_ACCEPTED_MS,
   NEW_LOCK_ID_MS,
+  openPasswordSignIn,
   readLockId,
+  typeSignIn,
+  USERNAME_INPUT,
   waitForLoginAccepted,
   waitForNewLockId
 } from './login'
+import { tapFirm } from './tap'
 
 const CODE_FIELD = 'otpCodeFormField.textInput'
 
@@ -222,6 +229,45 @@ describe('waitForLoginAccepted', () => {
     })
     await expect(waitForLoginAccepted(contextOf(device))).rejects.toMatchObject(
       { code: 'DEVICE_ERROR' }
+    )
+  })
+})
+
+describe('expectUsername', () => {
+  onFakeClock()
+
+  it.each([
+    ['ann', undefined],
+    ['bob', 'The username field holds "ann" and not "bob"']
+  ])('reads the field that holds ann for %s', async (wanted, message) => {
+    const { error } = await runOnEdge(async ctx => {
+      await launchCleared(ctx, 'phone')
+      await openPasswordSignIn(ctx, 'phone')
+      await typeSignIn(ctx, { username: 'ann', password: 'x' }, 'phone')
+      await expectUsername(ctx, wanted, 'phone')
+    })
+    if (message == null) expect(error).toBeUndefined()
+    else await expectFailure(Promise.reject(error), message)
+  })
+
+  it('tells an empty field from none', async () => {
+    const empty = await runOnEdge(async ctx => {
+      await launchCleared(ctx, 'phone')
+      await openPasswordSignIn(ctx, 'phone')
+      await tapFirm(ctx.device('phone'), { id: USERNAME_INPUT })
+      await expectUsername(ctx, 'ann', 'phone')
+    })
+    await expectFailure(
+      Promise.reject(empty.error),
+      'The username field is empty'
+    )
+    const none = await runOnEdge(async ctx => {
+      await launchCleared(ctx, 'phone')
+      await expectUsername(ctx, 'ann', 'phone')
+    })
+    await expectFailure(
+      Promise.reject(none.error),
+      'The username field is not on screen'
     )
   })
 })

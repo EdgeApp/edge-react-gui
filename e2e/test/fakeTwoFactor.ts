@@ -8,6 +8,9 @@ import type { HierarchyNode } from '../core/device'
 import { type FakeDevice, makeFakeDevice } from './fakeDevice'
 import { cliAnswer } from './fakePeer'
 
+// `fakeEdge.ts` acts out the 2FA scene too, among the rest of the app: a text
+// that changes in the app changes in both.
+
 /** A key of the shape the 2FA scene shows; no account has it. */
 export const FAKE_KEY = 'ABCDEFGHIJKLMN23'
 
@@ -26,7 +29,11 @@ const SETTINGS_OPEN = [
 ]
 const OFF = ['Protect your account with 2FA', 'Enable 2FA']
 const ON = ['2FA is enabled', 'Show 2FA code', 'Disable 2FA']
-const DISABLE_MODAL = [...ON, '^Disable 2FA$']
+const DISABLE_MODAL = [
+  ...ON,
+  'Are you sure you want to disable 2FA',
+  '^Disable 2FA$'
+]
 const ALERT = ['A new device would like to log in to your account.', '^Deny$']
 const NEW_PASSWORD = ['Your password is used to encrypt your account', '^SKIP$']
 const NEW_PIN = ['Your PIN is a 4 digit code', '^SKIP$']

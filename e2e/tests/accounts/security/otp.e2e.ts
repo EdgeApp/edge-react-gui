@@ -14,12 +14,17 @@ import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
 import { tapFirm } from '../../../rigs/tap'
 import {
   ALERT_TEXT,
+  answerDisable,
   DENY_TEXT,
   denySecurityAlert,
+  DISABLE_TEXT,
+  ENABLE_TEXT,
   HIDE_KEY_TEXT,
   readTwoFactorKey,
   SHOW_KEY_TEXT,
+  TWO_FACTOR_OFF_TEXT,
   TWO_FACTOR_ON_TEXT,
+  TWO_FACTOR_ROW,
   unlockSettings
 } from '../../../rigs/twoFactor'
 
@@ -28,10 +33,6 @@ import {
  * the login server for news of its account every 30 s.
  */
 const ALERT_WAIT_MS = 90000
-
-/** The text of the modal that asks before 2FA goes off, above its buttons. */
-const DISABLE_MODAL_TEXT =
-  '2FA is recommended to keep your device secure from unauthorized access from other devices.'
 
 /**
  * 2FA, from turning it on to turning it off, with the CLI as the account's
@@ -84,8 +85,8 @@ export default defineHarness({
       await openSideMenu(ctx, 'phone')
       await openSettings(ctx, 'phone')
       await unlockSettings(ctx, account.password, 'phone')
-      await tapFirm(device, { text: 'Set Up 2-Factor Security' })
-      await tapFirm(device, { text: 'Enable 2FA' })
+      await tapFirm(device, { text: TWO_FACTOR_ROW })
+      await tapFirm(device, { text: ENABLE_TEXT })
       await device.assertVisible({
         text: TWO_FACTOR_ON_TEXT,
         timeout: ELEMENT_TIMEOUT_MS
@@ -96,7 +97,7 @@ export default defineHarness({
         expect: [
           { text: TWO_FACTOR_ON_TEXT },
           { text: SHOW_KEY_TEXT },
-          { text: 'Disable 2FA' },
+          { text: DISABLE_TEXT },
           { text: HIDE_KEY_TEXT, absent: true }
         ]
       })
@@ -125,17 +126,12 @@ export default defineHarness({
       }
       await peerForget(ctx)
 
-      await tapFirm(device, { text: 'Disable 2FA' })
-      // The scene's own button has the same words, and lies behind the modal:
-      await tapFirm(device, {
-        text: '^Disable 2FA$',
-        below: { text: DISABLE_MODAL_TEXT }
-      })
+      await answerDisable(ctx, 'disable', 'phone')
       await ctx.checkpoint('two-factor-off', {
         on: 'phone',
         expect: [
-          { text: 'Protect your account with 2FA' },
-          { text: 'Enable 2FA' },
+          { text: TWO_FACTOR_OFF_TEXT },
+          { text: ENABLE_TEXT },
           { text: SHOW_KEY_TEXT, absent: true }
         ]
       })

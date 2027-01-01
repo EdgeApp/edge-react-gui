@@ -189,7 +189,7 @@ function webOnlyField(selector: object): string | undefined {
 }
 
 /** Refuses a selector a phone would not match as written. */
-function phoneSelector(command: string, selector: object): void {
+export function phoneSelector(command: string, selector: object): void {
   const field = webOnlyField(selector)
   if (field != null) {
     throw new Error(

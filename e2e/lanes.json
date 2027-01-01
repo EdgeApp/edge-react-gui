@@ -278,6 +278,49 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["components/textInputs/typing#appSimple"]
+    },
+    {
+      "id": "LANE38",
+      "name": "accounts-twoFactorScene",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["accounts/security/otpScene#codeAndDisable"]
+    },
+    {
+      "id": "LANE39",
+      "name": "accounts-createRules",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["accounts/create/rules#eachStep"]
+    },
+    {
+      "id": "LANE40",
+      "name": "accounts-guest",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["accounts/light/guest#nameAndLimits"]
+    },
+    {
+      "id": "LANE41",
+      "name": "accounts-passwordReminder",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "accounts/security/passwordReminder#afterPinLogins",
+        "accounts/login/password#refusals"
+      ]
+    },
+    {
+      "id": "LANE42",
+      "name": "accounts-reminderCount",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["accounts/security/passwordReminder#countStartsAgain"]
     }
   ]
 }

@@ -246,6 +246,58 @@
       "file": "e2e/tests/accounts/captcha/recaptcha.e2e.ts"
     },
     {
+      "id": "accounts/create/rules#eachStep",
+      "title": "Each step of account creation refuses what breaks its rules, goes back to the step before, and ends in an account that signs in",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/LoginScene.tsx",
+        "src/components/scenes/GettingStartedScene.tsx",
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "src/actions/LoginActions.tsx",
+        "e2e/rigs/credentials.ts",
+        "e2e/rigs/libraryBack.ts",
+        "e2e/rigs/signUp.ts",
+        "e2e/rigs/walletMenu.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "spec": "accounts/create/rules",
+      "file": "e2e/tests/accounts/create/rules.e2e.ts"
+    },
+    {
       "id": "accounts/delete/account#deleted",
       "title": "Deleting an account",
       "kind": "e2e",
@@ -404,6 +456,62 @@
       "minutes": 10,
       "spec": "accounts/light/backup",
       "file": "e2e/tests/accounts/light/backup.e2e.ts"
+    },
+    {
+      "id": "accounts/light/guest#nameAndLimits",
+      "title": "A first launch makes a guest account, which is named as one, is asked to back up, and has no settings or actions that need a full account",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/GettingStartedScene.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/WcConnectionsScene.tsx",
+        "src/components/scenes/UpgradeUsernameScreen.tsx",
+        "src/components/modals/BackupModal.tsx",
+        "src/actions/BackupModalActions.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/components/notification/NotificationView.tsx",
+        "src/components/services/NotificationService.ts",
+        "e2e/rigs/guest.ts",
+        "e2e/rigs/login.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "spec": "accounts/light/guest",
+      "file": "e2e/tests/accounts/light/guest.e2e.ts"
     },
     {
       "id": "accounts/login/approval#cliApproves",
@@ -566,6 +674,54 @@
       "minutes": 4.4,
       "spec": "accounts/login/edgeLogin",
       "file": "e2e/tests/accounts/login/edgeLogin.e2e.ts"
+    },
+    {
+      "id": "accounts/login/password#refusals",
+      "title": "The password login refuses a missing password, an unknown username and a wrong password with one message, and takes the right one with a username typed in capitals",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/LoginScene.tsx",
+        "src/actions/LoginActions.tsx",
+        "e2e/rigs/login.ts",
+        "e2e/rigs/savedAccounts.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "accounts/login/password",
+      "file": "e2e/tests/accounts/login/password.e2e.ts"
     },
     {
       "id": "accounts/login/pin#pinAndSwitch",
@@ -887,6 +1043,156 @@
       "minutes": 7,
       "spec": "accounts/security/otp",
       "file": "e2e/tests/accounts/security/otp.e2e.ts"
+    },
+    {
+      "id": "accounts/security/otpScene#codeAndDisable",
+      "title": "The 2FA scene shows, hides and copies its code, asks before 2FA goes off, and makes a new code each time 2FA goes on",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/OtpSettingsScene.tsx",
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/modals/ButtonsModal.tsx",
+        "e2e/rigs/twoFactor.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "accounts/security/otpScene",
+      "file": "e2e/tests/accounts/security/otpScene.e2e.ts"
+    },
+    {
+      "id": "accounts/security/passwordReminder#afterPinLogins",
+      "title": "Two PIN logins bring up the password reminder, which refuses a wrong password, takes the right one, and lets a user who forgot it set another",
+      "kind": "e2e",
+      "covers": [
+        "src/reducers/PasswordReminderReducer.ts",
+        "src/components/services/PasswordReminderService.ts",
+        "src/components/modals/PasswordReminderModal.tsx",
+        "src/components/notification/NotificationView.tsx",
+        "src/components/services/NotificationService.ts",
+        "src/components/scenes/ChangePasswordScene.tsx",
+        "e2e/rigs/passwordReminder.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 18,
+      "spec": "accounts/security/passwordReminder",
+      "file": "e2e/tests/accounts/security/passwordReminder.e2e.ts"
+    },
+    {
+      "id": "accounts/security/passwordReminder#countStartsAgain",
+      "title": "Two PIN logins bring up the password reminder, which refuses a wrong password, takes the right one, and lets a user who forgot it set another",
+      "kind": "e2e",
+      "covers": [
+        "src/reducers/PasswordReminderReducer.ts",
+        "src/components/services/PasswordReminderService.ts",
+        "src/components/modals/PasswordReminderModal.tsx",
+        "src/components/notification/NotificationView.tsx",
+        "src/components/services/NotificationService.ts",
+        "src/components/scenes/ChangePasswordScene.tsx",
+        "e2e/rigs/passwordReminder.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 9,
+      "spec": "accounts/security/passwordReminder",
+      "file": "e2e/tests/accounts/security/passwordReminder.e2e.ts"
     },
     {
       "id": "components/textInputs/launch#opens",
