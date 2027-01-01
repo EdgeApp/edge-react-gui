@@ -2,6 +2,7 @@
 
 ## Unreleased (develop)
 
+- added: `edge-cli` queries and summarizes transactions across every wallet in the account
 - added: Every secret the CLI takes also reads from its own environment variable — `EDGE_CLI_PASSWORD`, `EDGE_CLI_PIN`, `EDGE_CLI_LOGIN_KEY`, `EDGE_CLI_DATA_KEY` and the rest — because `ps` shows a command line to every user on the host. `check-password-rules`, `admin-repo-list` and `admin-repo-get` take their secret in a POST body rather than a query string.
 - added: Edge CLI (`edge-cli`) and its engine daemon: a long-lived process owning an `EdgeContext`, a JSON REST API over a Unix socket with an optional loopback TCP listener, and a thin client that spawns the engine on demand. 118 routes, generated command table, help text and OpenAPI reference.
 - changed: `npm run precommit`, `npm run verify` and CI gained the CLI's gates. The husky hook runs the five documentation gates, `cli:manifest:check`, `cli:plugins:check`, `test:cli:node-safe` and `test:cli:offline` only when a commit stages one of the paths `scripts/util/cliGatePaths.js` lists, so a commit elsewhere pays nothing. `verify` adds those plus `test:all`, which builds the rollup bundle and runs the offline suites against it. Travis runs all of them unconditionally, plus `docs:api:committed`, which fails on a stale committed artifact. The offline suites spawn a real engine daemon on a Unix socket under a temporary data directory; they need no network and no API key.
@@ -20,6 +21,7 @@
 - fixed: An Edge CLI release still installs after a git dependency's default branch moves, because its `npm-shrinkwrap.json` keeps the commit the app pins for each, where it named an npm tarball that `npm ci` refuses once upstream moves on.
 - fixed: Letters lost while typing fast in search fields on Android
 - fixed: Letters lost while typing fast in form fields
+- fixed: Settings changed just before a logout are no longer lost
 
 ## 4.53.3 (staging)
 

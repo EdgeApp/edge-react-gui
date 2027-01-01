@@ -326,7 +326,7 @@ describe('the CLI and the GUI map a stack alike', () => {
 })
 
 describe('coreServersFor', () => {
-  it('hands core the stack login, info, sync and change servers', () => {
+  it('hands core the stack login, info, sync, change and rates servers', () => {
     const { syncServer, ...rest } = P07_SERVERS
     expect(
       coreServersFor({ testMode: false, stackHosts: stackServers('p07') })

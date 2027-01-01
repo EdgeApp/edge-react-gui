@@ -6,7 +6,7 @@
  * `<service>.<name>.edgetest.co`. This mapping repeats the GUI's own in
  * `src/util/e2eStack.ts` by hand (the GUI's module reads the app's saved
  * stack and cannot load here); `stackServers.test.ts` checks the two agree.
- * It covers the core's login, info, sync and change servers, the info
+ * It covers the core's login, info, sync, change and rates servers, the info
  * servers the signed rollup and the public rollup come from, the rates,
  * push and referral servers, and the info and rates lists a swap plugin is
  * handed. The GUI's `logs` host is left out: the CLI uploads no logs.

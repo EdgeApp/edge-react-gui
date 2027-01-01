@@ -375,6 +375,7 @@ export interface CoreContextBundle {
     loginServer?: string
     infoServer?: string
     changeServer?: string
+    ratesServer?: string
     syncServer?: string | string[]
   }
   pluginsInit: EdgeCorePluginsInit
@@ -409,6 +410,7 @@ export function coreServersFor(opts: {
       loginServer: stackHosts.loginServer,
       infoServer: stackHosts.infoServer,
       changeServer: stackHosts.changeServer,
+      ratesServer: stackHosts.ratesServer,
       syncServer: [stackHosts.syncServer]
     }
   }
@@ -682,11 +684,7 @@ export async function makeCoreContext(
       if (type !== 'info' || process.env.EDGE_CLI_LOG_LEVEL === 'info') {
         opts.logger?.write(type, event.message, { source: event.source })
       }
-      opts.events.emit('core.log', {
-        source: event.source,
-        message: event.message,
-        type: event.type
-      })
+      opts.events.emitCoreLog(event)
     }
   })
 

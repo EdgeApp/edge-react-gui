@@ -43,8 +43,44 @@ describe('redactUrl', () => {
     expect(redactUrl(`/account/${ID}/sign-tx/tx_abc`)).not.toContain(ID)
   })
 
+  it.each([
+    `/account/${ID}/fetch-lobby/`,
+    `/account/${ID}/approve-login-request/`,
+    '/admin/fetch-lobby-request/',
+    '/admin/send-lobby-reply/'
+  ])('leaves out the lobby id that ends %s', prefix => {
+    const shown = prefix.replace(ID, redactSessionId(ID)) + '{redacted}'
+    expect(redactUrl(prefix + '3vQB7B6MrGQZaX')).toBe(shown)
+    expect(redactUrl(prefix + '3vQB7B6MrGQZaX/')).toBe(shown + '/')
+  })
+
+  it.each(['/pending-edge-login/', '/pending-edge-login/cancel-request/'])(
+    'truncates the id that ends %s',
+    prefix => {
+      const secret = 'pending_0123456789abcdef'
+      const out = redactUrl(prefix + secret)
+      expect(out).toBe(
+        prefix.replace(ID, redactSessionId(ID)) + redactSessionId(secret)
+      )
+    }
+  )
+
+  it.each(['object', 'object/delete', 'sign-tx'])(
+    'truncates a pending login id given to %s',
+    route => {
+      const secret = 'pending_0123456789abcdef'
+      const prefix = `/account/${redactSessionId(ID)}/${route}/`
+      for (const sent of [secret, secret.replace('_', '%5F')]) {
+        const out = redactUrl(`/account/${ID}/${route}/${sent}`)
+        expect(out).toBe(prefix + redactSessionId(sent))
+      }
+    }
+  )
+
   it('leaves a path with no session alone', () => {
     for (const path of [
+      '/pending-edge-login',
+      '/pending-edge-login/cancel-request',
       '/engine/status',
       '/engine/sessions',
       '/rates/query',
@@ -60,6 +96,8 @@ describe('redactUrl', () => {
     // not be the thing that fails.
     expect(redactUrl('/account')).toBe('/account')
     expect(redactUrl('/account/')).toBe('/account/')
+    // Nor must an escape that does not decode:
+    expect(redactUrl('/object/%zz')).toBe('/object/%zz')
   })
 })
 
@@ -134,7 +172,10 @@ describe('redactUrl on an admin path', () => {
       'repo-delete',
       'sync-repo'
     ]) {
-      expect(redactUrl(`/admin/${route}/${SYNC_KEY}`)).not.toContain(SYNC_KEY)
+      const path = `/admin/${route}/${SYNC_KEY}`
+      const shown = `/admin/${route}/${redactSessionId(SYNC_KEY)}`
+      expect(redactUrl(path)).toBe(shown)
+      expect(redactUrl(path + '/')).toBe(shown + '/')
     }
     // And both lobby ids, each a capability of its own.
     for (const route of ['fetch-lobby-request', 'send-lobby-reply']) {

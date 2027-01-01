@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals'
+import type { EdgeAccount } from 'edge-core-js'
 
 import {
   getLocalAccountSettings,
+  hasCachedLocalSettings,
   resetLocalAccountSettingsCache,
   updateLocalAccountSettings
 } from '../../actions/LocalSettingsActions'
+import type { LocalAccountSettings } from '../../types/types'
 import { makeFakeDiskletAccount } from '../../util/fake/fakeDisklet'
 import { readLocalAccountSettingsFromDisk } from '../../util/localAccountSettings'
 
@@ -23,6 +26,36 @@ jest.mock('../../components/services/AirshipInstance', () => ({
  */
 const corrupt = (): Error => new SyntaxError('Unexpected end of JSON input')
 
+/** A promise the test opens by hand, to hold a read or a write. */
+const makeGate = (): { opened: Promise<void>; open: () => void } => {
+  let open = (): void => {}
+  const opened = new Promise<void>(resolve => {
+    open = resolve
+  })
+  return { opened, open }
+}
+
+/** Lets everything that is not held by a gate run. */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 50; ++i) await Promise.resolve()
+}
+
+const settingsFiles = (settings: object): Map<string, string> =>
+  new Map([['Settings.json', JSON.stringify(settings)]])
+
+const savedSettings = (
+  files: Map<string, string>
+): Partial<LocalAccountSettings> =>
+  JSON.parse(files.get('Settings.json') ?? '{}')
+
+const turnOnDeveloperMode = (
+  latest: LocalAccountSettings
+): LocalAccountSettings => ({ ...latest, developerModeOn: true })
+
+const turnOffSpamFilter = (
+  latest: LocalAccountSettings
+): LocalAccountSettings => ({ ...latest, spamFilterOn: false })
+
 /**
  * Every settings write is a read-modify-write, so the base has to be real.
  *
@@ -34,7 +67,7 @@ const corrupt = (): Error => new SyntaxError('Unexpected end of JSON input')
  */
 describe('settings trust', () => {
   beforeEach(() => {
-    resetLocalAccountSettingsCache()
+    resetLocalAccountSettingsCache(undefined)
   })
 
   it('recovers an unreadable file once when two writers race', async () => {
@@ -93,59 +126,377 @@ describe('settings trust', () => {
   it("keeps a change settled after a logout out of the next account's cache", async () => {
     // The change's read of the file is held until after the logout, so it
     // settles once the cache belongs to the next account.
-    const missing = (): Error =>
-      Object.assign(new Error('Cannot load "Settings.json"'), {
-        code: 'ENOENT'
-      })
-    const files = new Map<string, string>([
-      ['Settings.json', JSON.stringify({ developerModeOn: false })]
-    ])
-    let releaseRead = (): void => {}
-    const readHeld = new Promise<void>(resolve => {
-      releaseRead = resolve
+    const read = makeGate()
+    const files = settingsFiles({ developerModeOn: false })
+    const account = makeFakeDiskletAccount({
+      localFiles: files,
+      onLocalRead: async () => {
+        await read.opened
+      }
     })
-    const account = {
-      ...makeFakeDiskletAccount(),
-      localDisklet: {
-        getText: async (path: string) => {
-          await readHeld
-          const text = files.get(path)
-          if (text == null) throw missing()
-          return text
-        },
-        setText: async (path: string, text: string) => {
-          files.set(path, text)
-        },
-        delete: async (path: string) => {
-          files.delete(path)
-        }
-      }
-    } as unknown as Parameters<typeof updateLocalAccountSettings>[0]
-    const nextAccount = {
-      ...makeFakeDiskletAccount({ rootLoginId: 'root456' }),
-      localDisklet: {
-        getText: async () => {
-          throw missing()
-        },
-        setText: async () => {},
-        delete: async () => {}
-      }
-    } as unknown as Parameters<typeof getLocalAccountSettings>[0]
+    const nextAccount = makeFakeDiskletAccount({ rootLoginId: 'root456' })
 
-    const change = updateLocalAccountSettings(account, latest => ({
-      ...latest,
-      developerModeOn: true
-    }))
-    resetLocalAccountSettingsCache()
-    releaseRead()
+    const change = updateLocalAccountSettings(account, turnOnDeveloperMode)
+    resetLocalAccountSettingsCache(account)
+    read.open()
     await change
 
     // Written to the account it was made for:
-    const written = JSON.parse(files.get('Settings.json') ?? '{}')
-    expect(written.developerModeOn).toBe(true)
+    expect(savedSettings(files).developerModeOn).toBe(true)
     // And not cached for the next one, which reads its own file:
     const next = await getLocalAccountSettings(nextAccount)
     expect(next.developerModeOn).toBe(false)
+  })
+
+  it('keeps work that starts after a logout out of the cache', async () => {
+    // A background task holding the old account can ask for its settings at
+    // any time after the logout.
+    const files = settingsFiles({ developerModeOn: true })
+    const account = makeFakeDiskletAccount({ localFiles: files })
+    const nextAccount = makeFakeDiskletAccount({ rootLoginId: 'root456' })
+    resetLocalAccountSettingsCache(account)
+
+    const late = await getLocalAccountSettings(account)
+    expect(late.developerModeOn).toBe(true)
+    await updateLocalAccountSettings(account, turnOffSpamFilter)
+    expect(savedSettings(files).spamFilterOn).toBe(false)
+
+    const next = await getLocalAccountSettings(nextAccount)
+    expect([next.developerModeOn, next.spamFilterOn]).toStrictEqual([
+      false,
+      true
+    ])
+    // Nor is the old account answered from the next one's cache:
+    const later = await getLocalAccountSettings(account)
+    expect(later.developerModeOn).toBe(true)
+  })
+
+  it('keeps every change when a logout comes before the writes land', async () => {
+    // Writes are held, so the file stays older than the changes:
+    const writes = makeGate()
+    const files = settingsFiles({ developerModeOn: false })
+    const makeSession = (): EdgeAccount =>
+      makeFakeDiskletAccount({
+        localFiles: files,
+        onLocalWrite: async () => {
+          await writes.opened
+        }
+      })
+    const account = makeSession()
+    const nextLogin = makeSession()
+
+    // Two changes asked for in the old session, settled after its logout,
+    // and one from a new login to the same account:
+    await getLocalAccountSettings(account)
+    const changes = [
+      updateLocalAccountSettings(account, turnOnDeveloperMode),
+      updateLocalAccountSettings(account, turnOffSpamFilter)
+    ]
+    resetLocalAccountSettingsCache(account)
+    await flush()
+
+    const seen = await getLocalAccountSettings(nextLogin)
+    expect([seen.developerModeOn, seen.spamFilterOn]).toStrictEqual([
+      true,
+      false
+    ])
+    changes.push(
+      updateLocalAccountSettings(nextLogin, latest => ({
+        ...latest,
+        isAccountBalanceVisible: false
+      }))
+    )
+    writes.open()
+    await Promise.all(changes)
+
+    expect(savedSettings(files)).toMatchObject({
+      developerModeOn: true,
+      spamFilterOn: false,
+      isAccountBalanceVisible: false
+    })
+  })
+
+  it('finishes changes still queued when the account logs out', async () => {
+    // Core stops answering `localDisklet` as soon as `logout` resolves. The
+    // second write is still queued behind the first by then.
+    const writes = makeGate()
+    const files = settingsFiles({ developerModeOn: false })
+    const account = makeFakeDiskletAccount({
+      localFiles: files,
+      onLocalWrite: async () => {
+        await writes.opened
+      }
+    })
+    await getLocalAccountSettings(account)
+    const changes = [
+      updateLocalAccountSettings(account, turnOnDeveloperMode),
+      updateLocalAccountSettings(account, turnOffSpamFilter)
+    ]
+    resetLocalAccountSettingsCache(account)
+    await account.logout()
+    await flush()
+    writes.open()
+    await Promise.all(changes)
+
+    expect(savedSettings(files)).toMatchObject({
+      developerModeOn: true,
+      spamFilterOn: false
+    })
+  })
+
+  it('finishes a first change that has not read the file yet', async () => {
+    const files = settingsFiles({ spamFilterOn: false })
+    const account = makeFakeDiskletAccount({ localFiles: files })
+    const change = updateLocalAccountSettings(account, turnOnDeveloperMode)
+    resetLocalAccountSettingsCache(account)
+    await account.logout()
+    await change
+
+    expect(savedSettings(files)).toMatchObject({
+      developerModeOn: true,
+      spamFilterOn: false
+    })
+  })
+
+  it("leaves the next account's cached settings alone", async () => {
+    const files = settingsFiles({ developerModeOn: false })
+    const nextFiles = settingsFiles({ isAccountBalanceVisible: false })
+    const account = makeFakeDiskletAccount({ localFiles: files })
+    const nextAccount = makeFakeDiskletAccount({
+      localFiles: nextFiles,
+      rootLoginId: 'root456'
+    })
+    await getLocalAccountSettings(account)
+    resetLocalAccountSettingsCache(account)
+    const cached = await getLocalAccountSettings(nextAccount)
+
+    await updateLocalAccountSettings(account, turnOnDeveloperMode)
+    // Built on its own file, not on the next account's cache:
+    expect(savedSettings(files)).toMatchObject({
+      developerModeOn: true,
+      isAccountBalanceVisible: true
+    })
+    expect(await getLocalAccountSettings(nextAccount)).toStrictEqual(cached)
+  })
+
+  it('keeps a late change when the same account is back', async () => {
+    // The new session has cached the file before the old one changes it, and
+    // its own next change starts from that cache.
+    const files = settingsFiles({})
+    const account = makeFakeDiskletAccount({ localFiles: files })
+    const nextLogin = makeFakeDiskletAccount({ localFiles: files })
+    await getLocalAccountSettings(account)
+    resetLocalAccountSettingsCache(account)
+    await getLocalAccountSettings(nextLogin)
+
+    await updateLocalAccountSettings(account, turnOnDeveloperMode)
+    const seen = await getLocalAccountSettings(nextLogin)
+    expect(seen.developerModeOn).toBe(true)
+    await updateLocalAccountSettings(nextLogin, turnOffSpamFilter)
+    expect(savedSettings(files)).toMatchObject({
+      developerModeOn: true,
+      spamFilterOn: false
+    })
+  })
+
+  it('keeps a late change when the new session has only written', async () => {
+    // As above, but the new session's own change fills the cache.
+    const files = settingsFiles({})
+    const account = makeFakeDiskletAccount({ localFiles: files })
+    const nextLogin = makeFakeDiskletAccount({ localFiles: files })
+    await getLocalAccountSettings(account)
+    resetLocalAccountSettingsCache(account)
+    await updateLocalAccountSettings(nextLogin, turnOffSpamFilter)
+
+    await updateLocalAccountSettings(account, turnOnDeveloperMode)
+    expect(await getLocalAccountSettings(nextLogin)).toMatchObject({
+      developerModeOn: true,
+      spamFilterOn: false
+    })
+  })
+
+  it('keeps an unsaved setting when a late change comes', async () => {
+    // The new session's write failed, so only the cache has its setting, and
+    // the next save should still persist it.
+    const files = settingsFiles({})
+    const account = makeFakeDiskletAccount({ localFiles: files })
+    const nextLogin = makeFakeDiskletAccount({
+      localFiles: files,
+      writeError: new Error('disk is full')
+    })
+    await getLocalAccountSettings(account)
+    resetLocalAccountSettingsCache(account)
+    await getLocalAccountSettings(nextLogin)
+    await expect(
+      updateLocalAccountSettings(nextLogin, turnOffSpamFilter)
+    ).rejects.toThrow('disk is full')
+
+    await updateLocalAccountSettings(account, turnOnDeveloperMode)
+    const expected = { developerModeOn: true, spamFilterOn: false }
+    expect(await getLocalAccountSettings(nextLogin)).toMatchObject(expected)
+    expect(savedSettings(files)).toMatchObject(expected)
+  })
+
+  it('stays out of the cache when a logout lands during its read', async () => {
+    // Unlike the case above it, the change is already reading the file when
+    // the logout comes.
+    const read = makeGate()
+    let reads = 0
+    const files = settingsFiles({})
+    const account = makeFakeDiskletAccount({
+      localFiles: files,
+      onLocalRead: async () => {
+        ++reads
+        await read.opened
+      }
+    })
+    const nextAccount = makeFakeDiskletAccount({ rootLoginId: 'root456' })
+
+    const change = updateLocalAccountSettings(account, turnOnDeveloperMode)
+    await flush()
+    expect(reads).toBe(1)
+    resetLocalAccountSettingsCache(account)
+    read.open()
+    await change
+
+    expect(savedSettings(files).developerModeOn).toBe(true)
+    const next = await getLocalAccountSettings(nextAccount)
+    expect(next.developerModeOn).toBe(false)
+  })
+
+  it('answers a second account from its own file, with no logout', async () => {
+    // Two logins overlap: the first has cached its settings and is still
+    // loading when the second reads and changes its own.
+    const files = settingsFiles({ developerModeOn: true })
+    const otherFiles = settingsFiles({ isAccountBalanceVisible: false })
+    const account = makeFakeDiskletAccount({ localFiles: files })
+    const other = makeFakeDiskletAccount({
+      localFiles: otherFiles,
+      rootLoginId: 'root456'
+    })
+    await getLocalAccountSettings(account)
+
+    expect(await getLocalAccountSettings(other)).toMatchObject({
+      developerModeOn: false,
+      isAccountBalanceVisible: false
+    })
+    await updateLocalAccountSettings(other, turnOffSpamFilter)
+    expect(savedSettings(otherFiles)).toMatchObject({
+      developerModeOn: false,
+      isAccountBalanceVisible: false,
+      spamFilterOn: false
+    })
+
+    // And the first account's cache is still its own:
+    expect(hasCachedLocalSettings(account)).toBe(true)
+    expect(hasCachedLocalSettings(other)).toBe(false)
+    await updateLocalAccountSettings(account, latest => latest)
+    expect(savedSettings(files)).toMatchObject({
+      developerModeOn: true,
+      isAccountBalanceVisible: true,
+      spamFilterOn: true
+    })
+  })
+
+  it('waits for a change that is still being settled', async () => {
+    // The change's own read of the file is held across a logout and a new
+    // login, whose read has to come after it rather than beside it.
+    const read = makeGate()
+    const files = settingsFiles({ developerModeOn: false })
+    const account = makeFakeDiskletAccount({
+      localFiles: files,
+      onLocalRead: async () => {
+        await read.opened
+      }
+    })
+    const nextLogin = makeFakeDiskletAccount({ localFiles: files })
+
+    const change = updateLocalAccountSettings(account, turnOnDeveloperMode)
+    resetLocalAccountSettingsCache(account)
+    const login = getLocalAccountSettings(nextLogin)
+    await flush()
+    read.open()
+
+    expect((await login).developerModeOn).toBe(true)
+    await change
+  })
+
+  it('does not share pending settings with the duress account', async () => {
+    // Both have the same `rootLoginId`, and each has its own file.
+    const writes = makeGate()
+    const duressFiles = settingsFiles({})
+    const mainFiles = settingsFiles({ spamFilterOn: false })
+    const duress = makeFakeDiskletAccount({
+      isDuressAccount: true,
+      localFiles: duressFiles,
+      onLocalWrite: async () => {
+        await writes.opened
+      }
+    })
+    const main = makeFakeDiskletAccount({ localFiles: mainFiles })
+
+    await getLocalAccountSettings(duress)
+    const change = updateLocalAccountSettings(duress, turnOnDeveloperMode)
+    await flush()
+    resetLocalAccountSettingsCache(duress)
+
+    const seen = await getLocalAccountSettings(main)
+    expect([seen.developerModeOn, seen.spamFilterOn]).toStrictEqual([
+      false,
+      false
+    ])
+    writes.open()
+    await change
+    expect(savedSettings(duressFiles).developerModeOn).toBe(true)
+    expect(savedSettings(mainFiles).developerModeOn).toBeUndefined()
+  })
+
+  it('keeps a later change pending when an earlier write finishes', async () => {
+    // The first write lands while the second is held, so a login in between
+    // finds a file that is still one change behind.
+    const second = makeGate()
+    const files = settingsFiles({})
+    let writeCount = 0
+    const account = makeFakeDiskletAccount({
+      localFiles: files,
+      onLocalWrite: async () => {
+        if (++writeCount === 2) await second.opened
+      }
+    })
+    const nextLogin = makeFakeDiskletAccount({ localFiles: files })
+
+    await getLocalAccountSettings(account)
+    const first = updateLocalAccountSettings(account, turnOnDeveloperMode)
+    const last = updateLocalAccountSettings(account, turnOffSpamFilter)
+    await first
+    expect(savedSettings(files).spamFilterOn).toBe(true)
+    resetLocalAccountSettingsCache(account)
+
+    const seen = await getLocalAccountSettings(nextLogin)
+    expect(seen.spamFilterOn).toBe(false)
+    second.open()
+    await last
+  })
+
+  it('forgets a change whose write failed', async () => {
+    // The caller is told, and the next login reads what the file holds.
+    const files = settingsFiles({ developerModeOn: false })
+    const account = makeFakeDiskletAccount({
+      localFiles: files,
+      onLocalWrite: () => {
+        throw new Error('disk is full')
+      }
+    })
+    const nextLogin = makeFakeDiskletAccount({ localFiles: files })
+
+    await getLocalAccountSettings(account)
+    await expect(
+      updateLocalAccountSettings(account, turnOnDeveloperMode)
+    ).rejects.toThrow('disk is full')
+    resetLocalAccountSettingsCache(account)
+
+    const seen = await getLocalAccountSettings(nextLogin)
+    expect(seen.developerModeOn).toBe(false)
   })
 
   it('files an unreadable file away rather than writing over it', async () => {

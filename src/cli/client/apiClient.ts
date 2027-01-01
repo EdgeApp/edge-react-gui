@@ -5,6 +5,7 @@ import { asErrorBody } from '../engine/errors'
 import { stringifyJson } from '../engine/json'
 import { SHUTDOWN_WAIT_MS } from '../engine/shutdownTiming'
 import { REQUEST_BUDGET_HEADER, requestBudgetFor } from '../requestBudget'
+import { endsInSecret, isPendingLoginId, lastSegmentIndex } from '../secretPath'
 
 /**
  * The error envelope every failure arrives in, on both transports.
@@ -126,6 +127,27 @@ interface ApiClientOptions {
 
 /** The per-request deadline when no `--timeout` is given. */
 export const DEFAULT_TIMEOUT_MS = 120_000
+
+/**
+ * A request path as an error message may show it.
+ *
+ * Messages end up in terminals, logs and bug reports. The session id opens
+ * the account to anyone who can reach the engine, and the query string
+ * carries what the user searched for, so neither is printed. Nor is the id
+ * that ends an admin, lobby or pending login path, which the engine's
+ * `redactUrl` finds with the same `endsInSecret`, or a `pendingId` anywhere.
+ */
+function describePath(path: string): string {
+  const parts = path
+    .replace(/\?.*$/s, '')
+    .split('/')
+    .map(part => (isPendingLoginId(part) ? '{redacted}' : part))
+  if (parts[1] === 'account' && parts[2] != null && parts[2] !== '') {
+    parts[2] = '{sessionId}'
+  }
+  if (endsInSecret(parts)) parts[lastSegmentIndex(parts)] = '{redacted}'
+  return parts.join('/')
+}
 
 /**
  * Nothing is listening on the socket yet.
@@ -375,7 +397,9 @@ export class ApiClient {
             reject(
               new ClientRequestError(
                 'CONNECTION_CLOSED',
-                `The engine closed the connection while answering ${method} ${path}. The command may or may not have taken effect.`
+                `The engine closed the connection while answering ${method} ${describePath(
+                  path
+                )}. The command may or may not have taken effect.`
               )
             )
           })
@@ -386,7 +410,9 @@ export class ApiClient {
           reject(
             new ClientRequestError(
               'CONNECTION_CLOSED',
-              `The engine closed the connection before answering ${method} ${path}. The command may or may not have taken effect.`
+              `The engine closed the connection before answering ${method} ${describePath(
+                path
+              )}. The command may or may not have taken effect.`
             )
           )
           return
@@ -399,7 +425,9 @@ export class ApiClient {
             'REQUEST_TIMEOUT',
             `Request timed out after ${
               (this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS) / 1000
-            }s: ${method} ${path}. The engine may still be working; raise the deadline with --timeout=<seconds>.`
+            }s: ${method} ${describePath(
+              path
+            )}. The engine may still be working; raise the deadline with --timeout=<seconds>.`
           )
         )
       })
@@ -512,9 +540,9 @@ export class ApiClient {
               res.on('aborted', () => {
                 reject(
                   new Error(
-                    `The engine closed the connection while answering GET ${path} with HTTP ${
-                      res.statusCode ?? 0
-                    }.`
+                    `The engine closed the connection while answering GET ${describePath(
+                      path
+                    )} with HTTP ${res.statusCode ?? 0}.`
                   )
                 )
               })
@@ -567,7 +595,9 @@ export class ApiClient {
             res.on('aborted', () => {
               reject(
                 new Error(
-                  `The engine closed the connection while streaming GET ${path}.`
+                  `The engine closed the connection while streaming GET ${describePath(
+                    path
+                  )}.`
                 )
               )
             })

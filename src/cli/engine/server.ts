@@ -15,6 +15,12 @@
 import fs from 'fs'
 import http, { type IncomingMessage, type ServerResponse } from 'http'
 
+import {
+  endsInLobbyId,
+  endsInSecret,
+  isPendingLoginId,
+  lastSegmentIndex
+} from '../secretPath'
 import { API_VERSION, API_VERSION_HEADER } from './apiVersion'
 import { EngineError, engineError, errorMessage, toErrorBody } from './errors'
 import { readJsonBody, stringifyJson } from './json'
@@ -66,29 +72,21 @@ export function redactUrl(url: string): string {
   // matches, and so is answered 404 and logged — is redacted like
   // `/account/<id>/…`.
   const path = rawPath.replace(/\/{2,}/g, '/')
-  const parts = path.split('/')
+  const parts = path
+    .split('/')
+    .map(part => (isPendingLoginId(part) ? redactSessionId(part) : part))
   // ['', 'account', '<id>', …]
   if (parts[1] === 'account' && parts[2] != null && parts[2] !== '') {
     parts[2] = redactSessionId(parts[2])
   }
-  // The admin routes carry their secret in the path, not the query: five of
-  // them take a `syncKey` as the positional, two a `lobbyId` and one an
-  // `objectId`. A `syncKey` with its `dataKey` is full offline read of an
-  // account repo, and `engine-<profile>.log` is kept for seven days and ends
-  // up in bug reports. Truncated like a session id, so a line still
-  // correlates with a request.
-  //
-  // The *last* segment, not segment 3: `routePath` appends the positional
-  // after the whole command path, and `admin-lobby-handle-delete` is
-  // `/admin/lobby-handle/delete/{objectId}`, two segments of command, so
-  // segment 3 is the literal word `delete`. An admin route with no
-  // positional is `/admin/<command>`, which is why the length test is for a
-  // fourth segment; a future two-segment command with no positional loses
-  // the tail of its own name to this and keeps enough to correlate, which is
-  // the safe direction for a rule about credentials.
-  if (parts[1] === 'admin' && parts.length > 3) {
-    const last = parts.length - 1
-    if (parts[last] !== '') parts[last] = redactSessionId(parts[last])
+  // `engine-<profile>.log` is kept for seven days and ends up in bug reports.
+  // Truncated like a session id, so a line still correlates with a request,
+  // except for a `lobbyId`, which is too short for that.
+  if (endsInSecret(parts)) {
+    const last = lastSegmentIndex(parts)
+    parts[last] = endsInLobbyId(parts)
+      ? '{redacted}'
+      : redactSessionId(parts[last])
   }
   const safePath = parts.join('/')
   if (query == null) return safePath
@@ -122,7 +120,7 @@ function splitOnce(text: string, sep: string): [string, string | undefined] {
  * The cleaned value is *returned*, and the scope below is built from it.
  *
  * `queryToObject` is the same function every routed request goes through,
- * including its one rule about `?x=` meaning absent.
+ * including its rules about `?x=` meaning absent and about repeated keys.
  *
  * Exported for its test: serving the stream needs a whole `EngineState`, so
  * the scoping rule is pinned here instead.

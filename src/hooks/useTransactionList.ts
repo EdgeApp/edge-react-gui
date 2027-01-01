@@ -6,6 +6,7 @@ import type {
 import * as React from 'react'
 
 import { showError } from '../components/services/AirshipInstance'
+import { makeBurstRunner } from '../util/burstRunner'
 import { useHandler } from './useHandler'
 
 interface Output {
@@ -77,6 +78,10 @@ export function useTransactionList(
     }
     requestRender()
 
+    // Each restart reads every loaded row again, and a large batch of
+    // transactions arrives as many events, so those share their restarts:
+    const restarter = makeBurstRunner(restartStream)
+
     // If the transaction list changes, we should restart the stream,
     // but don't delete the transactions we have so far.
     // Instead, just start re-writing the mutable array until
@@ -88,7 +93,7 @@ export function useTransactionList(
           relevant = true
         }
       }
-      if (relevant) restartStream()
+      if (relevant) restarter.run()
     })
 
     // Don't restart the stream if a transaction changes,
@@ -103,6 +108,8 @@ export function useTransactionList(
       let resync = false
       let relevant = false
       for (const tx of txs) {
+        // Another asset's transaction can never be in this list:
+        if (tx.tokenId !== tokenId) continue
         if (!existingTxidsSet.has(tx.txid)) {
           // If we don't have this transaction,
           // but it's above the bottom of our list,
@@ -110,19 +117,20 @@ export function useTransactionList(
           if (oldestTx == null || tx.date >= oldestTx.date) {
             resync = true
           }
-        } else if (tx.tokenId === tokenId) {
+        } else {
           // Stomp our existing transaction with the same id:
           relevant = true
           changedTxs.set(tx.txid, tx)
         }
       }
 
-      if (resync) restartStream()
-      else if (relevant) requestRender()
+      // The restart may have to wait, so show what we have either way:
+      if (relevant) requestRender()
+      if (resync) restarter.run()
     })
 
     const cleanupRemoved = wallet.on('transactionsRemoved', () => {
-      restartStream()
+      restarter.run()
     })
 
     // Constructs a new stream, then updates `cleanupStream` and `requestMore`:
@@ -194,6 +202,7 @@ export function useTransactionList(
       cleanupNew()
       cleanupChanged()
       cleanupRemoved()
+      restarter.stop()
       cleanupStream()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

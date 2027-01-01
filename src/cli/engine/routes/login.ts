@@ -6,6 +6,7 @@ import type {
 } from 'edge-core-js'
 
 import { base58 } from '../../../util/encoding'
+import { PENDING_LOGIN_PREFIX } from '../../secretPath'
 import { doc } from '../doc'
 import { EngineError, engineError, errorMessage } from '../errors'
 import type { HandleRecord } from '../objectHandles'
@@ -555,7 +556,7 @@ export const requestEdgeLogin = route({
 
     const handle = ctx.state.objects.create({
       kind: 'pendingLogin',
-      prefix: 'pending_',
+      prefix: PENDING_LOGIN_PREFIX,
       value: record,
       onExpire: async value => {
         value.cancelled = true
