@@ -173,6 +173,7 @@ export class SendFromFioRowsComponent extends React.PureComponent<
   handleOpenMessageInput = async (): Promise<void> => {
     const memo = await Airship.show<string | undefined>(bridge => (
       <TextInputModal
+        allowDictation
         autoCorrect
         bridge={bridge}
         initialValue={this.props.memo}

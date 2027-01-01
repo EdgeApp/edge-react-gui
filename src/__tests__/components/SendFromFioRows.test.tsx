@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { act, fireEvent, render } from '@testing-library/react-native'
 import * as React from 'react'
 
+import { TextInputModal } from '../../components/modals/TextInputModal'
 import { Airship } from '../../components/services/AirshipInstance'
 import { SendFromFioRowsComponent } from '../../components/themed/SendFromFioRows'
 import { lstrings } from '../../locales/strings'
@@ -52,6 +53,16 @@ describe('SendFromFioRows', () => {
     rendered.unmount()
     return { modal: modal as React.ReactElement<any>, onMemoChange }
   }
+
+  it('offers dictation and correction for the memo', async () => {
+    const { modal, onMemoChange } = await enterMemo(undefined)
+    expect(modal.type).toBe(TextInputModal)
+    expect(modal.props).toMatchObject({
+      allowDictation: true,
+      autoCorrect: true
+    })
+    expect(onMemoChange).not.toHaveBeenCalled()
+  })
 
   // Dictation can write a curly quote, which FIO does not take:
   it.each(["Today's lunch", 'Today\u2019s lunch'])(

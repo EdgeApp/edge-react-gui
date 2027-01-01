@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { act, fireEvent, render } from '@testing-library/react-native'
 import * as React from 'react'
 
-import type { TextInputModal } from '../../components/modals/TextInputModal'
+import { TextInputModal } from '../../components/modals/TextInputModal'
 import { FioRequestConfirmationConnected } from '../../components/scenes/Fio/FioRequestConfirmationScene'
 import * as AirshipInstance from '../../components/services/AirshipInstance'
 import { getTheme } from '../../components/services/ThemeContext'
@@ -70,6 +70,15 @@ describe('FioRequestConfirmationScene', () => {
     rendered.unmount()
     return out
   }
+
+  it('offers dictation and correction for the memo', async () => {
+    const { modal } = await enterMemo(undefined)
+    expect(modal.type).toBe(TextInputModal)
+    expect(modal.props).toMatchObject({
+      allowDictation: true,
+      autoCorrect: true
+    })
+  })
 
   it('keeps the lines of a memo, unlike a sent one', async () => {
     const text = 'Lunch\nDinner'

@@ -8,6 +8,7 @@ import type { EdgeAssetActionType, EdgeTransaction } from 'edge-core-js'
 import * as React from 'react'
 import Mailer from 'react-native-mail'
 
+import { TextInputModal } from '../../components/modals/TextInputModal'
 import { TransactionDetailsScene } from '../../components/scenes/TransactionDetailsScene'
 import { Airship } from '../../components/services/AirshipInstance'
 import { lstrings } from '../../locales/strings'
@@ -232,6 +233,26 @@ describe('TransactionDetailsScene', () => {
       expect(tree.indexOf(RECIPIENT_ADDRESS)).toBeLessThan(
         tree.indexOf(DEPOSIT_ADDRESS)
       )
+      rendered.unmount()
+    })
+
+    it('offers dictation and correction for notes', async () => {
+      const showModal = jest.spyOn(Airship, 'show').mockResolvedValue(undefined)
+      const rendered = renderScene(makeSwapSendTx())
+
+      fireEvent.press(
+        rendered.getByText(lstrings.transaction_details_notes_title)
+      )
+
+      const modal = showModal.mock.calls[0][0](fakeAirshipBridge)
+      if (!React.isValidElement(modal)) {
+        throw new Error('Expected the notes modal')
+      }
+      expect(modal.type).toBe(TextInputModal)
+      expect(modal.props).toMatchObject({
+        allowDictation: true,
+        autoCorrect: true
+      })
       rendered.unmount()
     })
 
