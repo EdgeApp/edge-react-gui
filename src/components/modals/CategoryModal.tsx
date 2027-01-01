@@ -93,7 +93,7 @@ export const CategoryModal: React.FC<Props> = props => {
 
       // Someone who edits the capitals of this very category means to:
       const isRecased =
-        simplifyCategory(typed) === simplifyCategory(initialCategory) &&
+        simplifyCategory(typed) === simplifyCategory(joinCategory(initial)) &&
         text.trim() !== initial.subcategory.trim()
       return isRecased ? typed : saved
     },
