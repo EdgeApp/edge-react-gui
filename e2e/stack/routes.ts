@@ -9,6 +9,7 @@ import {
 } from 'node:fs'
 
 import { base58Encode } from './base58.ts'
+import { CAPTCHA_MODES, isCaptchaMode } from './captcha.ts'
 import { asCoinrank, type Coinrank, writeCoinrank } from './coinrank.ts'
 import type { StackConfig, StackUnit } from './config.ts'
 import { type CouchClient, type CouchDoc, purgeBatches } from './couch.ts'
@@ -56,8 +57,11 @@ const MAX_LOG_BYTES = 4 * 1024 * 1024
 /** How many documents' revisions are read at once during a restore. */
 const PARALLEL_READS = 16
 
-const ok = (body: unknown): Reply => ({ status: 200, body })
-const badRequest = (error: string): Reply => ({ status: 400, body: { error } })
+export const ok = (body: unknown): Reply => ({ status: 200, body })
+export const badRequest = (error: string): Reply => ({
+  status: 400,
+  body: { error }
+})
 const notFound = (error: string): Reply => ({ status: 404, body: { error } })
 
 /**
@@ -73,7 +77,7 @@ const sealed = (db: string): Reply => ({
   body: { error: `${db} is not open to the Couch routes` }
 })
 
-function asObject(raw: unknown): Record<string, unknown> {
+export function asObject(raw: unknown): Record<string, unknown> {
   return raw != null && typeof raw === 'object' && !Array.isArray(raw)
     ? (raw as Record<string, unknown>)
     : {}
@@ -88,7 +92,7 @@ function asObject(raw: unknown): Record<string, unknown> {
  * port answers HTTP. systemd says `active` as soon as a restart starts the
  * process, seconds before the server listens.
  */
-async function unitReady(
+export async function unitReady(
   deps: ControlDeps,
   row: StackUnit
 ): Promise<{ state: string; ready: boolean }> {
@@ -133,7 +137,7 @@ async function mapLimit<T, U>(
 }
 
 /** The login id part of an `ipValidationBypass` row, which may carry `# comment`. */
-function bypassId(row: string): string {
+export function bypassId(row: string): string {
   const hash = row.indexOf('#')
   return (hash < 0 ? row : row.slice(0, hash)).trim()
 }
@@ -178,6 +182,31 @@ async function withKnownKeys(
       ? doc
       : { ...doc, createdByApiKey: fallback }
   )
+}
+
+/**
+ * Changes the rows of `ipValidationBypass` in the login server's `settings`,
+ * and answers whether it did. Rows that come back the same are not written.
+ */
+export async function editBypass(
+  couch: CouchClient,
+  edit: (rows: string[]) => string[]
+): Promise<boolean> {
+  const stored = await couch.get(LOGIN_SETTINGS, 'settings')
+  const rows = Array.isArray(stored?.ipValidationBypass)
+    ? (stored.ipValidationBypass as string[])
+    : []
+  const edited = edit(rows)
+  if (
+    edited.length === rows.length &&
+    edited.every((row, i) => row === rows[i])
+  )
+    return false
+  await couch.put(LOGIN_SETTINGS, {
+    ...(stored ?? { _id: 'settings' }),
+    ipValidationBypass: edited
+  })
+  return true
 }
 
 /**
@@ -246,8 +275,11 @@ export async function restoreWorld(
     restored[db] = docs.length
   }
 
-  // The login server reads the bypass list live: `bypass` accounts must be
-  // on it, and `enforce` accounts off it, whatever an earlier restore left.
+  // `bypass` accounts must be on the bypass list, and `enforce` accounts off
+  // it, whatever an earlier restore left. Each of the login server's
+  // processes takes the changed list in its own time, with no restart here.
+  // A run does more work before it signs in. `world verify` signs in
+  // straight after, and relies on the processes having the list by then.
   const { accounts } = files.accounts
   const bypass = accounts.filter(account => account.ipValidation === 'bypass')
   const enforce = new Set(
@@ -255,21 +287,14 @@ export async function restoreWorld(
       .filter(account => account.ipValidation !== 'bypass')
       .map(account => account.loginId)
   )
-  const stored = await couch.get(LOGIN_SETTINGS, 'settings')
-  const rows = Array.isArray(stored?.ipValidationBypass)
-    ? (stored.ipValidationBypass as string[])
-    : []
-  const kept = rows.filter(row => !enforce.has(bypassId(row)))
-  const have = new Set(kept.map(bypassId))
-  const added = bypass
-    .filter(account => !have.has(account.loginId))
-    .map(account => `${account.loginId} # e2e ${world}/${account.role}`)
-  if (added.length > 0 || kept.length < rows.length) {
-    await couch.put(LOGIN_SETTINGS, {
-      ...(stored ?? { _id: 'settings' }),
-      ipValidationBypass: [...kept, ...added]
-    })
-  }
+  await editBypass(couch, rows => {
+    const kept = rows.filter(row => !enforce.has(bypassId(row)))
+    const have = new Set(kept.map(bypassId))
+    const added = bypass
+      .filter(account => !have.has(account.loginId))
+      .map(account => `${account.loginId} # e2e ${world}/${account.role}`)
+    return [...kept, ...added]
+  })
 
   return ok({
     world,
@@ -394,7 +419,7 @@ const HEX = /^(?:[0-9a-f]{2}){1,32}$/
 const API_KEY = /^\S{1,128}$/
 
 /** Restarts the config's units of these names; a local run may have none. */
-async function restartUnits(
+export async function restartUnits(
   deps: ControlDeps,
   names: string[]
 ): Promise<string[]> {
@@ -606,6 +631,37 @@ export async function deleteApiKey(
   // makes them refuse a deleted key at once:
   const restarted = await restartUnits(deps, ['login', 'info'])
   return ok({ apiKey, deleted: true, restarted })
+}
+
+// ---------------------------------------------------------------------
+// POST /login/captcha
+// ---------------------------------------------------------------------
+
+/**
+ * Puts the login server in a CAPTCHA mode, `{ mode }`: the mode's four
+ * fields replace the `settings` document's, and every other field stays.
+ * Each of the server's processes picks up a changed document in its own
+ * time and none says when, but each reads it before it listens, so the
+ * server is restarted, and whatever answers after this has the mode.
+ */
+export async function setCaptcha(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  const modes = deps.config.captcha
+  if (modes == null) return notFound('this stack has no CAPTCHA modes')
+  const { mode } = asObject(body)
+  if (!isCaptchaMode(mode)) {
+    return badRequest(`mode must be one of ${CAPTCHA_MODES.join(', ')}`)
+  }
+  const { couch } = deps
+  const stored = await couch.get(LOGIN_SETTINGS, 'settings')
+  await couch.put(LOGIN_SETTINGS, {
+    ...(stored ?? { _id: 'settings' }),
+    ...modes[mode]
+  })
+  // Never the document, which holds the stack's service keys:
+  return ok({ mode, restarted: await restartUnits(deps, ['login']) })
 }
 
 // ---------------------------------------------------------------------

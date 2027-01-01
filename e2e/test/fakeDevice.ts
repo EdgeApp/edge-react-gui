@@ -14,6 +14,7 @@ import type {
   ScreenshotCompareData,
   StepResult
 } from '../core/device'
+import { encodePng } from '../core/imageMask'
 
 /** One command or read as the fake device received it. */
 export interface Recorded {
@@ -69,9 +70,39 @@ export interface FakeDeviceOptions {
    * ", " ("BTC, ₿ 0, …, My Bitcoin"), in which Mason finds each text.
    */
   mergedLabels?: boolean
+  /**
+   * What each `inputText` in turn leaves of its text, for a phone that loses
+   * some; all of it once these run out.
+   */
+  landed?: Array<(text: string) => string>
+  /** How many taps on a `.clearIcon` land and clear nothing. */
+  lostClears?: number
   /** Error codes thrown by name: `command` → `code`. */
   faults?: Record<string, string>
+  /**
+   * How the screen changes once a tap lands, by the tap's text, id or point:
+   * `show` and `hide` build such a change.
+   */
+  tapMoves?: Record<string, ScreenMove>
 }
+
+/** A change to the fake's screen of texts. */
+export type ScreenMove = (screen: string[]) => void
+
+/** Puts texts on the screen. */
+export const show =
+  (...texts: string[]): ScreenMove =>
+  screen => {
+    screen.push(...texts)
+  }
+
+/** Takes texts off the screen. */
+export const hide =
+  (...texts: string[]): ScreenMove =>
+  screen => {
+    const left = screen.filter(text => !texts.includes(text))
+    screen.splice(0, screen.length, ...left)
+  }
 
 /** What a scripted command answers of its step result. */
 type Outcome = Pick<StepResult, 'data' | 'outputs'>
@@ -97,7 +128,11 @@ export interface FakeDevice extends EdgeDevice {
   foreground: string | undefined
 }
 
-export const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47])
+export const PNG = encodePng({
+  width: 100,
+  height: 200,
+  data: Buffer.alloc(100 * 200 * 4, 128)
+})
 export const MP4 = Uint8Array.from([0x00, 0x00, 0x00, 0x18])
 
 /**
@@ -210,6 +245,27 @@ function label(selector: ElementSelector & { point?: string }): string {
 }
 
 /**
+ * Has each tap change the fake's screen as the app would: once the recorded
+ * `tapOn` has passed, `change` gets the tap's selector (a bare value as its
+ * `text`) and the screen's texts, to edit in place. A tap that fails
+ * changes nothing.
+ */
+export function afterTap(
+  device: FakeDevice,
+  change: (selector: ElementSelector, screen: string[]) => void
+): void {
+  const tapOn = device.tapOn
+  device.tapOn = async (params, opts) => {
+    const done = await tapOn(params, opts)
+    change(
+      typeof params === 'object' ? params : { text: String(params) },
+      device.screen
+    )
+    return done
+  }
+}
+
+/**
  * A device that records every command and answers from a screen of texts. It
  * has every command of mason-types' `COMMANDS` and, as a real one, nothing of
  * a lease.
@@ -225,6 +281,10 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
   const screenshots = [...(opts.screenshots ?? [])]
   const inputs: FakeDevice['inputs'] = []
   let focused: string | undefined
+  /** What each `.textInput` holds, by its id. */
+  const values = new Map<string, string>()
+  const landed = [...(opts.landed ?? [])]
+  let lostClears = opts.lostClears ?? 0
   let releaseStream = (): void => {}
   const released = new Promise<void>(resolve => {
     releaseStream = resolve
@@ -271,10 +331,19 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
       else if (params.text != null && opts.labelsDoNotFocus !== true) {
         focused = params.text
       }
+      if (params.id?.endsWith('.clearIcon') === true && lostClears-- <= 0) {
+        values.delete(params.id.replace(/clearIcon$/, 'textInput'))
+      }
+      opts.tapMoves?.[name]?.(screen)
       return undefined
     },
     inputText(params) {
-      inputs.push({ field: focused, text: String(params.text) })
+      const text = String(params.text)
+      inputs.push({ field: focused, text })
+      if (focused?.endsWith('.textInput') === true) {
+        const held = values.get(focused) ?? ''
+        values.set(focused, held + (landed.shift()?.(text) ?? text))
+      }
       return undefined
     },
     scrollUntilVisible(params) {
@@ -412,6 +481,10 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
         children: [
           ...screen.map(text => {
             const bounds = opts.boundsOf?.[text]
+            // A field's text is what it holds, and an empty one has none:
+            if (text.endsWith('.textInput')) {
+              return { id: text, text: values.get(text), bounds }
+            }
             return bounds == null ? { text } : { text, id: text, bounds }
           }),
           ...(opts.elements ?? [])
