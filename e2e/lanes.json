@@ -294,6 +294,14 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["accounts/create/rules#eachStep"]
+    },
+    {
+      "id": "LANE40",
+      "name": "accounts-guest",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["accounts/light/guest#nameAndLimits"]
     }
   ]
 }

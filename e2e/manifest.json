@@ -458,6 +458,62 @@
       "file": "e2e/tests/accounts/light/backup.e2e.ts"
     },
     {
+      "id": "accounts/light/guest#nameAndLimits",
+      "title": "A first launch makes a guest account, which is named as one, is asked to back up, and has no settings or actions that need a full account",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/GettingStartedScene.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/WcConnectionsScene.tsx",
+        "src/components/scenes/UpgradeUsernameScreen.tsx",
+        "src/components/modals/BackupModal.tsx",
+        "src/actions/BackupModalActions.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/components/notification/NotificationView.tsx",
+        "src/components/services/NotificationService.ts",
+        "e2e/rigs/guest.ts",
+        "e2e/rigs/login.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "spec": "accounts/light/guest",
+      "file": "e2e/tests/accounts/light/guest.e2e.ts"
+    },
+    {
       "id": "accounts/login/approval#cliApproves",
       "title": "The CLI approves or rejects a phone's challenged password login",
       "kind": "e2e",

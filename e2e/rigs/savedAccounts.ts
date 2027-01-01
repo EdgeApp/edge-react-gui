@@ -8,12 +8,7 @@ import {
   hierarchyTexts
 } from '../core/device'
 import { BlockedError, HarnessError } from '../core/result'
-import {
-  PASSWORD_CLEAR,
-  PASSWORD_INPUT,
-  typeSignIn,
-  USERNAME_INPUT
-} from './login'
+import { emptySignIn, typeSignIn, USERNAME_INPUT } from './login'
 import { noBounds, notInHierarchy, tapCenter, tapFirm } from './tap'
 import { waitGone } from './waitGone'
 
@@ -128,16 +123,8 @@ export async function exitPin(
 }
 
 /**
- * Signs in on the password scene of a phone with saved accounts, where
- * either field may hold text: a refused login leaves its password, and the
- * username is prefilled. The password has a clear button, harmless when it
- * is empty. The tap on the password also shows that button, which an empty,
- * unfocused field sizes to nothing (edge-login-ui-rn's `FilledTextInput`
- * grows it in with focus), so it comes before the tap on the button. The
- * username's clear button lies under the list's chevron, but the field
- * selects its text as it gains focus, so one Backspace empties it; the tap
- * on the password first makes sure it does gain it. Not `eraseText`, which
- * on Android reports success and erases nothing here.
+ * Signs in on the password scene, whatever its fields hold: after a refused
+ * login, say, or on a phone with saved accounts.
  */
 export async function signInAs(
   ctx: EdgeE2eContext,
@@ -145,10 +132,7 @@ export async function signInAs(
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
-  await tapFirm(device, { id: PASSWORD_INPUT })
-  await tapFirm(device, { id: PASSWORD_CLEAR })
-  await tapFirm(device, { id: USERNAME_INPUT })
-  await device.pressKey({ key: 'Backspace' })
+  await emptySignIn(device)
   await typeSignIn(ctx, account, role)
 }
 
