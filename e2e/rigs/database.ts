@@ -7,6 +7,7 @@ import type {
 import {
   ELEMENT_TIMEOUT_MS,
   findInHierarchy,
+  type HierarchyNode,
   hierarchyTexts
 } from '../core/device'
 import { CheckpointFailure } from '../core/result'
@@ -31,7 +32,7 @@ import { openSettings, openSideMenu } from './sideMenu'
 import { tapCenter, tapFirm, whole } from './tap'
 import { editTxNotes, openTxDetails, readTxDetails, txRowId } from './txDetails'
 import { waitGone } from './waitGone'
-import type { NamedWallet } from './walletList'
+import { type NamedWallet, walletRowId } from './walletList'
 import {
   buttonNamed,
   chooseInMenu,
@@ -71,17 +72,21 @@ export interface StandingChain {
   pluginId: string
   /** The code the wallet's row shows. */
   code: string
+  /** The sign before the row's balance. */
+  symbol: string
 }
 export const STANDING_BITCOIN: StandingChain = {
   walletType: 'wallet:bitcoin',
   pluginId: 'bitcoin',
-  code: 'BTC'
+  code: 'BTC',
+  symbol: '₿'
 }
 /** Account-based, with a history its own explorer answers without a key. */
 export const STANDING_ZKSYNC: StandingChain = {
   walletType: 'wallet:zksync',
   pluginId: 'zksync',
-  code: 'ETH'
+  code: 'ETH',
+  symbol: 'Ξ'
 }
 
 /** An account the rig signs in to by password, then by PIN. */
@@ -201,6 +206,81 @@ export async function waitForRowCount(
       limitMs / 1000
     )} s, not ${atLeast ? 'at least ' : ''}${count}`
   )
+}
+
+/**
+ * The balance a wallet's row says, without its sign, or undefined when the row
+ * is not on the screen or says none. An iPhone joins the row's texts into one.
+ */
+export function balanceIn(
+  screen: HierarchyNode,
+  wallet: NamedWallet,
+  { symbol }: Pick<StandingChain, 'symbol'>
+): string | undefined {
+  const row = findInHierarchy(screen, {
+    id: walletRowId(wallet.name, wallet.code)
+  })
+  if (row == null) return undefined
+  for (const text of hierarchyTexts(row)) {
+    const [, after] = text.split(symbol)
+    const amount = /^\d+(?:[.,]\d+)*/.exec(after?.trim() ?? '')
+    if (amount != null) return amount[0]
+  }
+}
+
+/**
+ * Reads the wallet's balance from its row on the wallet list, once two reads
+ * in a row agree. It is the wallet's real one: compare it, and never quote it.
+ */
+export async function readBalance(
+  ctx: EdgeE2eContext,
+  wallet: NamedWallet,
+  chain: StandingChain,
+  role?: string,
+  timing: ReadTiming = {}
+): Promise<string> {
+  let last: string | undefined
+  const balance = await readScreen(
+    ctx.device(role),
+    screen => {
+      const shown = balanceIn(screen, wallet, chain)
+      const settled = shown != null && shown === last
+      last = shown
+      return settled ? shown : undefined
+    },
+    { ...timing, limitMs: 2 * ELEMENT_TIMEOUT_MS }
+  )
+  if (balance == null)
+    throw new CheckpointFailure("The wallet's row showed no settled balance")
+  // Then the comparison proves little, which the run should say:
+  if (/^[0.,]+$/.test(balance)) ctx.log('The standing wallet holds nothing')
+  return balance
+}
+
+/** Waits until the wallet's row says `balance`. A failure quotes neither. */
+export async function requireBalance(
+  ctx: EdgeE2eContext,
+  wallet: NamedWallet,
+  chain: StandingChain,
+  balance: string,
+  role?: string,
+  timing: ReadTiming = {}
+): Promise<void> {
+  let shown: string | undefined
+  const found = await readScreen(
+    ctx.device(role),
+    screen => {
+      shown = balanceIn(screen, wallet, chain)
+      return shown === balance ? true : undefined
+    },
+    { ...timing, limitMs: HISTORY_MS }
+  )
+  if (found == null)
+    throw new CheckpointFailure(
+      shown == null
+        ? "The wallet's row shows no balance"
+        : "The wallet's row shows another balance than before"
+    )
 }
 
 /** Opens the newest transaction's details from the whole list. */
