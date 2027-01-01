@@ -172,6 +172,33 @@ describe('AccelerateTxModalComponent', () => {
     withRate.unmount()
   })
 
+  it('rounds the fee to the nearest cent, but not the send amount', () => {
+    // At this rate, 100000 satoshis are worth $2.999:
+    const btcUsdRate = {
+      current: 2999,
+      yesterday: 2999,
+      yesterdayTimestamp: 0,
+      expiration: 0
+    }
+    const rendered = renderModal({
+      currencyInfo: btcCurrencyInfo,
+      replacedTx: makeTx('BTC', null, '-150000', '50000'),
+      acceleratedTx: makeTx('BTC', null, '-200000', '100000', [
+        makeTarget('BTC', '100000', 'bc1qfirstrecipient')
+      ]),
+      amountDisplayDenomination: mbtc,
+      feeDisplayDenomination: mbtc,
+      exchangeRates: {
+        crypto: { bitcoin: { '': { 'iso:USD': btcUsdRate } } },
+        fiat: {}
+      }
+    })
+
+    expect(rendered.getByText('1 ($ 3.00)')).toBeTruthy()
+    expect(rendered.getByText('1 ($ 2.99)')).toBeTruthy()
+    rendered.unmount()
+  })
+
   it('shows a token amount in the token, not the parent currency', () => {
     const eth: EdgeDenomination = {
       multiplier: '1000000000000000000',

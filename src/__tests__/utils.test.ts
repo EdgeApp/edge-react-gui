@@ -1,7 +1,8 @@
 import { describe, expect, test } from '@jest/globals'
 import { eq, log10 } from 'biggystring'
-import type { EdgeTokenId } from 'edge-core-js'
+import type { EdgeTokenId, EdgeTransaction } from 'edge-core-js'
 
+import type { GuiExchangeRates } from '../actions/ExchangeRateActions'
 import { selectDisplayDenom } from '../selectors/DenominationSelectors'
 import type { RootState } from '../types/reduxTypes'
 import { btcCurrencyInfo } from '../util/fake/fakeBtcInfo'
@@ -11,7 +12,9 @@ import {
   convertNativeToDenomination,
   convertNativeToDisplay,
   convertNativeToExchange,
+  convertTransactionFeeToDisplayFee,
   daysBetween,
+  feeStyle,
   getNewArrayWithItem,
   getSupportedFiats,
   getTotalFiatAmountFromExchangeRates,
@@ -591,5 +594,112 @@ describe('roundedFee', function () {
         roundedFee(amount, decimalPlacesBeyondLeadingZeros, multiplier)
       ).toBe(output[index])
     })
+  })
+})
+
+describe('convertTransactionFeeToDisplayFee', () => {
+  const [eth, milliEth] = ethCurrencyInfo.denominations
+  const ethUsdRate = {
+    current: 2000,
+    yesterday: 2000,
+    yesterdayTimestamp: 0,
+    expiration: 0
+  }
+  const exchangeRates: GuiExchangeRates = {
+    crypto: {
+      ethereum: {
+        '': {
+          'iso:USD': ethUsdRate,
+          'iso:EUR': { ...ethUsdRate, current: 1000 }
+        }
+      }
+    },
+    fiat: {}
+  }
+
+  /** The fee shown, with ether at $2,000, so $1 is 500000000000000 wei. */
+  const displayFee = (
+    fees: Pick<EdgeTransaction, 'networkFee' | 'parentNetworkFee'>,
+    isoFiatCurrencyCode: string = 'iso:USD'
+  ): ReturnType<typeof convertTransactionFeeToDisplayFee> => {
+    const transaction: EdgeTransaction = {
+      blockHeight: 0,
+      currencyCode: 'ETH',
+      date: 0,
+      isSend: true,
+      memos: [],
+      nativeAmount: '0',
+      networkFees: [],
+      ourReceiveAddresses: [],
+      signedTx: '',
+      tokenId: null,
+      txid: '',
+      walletId: '',
+      ...fees
+    }
+    return convertTransactionFeeToDisplayFee(
+      'ethereum',
+      null,
+      isoFiatCurrencyCode,
+      exchangeRates,
+      transaction,
+      milliEth,
+      eth
+    )
+  }
+
+  test.each([
+    ['$2.999', '1499500000000000', '3.00'],
+    ['$0.009', '4500000000000', '0.01'],
+    ['half a cent', '2500000000000', '0.01'],
+    ['$0.004', '2000000000000', '0.00'],
+    ['$1.234', '617000000000000', '1.23'],
+    ['$3', '1500000000000000', '3.00'],
+    ['$0.10', '50000000000000', '0.10']
+  ])('rounds a fee of %s to the nearest cent', (_, networkFee, fiatAmount) => {
+    expect(displayFee({ networkFee }).fiatAmount).toBe(fiatAmount)
+  })
+
+  test('shows the parent fee of a token send', () => {
+    const fee = displayFee({
+      networkFee: '0',
+      parentNetworkFee: '617000000000000'
+    })
+    expect(fee.fiatAmount).toBe('1.23')
+    expect(fee.nativeCryptoAmount).toBe('617000000000000')
+  })
+
+  test('shows no decimals for a fee of zero', () => {
+    const fee = displayFee({ networkFee: '0' })
+    expect(fee.fiatAmount).toBe('0')
+    expect(fee.cryptoAmount).toBe('0')
+    expect(fee.nativeCryptoAmount).toBe('0')
+  })
+
+  test.each([
+    ['$1.999', '999500000000000', '0.9995', undefined],
+    ['$2.002', '1001000000000000', '1.001', feeStyle.warning],
+    ['$5.002', '2501000000000000', '2.501', feeStyle.danger]
+  ])(
+    'keeps the crypto amount and colour of a fee of %s',
+    (_, networkFee, cryptoAmount, fiatStyle) => {
+      const fee = displayFee({ networkFee })
+      expect(fee.cryptoAmount).toBe(cryptoAmount)
+      expect(fee.nativeCryptoAmount).toBe(networkFee)
+      expect(fee.fiatStyle).toBe(fiatStyle)
+    }
+  )
+
+  test('rounds in the chosen fiat, but picks the colour in dollars', () => {
+    // €1.499, which is $2.998:
+    const fee = displayFee({ networkFee: '1499000000000000' }, 'iso:EUR')
+    expect(fee.fiatAmount).toBe('1.50')
+    expect(fee.fiatStyle).toBe(feeStyle.warning)
+  })
+
+  test('picks the colour from the fee before it is rounded', () => {
+    const fee = displayFee({ networkFee: '999500000000000' })
+    expect(fee.fiatAmount).toBe('2.00')
+    expect(fee.fiatStyle).toBeUndefined()
   })
 })
