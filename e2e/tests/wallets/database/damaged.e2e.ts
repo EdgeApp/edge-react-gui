@@ -4,17 +4,13 @@ import {
   noteNewest,
   openHistory,
   requireNote,
-  rowOf,
   signInByPin,
   signInShowingAll,
   STANDING_BITCOIN,
+  standingHistory,
   visitDatabaseLink,
   waitForRowCount
 } from '../../../rigs/database'
-import {
-  cliRequirePlugins,
-  cliWaitForTransactions
-} from '../../../rigs/edgeCli'
 
 /**
  * A login over an account database that was really damaged on the phone. The
@@ -26,15 +22,7 @@ async function recoversFrom(
   damage: 'header' | 'pages'
 ): Promise<void> {
   const chain = STANDING_BITCOIN
-  const account = await ctx.freshAccount()
-  await cliRequirePlugins(ctx, [chain.pluginId])
-  const standing = await ctx.standingKeys(chain.walletType)
-  const wallet = rowOf(standing, chain)
-  const rows = await cliWaitForTransactions(
-    ctx,
-    standing.walletId,
-    standing.transactions
-  )
+  const { account, wallet, rows } = await standingHistory(ctx, chain)
 
   await signInShowingAll(ctx, account, wallet, 'phone')
   await openHistory(ctx, wallet, 'phone')

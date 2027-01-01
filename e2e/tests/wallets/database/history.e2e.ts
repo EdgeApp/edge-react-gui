@@ -1,30 +1,22 @@
 import type { EdgeE2eContext } from '../../../core/context'
-import { ELEMENT_TIMEOUT_MS } from '../../../core/device'
 import { defineHarness } from '../../../core/e2eSpec'
 import {
-  HISTORY_MS,
   leaveHistory,
   noteNewest,
   openHistory,
   relaunchAndSignIn,
+  RELAUNCHED_MS,
   requireNote,
   resyncWallet,
-  rowOf,
   searchForNote,
   signInShowingAll,
   STANDING_BITCOIN,
   STANDING_ZKSYNC,
   type StandingChain,
+  standingHistory,
   visitDatabaseLink,
   waitForRowCount
 } from '../../../rigs/database'
-import {
-  cliRequirePlugins,
-  cliWaitForTransactions
-} from '../../../rigs/edgeCli'
-
-/** How long a relaunched app has to list what it already holds. */
-const RELAUNCHED_MS = 2 * ELEMENT_TIMEOUT_MS
 
 /**
  * A wallet's history as the account's database keeps it: across a relaunch,
@@ -35,15 +27,7 @@ async function historyOf(
   ctx: EdgeE2eContext,
   chain: StandingChain
 ): Promise<void> {
-  const account = await ctx.freshAccount()
-  await cliRequirePlugins(ctx, [chain.pluginId])
-  const standing = await ctx.standingKeys(chain.walletType)
-  const wallet = rowOf(standing, chain)
-  const rows = await cliWaitForTransactions(
-    ctx,
-    standing.walletId,
-    standing.transactions
-  )
+  const { account, wallet, rows } = await standingHistory(ctx, chain)
 
   await signInShowingAll(ctx, account, wallet, 'phone')
   await openHistory(ctx, wallet, 'phone')
@@ -51,11 +35,11 @@ async function historyOf(
   await noteNewest(ctx, 'phone')
   await ctx.checkpoint('synced', { on: 'phone', screenshot: false })
 
-  // A new run of the app has them from its own storage. The short wait finds a
+  // A new run of the app has them from its own storage. The short waits find a
   // slow start; that nothing came from the network, only the currency
   // libraries' own tests can tell, since they hold their servers back:
   await relaunchAndSignIn(ctx, account, wallet, 'phone')
-  await openHistory(ctx, wallet, 'phone')
+  await openHistory(ctx, wallet, 'phone', { limitMs: RELAUNCHED_MS })
   await waitForRowCount(ctx, rows, 'phone', { limitMs: RELAUNCHED_MS })
   await requireNote(ctx, 'after a relaunch', 'phone')
   await ctx.checkpoint('relaunched', { on: 'phone', screenshot: false })
@@ -68,7 +52,7 @@ async function historyOf(
   await leaveHistory(ctx, 'phone')
   await resyncWallet(ctx, wallet, 'phone')
   await openHistory(ctx, wallet, 'phone')
-  await waitForRowCount(ctx, rows, 'phone', { limitMs: HISTORY_MS })
+  await waitForRowCount(ctx, rows, 'phone')
   await requireNote(ctx, 'after a resync', 'phone')
   await ctx.checkpoint('resynced', { on: 'phone', screenshot: false })
 

@@ -6,20 +6,17 @@ import {
   openHistory,
   readBalance,
   relaunchAndSignIn,
+  RELAUNCHED_MS,
   requireBalance,
   requireNote,
-  rowOf,
   signInShowingAll,
   STANDING_BITCOIN,
   STANDING_ZKSYNC,
   type StandingChain,
+  standingHistory,
   visitDatabaseLink,
   waitForRowCount
 } from '../../../rigs/database'
-import {
-  cliRequirePlugins,
-  cliWaitForTransactions
-} from '../../../rigs/edgeCli'
 
 /**
  * An upgrade from a build whose wallets kept their transactions in files. The
@@ -31,15 +28,7 @@ async function keepsHistoryOf(
   ctx: EdgeE2eContext,
   chain: StandingChain
 ): Promise<void> {
-  const account = await ctx.freshAccount()
-  await cliRequirePlugins(ctx, [chain.pluginId])
-  const standing = await ctx.standingKeys(chain.walletType)
-  const wallet = rowOf(standing, chain)
-  const rows = await cliWaitForTransactions(
-    ctx,
-    standing.walletId,
-    standing.transactions
-  )
+  const { account, wallet, rows } = await standingHistory(ctx, chain)
 
   await signInShowingAll(ctx, account, wallet, 'phone')
   await openHistory(ctx, wallet, 'phone')
@@ -53,10 +42,14 @@ async function keepsHistoryOf(
   ctx.log(`now on build ${buildNumber ?? 'without a number'}`)
 
   await relaunchAndSignIn(ctx, account, wallet, 'phone')
-  await requireBalance(ctx, wallet, chain, balance, 'phone')
-  await openHistory(ctx, wallet, 'phone')
-  await waitForRowCount(ctx, rows, 'phone')
+  // The short waits find a slow start, and no more: the engine syncs from the
+  // login on, so a build that imported nothing can have fetched it all again.
+  // Only the currency libraries' own tests prove the import:
+  await openHistory(ctx, wallet, 'phone', { limitMs: RELAUNCHED_MS })
+  await waitForRowCount(ctx, rows, 'phone', { limitMs: RELAUNCHED_MS })
   await requireNote(ctx, 'after the upgrade', 'phone')
+  await leaveHistory(ctx, 'phone')
+  await requireBalance(ctx, wallet, chain, balance, 'phone')
   await ctx.checkpoint('upgraded', { on: 'phone', screenshot: false })
 
   // The new build keeps them in one sound database:
@@ -74,6 +67,7 @@ export default defineHarness({
     "An upgrade to the database keeps a wallet's history, note and balance",
   kind: 'e2e',
   covers: [
+    'src/actions/E2eDatabaseActions.ts',
     'src/components/scenes/TransactionListScene.tsx',
     'src/components/scenes/WalletDetailsScene.tsx',
     'src/hooks/useTransactionList.ts',

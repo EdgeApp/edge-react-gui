@@ -833,7 +833,7 @@ describe('scrollClearOfTabs', () => {
     const scrolling = scrollClearOfTabs(device, 'See All')
     await expect(scrolling).rejects.toBeInstanceOf(HarnessError)
     await expect(scrolling).rejects.toThrow(
-      'The hierarchy gives no bounds for Home\'s "See All"'
+      'The hierarchy gives no bounds for "See All"'
     )
     expect(scrolls(device)).toBe(0)
   })
