@@ -29,10 +29,12 @@ fun isHidden(inputType: Int): Boolean =
 /**
  * Whether the keyboard should offer no microphone in a field of this type.
  * React Native sends `visible-password` with no class, so a field with none is
- * taken for a protected one.
+ * taken for a protected one. A field that `isSecret` was hidden once, and stays
+ * protected whatever its type is now: a shown number has an ordinary type.
  */
-fun refusesDictation(inputType: Int): Boolean =
-  classOf(inputType) == 0 ||
+fun refusesDictation(inputType: Int, isSecret: Boolean): Boolean =
+  isSecret ||
+    classOf(inputType) == 0 ||
     isHidden(inputType) ||
     (classOf(inputType) == InputType.TYPE_CLASS_TEXT && variationOf(inputType) == VISIBLE_PASSWORD)
 

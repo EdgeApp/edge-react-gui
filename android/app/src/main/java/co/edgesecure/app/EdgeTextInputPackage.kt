@@ -17,6 +17,9 @@ import com.facebook.react.views.textinput.ReactTextInputManager
  * Asks the keyboard for no microphone: Samsung's option first, which ends with
  * a semicolon, then the two that Google's keyboards read. None of them is an
  * official interface. A keyboard that does not know them ignores them.
+ *
+ * The `visible-password` type is not enough by itself: Samsung Keyboard leaves
+ * its microphone on for it.
  */
 private const val NO_MICROPHONE =
   "disableVoiceInput=true;nm,com.google.android.inputmethod.latin.noMicrophoneKey"
@@ -31,7 +34,9 @@ class EdgeEditText(context: ThemedReactContext) : ReactEditText(context) {
     if (isHidden(type)) isSecret = true
     val wanted = if (isSecret) secretType(type) else type
     if (isSecret && wanted == inputType) {
-      // Setting the same type again would restart the keyboard:
+      // Setting the same type again would restart the keyboard, so `super` is
+      // not called. React Native compares the staged type with the real one
+      // after each update, and `super` is what keeps the two equal:
       stagedInputType = wanted
     } else {
       super.setInputType(wanted)
@@ -41,7 +46,7 @@ class EdgeEditText(context: ThemedReactContext) : ReactEditText(context) {
   // Android calls this again each time the input type changes:
   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
     val connection = super.onCreateInputConnection(outAttrs)
-    if (isSecret || refusesDictation(inputType)) outAttrs.privateImeOptions = NO_MICROPHONE
+    if (refusesDictation(inputType, isSecret)) outAttrs.privateImeOptions = NO_MICROPHONE
     return connection
   }
 }
