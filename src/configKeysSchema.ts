@@ -137,6 +137,11 @@ export const asConfigJson = asObject({
   // They also accept edge://e2e/component, logged in or not, which launches one
   // component by itself. So every launch waits up to 3 s for its link to be
   // read (ComponentTestGate).
+  // They also accept edge://e2e/database, which OVERWRITES the databases of the
+  // logins saved on the device, and is refused only while one is logged in
+  // (damageDatabasesFromLink). android/build.gradle and ios/Podfile read the
+  // flag to compile in the core's native code for that, so changing it takes a
+  // new `pod install` and a new build.
   ENABLE_E2E_STACKS: asOptional(asBoolean, false),
   ENABLE_TEST_SERVERS: asOptional(asBoolean),
   INFO_SERVER: asOptional(asArray(asString)),

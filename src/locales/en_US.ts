@@ -1292,6 +1292,14 @@ const strings = {
   e2e_component_restart_message: 'Close the app, then open this link again',
   // The Help footer line of a build pointed at an end-to-end test stack:
   e2e_stack_label_1s: 'Test stack: %1$s',
+  // An edge://e2e/database link counted or damaged the test's databases:
+  e2e_database_title: 'Database test',
+  e2e_database_message_2s: 'Database files: %1$s, damaged: %2$s',
+  // The same link while an account is logged in:
+  e2e_database_refused_title: 'Database test refused',
+  e2e_database_refused_message: 'Log out first.',
+  // The same link when the core could not do it, over the error's text:
+  e2e_database_failed_title: 'Database test failed',
   payment_redirect_checking_order: 'Checking sell order...',
   payment_redirect_order_closed_title: 'Sell Order Closed',
   payment_redirect_order_closed_message:

@@ -10,8 +10,9 @@
  * The `edge://` protocol supports the following link types:
  *
  *   - buy: Buy flow entry, optionally pinning a ramp provider / payment type
- *   - e2e: End-to-end test stack (`e2e/stack?name=p07`) or test component
- *     (`e2e/component?name=text-inputs`), in e2e test builds only
+ *   - e2e: End-to-end test stack (`e2e/stack?name=p07`), test component
+ *     (`e2e/component?name=text-inputs`) or damaged database
+ *     (`e2e/database?damage=header`), in e2e test builds only
  *   - edge: Edge login
  *   - exchange: Buy / sell / swap entry with the asset(s) pre-selected
  *   - pay: Payment request
@@ -44,7 +45,7 @@
  * protocols like `bitcoin:`, which we just pass through as "other".
  */
 import { asValue } from 'cleaners'
-import type { EdgeTokenId } from 'edge-core-js'
+import type { EdgeDatabaseDamage, EdgeTokenId } from 'edge-core-js'
 
 import type {
   FiatDirection,
@@ -119,6 +120,28 @@ export interface E2eStackLink {
   type: 'e2eStack'
   name: string
 }
+
+/**
+ * Damages the account databases on the device, so an end-to-end test can log
+ * in over broken files, or with `check` only counts the damaged ones:
+ *
+ *   edge://e2e/database?damage=header|pages|check
+ *
+ * Only builds with `ENABLE_E2E_STACKS` accept it; every other build treats it
+ * as an unknown link. Even those refuse it while an account is logged in
+ * (`damageDatabasesFromLink`).
+ */
+export interface E2eDatabaseLink {
+  type: 'e2eDatabase'
+  damage: EdgeDatabaseDamage
+}
+
+/** What an `E2eDatabaseLink` can ask for. */
+export const asE2eDatabaseDamage = asValue<EdgeDatabaseDamage[]>(
+  'header',
+  'pages',
+  'check'
+)
 
 export interface EdgeLoginLink {
   type: 'edgeLogin'
@@ -292,6 +315,7 @@ export type DeepLink =
   | AztecoLink
   | SceneLink
   | E2eComponentLink
+  | E2eDatabaseLink
   | E2eStackLink
   | EdgeLoginLink
   | FiatPluginLink
