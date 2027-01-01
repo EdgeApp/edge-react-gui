@@ -278,6 +278,14 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["components/textInputs/typing#appSimple"]
+    },
+    {
+      "id": "LANE43",
+      "name": "settings-privacy",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["settings/autoLogout/timer#afterItsTimeNotBefore"]
     }
   ]
 }

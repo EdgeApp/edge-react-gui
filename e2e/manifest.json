@@ -2135,6 +2135,57 @@
       "file": "e2e/tests/settings/account/all.e2e.ts"
     },
     {
+      "id": "settings/autoLogout/timer#afterItsTimeNotBefore",
+      "title": "An app that was away for longer than the auto-logout time asks for the PIN, and one that was away for less does not",
+      "kind": "e2e",
+      "covers": [
+        "src/components/services/AutoLogout.ts",
+        "src/components/modals/AutoLogoutModal.tsx",
+        "src/hooks/useIsAppForeground.ts",
+        "src/actions/LoginActions.tsx",
+        "src/util/displayTime.ts",
+        "e2e/rigs/background.ts",
+        "e2e/rigs/settings.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 9,
+      "spec": "settings/autoLogout/timer",
+      "file": "e2e/tests/settings/autoLogout/timer.e2e.ts"
+    },
+    {
       "id": "sync/crossDevice/cli#walletsAndSettings",
       "title": "Wallet changes cross between a signed-in phone and the CLI without a new login",
       "kind": "e2e",
