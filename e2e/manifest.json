@@ -2186,6 +2186,104 @@
       "file": "e2e/tests/settings/autoLogout/timer.e2e.ts"
     },
     {
+      "id": "settings/language/all#firstHalf",
+      "title": "Each language the app ships shows its own texts on the PIN login, Home, Assets and Settings, and cuts none off on Home and Settings",
+      "kind": "e2e",
+      "covers": [
+        "src/locales/strings/??.json",
+        "src/locales/strings/esMX.json",
+        "src/locales/strings.ts",
+        "src/locales/localeKeys.ts",
+        "src/locales/initLocale.ts",
+        "src/locales/bootLocale.ts",
+        "src/components/cards/BalanceCard.tsx",
+        "src/components/cards/HomeTileCard.tsx",
+        "src/components/scenes/HomeScene.tsx",
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/WalletListScene.tsx",
+        "src/components/themed/EdgeText.tsx",
+        "src/components/themed/MenuTabs.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/components/themed/WalletListHeader.tsx",
+        "e2e/rigs/language.ts",
+        "e2e/rigs/navigation.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 14,
+      "spec": "settings/language/all",
+      "file": "e2e/tests/settings/language/all.e2e.ts"
+    },
+    {
+      "id": "settings/language/all#secondHalf",
+      "title": "Each language the app ships shows its own texts on the PIN login, Home, Assets and Settings, and cuts none off on Home and Settings",
+      "kind": "e2e",
+      "covers": [
+        "src/locales/strings/??.json",
+        "src/locales/strings/esMX.json",
+        "src/locales/strings.ts",
+        "src/locales/localeKeys.ts",
+        "src/locales/initLocale.ts",
+        "src/locales/bootLocale.ts",
+        "src/components/cards/BalanceCard.tsx",
+        "src/components/cards/HomeTileCard.tsx",
+        "src/components/scenes/HomeScene.tsx",
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/WalletListScene.tsx",
+        "src/components/themed/EdgeText.tsx",
+        "src/components/themed/MenuTabs.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/components/themed/WalletListHeader.tsx",
+        "e2e/rigs/language.ts",
+        "e2e/rigs/navigation.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 14,
+      "spec": "settings/language/all",
+      "file": "e2e/tests/settings/language/all.e2e.ts"
+    },
+    {
       "id": "settings/privacy/hiddenBalances#amountEditor",
       "title": "Balances hidden on Home stay hidden on every screen and after a restart, until they are shown again",
       "kind": "e2e",

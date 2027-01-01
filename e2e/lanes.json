@@ -306,6 +306,17 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["wallets/transactions/search#standingBitcoin"]
+    },
+    {
+      "id": "LANE46",
+      "name": "settings-languages",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "settings/language/all#firstHalf",
+        "settings/language/all#secondHalf"
+      ]
     }
   ]
 }
