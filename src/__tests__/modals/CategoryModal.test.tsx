@@ -135,6 +135,23 @@ describe('CategoryModal', () => {
     rendered.unmount()
   })
 
+  it.each([
+    ['the one typed of two alike', 'Expense:', 'food', 'Expense:food'],
+    ['the one it opened with', 'Expense:Tea ', 'Tea', 'Expense:Tea ']
+  ])('picks %s', async (_, initialCategory, text, picked) => {
+    const { field, rendered, resolve, writes } = open(
+      ['Expense:Food', 'Expense:food', 'Expense:Tea '],
+      initialCategory
+    )
+    fireEvent(field, 'changeText', text)
+    fireEvent(field, 'submitEditing')
+    await act(async () => {})
+
+    expect(resolve).toHaveBeenCalledWith(picked)
+    expect(writes).toEqual([])
+    rendered.unmount()
+  })
+
   // One can be there from before, or from another app:
   it.each(['Expense:Food ', 'Expense: Food', 'Expense:food'])(
     'leaves "%s" alone when nothing was typed',
