@@ -11,7 +11,7 @@
 | Supersedes | prototype PRs [#6054](https://github.com/EdgeApp/edge-react-gui/pull/6054), [#6031](https://github.com/EdgeApp/edge-react-gui/pull/6031) (kept open as reference) |
 | Related | [Asana task](https://app.asana.com/0/1215088146871429/1216251688512498) |
 
-<!-- tdd-code-fingerprint: 7c60ee843a2023a608fed172a7b6577bbb5aef3e -->
+<!-- tdd-code-fingerprint: ded6c2f942f75cec31ca279fc204d5fd9b69e78a -->
 
 This document describes what is built on branch `jon/stealth-send-swap` across the three repos above. Direction came from the Asana task and its UI proposal A, plus follow-up operator comments on the task. The code is the source of truth: every code block is quoted from the branch and captioned with a link pinned to the commit it was quoted from.
 
@@ -456,11 +456,13 @@ Every send-to-address quote goes through these options, stealth toggle on or off
 
 Both amounts are entered through the standard crypto/fiat flip input (`FlipInputModal2`), committed on close so quotes still fire per commit rather than per keystroke; a zero or untouched amount is a dismissal. The modal hides Max in swap-send mode. The destination side has no wallet, so its modal borrows the user's own wallet on the destination chain for denominations and rates (with a plain text modal as the fallback when no such wallet exists); the borrowed wallet's balance row reads as that wallet's balance, which is cosmetic noise accepted for reusing the standard modal.
 
-A max set in the plain send stays a max when Stealth or a recipient on another chain turns the send into a swap. It is quoted with `quoteFor: 'max'`, because the Houdini deposit can cost more in network fees than the plain send the max was sized for. The send amount then shows what the quote asks for, without costing another request. Three rules follow:
+A max set in the plain send stays a max when Stealth, or another recipient asset on the same chain, turns the send into a swap. It is quoted with `quoteFor: 'max'`, because the Houdini deposit can cost more in network fees than the plain send the max was sized for. The send amount then shows what the quote asks for, without costing another request. These rules follow:
 
 - The local USD minimum check is skipped for a max, since the provider sizes the amount and names its own minimum.
-- The provider sizes a max with a transaction to the wallet's own address. Stellar refuses those and sizes the max as zero, which comes back as a below-minimum error. When the plain send's max clears that minimum, it is quoted as an exact send amount instead. If that fails too, the first error is shown.
-- An amount typed on either side, or stated by a scanned address, replaces the max. A new wallet on the same asset, or an address with no amount, keeps it and has it calculated again, and Stealth waits for the result.
+- The provider sizes a max with a transaction to the wallet's own address. Stellar refuses those and sizes the max as zero, which comes back as a below-minimum error. When the plain send's max clears that minimum, it is quoted as an exact send amount instead. If that fails too, the first error is shown. Once the exact amount gets a quote, the scene remembers that wallet and asset, and later max quotes go straight to the exact amount.
+- A quote of a max waits while the plain send calculates it, also when a new PIN digit or turning Stealth off and on calculates it again. When Stealth goes on before that calculation has started, the swap runs it first. A max that failed or came out as zero is not quoted, and its error stays on screen.
+- A submit that arms Stealth sends one request, already private: the quote effect seeds the toggle before it asks.
+- An amount typed on either side replaces the max, and a new recipient ends it, as clearing the address clears any amount. A code for the same address ends it too and retires a running quote, whose answer would otherwise replace the amount the code states. A new wallet on the same asset keeps the max and has it calculated again, and Stealth waits for the result.
 
 Both sides open on **fiat**. That is what the Exchange scene's two inputs and the plain send both do, so opening on crypto made this scene the only amount entry in the app that did not; it is also the denomination the decision is actually made in here, since the provider states its floors in USD and a cross-asset pair has no common crypto unit to compare its two sides in. The one entry still denominated in crypto is the no-destination-wallet fallback: a plain text modal has no rate to price against, and the account holding no wallet on the destination chain is exactly the case where no rate is guaranteed to be loaded. `FlipInputModalResult` does not report which side the user finished on, so nothing remembers a per-session preference; the Exchange scene does not either, and one fixed opening denomination beats two divergent memories.
 
