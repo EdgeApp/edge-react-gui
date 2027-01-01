@@ -2666,6 +2666,104 @@
       "file": "e2e/tests/wallets/database/history.e2e.ts"
     },
     {
+      "id": "wallets/database/upgrade#bitcoin",
+      "title": "An upgrade to the database keeps a wallet's history, note and balance",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/TransactionListScene.tsx",
+        "src/components/scenes/WalletDetailsScene.tsx",
+        "src/hooks/useTransactionList.ts",
+        "e2e/rigs/database.ts",
+        "e2e/rigs/txDetails.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 14,
+      "spec": "wallets/database/upgrade",
+      "file": "e2e/tests/wallets/database/upgrade.e2e.ts"
+    },
+    {
+      "id": "wallets/database/upgrade#zksync",
+      "title": "An upgrade to the database keeps a wallet's history, note and balance",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/TransactionListScene.tsx",
+        "src/components/scenes/WalletDetailsScene.tsx",
+        "src/hooks/useTransactionList.ts",
+        "e2e/rigs/database.ts",
+        "e2e/rigs/txDetails.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 14,
+      "spec": "wallets/database/upgrade",
+      "file": "e2e/tests/wallets/database/upgrade.e2e.ts"
+    },
+    {
       "id": "wallets/import/privateKey#nonPrivacy",
       "title": "A private key imports into every kind of chain that takes one",
       "kind": "e2e",
