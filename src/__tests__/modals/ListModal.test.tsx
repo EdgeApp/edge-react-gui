@@ -1,9 +1,11 @@
 import { describe, expect, it, jest } from '@jest/globals'
-import { fireEvent, render } from '@testing-library/react-native'
+import { act, fireEvent, render } from '@testing-library/react-native'
 import * as React from 'react'
 
 import { CountryListModal } from '../../components/modals/CountryListModal'
+import { FiatListModal } from '../../components/modals/FiatListModal'
 import { ListModal } from '../../components/modals/ListModal'
+import { StateProvinceListModal } from '../../components/modals/StateProvinceListModal'
 import { EdgeText } from '../../components/themed/EdgeText'
 import { ModalFilledTextInput } from '../../components/themed/FilledTextInput'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
@@ -107,4 +109,58 @@ describe('ListModal', () => {
     expect(resolve).toHaveBeenCalledWith('Green Garden ')
     rendered.unmount()
   })
+
+  // The list reports its rows again and again while the keyboard moves:
+  it.each([
+    [
+      'FiatListModal',
+      (bridge: any) => <FiatListModal bridge={bridge} />,
+      { label: 'EUR', value: 'iso:EUR' },
+      { label: 'EUR', value: 'iso:EUR' }
+    ],
+    [
+      'StateProvinceListModal',
+      (bridge: any) => (
+        <StateProvinceListModal
+          bridge={bridge}
+          countryCode="US"
+          stateProvinces={[{ name: 'Texas', 'alpha-2': 'TX' }]}
+        />
+      ),
+      { name: 'Texas', 'alpha-2': 'TX' },
+      'TX'
+    ]
+  ])(
+    'picks the row that is left, which costs no render, in %s',
+    (name, makeModal, item, picked) => {
+      const resolve = jest.fn()
+      const onRender = jest.fn()
+      const rendered = render(
+        <FakeProviders>
+          <React.Profiler id="modal" onRender={onRender}>
+            {makeModal({ ...fakeAirshipBridge, resolve })}
+          </React.Profiler>
+        </FakeProviders>
+      )
+      const list = rendered.UNSAFE_getByType(ListModal)
+      const field = rendered.UNSAFE_getByType(ModalFilledTextInput)
+      onRender.mockClear()
+      const report = (items: unknown[]): void => {
+        act(() => {
+          list.props.onViewableItemsChanged({
+            viewableItems: items.map(item => ({ item })),
+            changed: []
+          })
+        })
+        fireEvent(field, 'submitEditing')
+      }
+      report([])
+      if (name === 'FiatListModal') report([item, item])
+      expect(resolve).not.toHaveBeenCalled()
+      report([item])
+      expect(resolve).toHaveBeenCalledWith(picked)
+      expect(onRender).not.toHaveBeenCalled()
+      rendered.unmount()
+    }
+  )
 })
