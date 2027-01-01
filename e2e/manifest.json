@@ -889,6 +889,129 @@
       "file": "e2e/tests/accounts/security/otp.e2e.ts"
     },
     {
+      "id": "components/textInputs/keyboard#passwords",
+      "title": "An Android keyboard offers dictation and suggestions for ordinary text, and neither for a password or a protected field",
+      "kind": "integration",
+      "covers": [
+        "src/components/themed/FilledTextInput.tsx",
+        "src/testing/fixtures/TextInputsFixture.tsx",
+        "src/testing/textInputs.ts",
+        "android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt",
+        "android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt",
+        "android/app/src/main/java/co/edgesecure/app/MainApplication.kt",
+        "e2e/core/keyboards.ts",
+        "e2e/rigs/component.ts",
+        "e2e/rigs/keyboard.ts"
+      ],
+      "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "spec": "components/textInputs/keyboard",
+      "file": "e2e/tests/components/textInputs/keyboard.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/keyboard#protected",
+      "title": "An Android keyboard offers dictation and suggestions for ordinary text, and neither for a password or a protected field",
+      "kind": "integration",
+      "covers": [
+        "src/components/themed/FilledTextInput.tsx",
+        "src/testing/fixtures/TextInputsFixture.tsx",
+        "src/testing/textInputs.ts",
+        "android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt",
+        "android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt",
+        "android/app/src/main/java/co/edgesecure/app/MainApplication.kt",
+        "e2e/core/keyboards.ts",
+        "e2e/rigs/component.ts",
+        "e2e/rigs/keyboard.ts"
+      ],
+      "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "spec": "components/textInputs/keyboard",
+      "file": "e2e/tests/components/textInputs/keyboard.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/keyboard#userText",
+      "title": "An Android keyboard offers dictation and suggestions for ordinary text, and neither for a password or a protected field",
+      "kind": "integration",
+      "covers": [
+        "src/components/themed/FilledTextInput.tsx",
+        "src/testing/fixtures/TextInputsFixture.tsx",
+        "src/testing/textInputs.ts",
+        "android/app/src/main/java/co/edgesecure/app/EdgeTextInputPackage.kt",
+        "android/app/src/main/java/co/edgesecure/app/KeyboardPrivacy.kt",
+        "android/app/src/main/java/co/edgesecure/app/MainApplication.kt",
+        "e2e/core/keyboards.ts",
+        "e2e/rigs/component.ts",
+        "e2e/rigs/keyboard.ts"
+      ],
+      "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "spec": "components/textInputs/keyboard",
+      "file": "e2e/tests/components/textInputs/keyboard.e2e.ts"
+    },
+    {
       "id": "components/textInputs/launch#opens",
       "title": "A launch link opens the text fields by themselves, and the next launch is the normal app",
       "kind": "integration",

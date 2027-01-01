@@ -22,6 +22,8 @@ import { useHandler } from '../../hooks/useHandler'
 import { busyWait } from '../busyWait'
 import {
   FORM_PLACEHOLDER,
+  NAME_PLACEHOLDER,
+  NOTES_PLACEHOLDER,
   SEARCH_PLACEHOLDER,
   SET_TEXT,
   SHORT_LENGTH,
@@ -127,6 +129,33 @@ const AppPasswordField: React.FC<AppFieldProps> = props => (
   />
 )
 
+const AppNotesField: React.FC<AppFieldProps> = props => (
+  <FilledTextInput
+    allowDictation
+    autoCorrect
+    horizontalRem={1}
+    verticalRem={0.5}
+    disabled={props.disabled}
+    placeholder={NOTES_PLACEHOLDER}
+    testID={props.id}
+    value={props.text}
+    onChangeText={props.onChangeText}
+  />
+)
+
+const AppNameField: React.FC<AppFieldProps> = props => (
+  <FilledTextInput
+    allowDictation
+    horizontalRem={1}
+    verticalRem={0.5}
+    disabled={props.disabled}
+    placeholder={NAME_PLACEHOLDER}
+    testID={props.id}
+    value={props.text}
+    onChangeText={props.onChangeText}
+  />
+)
+
 const LoginSimpleField: React.FC<FieldProps> = props => (
   <LoginSimpleTextInput
     horizontal={1}
@@ -158,7 +187,9 @@ const fields: Record<TextInputSectionId, React.FC<SpinnerFieldProps>> = {
   appSimpleMounted: AppSimpleField,
   appFilledMounted: AppFilledField,
   loginSimple: LoginSimpleField,
-  loginFilled: LoginFilledField
+  loginFilled: LoginFilledField,
+  appFilledNotes: AppNotesField,
+  appFilledName: AppNameField
 }
 
 const {
