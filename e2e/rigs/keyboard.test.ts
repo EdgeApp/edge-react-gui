@@ -309,17 +309,35 @@ describe('reading what the keyboard offers', () => {
     )
   })
 
-  /** The same phone with Samsung Keyboard, which only a picture tells of. */
-  function samsungPhone(opts: Parameters<typeof samsungImage>[0]): Phone {
+  /** The same phone with Samsung Keyboard, one picture for each look. */
+  function samsungPhone(
+    ...looks: Array<Parameters<typeof samsungImage>[0]>
+  ): Phone {
     const phone = makePhone(OPEN)
     const { device } = phone
     device.hierarchy = async () => ({
       children: [{ id: `${FIELD}.textInput`, focused: true }, ...samsungNodes()]
     })
-    const png = pngOf(samsungImage(opts))
-    device.screenshot = async () => png
+    const pngs = looks.map(look => pngOf(samsungImage(look)))
+    device.screenshot = async () =>
+      pngs.length > 1 ? pngs.shift() ?? pngs[0] : pngs[0]
     return phone
   }
+
+  it.each([
+    ['microphone', { tools: 40 }],
+    ['tools', { microphone: 25 }]
+  ])(
+    'waits while only the %s changes, on Samsung Keyboard',
+    async (_, first) => {
+      // Taking the second look for the settled one would read it as dimmed:
+      const { ctx } = samsungPhone(first, SAMSUNG_DIMMED, {})
+      expect(await readKeyboardOffer(ctx, 'phone', clock())).toEqual({
+        keyboard: 'Samsung Keyboard',
+        ...OFFERS_ALL
+      })
+    }
+  )
 
   it.each([
     [{}, OFFERS_ALL],

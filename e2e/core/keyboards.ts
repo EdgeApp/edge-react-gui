@@ -55,8 +55,9 @@ const GBOARD = 'com.google.android.inputmethod.latin'
  * Measured with version 18.8.4.
  *
  * Gboard's microphone is a button in the strip over the keys. It is disabled
- * where the field refuses dictation, and it is missing only when the strip is
- * turned off in Gboard's settings, which tells nothing about the field.
+ * where the field refuses dictation. It was seen missing when "Suggestion
+ * strip" was off in Gboard's settings, and "Use voice typing" off should have
+ * the same effect. Neither tells anything about the field.
  */
 async function readGboard({ nodes }: KeyboardScreen): Promise<KeyboardOffer> {
   const microphone = nodes.find(({ type }) => type === 'VoiceDictationButton')
