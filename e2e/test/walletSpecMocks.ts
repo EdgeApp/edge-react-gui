@@ -34,12 +34,14 @@ export const login = (): object => ({
 
 export const modals = (): object => ({
   ...jest.requireActual<object>('../rigs/modals'),
-  dismissModals: nothing
+  dismissModals: nothing,
+  dismissSurvey: nothing
 })
 
 export const navigation = (): object => ({
   ...jest.requireActual<object>('../rigs/navigation'),
   openAssets: nothing,
+  openWalletList: nothing,
   goBack: nothing
 })
 

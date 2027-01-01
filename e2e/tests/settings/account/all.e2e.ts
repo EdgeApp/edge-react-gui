@@ -14,11 +14,19 @@ import { goBack, openAssets } from '../../../rigs/navigation'
 import { signInOnNewPhone } from '../../../rigs/newPhone'
 import { appName, launchContactsUnasked } from '../../../rigs/permissions'
 import { asPriceTrigger, findBitcoinAlert } from '../../../rigs/priceAlert'
+import {
+  addPromotionCode,
+  makePromotion,
+  PROMOTIONS
+} from '../../../rigs/promotion'
 import { logoutAndBack } from '../../../rigs/relogin'
 import {
+  AUTO_LOGOUT_ROW,
   chooseDefaultFiat,
   chooseDenomination,
   dragWheel,
+  isLogoutTime,
+  LOGOUT_UNITS,
   openSettingsRow,
   readSwitch,
   readValue,
@@ -37,12 +45,10 @@ import { tapFirm, whole } from '../../../rigs/tap'
 /** The rows of Settings and of its scenes, by their labels. */
 const PRIVACY = 'Privacy Settings'
 const EXCHANGE = 'Exchange Settings'
-const AUTO_LOGOUT = 'Auto Log Off After'
 const CURRENCY = 'Default Currency'
 const CONTACTS = 'Contacts Access'
 const SPAM = 'Hide spam transactions'
 const ASSETS = 'Asset Settings'
-const PROMOTIONS = 'Promotion Settings'
 const NOTIFICATIONS = 'Notifications'
 const MARKETING_ALERTS = 'Enable Marketing Alerts'
 const PRICE_ALERTS = 'Enable Price Alerts'
@@ -82,26 +88,11 @@ const WALLETS = [
 const DEFAULT_FIAT = 'iso:USD'
 const DEFAULT_AUTO_LOGOUT_S = 3600
 
-/** The units of the auto-logout row, as the app words them. */
-const UNITS = {
-  seconds: 'Second(s)',
-  minutes: 'Minute(s)',
-  hours: 'Hour(s)',
-  days: 'Day(s)'
-}
-
 /** An auto-logout time as its row on the phone shows it. */
 function autoLogoutText(seconds: number): string {
   const { value, measurement } = secondsToDisplay(seconds)
-  return `${value} ${UNITS[measurement]}`
+  return `${value} ${LOGOUT_UNITS[measurement]}`
 }
-
-/** Whether a text is an auto-logout time, and not what an iPhone names a spinner. */
-const isAutoLogout = (text: string): boolean =>
-  Object.values(UNITS).some(unit => text.endsWith(` ${unit}`))
-
-/** How long the app may take to ask for a promotion and save it, with its modal open. */
-const PROMOTION_WAIT_MS = 30000
 
 /** When a setting was read, as a failure names it. */
 type When = 'after its change' | 'after the sign-in' | 'on the new phone'
@@ -405,20 +396,25 @@ async function changeSettings(
   await goBack(ctx, 'phone')
 
   // The peer has read its start, so the row must now show another time:
-  await openSettingsRow(device, AUTO_LOGOUT)
+  await openSettingsRow(device, AUTO_LOGOUT_ROW)
   await dragWheel(device)
   await tapFirm(device, { text: '^Save$' })
   await device.waitForAnimationToEnd({})
   const settings: SceneRead = {}
   const start = autoLogoutText(DEFAULT_AUTO_LOGOUT_S)
   const changesLogout = (value: string): boolean =>
-    isAutoLogout(value) && value !== start
-  const autoLogout = await waitForValue(device, AUTO_LOGOUT, changesLogout, {
-    last: settings
-  })
+    isLogoutTime(value) && value !== start
+  const autoLogout = await waitForValue(
+    device,
+    AUTO_LOGOUT_ROW,
+    changesLogout,
+    {
+      last: settings
+    }
+  )
   if (autoLogout == null || !changesLogout(autoLogout)) {
     throw new CheckpointFailure(
-      `${AUTO_LOGOUT} still shows ${
+      `${AUTO_LOGOUT_ROW} still shows ${
         autoLogout == null ? 'no time' : `"${autoLogout}"`
       } after its wheel was turned and saved`
     )
@@ -440,25 +436,7 @@ async function changeSettings(
   await goBack(ctx, 'phone')
 
   await openSettingsRow(device, PROMOTIONS)
-  await tapFirm(device, { text: 'Add promotion code' })
-  await tapFirm(device, { id: 'textInputModal.textInput' })
-  await device.inputText({ text: code })
-  await device.pressKey({ key: 'Enter' })
-  // The modal stays open while the app asks for the promotion and saves it.
-  // Until it goes, its field shows the code, as the code's own row does after:
-  try {
-    await device.assertNotVisible({
-      id: 'textInputModal.textInput',
-      timeout: PROMOTION_WAIT_MS
-    })
-  } catch (error: unknown) {
-    if (!isCommandFailure(error)) throw error
-    throw new CheckpointFailure(
-      `The app did not take the promotion's code within ${
-        PROMOTION_WAIT_MS / 1000
-      } s: its modal is still open`
-    )
-  }
+  await addPromotionCode(ctx, code, 'phone')
   await requireText(ctx, 'after its change', 'The promotion', code)
   await goBack(ctx, 'phone')
 
@@ -541,7 +519,7 @@ async function requireSynced(
     ctx,
     when,
     [
-      [AUTO_LOGOUT, autoLogout],
+      [AUTO_LOGOUT_ROW, autoLogout],
       [CURRENCY, 'EUR']
     ],
     { clear: true, last: settings }
@@ -661,7 +639,7 @@ async function requireOnPeer(
   // auto-logout from its session, which reads that file again every 15 s:
   let found = ''
   await poll(
-    `${AUTO_LOGOUT} "${autoLogout}" on the peer`,
+    `${AUTO_LOGOUT_ROW} "${autoLogout}" on the peer`,
     async () => {
       const { autoLogoutRead, autoLogoutSeconds } = await cliOk(
         ctx,
@@ -781,6 +759,7 @@ export default defineHarness({
     'e2e/rigs/newPhone.ts',
     'e2e/rigs/permissions.ts',
     'e2e/rigs/priceAlert.ts',
+    'e2e/rigs/promotion.ts',
     'e2e/rigs/readHierarchy.ts',
     'e2e/rigs/readUntil.ts',
     'e2e/rigs/relogin.ts',
@@ -809,16 +788,10 @@ export default defineHarness({
       const account = await ctx.freshAccount()
       const walletId = await setUpAccount(ctx)
 
-      const id = Math.random().toString(36).slice(2, 10)
-      const code = `e2e-code-${id}`
-      const promotion = `e2e-promo-${id}`
+      const promotion = makePromotion(control)
       let passed = false
       try {
-        // The app adds a code only when the server knows its promotion:
-        await control.putDocs('referral_promos', [
-          { _id: promotion, messages: [], plugins: [] }
-        ])
-        await control.putDocs('referral_links', [{ _id: code, promotion }])
+        await promotion.put()
 
         const holdsLogin = {
           loginIds: { $elemMatch: { $eq: account.loginId } }
@@ -832,20 +805,13 @@ export default defineHarness({
           new Set()
         )
 
-        const changed = await changeSettings(ctx, deviceId, code)
+        const changed = await changeSettings(ctx, deviceId, promotion.code)
         await requireKept(ctx, account, changed)
         await requireOnPeer(ctx, walletId, changed)
         await requireOnNewPhone(ctx, account, changed)
         passed = true
       } finally {
-        await cleanUp(ctx, passed, [
-          async () => {
-            await control.removeDocs('referral_links', [code])
-          },
-          async () => {
-            await control.removeDocs('referral_promos', [promotion])
-          }
-        ])
+        await cleanUp(ctx, passed, promotion.remove)
       }
     }
   }

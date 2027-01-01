@@ -4,7 +4,7 @@ import {
   findInHierarchy,
   isCommandFailure
 } from '../core/device'
-import { HarnessError } from '../core/result'
+import { CheckpointFailure, HarnessError } from '../core/result'
 
 /** Fields that say how to wait or what to call an element, not which one it is. */
 const NOT_FINDING = ['timeout', 'label']
@@ -73,6 +73,24 @@ export async function tapFirm(
     )
     if (node?.bounds == null) throw error
     await tapCenter(device, { bounds: node.bounds })
+  }
+}
+
+/**
+ * `tapFirm` on a screen that no failure may quote. Mason's own words for a tap
+ * that failed list the labels it saw, and the runner saves them as the run's
+ * reason, so this names only what was to be tapped.
+ */
+export async function tapUnquoted(
+  device: EdgeDevice,
+  selector: ElementSelector,
+  what: string
+): Promise<void> {
+  try {
+    await tapFirm(device, selector)
+  } catch (error: unknown) {
+    if (!isCommandFailure(error)) throw error
+    throw new CheckpointFailure(`No tap reached ${what}`)
   }
 }
 

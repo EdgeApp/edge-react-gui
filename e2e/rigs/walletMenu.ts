@@ -22,7 +22,15 @@ import {
   samePlace,
   screenOf
 } from './readHierarchy'
-import { escapePattern, PATTERN_CHARS, tapCenter, tapFirm, whole } from './tap'
+import {
+  escapePattern,
+  PATTERN_CHARS,
+  tapCenter,
+  tapFirm,
+  tapUnquoted,
+  whole
+} from './tap'
+import { waitGone } from './waitGone'
 import { type NamedWallet, walletRowId } from './walletList'
 
 /**
@@ -85,10 +93,11 @@ const HEADER_SHARE = 0.15
 const ROW_PRESSES = 3
 /** An option every wallet's menu has. */
 const MENU_ID = 'walletListMenu.walletSettings'
-/** What lies over the foot of the wallet list. */
-const FOOTER_ID = 'WalletListScene-SearchFooter'
+/** What lies over the foot of the wallet list: its search field, for `closeSearch` too. */
+export const WALLET_LIST_SEARCH = 'WalletListScene-SearchFooter'
 const CARD_PREFIX = 'notif'
-const ROW_PREFIX = 'walletListRow.'
+/** What every wallet's row on that list has its id begin with. */
+export const ROW_PREFIX = 'walletListRow.'
 /** The button under the last wallet, once there are archived ones. */
 const RESTORE_WALLETS = 'Restore Wallets'
 /** The transaction list's button that opens the Receive scene. */
@@ -116,7 +125,9 @@ function clearBand(
   height: number
 ): { top: number; foot: number } {
   const covers = elements
-    .filter(({ id = '' }) => id === FOOTER_ID || id.startsWith(CARD_PREFIX))
+    .filter(
+      ({ id = '' }) => id === WALLET_LIST_SEARCH || id.startsWith(CARD_PREFIX)
+    )
     .flatMap(({ bounds }) => (bounds == null ? [] : [bounds.y]))
   return { top: height * HEADER_SHARE, foot: Math.min(height, ...covers) }
 }
@@ -413,7 +424,7 @@ const LIST_HEAD_ID = 'addButton'
  */
 const showsList = (elements: ReadElement[]): boolean =>
   elements.some(
-    ({ id = '' }) => id === LIST_HEAD_ID || id.startsWith(FOOTER_ID)
+    ({ id = '' }) => id === LIST_HEAD_ID || id.startsWith(WALLET_LIST_SEARCH)
   )
 /** What a failure says of a read with neither a wallet's row nor those parts. */
 const NO_LIST = 'The wallet list is not on the screen'
@@ -730,8 +741,8 @@ export async function archiveWallet(
   )
 }
 
-const LIST_SEARCH = `${FOOTER_ID}.textInput`
-const LIST_CLEAR = `${FOOTER_ID}.clearIcon`
+const LIST_SEARCH = `${WALLET_LIST_SEARCH}.textInput`
+const LIST_CLEAR = `${WALLET_LIST_SEARCH}.clearIcon`
 
 /** The ids of the wallet rows of one read, from the top, each once. */
 const idsFromTop = (elements: ReadElement[]): string[] => [
@@ -815,33 +826,225 @@ export async function findOnWalletList(
   }
 }
 
+/**
+ * How many rows from the top must be on an Android phone's screen for an order
+ * to be judged: it lists only what is there, and a short phone may cut the
+ * fourth. An iPhone lists every row.
+ */
+const ORDER_ROWS = 3
+
+/**
+ * Waits until the wallet list's rows are these wallets in this order, from the
+ * top: all of them on an iPhone, and on Android those on the screen, once it
+ * shows `ORDER_ROWS`. A row out of its place never passes.
+ */
+export async function waitForOrder(
+  ctx: EdgeE2eContext,
+  wallets: NamedWallet[],
+  role?: string
+): Promise<void> {
+  const wanted = wallets.map(({ name, code }) => walletRowId(name, code))
+  const least =
+    ctx.platform(role) === 'ios'
+      ? wanted.length
+      : Math.min(ORDER_ROWS, wanted.length)
+  let rows: string[] = []
+  const passed = await readScreen(
+    ctx.device(role),
+    screen => {
+      rows = idsFromTop(elementsIn(screen))
+      return rows.length >= least && rows.every((id, i) => id === wanted[i])
+        ? true
+        : undefined
+    },
+    { limitMs: ELEMENT_TIMEOUT_MS }
+  )
+  if (passed == null) {
+    throw new CheckpointFailure(
+      `The wallet list has the rows ${rows.join(', ')}, not ${wanted.join(
+        ', '
+      )}`
+    )
+  }
+}
+
+/**
+ * Types a search over the wallet list and waits until its rows are these
+ * wallets in this order, or none at all, then empties the field. The assets a
+ * search offers to create have rows of their own, which do not count.
+ */
+export async function searchWalletList(
+  ctx: EdgeE2eContext,
+  search: string,
+  wallets: NamedWallet[],
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  const wanted = wallets.map(({ name, code }) => walletRowId(name, code))
+  await tapFirm(device, { id: LIST_SEARCH })
+  await device.inputText({ text: search })
+  let held: string | undefined
+  let rows: string[] = []
+  const clear = await readScreen(
+    device,
+    screen => {
+      const elements = elementsIn(screen)
+      const field = elements.find(({ id }) => id === LIST_SEARCH)
+      held = field == null ? undefined : field.text ?? ''
+      rows = idsFromTop(elements)
+      const bounds = elements.find(({ id }) => id === LIST_CLEAR)?.bounds
+      return isTyped(held, search) &&
+        rows.length === wanted.length &&
+        rows.every((id, i) => id === wanted[i]) &&
+        bounds != null
+        ? { bounds }
+        : undefined
+    },
+    { limitMs: ELEMENT_TIMEOUT_MS }
+  )
+  if (clear == null) {
+    const list = (ids: string[]): string =>
+      ids.length === 0 ? 'no wallet' : ids.join(', ')
+    throw new CheckpointFailure(
+      `The wallet list, searched for "${search}", has ${list(rows)}, not ${list(
+        wanted
+      )}; ${fieldSaid(held, search)}`
+    )
+  }
+  await tapCenter(device, clear)
+}
+
+/**
+ * Leaves a search by the field's own button, whose name differs by phone: a
+ * word beside the field on an iPhone, a chevron in it on Android.
+ */
+export async function closeSearch(
+  ctx: EdgeE2eContext,
+  field: string,
+  role?: string
+): Promise<void> {
+  const button = ctx.platform(role) === 'ios' ? 'cancelButton' : 'doneButton'
+  await tapUnquoted(
+    ctx.device(role),
+    { id: `${field}.${button}` },
+    'the button that closes the search'
+  )
+  await ctx.device(role).waitForAnimationToEnd({})
+}
+
 const CLOSE_BUTTON = 'modal-close-button'
 /** What the password question says after a refusal, until something is typed. */
 const REFUSED_PASSWORD = 'Invalid Password'
 
+/** Of some elements, the one whose middle is nearest to the middle of a mark. */
+function nearestTo(marks: Bounds[], bounds: Bounds[]): Bounds | undefined {
+  let nearest: { at: Bounds; away: number } | undefined
+  for (const at of bounds) {
+    for (const mark of marks) {
+      const away = Math.abs(middle(at) - middle(mark))
+      if (nearest == null || away < nearest.away) nearest = { at, away }
+    }
+  }
+  return nearest?.at
+}
+
+/** Where the elements of a read that pass are. */
+const boundsWhere = (
+  elements: ReadElement[],
+  passes: (element: ReadElement) => boolean
+): Bounds[] =>
+  elements
+    .filter(passes)
+    .flatMap(({ bounds }) => (bounds == null ? [] : [bounds]))
+
 /**
- * The close button on the line of a modal's title. The wallet menu stays
- * open behind the modal, with a close button of its own and perhaps a row
- * with the title's words, so the button is the one whose middle is nearest
- * to the middle of such a text: a modal's own two are level.
+ * The close button on the line of a modal's title. What opened the modal stays
+ * open behind it, with a close button of its own and perhaps a row with the
+ * title's words, so the button is the one whose middle is nearest to the
+ * middle of such a text: a modal's own two are level.
  */
 function closeButtonOf(
   elements: ReadElement[],
   title: string
 ): { bounds: Bounds } | undefined {
-  const boundsWhere = (passes: (element: ReadElement) => boolean): Bounds[] =>
-    elements
-      .filter(passes)
-      .flatMap(({ bounds }) => (bounds == null ? [] : [bounds]))
-  const titles = boundsWhere(({ text }) => text === title)
-  let nearest: { bounds: Bounds; away: number } | undefined
-  for (const bounds of boundsWhere(({ id }) => id === CLOSE_BUTTON)) {
-    for (const at of titles) {
-      const away = Math.abs(middle(bounds) - middle(at))
-      if (nearest == null || away < nearest.away) nearest = { bounds, away }
-    }
+  const bounds = nearestTo(
+    boundsWhere(elements, ({ text }) => text === title),
+    boundsWhere(elements, ({ id }) => id === CLOSE_BUTTON)
+  )
+  return bounds == null ? undefined : { bounds }
+}
+
+/** Waits until `find` has an element in one place twice, and taps its middle. */
+async function tapOnceStill(
+  ctx: EdgeE2eContext,
+  what: string,
+  find: (elements: ReadElement[]) => Bounds | undefined,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  let last: Bounds | undefined
+  const bounds = await readScreen(
+    device,
+    screen => {
+      const before = last
+      last = find(elementsIn(screen))
+      return before != null && last != null && samePlace(before, last)
+        ? last
+        : undefined
+    },
+    { limitMs: ELEMENT_TIMEOUT_MS }
+  )
+  if (bounds == null) {
+    throw new CheckpointFailure(
+      `${what} ${last == null ? 'did not show' : 'never held still'}`
+    )
   }
-  return nearest
+  await tapCenter(device, { bounds })
+}
+
+/** Closes the modal with this title by its own button, whatever is open behind it. */
+export async function closeModal(
+  ctx: EdgeE2eContext,
+  title: string,
+  role?: string
+): Promise<void> {
+  await tapOnceStill(
+    ctx,
+    `The close button beside "${title}"`,
+    elements => closeButtonOf(elements, title)?.bounds,
+    role
+  )
+  await waitGone(ctx, { text: title }, role)
+  await ctx.device(role).waitForAnimationToEnd({})
+}
+
+/** The question a wallet menu's Resync asks, and its two buttons. */
+const RESYNC_TITLE = 'Resync Wallet'
+const RESYNC = 'Resync'
+const CANCEL = 'Cancel'
+
+/**
+ * Answers yes to the question whether to resync a wallet. The menu stays open
+ * behind it, and its own row says "Resync" too, so the button is the one next
+ * to "Cancel", which the menu does not have.
+ */
+export async function confirmResync(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  // An iPhone joins an icon to the label after it:
+  const named = (elements: ReadElement[], label: string): Bounds[] =>
+    boundsWhere(elements, ({ text }) => text?.split(', ').pop() === label)
+  await tapOnceStill(
+    ctx,
+    `The "${RESYNC}" button of "${RESYNC_TITLE}"`,
+    elements =>
+      elements.some(({ text }) => text?.includes(RESYNC_TITLE) === true)
+        ? nearestTo(named(elements, CANCEL), named(elements, RESYNC))
+        : undefined,
+    role
+  )
+  await waitGone(ctx, { text: RESYNC_TITLE }, role)
 }
 
 /**

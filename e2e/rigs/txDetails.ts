@@ -64,7 +64,7 @@ export async function openWalletTransactions(
 }
 
 /** The transaction rows a read lists, by their ids. */
-const txRowsIn = (screen: HierarchyNode): string[] =>
+export const txRowsIn = (screen: HierarchyNode): string[] =>
   elementsIn(screen).flatMap(({ id }) =>
     id?.startsWith(TX_ROW) === true ? [id] : []
   )

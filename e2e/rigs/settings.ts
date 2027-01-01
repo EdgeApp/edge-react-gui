@@ -33,6 +33,8 @@ const ELEMENT_WAIT_MS = 2 * ELEMENT_TIMEOUT_MS
  */
 const SAVE_WAIT_MS = 60000
 const SAVE_RETRY_MS = 1000
+/** How long a saved turn of the unit's wheel may take to show, before it counts as one that moved nothing. */
+const TURN_WAIT_MS = 20000
 /** How long a scroll's drag takes. */
 const SCROLL_MS = 600
 /** How far a list goes for such a drag, over the finger's own way: it coasts on. */
@@ -66,6 +68,32 @@ const WHEEL_DRAG_MS = 1000
 const WHEEL_TITLE = 'Set Auto Logoff time'
 /** Its button, under them. */
 const WHEEL_SAVE = 'Save'
+/** How much of the wheels' height `dragWheel` crosses unless it is told: a few rows. */
+const WHEEL_SHARE = 1 / 4
+
+/** The row of Settings that opens the modal and shows the time. */
+export const AUTO_LOGOUT_ROW = 'Auto Log Off After'
+/** The units of the right wheel, from its top, as the row words them. */
+export const LOGOUT_UNITS = {
+  seconds: 'Second(s)',
+  minutes: 'Minute(s)',
+  hours: 'Hour(s)',
+  days: 'Day(s)'
+}
+const UNIT_ROWS = Object.values(LOGOUT_UNITS)
+/** Which row of the unit's wheel a time is in, or -1 for a text that is no time. */
+const unitRowOf = (text: string | undefined): number =>
+  UNIT_ROWS.findIndex(unit => text?.endsWith(` ${unit}`) === true)
+/** Whether a text is an auto-logout time, and not what an iPhone names a spinner. */
+export const isLogoutTime = (text: string): boolean => unitRowOf(text) >= 0
+/**
+ * How many times the unit's wheel is turned at most, how far the first turn
+ * goes, and what a turn that moved nothing, or went too far, makes of the next.
+ */
+const UNIT_TURNS = 8
+const UNIT_SHARE = 1 / 7
+const LONGER_TURN = 1.4
+const SHORTER_TURN = 0.6
 
 /** The bounds of every element that passes, depth first. */
 function boundsOf(
@@ -401,14 +429,15 @@ export async function readValue(
 
 /**
  * Reads the row with this label until its value passes, for a change the row
- * shows only once the app has saved it. Answers the last value it showed, for
- * the caller to judge, or undefined while it showed none, or more than one.
+ * shows only once the app has saved it, for `waitMs` or for as long as a save
+ * may take. Answers the last value it showed, for the caller to judge, or
+ * undefined while it showed none, or more than one.
  */
 export async function waitForValue(
   device: EdgeDevice,
   label: string,
   passes: (value: string) => boolean,
-  options: RowOptions = {}
+  { waitMs = SAVE_WAIT_MS, ...options }: RowOptions & { waitMs?: number } = {}
 ): Promise<string | undefined> {
   const last = options.last ?? {}
   const valueIn = (row: Parameters<typeof valuesOf>[0]): string | undefined => {
@@ -424,7 +453,7 @@ export async function waitForValue(
   if (value != null && passes(value)) return value
   last.tree = await readUntil(
     device,
-    SAVE_WAIT_MS,
+    waitMs,
     tree => {
       const bounds = labelIn(tree, label, width)
       value =
@@ -461,13 +490,25 @@ export async function showsText(
   return last.tree != null
 }
 
+export interface WheelTurn {
+  /** The number's wheel, on the left, or the unit's, on the right. */
+  wheel?: 'number' | 'unit'
+  /** Which way the finger goes: `UP` turns to the rows further down. */
+  direction?: 'UP' | 'DOWN'
+  /** How much of the wheels' height the finger crosses. */
+  share?: number
+}
+
 /**
- * Turns the number wheel of the auto-logout modal a few rows on, by a drag
- * up its middle. The wheel is drawn, with no text on Android, so the drag is
- * placed by what is around it: the left half of the modal, between its title
- * and its Save button.
+ * Turns a wheel of the auto-logout modal, the number's a few rows on unless it
+ * is told otherwise, by a drag along its middle. The wheels are drawn, with no
+ * text on Android, so the drag is placed by what is around them: the left or
+ * the right half of the modal, between its title and its Save button.
  */
-export async function dragWheel(device: EdgeDevice): Promise<void> {
+export async function dragWheel(
+  device: EdgeDevice,
+  { wheel = 'number', direction = 'UP', share = WHEEL_SHARE }: WheelTurn = {}
+): Promise<void> {
   const { width } = await screenOf(device)
   const tree = await hierarchyWith(
     device,
@@ -483,14 +524,65 @@ export async function dragWheel(device: EdgeDevice): Promise<void> {
   }
   const top = title.y + title.height
   const center = (top + save.y) / 2
-  const half = (save.y - top) / 8
-  const x = Math.round(width / 4)
+  const half = ((save.y - top) * share * (direction === 'UP' ? 1 : -1)) / 2
+  const x = Math.round(wheel === 'number' ? width / 4 : (3 * width) / 4)
   await device.swipe({
     start: `${x}, ${Math.round(center + half)}`,
     end: `${x}, ${Math.round(center - half)}`,
     duration: WHEEL_DRAG_MS
   })
   await device.waitForAnimationToEnd({ timeout: SETTLE_MS })
+}
+
+/**
+ * On Settings, chooses the unit of the auto-logout time, its number staying as
+ * it is, and answers the row's text. No phone says how high a wheel's row is,
+ * and Android's wheels say nothing at all, so each turn is saved and read from
+ * the row, and the next one goes the way that is left, further after a turn
+ * that moved nothing and less far after one that went past. The row keeps the
+ * old time until the new one is saved, and takes no tap before then.
+ */
+export async function chooseLogoutUnit(
+  device: EdgeDevice,
+  unit: keyof typeof LOGOUT_UNITS
+): Promise<string> {
+  const wanted = UNIT_ROWS.indexOf(LOGOUT_UNITS[unit])
+  let shown = await waitForValue(device, AUTO_LOGOUT_ROW, isLogoutTime)
+  let share = UNIT_SHARE
+  let turns = 0
+  for (; turns < UNIT_TURNS; ++turns) {
+    const place = unitRowOf(shown)
+    if (shown == null || place < 0) break
+    if (place === wanted) return shown
+    await openSettingsRow(device, AUTO_LOGOUT_ROW)
+    await dragWheel(device, {
+      wheel: 'unit',
+      direction: place < wanted ? 'UP' : 'DOWN',
+      share
+    })
+    await tapFirm(device, { text: `^${WHEEL_SAVE}$` })
+    await device.waitForAnimationToEnd({ timeout: SETTLE_MS })
+    const before = shown
+    shown = await waitForValue(
+      device,
+      AUTO_LOGOUT_ROW,
+      value => isLogoutTime(value) && value !== before,
+      { waitMs: TURN_WAIT_MS }
+    )
+    // A row that is still saving may show no time at all:
+    if (shown == null || !isLogoutTime(shown)) {
+      shown = await waitForValue(device, AUTO_LOGOUT_ROW, isLogoutTime)
+    }
+    const now = unitRowOf(shown)
+    if (now === place) share *= LONGER_TURN
+    else if (now < wanted !== place < wanted) share *= SHORTER_TURN
+  }
+  if (shown != null && unitRowOf(shown) === wanted) return shown
+  throw new CheckpointFailure(
+    `${AUTO_LOGOUT_ROW} shows ${
+      shown == null ? 'no time' : `"${shown}"`
+    } after ${turns} turns of its wheel, not a time in "${LOGOUT_UNITS[unit]}"`
+  )
 }
 
 /**

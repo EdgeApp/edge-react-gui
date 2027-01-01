@@ -44,6 +44,11 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
 | `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `stack/`                        | the control server, copied onto every stack                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
+More of `rigs/`: `background` (a stay on the phone's home screen),
+`hiddenBalances`, `walletSort`, `txSearch`, `language` (the app in another
+language for one launch, on an iPhone), `aiCheck`, `survey`, `statusCard`,
+`developer` and `promotion`.
+
 ## Writing a spec
 
 `tests/<category>/<feature>/<behaviour>.e2e.ts` default-exports

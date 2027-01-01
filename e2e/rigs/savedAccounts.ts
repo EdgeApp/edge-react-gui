@@ -14,6 +14,7 @@ import {
   typeSignIn,
   USERNAME_INPUT
 } from './login'
+import { dismissSurvey } from './modals'
 import { noBounds, notInHierarchy, tapCenter, tapFirm } from './tap'
 import { waitGone } from './waitGone'
 
@@ -61,14 +62,17 @@ export async function relaunchToPin(
 
 /**
  * How long a tapped tab must stay open before its choice is surely on disk:
- * the app writes it 3 s after the tap (`SAVE_DEFAULT_SCREEN_DELAY`).
+ * the app writes it 3 s after the tap (`SAVE_DEFAULT_SCREEN_DELAY`). What the
+ * app writes at once, such as that a card was dismissed, has as long, so this
+ * must not shrink with that delay alone.
  */
 export const SCENE_SAVE_MS = 5000
 
 /**
  * Keeps the app open until the tab just tapped is saved as the one the next
  * login opens; killed before then, the app loses it. It looks at the scene
- * again and again, so it also fails when `shown` goes away.
+ * again and again, so it also fails when `shown` goes away. It serves for a
+ * card's dismissal too, which the app starts to write at once.
  */
 export async function outlastSceneSave(
   ctx: EdgeE2eContext,
@@ -112,6 +116,33 @@ export async function requireNoBiometrics(
       `The phone has an enrolled face or fingerprint: its PIN login shows "${offered}"`
     )
   }
+}
+
+/** An account that signs in by PIN. */
+interface PinAccount {
+  username: string
+  pin: string
+}
+
+/** Starts the app anew and signs the account in by its PIN. */
+export async function relaunchByPin(
+  ctx: EdgeE2eContext,
+  { username, pin }: PinAccount,
+  role?: string
+): Promise<void> {
+  await relaunchToPin(ctx, username, role)
+  await requireNoBiometrics(ctx, role)
+  await typePin(ctx, pin, role)
+}
+
+/** The same at an install's second login, where an iPhone shows the survey. */
+export async function relaunchPastSurvey(
+  ctx: EdgeE2eContext,
+  account: PinAccount,
+  role?: string
+): Promise<void> {
+  await relaunchByPin(ctx, account, role)
+  await dismissSurvey(ctx, role)
 }
 
 /** From the PIN login screen, opens the password sign-in scene. */

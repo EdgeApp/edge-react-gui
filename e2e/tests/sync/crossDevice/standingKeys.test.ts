@@ -187,6 +187,10 @@ async function run(opts: Options = {}): Promise<WalletRun> {
 }
 
 describe('sync/crossDevice/standingKeys#txMetadata', () => {
+  it('has Mason save nothing of a step that fails', () => {
+    expect(spec.showsKeys).toBe(true)
+  })
+
   it('passes when the metadata crosses both ways', async () => {
     const result = await run()
     expect(result.error).toBeUndefined()

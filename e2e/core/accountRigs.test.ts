@@ -39,6 +39,8 @@ import {
   openPinUsers,
   otherPin,
   outlastSceneSave,
+  relaunchByPin,
+  relaunchPastSurvey,
   relaunchToPin,
   requireNoBiometrics,
   SCENE_SAVE_MS,
@@ -114,6 +116,42 @@ describe('relaunchToPin', () => {
       'assertVisible Exit PIN',
       'assertVisible ann'
     ])
+  })
+})
+
+describe('relaunchByPin and relaunchPastSurvey', () => {
+  const steps = [
+    `killApp ${APP}`,
+    `launchApp ${APP}`,
+    'assertVisible Exit PIN',
+    'assertVisible ann',
+    'waitForAnimationToEnd',
+    'hierarchy',
+    'tapOn ^3$',
+    'tapOn ^6$'
+  ]
+  const ann = { username: 'ann', pin: '36' }
+  const atPin = (...more: string[]): FakeDevice =>
+    makeFakeDevice({ screen: ['Exit PIN', 'ann', '^3$', '^6$', ...more] })
+
+  it('start the app anew, look for biometrics and type the PIN', async () => {
+    const device = atPin()
+    await relaunchByPin(contextOf(device), ann, 'phone')
+    expect(device.steps()).toEqual(steps)
+  })
+
+  it('dismiss the survey last, at the second login', async () => {
+    const device = atPin('Dismiss')
+    await relaunchPastSurvey(contextOf(device), ann, 'phone')
+    expect(device.steps()).toEqual([...steps, 'tapOn Dismiss'])
+  })
+
+  it('type no PIN on a phone with an enrolled face', async () => {
+    const device = atPin('Use Face ID')
+    await expect(
+      relaunchPastSurvey(contextOf(device), ann)
+    ).rejects.toBeInstanceOf(BlockedError)
+    expect(taps(device)).toEqual([])
   })
 })
 
