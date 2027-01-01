@@ -2364,6 +2364,208 @@
       "file": "e2e/tests/wallets/create/allTypes.e2e.ts"
     },
     {
+      "id": "wallets/database/cliAgrees#bitcoin",
+      "title": "The CLI queries the same transactions a phone lists",
+      "kind": "e2e",
+      "covers": [
+        "src/cli/engine/routes/accountTransactions.ts",
+        "src/components/scenes/TransactionListScene.tsx",
+        "src/hooks/useTransactionList.ts",
+        "e2e/rigs/database.ts",
+        "e2e/rigs/edgeCli.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 9,
+      "spec": "wallets/database/cliAgrees",
+      "file": "e2e/tests/wallets/database/cliAgrees.e2e.ts"
+    },
+    {
+      "id": "wallets/database/cliAgrees#zksync",
+      "title": "The CLI queries the same transactions a phone lists",
+      "kind": "e2e",
+      "covers": [
+        "src/cli/engine/routes/accountTransactions.ts",
+        "src/components/scenes/TransactionListScene.tsx",
+        "src/hooks/useTransactionList.ts",
+        "e2e/rigs/database.ts",
+        "e2e/rigs/edgeCli.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 9,
+      "spec": "wallets/database/cliAgrees",
+      "file": "e2e/tests/wallets/database/cliAgrees.e2e.ts"
+    },
+    {
+      "id": "wallets/database/history#bitcoin",
+      "title": "A wallet's history and notes survive a relaunch, a search and a resync",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/E2eDatabaseActions.ts",
+        "src/actions/ResyncWalletModalActions.tsx",
+        "src/components/scenes/TransactionListScene.tsx",
+        "src/components/scenes/WalletDetailsScene.tsx",
+        "src/components/themed/SearchFooter.tsx",
+        "src/hooks/useTransactionList.ts",
+        "e2e/rigs/database.ts",
+        "e2e/rigs/txDetails.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "spec": "wallets/database/history",
+      "file": "e2e/tests/wallets/database/history.e2e.ts"
+    },
+    {
+      "id": "wallets/database/history#zksync",
+      "title": "A wallet's history and notes survive a relaunch, a search and a resync",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/E2eDatabaseActions.ts",
+        "src/actions/ResyncWalletModalActions.tsx",
+        "src/components/scenes/TransactionListScene.tsx",
+        "src/components/scenes/WalletDetailsScene.tsx",
+        "src/components/themed/SearchFooter.tsx",
+        "src/hooks/useTransactionList.ts",
+        "e2e/rigs/database.ts",
+        "e2e/rigs/txDetails.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "spec": "wallets/database/history",
+      "file": "e2e/tests/wallets/database/history.e2e.ts"
+    },
+    {
       "id": "wallets/import/privateKey#nonPrivacy",
       "title": "A private key imports into every kind of chain that takes one",
       "kind": "e2e",
