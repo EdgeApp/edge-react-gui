@@ -1193,6 +1193,7 @@ export async function runTest(
     for (const { role: roleName, device } of leased) {
       const ctx = {
         ...appsCtx,
+        pictureDir: runDir,
         onStep: (next: AppPhase) => {
           setPhase(next, roleName, device.device.id)
         }

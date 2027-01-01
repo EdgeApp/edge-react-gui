@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -21,6 +22,7 @@ import {
   chooserTree,
   hideKeys,
   installBuild,
+  LINK_PICTURE,
   localBuild,
   otherEdgeApp,
   pickChooserApp,
@@ -1061,5 +1063,47 @@ describe('apps', () => {
       fake.devices.commands.filter(row => row.name === 'openLink').length,
       STACK_LINK_TRIES
     )
+  })
+
+  it('saves the screen once the link has failed for good, unless the run captures nothing', async () => {
+    for (const [noCaptures, lost, want] of [
+      [false, false, 'the screen after the link: '],
+      [false, true, 'no picture of the screen: '],
+      [true, false, undefined]
+    ] as const) {
+      const { ctx, fake, devices, lines } = await setup()
+      await devices.lease(IOS, { ttlSec: 60, label: 'l' })
+      await installBuild(
+        ctx,
+        IOS,
+        await localBuild(ctx, { id: 41, platform: 'ios' }),
+        IOS_APP
+      )
+      fake.devices.visible = () => false
+      const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-link-'))
+      const pictureDir = lost ? join(dir, 'gone') : dir
+      // The link's own error comes out, whatever became of the picture:
+      await assert.rejects(
+        pointAtStack(
+          { ...ctx, noCaptures, pictureDir },
+          {
+            deviceId: IOS,
+            platform: 'ios',
+            appId: 'co.edgesecure.app',
+            stackName: 'p07'
+          }
+        ),
+        /Element not found: Test stack set/
+      )
+      const file = join(pictureDir, LINK_PICTURE)
+      assert.equal(existsSync(file), !noCaptures && !lost)
+      if (existsSync(file))
+        assert.deepEqual(readFileSync(file), fake.devices.screenshotPng)
+      const said = lines.filter(line =>
+        / (screen after|picture of) /.test(line)
+      )
+      assert.equal(said.length, want == null ? 0 : 1, lines.join('\n'))
+      if (want != null) assert.ok(said[0].includes(want), said[0])
+    }
   })
 })

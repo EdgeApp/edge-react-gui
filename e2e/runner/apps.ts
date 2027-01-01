@@ -31,14 +31,21 @@
 //   6. a wait for "Test stack set", opening the link again up to
 //      STACK_LINK_TRIES times. A "Test stack not set" answer (the app still
 //      holds a login after clearState) stops the run at once as a harness
-//      error, without another try;
+//      error, without another try. After the last try the phone's screen is
+//      saved in the run's directory (`LINK_PICTURE`);
 //   7. `killApp`, then `launchApp`. A failed kill or launch is tried once
 //      more, as a new call with a new request id, after a detach and a
 //      re-attach.
 //
 // `onStep` hears each phase as it begins, for the run's `setupFailed`.
 
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 
 import { type EdgeDevice, masonCodeOf } from '../core/device'
@@ -65,6 +72,8 @@ export interface AppsContext {
   /** No attach captures anything, as `NO_CAPTURES` says. */
   noCaptures?: boolean
   onStep?: (phase: AppPhase) => void
+  /** Where the picture of a phone the stack link failed on goes: the run's directory. */
+  pictureDir?: string
   /** Waits between looks for Android's chooser (tests pass a fake). */
   sleep?: (ms: number) => Promise<void>
   /** The build directory lock's options (tests pass fakes). */
@@ -622,6 +631,30 @@ export async function putPhoneBack(
   }
 }
 
+/** The picture's file in `pictureDir`. */
+export const LINK_PICTURE = 'stack-link-failed.png'
+
+/**
+ * Saves what the phone shows when the stack link never took, since the error
+ * says only what is not there. The link's own error matters more, so a picture
+ * that cannot be taken or saved is only said. A run that must capture nothing
+ * gets none.
+ */
+async function saveLinkPicture(
+  ctx: AppsContext,
+  deviceId: string,
+  device: EdgeDevice
+): Promise<void> {
+  if (ctx.pictureDir == null || ctx.noCaptures === true) return
+  const file = join(ctx.pictureDir, LINK_PICTURE)
+  try {
+    writeFileSync(file, await device.screenshot(), { mode: 0o600 })
+    ctx.say(`${deviceId}: the screen after the link: ${file}`)
+  } catch (error) {
+    ctx.say(`${deviceId}: no picture of the screen: ${messageOf(error)}`)
+  }
+}
+
 /**
  * Attaches the installed app and points it at the stack: clearState, the
  * stack link, the wait for "Test stack set" (up to STACK_LINK_TRIES links; a
@@ -667,7 +700,10 @@ export async function pointAtStack(
         throw new HarnessFault(
           `${appId} on ${deviceId} refused the stack link ("${STACK_REFUSED}"): it still holds a logged-in account or a saved login after clearState`
         )
-      if (tries >= STACK_LINK_TRIES) throw error
+      if (tries >= STACK_LINK_TRIES) {
+        await saveLinkPicture(ctx, deviceId, device)
+        throw error
+      }
       ctx.say(
         `${deviceId}: no "${STACK_SET}" after the link (try ${tries} of ${STACK_LINK_TRIES}); opening it again in ${
           STACK_LINK_RETRY_MS / 1000
