@@ -1303,7 +1303,6 @@
   "wallet_list_sort_lowest": "Sort by lowest value",
   "select_fio_address_address_from": "Send from FIO Crypto Handle",
   "select_fio_address_address_memo": "FIO Memo",
-  "select_fio_address_address_memo_error": "FIO Memo Error",
   "loan_action_add_collateral": "Add Collateral",
   "loan_action_close_loan": "Close Loan",
   "loan_action_program_running": "Loan operations in progress, please wait.",
