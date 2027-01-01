@@ -319,6 +319,17 @@
         "wallets/database/damaged#header",
         "wallets/database/damaged#pages"
       ]
+    },
+    {
+      "id": "LANE51",
+      "name": "database-upgrade",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/database/upgrade#bitcoin",
+        "wallets/database/upgrade#zksync"
+      ]
     }
   ]
 }

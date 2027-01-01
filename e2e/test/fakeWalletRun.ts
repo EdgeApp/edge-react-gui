@@ -202,6 +202,10 @@ export async function runWalletSpec(
         )
       }
     },
+    installOver: async (name: string) => {
+      steps.push(`install ${name}`)
+      return { name, commit: '', id: '1', buildNumber: '1' }
+    },
     log: (line: string) => logs.push(line),
     checkpoint: async (
       id: string,
