@@ -63,7 +63,7 @@ Goals:
 Non-goals:
 
 - **Token detection from a pasted address.** A pasted address picks a chain and the payout defaults to that chain's coin. An address has the same format for every asset on its chain, so a token payout is picked by hand, see [What the recipient receives](#what-the-recipient-receives).
-- **Max spend in swap-send mode.** The plain-mode max flow is untouched; a swap-send max through the plugins' `getMaxSwappable` is deferred, see [Phase history](#10-phase-history).
+- **A Max button in swap-send mode.** Max is pressed in the plain send. A max that is still standing when the send becomes a swap is sized by the provider, see [Linked amounts](#linked-amounts).
 - **Multiple recipients with swap-send.** Gated off in both directions, see [Multi-recipient gating](#multi-recipient-gating).
 - **Telling two [EVM](#evm) chains apart from a bare address.** Physically impossible from the address alone; see [Decision: ask the user when the address format is ambiguous](#ask-the-user-when-the-address-format-is-ambiguous).
 
@@ -454,7 +454,13 @@ Every send-to-address quote goes through these options, stealth toggle on or off
 
 "You send" and "Recipient gets" are linked through one piece of state, `guaranteedSide`. The edited side is guaranteed and the other tracks the live quote as an estimate. Each row says which it is in its own title rather than under the amount: `You send (Guaranteed)` with the state word in green, `Recipient gets (Estimated)` with it in warning orange, so the amount is the last thing on the row and the pair reads as one line each. The estimated side keeps the `~` prefix on its number. `EdgeRow` renders the word from a `titleState` node, which is how a row tints part of its header without rebuilding the shared header style. Editing "Recipient gets" issues `quoteFor: 'to'`, a reverse quote.
 
-Both amounts are entered through the standard crypto/fiat flip input (`FlipInputModal2`), committed on close so quotes still fire per commit rather than per keystroke; a zero or untouched amount is a dismissal. Max is hidden because max spend is not offered in swap-send mode. The destination side has no wallet, so its modal borrows the user's own wallet on the destination chain for denominations and rates (with a plain text modal as the fallback when no such wallet exists); the borrowed wallet's balance row reads as that wallet's balance, which is cosmetic noise accepted for reusing the standard modal.
+Both amounts are entered through the standard crypto/fiat flip input (`FlipInputModal2`), committed on close so quotes still fire per commit rather than per keystroke; a zero or untouched amount is a dismissal. The modal hides Max in swap-send mode. The destination side has no wallet, so its modal borrows the user's own wallet on the destination chain for denominations and rates (with a plain text modal as the fallback when no such wallet exists); the borrowed wallet's balance row reads as that wallet's balance, which is cosmetic noise accepted for reusing the standard modal.
+
+A max set in the plain send stays a max when Stealth or a recipient on another chain turns the send into a swap. It is quoted with `quoteFor: 'max'`, because the Houdini deposit can cost more in network fees than the plain send the max was sized for. The send amount then shows what the quote asks for, without costing another request. Three rules follow:
+
+- The local USD minimum check is skipped for a max, since the provider sizes the amount and names its own minimum.
+- The provider sizes a max with a transaction to the wallet's own address. Stellar refuses those and sizes the max as zero, which comes back as a below-minimum error. When the plain send's max clears that minimum, it is quoted as an exact send amount instead. If that fails too, the first error is shown.
+- An amount typed on either side, or stated by a scanned address, replaces the max. A new wallet on the same asset, or an address with no amount, keeps it and has it calculated again, and Stealth waits for the result.
 
 Both sides open on **fiat**. That is what the Exchange scene's two inputs and the plain send both do, so opening on crypto made this scene the only amount entry in the app that did not; it is also the denomination the decision is actually made in here, since the provider states its floors in USD and a cross-asset pair has no common crypto unit to compare its two sides in. The one entry still denominated in crypto is the no-destination-wallet fallback: a plain text modal has no rate to price against, and the account holding no wallet on the destination chain is exactly the case where no rate is guaranteed to be loaded. `FlipInputModalResult` does not report which side the user finished on, so nothing remembers a per-session preference; the Exchange scene does not either, and one fixed opening denomination beats two divergent memories.
 
@@ -1075,7 +1081,7 @@ Not our work, tracked so it is not rediscovered:
 |---|---|---|
 | Token destinations | Reversed, now shipped | Houdini's token catalogue is served by the info server and matched by contract address. See [Destination assets are route-derived](#destination-assets-are-route-derived). |
 | Token detection from a pasted address | Deferred | An address has one format for every asset on its chain, so it cannot name a token. A token payout is picked by hand. |
-| Max spend in swap-send mode | Deferred | Needs the plugins' `getMaxSwappable`; plain-mode max is unaffected. |
+| Max button in swap-send mode | Deferred | A max carried in from the plain send is quoted as one. See [Linked amounts](#linked-amounts). |
 | Dynamic chain metadata from the API | Deferred | Requires chain metadata through the swap plugin surface; the snapshot is dated in the module. Constrained further by the no-probing rule: a refresh would have to be a single cold fetch, never a loop. |
 | `SwapDetailsCard` on a stealth send's tx detail | Reversed, now shipped | The card did not need a payout wallet, only the payout asset's currency config, which the saved action already carries. See [Transaction identity](#transaction-identity). |
 | PIN spending limits on stealth sends | Reversed, now shipped | The original reasoning compared this to a swap. It is a send. See [Gate swap-send behind the PIN spending limit](#gate-swap-send-behind-the-pin-spending-limit). |

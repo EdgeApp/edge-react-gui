@@ -9,16 +9,18 @@ import {
   jest
 } from '@jest/globals'
 import { act, fireEvent, render } from '@testing-library/react-native'
-import type {
-  EdgeAccount,
-  EdgeContext,
-  EdgeCurrencyEngine,
-  EdgeCurrencyPlugin,
-  EdgeCurrencyWallet,
-  EdgeSwapRequest
+import {
+  type EdgeAccount,
+  type EdgeContext,
+  type EdgeCurrencyEngine,
+  type EdgeCurrencyPlugin,
+  type EdgeCurrencyWallet,
+  type EdgeSwapRequest,
+  InsufficientFundsError,
+  SwapBelowLimitError
 } from 'edge-core-js'
 import * as React from 'react'
-import { TextInput } from 'react-native'
+import { Text, TextInput } from 'react-native'
 import { useDispatch } from 'react-redux'
 
 import { asExchangeInfo } from '../../actions/ExchangeInfoActions'
@@ -71,6 +73,12 @@ const houdiniChains = asHoudiniChains({
 
 /** Every quote request the provider received: */
 const requests: EdgeSwapRequest[] = []
+
+/** What the provider asks for a max, or the error it gives: */
+let maxAnswer: string | Error = '100000000'
+
+/** The error the provider gives for an exact send amount: */
+let fromError: Error | undefined
 
 /** The provider answers each request once this settles: */
 let quoteGate: Promise<void> = Promise.resolve()
@@ -148,12 +156,20 @@ const slowBtcPlugin: EdgeCurrencyPlugin = {
 const fakeHoudiniPlugin = makeFakeHoudiniPlugin(async request => {
   requests.push(request)
   await quoteGate
+  if (request.quoteFor === 'max' && typeof maxAnswer !== 'string') {
+    throw maxAnswer
+  }
+  if (request.quoteFor === 'from' && fromError != null) throw fromError
   return {
     swapInfo: fakeHoudiniPlugin.swapInfo,
     request,
     isEstimate: false,
     fromNativeAmount:
-      request.quoteFor === 'from' ? request.nativeAmount : '100000000',
+      request.quoteFor === 'from'
+        ? request.nativeAmount
+        : request.quoteFor === 'max'
+        ? String(maxAnswer)
+        : '100000000',
     toNativeAmount:
       request.quoteFor === 'to' ? request.nativeAmount : '20000000000000000000',
     networkFee: { currencyCode: 'BTC', nativeAmount: '1000', tokenId: null },
@@ -252,12 +268,15 @@ interface PlainSend {
   openAmount: () => Promise<OpenAmountModal>
   /** Types into the spending limit's PIN row. */
   typePin: (pin: string) => Promise<void>
+  /** The "You send" amount of a swap, as its row words it. */
+  swapSendText: () => string
   hasQuote: () => boolean
   isStealthOn: () => boolean
   toggleStealth: () => Promise<void>
   sendAmount: () => string
   hasPinRow: () => boolean
   hasError: () => boolean
+  errorText: () => string
   unmount: () => void
 }
 
@@ -282,6 +301,8 @@ describe('SendScene2 swap quotes', () => {
     for (const wallet of [btcWallet, otherBtcWallet]) {
       setMaxSpendable(wallet, undefined)
     }
+    maxAnswer = '100000000'
+    fromError = undefined
     sourceWallet = ethWallet
     recipientAmount = '12'
     amountModals.length = 0
@@ -827,6 +848,17 @@ describe('SendScene2 swap quotes', () => {
         })
         await settle()
       },
+      swapSendText: () => {
+        const row = rendered
+          .UNSAFE_getAllByType(EdgeRow)
+          .find(({ props }) => props.title === lstrings.stealth_you_send)
+        if (row == null) return ''
+        return row
+          .findAllByType(Text)
+          .flatMap(text => text.props.children)
+          .filter(child => typeof child === 'string')
+          .join(' ')
+      },
       // A plain send shows its fee in the same row, so the swap's own row has
       // to be there too:
       hasQuote: () => {
@@ -845,6 +877,8 @@ describe('SendScene2 swap quotes', () => {
           .UNSAFE_getAllByType(EdgeRow)
           .some(row => row.props.title === lstrings.four_digit_pin),
       hasError: () => rendered.UNSAFE_queryAllByType(ErrorCard).length > 0,
+      errorText: () =>
+        String(rendered.UNSAFE_getByType(ErrorCard).props.error?.message),
       unmount: () => {
         rendered.unmount()
       }
@@ -880,9 +914,8 @@ describe('SendScene2 swap quotes', () => {
       await settleUntil(() => requests.length > 0)
       await settle(300)
       expect(scene.isStealthOn()).toBe(true)
-      expect(requests.map(request => request.nativeAmount)).toEqual([
-        BTC_BALANCE
-      ])
+      expect(requests.map(request => request.quoteFor)).toEqual(['max'])
+      expect(scene.swapSendText()).toContain('1 BTC')
       scene.unmount()
     }
   )
@@ -902,7 +935,7 @@ describe('SendScene2 swap quotes', () => {
     release()
     await settleUntil(() => requests.length > 0)
     await settle(300)
-    expect(requests.map(request => request.nativeAmount)).toEqual([BTC_BALANCE])
+    expect(requests.map(request => request.quoteFor)).toEqual(['max'])
     scene.unmount()
   })
 
@@ -1137,6 +1170,52 @@ describe('SendScene2 swap quotes', () => {
     }
   )
 
+  it('keeps the quote of a max the provider sizes under the private minimum', async () => {
+    maxAnswer = SMALL_MAX
+    const scene = await renderPlainSend()
+    const modal = await scene.openAmount()
+    await modal.pressMax()
+    await settleUntil(() => scene.hasQuote())
+    await settle(300)
+    expect(requests.length).toBe(1)
+    expect(scene.hasQuote()).toBe(true)
+    expect(scene.hasError()).toBe(false)
+    expect(scene.isStealthOn()).toBe(true)
+    expect(scene.swapSendText()).toContain('0.001 BTC')
+    scene.unmount()
+  })
+
+  // Stellar refuses to send to its own address, which is how the provider
+  // sizes a max, so the sized max is nothing:
+  it('quotes the max of the plain send when the wallet cannot size a swap', async () => {
+    maxAnswer = new SwapBelowLimitError(fakeHoudiniPlugin.swapInfo, '200000')
+    const scene = await renderPlainSend()
+    const modal = await scene.openAmount()
+    await modal.pressMax()
+    await settleUntil(() => scene.hasQuote())
+    await settle(300)
+    expect(requests).toMatchObject([
+      { quoteFor: 'max' },
+      { quoteFor: 'from', nativeAmount: BTC_BALANCE }
+    ])
+    expect(scene.hasQuote()).toBe(true)
+    expect(scene.hasError()).toBe(false)
+    scene.unmount()
+  })
+
+  it('shows the minimum when fees take both max amounts under it', async () => {
+    maxAnswer = new SwapBelowLimitError(fakeHoudiniPlugin.swapInfo, BTC_BALANCE)
+    fromError = new InsufficientFundsError({ tokenId: null })
+    const scene = await renderPlainSend()
+    const modal = await scene.openAmount()
+    await modal.pressMax()
+    await settleUntil(() => scene.hasError())
+    await settle()
+    expect(requests.length).toBe(2)
+    expect(scene.errorText()).toContain('1.3 BTC')
+    scene.unmount()
+  })
+
   it('waits for the max of a newly picked wallet before Stealth arms', async () => {
     const scene = await renderPlainSend()
     const modal = await scene.openAmount()
@@ -1158,7 +1237,7 @@ describe('SendScene2 swap quotes', () => {
     await settle(300)
     expect(scene.isStealthOn()).toBe(true)
     expect(requests.length).toBe(2)
-    expect(requests[1].nativeAmount).toBe('90000000')
+    expect(requests[1].quoteFor).toBe('max')
     expect(requests[1].fromWallet.id).toBe(otherBtcWallet?.id)
     scene.unmount()
   })

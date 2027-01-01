@@ -101,6 +101,7 @@ import {
   getWalletSwitchMemoCarry,
   getWalletSwitchReset,
   HOUDINI_MIN_USD,
+  isMaxSizingError,
   isOwnChainAddressText,
   isReceiveSideGuaranteed,
   keepEnteredAmount,
@@ -683,6 +684,13 @@ const SendComponent: React.FC<Props> = props => {
     destCurrencyConfig == null ? tokenId : destTokenId
   )
 
+  /**
+   * The send amount came from Max. The provider sizes it in a swap-send, since
+   * its deposit can cost more in fees than the plain send Max was sized for.
+   */
+  const isMaxSwap =
+    swapSendActive && maxSpendSetter === 0 && guaranteedSide === 'send'
+
   /** What Houdini serves for the source asset, or `undefined` for nothing. */
   const sourceAssetSupport = getHoudiniAssetSupport({
     asset: { pluginId, tokenId },
@@ -829,7 +837,8 @@ const SendComponent: React.FC<Props> = props => {
         toAddress: spendInfo.spendTargets[0].publicAddress ?? '',
         walletAddresses: recipientWalletAddresses,
         nativeAmount: spendInfo.spendTargets[0].nativeAmount ?? '0',
-        guaranteedSide
+        guaranteedSide,
+        isMax: isMaxSwap
       }),
       fromDenomination: cryptoDisplayDenomination,
       toDenomination: destDisplayDenom,
@@ -906,7 +915,7 @@ const SendComponent: React.FC<Props> = props => {
           : lstrings.stealth_self_private_unsupported_1s,
         currencyCode
       )
-    : belowPrivateFloor
+    : belowPrivateFloor && !(stealth && isMaxSwap)
     ? sprintf(
         lstrings.stealth_below_private_minimum_1s,
         formatUsdFloor(HOUDINI_MIN_USD.private)
@@ -915,8 +924,13 @@ const SendComponent: React.FC<Props> = props => {
     ? lstrings.stealth_route_unavailable_info
     : undefined
 
-  /** The floor this send must clear for the route it would actually take. */
-  const belowActiveFloor = stealth ? belowPrivateFloor : belowStandardFloor
+  /**
+   * Whether the send is under the floor for the route it would actually take.
+   * A max has no amount to check before the provider sizes it, and the
+   * provider names its own minimum when the wallet holds too little.
+   */
+  const belowActiveFloor =
+    !isMaxSwap && (stealth ? belowPrivateFloor : belowStandardFloor)
 
   const updatePendingTxState = React.useCallback(async (): Promise<void> => {
     if (coreWallet == null || !isEvmWallet(coreWallet)) {
@@ -2391,7 +2405,8 @@ const SendComponent: React.FC<Props> = props => {
   // input. The modal resolves its final amounts on close; an untouched or
   // zero amount is a dismissal, matching the old text-modal semantics, so
   // quotes still fire on commit rather than per keystroke. Max is hidden
-  // because max spend is not offered in swap-send mode.
+  // because a swap-send does not offer it. A max only carries over from the
+  // plain send.
   //
   // Both sides open on fiat, which is what the Exchange scene's amount entry
   // and the plain send's already do. It is also the denomination the decision
@@ -4293,8 +4308,8 @@ const SendComponent: React.FC<Props> = props => {
       if (
         toAddress == null ||
         toAddress === '' ||
-        quoteNativeAmount == null ||
-        zeroString(quoteNativeAmount)
+        (!isMaxSwap &&
+          (quoteNativeAmount == null || zeroString(quoteNativeAmount)))
       ) {
         setSwapQuote(undefined)
         setFetchingSwapQuote(false)
@@ -4371,21 +4386,41 @@ const SendComponent: React.FC<Props> = props => {
         // `privacy: 'required'` Houdini may answer with a standard route,
         // which is correct for a plain Swap & Send and would silently
         // downgrade a Stealth one.
-        const quotes = await account.fetchSwapQuotes(
-          makeSwapSendRequest({
-            fromWallet: coreWallet,
-            fromTokenId: tokenId,
-            destination: { pluginId: destPluginId, tokenId: destTokenId },
-            toAddress,
-            walletAddresses: recipientWalletAddresses,
-            toMemos,
-            nativeAmount: quoteNativeAmount,
-            guaranteedSide,
-            stealth
-          }),
-          makeStealthSwapRequestOptions(account, {
-            disabled: swapDisablePlugins
-          })
+        const fetchQuotes = async (isMax: boolean): Promise<EdgeSwapQuote[]> =>
+          await account.fetchSwapQuotes(
+            makeSwapSendRequest({
+              fromWallet: coreWallet,
+              fromTokenId: tokenId,
+              destination: { pluginId: destPluginId, tokenId: destTokenId },
+              toAddress,
+              walletAddresses: recipientWalletAddresses,
+              toMemos,
+              nativeAmount: quoteNativeAmount ?? '0',
+              guaranteedSide,
+              isMax,
+              stealth
+            }),
+            makeStealthSwapRequestOptions(account, {
+              disabled: swapDisablePlugins
+            })
+          )
+        const quotes = await fetchQuotes(isMaxSwap).catch(
+          async (error: unknown) => {
+            // The provider sizes a max with a transaction to the wallet's own
+            // address. A wallet that refuses those, such as Stellar, sizes it
+            // as nothing, so the max of the plain send is quoted instead. When
+            // that fails too, the first error is the one about the max:
+            if (
+              !isMaxSwap ||
+              generation !== swapQuoteGeneration.current ||
+              !isMaxSizingError(error, quoteNativeAmount)
+            ) {
+              throw error
+            }
+            return await fetchQuotes(false).catch(() => {
+              throw error
+            })
+          }
         )
         const [quote, ...unusedQuotes] = quotes
 
@@ -4417,7 +4452,10 @@ const SendComponent: React.FC<Props> = props => {
         // Update the estimated side from the live quote:
         if (guaranteedSide === 'send') {
           setReceiveNativeAmount(quote.toNativeAmount)
-        } else {
+        }
+        // The quote decides the send amount for an exact receive amount, and
+        // for a max:
+        if (guaranteedSide === 'receive' || isMaxSwap) {
           spendInfo.spendTargets[0].nativeAmount = quote.fromNativeAmount
           setSpendInfo({ ...spendInfo })
         }
@@ -4521,7 +4559,12 @@ const SendComponent: React.FC<Props> = props => {
       coreWallet.id,
       spendInfo.spendTargets[0].publicAddress,
       guaranteedSide,
-      guaranteedSide === 'send'
+      // A max has no amount of its own. Its quote writes the send amount, which
+      // must not cost another request:
+      isMaxSwap,
+      isMaxSwap
+        ? undefined
+        : guaranteedSide === 'send'
         ? spendInfo.spendTargets[0].nativeAmount
         : receiveNativeAmount,
       destPluginId,

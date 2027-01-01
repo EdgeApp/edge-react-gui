@@ -24,6 +24,7 @@
 - fixed: Stealth Send turns on for a max amount above its minimum
 - fixed: Spending limit PIN is requested for a max send over the limit
 - fixed: Turning Stealth Send off keeps the amount entered after a max, instead of sending the whole balance
+- fixed: Stealth Send leaves room for the swap's own network fee on a max amount
 
 ## 4.53.3 (staging)
 

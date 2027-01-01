@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 import { lt } from 'biggystring'
-import type { EdgeCurrencyWallet } from 'edge-core-js'
+import { type EdgeCurrencyWallet, SwapBelowLimitError } from 'edge-core-js'
 
 import {
   asHoudiniChains,
@@ -18,6 +18,7 @@ import {
   HOUDINI_MIN_USD,
   type HoudiniChain,
   type HoudiniCurrencyConfigs,
+  isMaxSizingError,
   isOwnChainAddressText,
   isReceiveSideGuaranteed,
   isValidHoudiniAddress,
@@ -1415,6 +1416,31 @@ describe('keepEnteredAmount', () => {
   })
 })
 
+describe('isMaxSizingError', () => {
+  const swapInfo = {
+    pluginId: 'houdini',
+    displayName: 'Houdini',
+    supportEmail: ''
+  }
+
+  it.each<[string, unknown, string | undefined, boolean]>([
+    ['clears the minimum', new SwapBelowLimitError(swapInfo, '5'), '5', true],
+    ['is under it', new SwapBelowLimitError(swapInfo, '5'), '4', false],
+    ['has no minimum', new SwapBelowLimitError(swapInfo, undefined), '4', true],
+    ['is zero', new SwapBelowLimitError(swapInfo, undefined), '0', false],
+    ['is unknown', new SwapBelowLimitError(swapInfo, '5'), undefined, false],
+    [
+      'faces a receive minimum',
+      new SwapBelowLimitError(swapInfo, '5', 'to'),
+      '9',
+      false
+    ],
+    ['faces another error', new Error('No route'), '9', false]
+  ])('when the plain max %s', (_name, error, plainMax, expected) => {
+    expect(isMaxSizingError(error, plainMax)).toBe(expected)
+  })
+})
+
 describe('makeSwapSendRequest', () => {
   const fromWallet = { id: 'tron-wallet' } as unknown as EdgeCurrencyWallet
   const base = {
@@ -1469,6 +1495,13 @@ describe('makeSwapSendRequest', () => {
       makeSwapSendRequest({ ...base, destination, guaranteedSide: 'receive' })
         .quoteFor
     ).toEqual('to')
+  })
+
+  it('leaves the amount of a max to the provider', () => {
+    const destination = { pluginId: 'ethereum', tokenId: null }
+    expect(
+      makeSwapSendRequest({ ...base, destination, isMax: true })
+    ).toMatchObject({ nativeAmount: '0', quoteFor: 'max' })
   })
 
   it('carries the destination tag', () => {

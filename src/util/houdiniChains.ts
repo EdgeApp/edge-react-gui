@@ -1,3 +1,4 @@
+import { gt, gte } from 'biggystring'
 import {
   asBoolean,
   asMaybe,
@@ -6,15 +7,16 @@ import {
   asString,
   type Cleaner
 } from 'cleaners'
-import type {
-  EdgeAddress,
-  EdgeCurrencyConfig,
-  EdgeCurrencyWallet,
-  EdgeMemo,
-  EdgeParsedUri,
-  EdgePluginMap,
-  EdgeSwapSendRequest,
-  EdgeTokenId
+import {
+  asMaybeSwapBelowLimitError,
+  type EdgeAddress,
+  type EdgeCurrencyConfig,
+  type EdgeCurrencyWallet,
+  type EdgeMemo,
+  type EdgeParsedUri,
+  type EdgePluginMap,
+  type EdgeSwapSendRequest,
+  type EdgeTokenId
 } from 'edge-core-js'
 
 import type { DisableAsset } from '../actions/ExchangeInfoActions'
@@ -739,6 +741,8 @@ export function makeSwapSendRequest(opts: {
   nativeAmount: string
   /** The side the entered amount fixes. */
   guaranteedSide: 'send' | 'receive'
+  /** Sends all the wallet can, sized by the provider, over `nativeAmount`. */
+  isMax?: boolean
   /** Whether the route must be private, as a Stealth send requires. */
   stealth?: boolean
 }): EdgeSwapSendRequest {
@@ -747,6 +751,7 @@ export function makeSwapSendRequest(opts: {
     fromTokenId,
     fromWallet,
     guaranteedSide,
+    isMax = false,
     nativeAmount,
     stealth = false,
     toAddress,
@@ -760,10 +765,28 @@ export function makeSwapSendRequest(opts: {
     toPluginId: destination.pluginId,
     toAddresses: makeSwapToAddresses(toAddress, walletAddresses),
     toMemos,
-    nativeAmount,
-    quoteFor: guaranteedSide === 'send' ? 'from' : 'to',
+    nativeAmount: isMax ? '0' : nativeAmount,
+    quoteFor: isMax ? 'max' : guaranteedSide === 'send' ? 'from' : 'to',
     privacy: stealth ? 'required' : undefined
   }
+}
+
+/**
+ * Whether a max quote failed because the wallet could not size the max, which
+ * it reports as too little to swap, although the plain send's max clears the
+ * minimum the provider named.
+ */
+export function isMaxSizingError(
+  error: unknown,
+  plainMaxNativeAmount: string | undefined
+): boolean {
+  const belowLimit = asMaybeSwapBelowLimitError(error)
+  if (belowLimit == null || belowLimit.direction !== 'from') return false
+  if (plainMaxNativeAmount == null || !gt(plainMaxNativeAmount, '0')) {
+    return false
+  }
+  const { nativeMin } = belowLimit
+  return nativeMin === '' || gte(plainMaxNativeAmount, nativeMin)
 }
 
 /**
