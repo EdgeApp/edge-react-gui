@@ -15,6 +15,7 @@
 import assert from 'node:assert/strict'
 
 import type { FreshAccount } from '../../core/context'
+import { IMPORT_FORMATS } from '../../fundPool/test/fakeEngine'
 import { POOL_CURRENCIES, type PoolCurrency } from '../currencies'
 import {
   type LaneFunds,
@@ -95,7 +96,11 @@ let made = 0
 
 // The type is what it answers:
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
-export function fakeFundedPeer(now: () => Date) {
+export function fakeFundedPeer(
+  now: () => Date,
+  /** The address that an import text opens on a chain, for a chain that has one. */
+  addressOf?: (pluginId: string, importText: string) => string
+) {
   const wallets = new Map<string, FakeWallet>()
   const files = new Map<string, { file: PhoneFile; pushedAt: number }>()
   /** The files on the peer's disk, and those that each session has read. */
@@ -114,15 +119,17 @@ export function fakeFundedPeer(now: () => Date) {
     more: { name?: string | null; importText?: string; address?: string } = {}
   ): string => {
     const n = ++made
-    const { name = 'Mine', importText, address = `Addr${n}x` } = more
+    const pluginId = type.replace('wallet:', '')
+    const { name = 'Mine' } = more
+    const { importText = `made up seed words of wallet ${n} end` } = more
+    const { address = addressOf?.(pluginId, importText) ?? `Addr${n}x` } = more
     wallets.set(`wallet-${n}`, {
       ...{ walletId: `wallet-${n}`, name, type, address },
       keys: {
         // Core makes a wallet's keys, and an import keeps its text:
         dataKey: `made up data key ${n} end`,
-        [`${type.replace('wallet:', '')}Key`]:
-          importText ?? `made up seed words of wallet ${n} end`,
-        ...{ format: 'bip84', coinType: 2 }
+        [`${pluginId}Key`]: importText,
+        ...IMPORT_FORMATS[pluginId]
       },
       ...{ isArchived: false, isLoaded: true, syncsAt: 0 },
       ...{ tokens: new Set(), rows: new Map() }

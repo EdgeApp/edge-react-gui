@@ -45,6 +45,7 @@ npm run -s e2e -- goldens drop --stage <stage>
 npm run -s e2e -- escrow sweep [--since <ISO>] [--dry-run]   # bring home the money that funded scenarios left
 npm run -s e2e -- escrow sweep --stuck <folder> [--dry-run]
 npm run -s e2e -- escrow setup               # the escrow bucket's lifecycle rule, once
+npm run -s e2e -- escrow selftest --stack <id|handle file>   # pay two keys and bring the money home
 npm run -s e2e -- build [--with <module>=<ref>…] [--production]
 npm run -s e2e -- builds prune               # delete e2e-build_* branches older than 14 days
 npm run -s e2e -- stack image                # make the stack image if it is missing
@@ -1413,6 +1414,38 @@ Once, by a person:
    them all.
 
 4. `npm run -s e2e -- secrets check` lists the three as `present`.
+5. Run the [selftest](#try-it-with-real-money) once.
+
+### Try it with real money
+
+```sh
+npm run -s e2e -- escrow selftest --stack <id|handle file>
+```
+
+This takes a stack that is up, and no phone. It moves **real Litecoin**, and
+spends the network fees of four payments. It makes a fresh account, a one-run key
+and a wallet, puts both keys in the escrow, has the pool pay each 200000 litoshi,
+waits until the wallet shows its payment, and brings both home. The pool's
+`maxFund` for Litecoin has to be 200000 or more.
+
+It exits 0 only when both folders, `…-selftest-wif-none` and
+`…-selftest-wallet-none`, are under `swept/`. Bringing them home takes up to an
+hour, or up to 50 minutes more when the last request to the pool is slow. When it
+stops before that, or exits 1, the keys are still in the escrow: `escrow sweep`
+brings the money home, by the same rules as for a scenario.
+
+### Try it with no money
+
+```sh
+node -r sucrase/register e2e/runner/test/fundsBench.ts <scenario>
+```
+
+This runs the runner's own commands against the pool's service on a fake engine,
+a small S3 server and a fake Mason, all on this computer. `secrets`, `sweep`,
+`stuck`, `scenario`, `lane` and `selftest` take a minute or two each, and `many`
+about ten. Each checks the pool's ledger and the objects in the escrow, searches
+all that was written for a key, and exits 1 at the first check that does not hold.
+Do not start one in the minutes before midnight UTC, when the pool's day changes.
 
 ## Goldens
 

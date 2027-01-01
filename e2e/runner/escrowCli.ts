@@ -1,9 +1,10 @@
-// `escrow sweep` and `escrow setup`, for cli.ts:
+// `escrow sweep`, `escrow setup` and `escrow selftest`, for cli.ts:
 //
 //   - `sweep` brings home what a crash, a failure or a hold left in the escrow.
 //     It decides which folders are due and says what became of each; settle.ts
 //     does the work, and alone deletes a key;
-//   - `setup` sets the bucket's one lifecycle rule, by hand and once.
+//   - `setup` sets the bucket's one lifecycle rule, by hand and once;
+//   - `selftest` pays two keys and brings the money home (escrowSelftest.ts).
 
 import { errorMessage } from '../../src/util/errorMessage'
 import { Blocked, EXIT_CODES, HarnessFault, setupStatusOf } from './errors'
@@ -13,6 +14,11 @@ import {
   folderTime,
   type Place
 } from './escrow'
+import {
+  runSelftest,
+  type SelftestDeps,
+  type SelftestOptions
+} from './escrowSelftest'
 import { openFunds } from './fundsAccess'
 import { type openPool, realSleep } from './pool'
 import { remember } from './redact'
@@ -359,4 +365,23 @@ export async function setUpEscrow(deps: EscrowCommandDeps): Promise<void> {
     throw new HarnessFault('the escrow bucket does not show the rule it took')
   }
   say(`escrow: the rule is set: ${SWEPT_TEXT}`)
+}
+
+/** `escrow selftest`; answers the exit code: 0 only when all came home. */
+export async function selftestEscrow(
+  deps: SelftestDeps,
+  options: SelftestOptions
+): Promise<number> {
+  let code = EXIT_CODES.passed
+  const { settled, leaked } = await runSelftest(deps, options)
+  for (const folder of settled) {
+    code = Math.max(
+      code,
+      tellOf(folder, deps.say),
+      folder.state === 'swept' ? EXIT_CODES.passed : EXIT_CODES.failed
+    )
+  }
+  // Only now, so that it is known what became of the money:
+  if (leaked != null) throw new HarnessFault(leaked)
+  return code
 }

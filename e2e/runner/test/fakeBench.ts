@@ -80,7 +80,7 @@ const readBody = async (req: IncomingMessage): Promise<Buffer> => {
 }
 
 /** Listens on 127.0.0.1 and returns the bound port: with port 0, the one the OS chose. */
-const listen = async (server: Server, port: number): Promise<number> => {
+export const listen = async (server: Server, port = 0): Promise<number> => {
   await new Promise<void>(resolve => {
     server.listen(port, '127.0.0.1', resolve)
   })

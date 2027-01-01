@@ -1342,10 +1342,27 @@ describe('escrow', () => {
     assert.ok(!h.lines.join().includes('full-access-secret-1'))
   })
 
+  it('runs the selftest against the pool that the secrets name', async () => {
+    const h = await harness()
+    assert.equal(await h.run(['escrow', 'selftest']), 2)
+    assert.match(
+      h.lines.at(-1) ?? '',
+      /^blocked: escrow selftest needs --stack/
+    )
+    without(h.mason, 'E2E_POOL_KEY')
+    assert.equal(await h.run(['escrow', 'selftest', '--stack', 'p07']), 2)
+    assert.match(
+      h.lines.at(-1) ?? '',
+      /^blocked: secret poolKey .*\(E2E_POOL_KEY\)$/
+    )
+  })
+
   it('refuses any other form', async () => {
     const h = await harness()
     for (const args of [
       [],
+      ['selftest', 'x', '--stack', 'p07'],
+      ['selftest', '--dry-run'],
       ['toString'],
       ['sweep', 'x'],
       ['setup', '--dry-run'],

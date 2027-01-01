@@ -42,6 +42,8 @@
 //   escrow sweep [--since <ISO>] [--dry-run] | --stuck <folder> [--dry-run]
 //                                   brings home the money that funded scenarios left (escrowCli.ts)
 //   escrow setup                    sets the escrow bucket's lifecycle rule, once
+//   escrow selftest --stack <id|handle file>
+//                                   pays two keys and brings the money home (escrowSelftest.ts)
 //   secrets check                   both Mason keys and the testing secrets, by name
 //
 // Every command reaches Mason with the developer's own two keys (mason.ts):
@@ -94,7 +96,12 @@ import {
 } from './devices'
 import { buildEdgeCli } from './edgeCli'
 import { Blocked, errorLine, EXIT_CODES, statusOf } from './errors'
-import { type EscrowCommandDeps, setUpEscrow, sweepEscrow } from './escrowCli'
+import {
+  type EscrowCommandDeps,
+  selftestEscrow,
+  setUpEscrow,
+  sweepEscrow
+} from './escrowCli'
 import {
   execFile,
   execInherit,
@@ -235,6 +242,7 @@ export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--su
        e2e escrow sweep [--since <ISO>] [--dry-run]
        e2e escrow sweep --stuck <folder> [--dry-run]
        e2e escrow setup
+       e2e escrow selftest --stack <id|handle file>
        e2e secrets check
 The runner runs the checkout it is in. Every command reaches Mason with your work key (MASON_API_KEY with MASON_URL and MASON_PIN,
 or a mason login target) and reads the testing secrets with your tester key (MASON_SECRETS_KEY).`
@@ -1203,10 +1211,27 @@ export async function main(
       return await worldCommand(args.slice(1), config, wiring, deps, print, env)
     if (group === 'escrow') {
       const isSweep = command === 'sweep'
-      const known = isSweep ? ['since', 'dry-run', 'stuck'] : []
+      const isSelftest = command === 'selftest'
+      const known = isSweep
+        ? ['since', 'dry-run', 'stuck']
+        : isSelftest
+        ? ['stack']
+        : []
       const { positional, flags } = parseArgs(rest, known)
-      if (positional.length > 0 || (!isSweep && command !== 'setup'))
+      if (
+        positional.length > 0 ||
+        (!isSweep && !isSelftest && command !== 'setup')
+      )
         throw new Blocked(USAGE)
+      if (isSelftest) {
+        const { stack } = flags
+        if (stack == null)
+          throw new Blocked(`escrow selftest needs --stack\n${USAGE}`)
+        return await selftestEscrow(
+          runDepsOf(config, wiring, deps, print, env),
+          { stack, checkout }
+        )
+      }
       const escrowDeps: EscrowCommandDeps = {
         secrets: wiring.secrets,
         s3For: s3Of(deps),
