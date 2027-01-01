@@ -36,6 +36,7 @@ import {
   SNAPSHOT_TTL_HOURS
 } from './image'
 import { IMAGE_LABEL } from './names'
+import { initScriptOf, relayOnlySsh } from './settings/droplet'
 import { pinnedServers, SERVER_NAMES, type ServerName } from './stackServers'
 
 const KEY_B = 'test-work-key-b-0002'
@@ -148,6 +149,22 @@ describe('the image script', () => {
     // leaves root's authorized keys to it.
     assert.doesNotMatch(BUILDER_CLEANUP, /authorized_keys/)
     assert.match(BUILDER_CLEANUP, /^rm -rf \/root\/e2e-src /)
+  })
+
+  it("leaves the image a firewall that admits SSH alone, from any address of Mason's master", () => {
+    const steps = BUILDER_CLEANUP.split(' && ')
+    // The builder's own rules go first, and the new ones are on at the end:
+    assert.deepEqual(steps.slice(1), [
+      'ufw --force reset',
+      'ufw default deny incoming',
+      'ufw default allow outgoing',
+      'ufw allow 22/tcp',
+      'ufw --force enable'
+    ])
+    // Each machine made from it starts over, and narrows SSH:
+    const init = initScriptOf()
+    assert.ok(init.indexOf('ufw --force reset') > 0)
+    assert.ok(init.indexOf(relayOnlySsh()) > init.indexOf('ufw --force reset'))
   })
 
   it('names a new image when the script changes', () => {

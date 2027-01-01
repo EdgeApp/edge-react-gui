@@ -31,23 +31,31 @@
 //   6. a wait for "Test stack set", opening the link again up to
 //      STACK_LINK_TRIES times. A "Test stack not set" answer (the app still
 //      holds a login after clearState) stops the run at once as a harness
-//      error, without another try;
+//      error, without another try. After the last try the phone's screen is
+//      saved in the run's directory (`LINK_PICTURE`);
 //   7. `killApp`, then `launchApp`. A failed kill or launch is tried once
 //      more, as a new call with a new request id, after a detach and a
 //      re-attach.
 //
 // `onStep` hears each phase as it begins, for the run's `setupFailed`.
 
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 
 import { type EdgeDevice, masonCodeOf } from '../core/device'
 import { stackLinkOf } from '../core/stackLink'
 import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
 import { type LockOptions, withDirLock } from './compositions/dirLock'
+import { settles } from './contain'
 import type { DevicesClient } from './devices'
 import { HarnessFault } from './errors'
-import { outageOf } from './masonOutage'
+import { mayAttachAgain, outageOf } from './masonOutage'
 
 export type AppPhase = 'installApp' | 'clearState' | 'stackLink' | 'launch'
 
@@ -61,7 +69,11 @@ export interface AppsContext {
    */
   download: (buildId: number, path: string) => Promise<void>
   say: (line: string) => void
+  /** No attach captures anything, as `NO_CAPTURES` says. */
+  noCaptures?: boolean
   onStep?: (phase: AppPhase) => void
+  /** Where the picture of a phone the stack link failed on goes: the run's directory. */
+  pictureDir?: string
   /** Waits between looks for Android's chooser (tests pass a fake). */
   sleep?: (ms: number) => Promise<void>
   /** The build directory lock's options (tests pass fakes). */
@@ -458,6 +470,191 @@ async function appStep(
   }
 }
 
+/** An app as it is installed on a device. */
+export interface InstalledApp {
+  deviceId: string
+  platform: 'ios' | 'android'
+  appId: string
+}
+
+/** A device's `appStep` state and its re-attach, from a fresh attach. */
+async function attachApp(
+  ctx: AppsContext,
+  app: InstalledApp,
+  { noCaptures = ctx.noCaptures }: { noCaptures?: boolean } = {}
+): Promise<{
+  state: { deviceId: string; device: EdgeDevice }
+  reattach: () => Promise<EdgeDevice>
+}> {
+  const { deviceId, platform, appId } = app
+  const attach = async (): Promise<EdgeDevice> =>
+    await ctx.devices.attach(deviceId, { platform, appId, noCaptures })
+  return {
+    state: { deviceId, device: await attach() },
+    reattach: async () => {
+      await ctx.devices.detach(deviceId).catch(() => undefined)
+      return await attach()
+    }
+  }
+}
+
+/**
+ * Stops the app an earlier scenario left running, on a fresh attach. A kill
+ * that fails is tried once more, as pointAtStack's is.
+ */
+export async function stopApp(
+  ctx: AppsContext,
+  app: InstalledApp
+): Promise<void> {
+  const { state, reattach } = await attachApp(ctx, app)
+  ctx.say(`${app.deviceId}: killApp ${app.appId}, left by the last scenario`)
+  await appStep(ctx, state, 'killApp', app.appId, reattach)
+}
+
+/**
+ * The longest a phone that shows a key is held for its app to stop.
+ * `INTERRUPTED_WAIT_MS` (lanes.ts) holds it: raise that one with it.
+ */
+export const HIDE_KEYS_MS = 30_000
+
+/** How often `hideKeys` asks for a phone that Mason does not answer for. */
+export const HIDE_KEYS_ATTACHES = 3
+
+/**
+ * Stops the app of a scenario that shows a key or a seed, before the phone's
+ * next holder, whose attach may capture again, finds it on the screen. Nothing
+ * is captured. Answers whether the app stopped. Never throws, and takes at
+ * most `ms`, since the phone and the stack are let go after it.
+ *
+ * The client may be the one that sends nothing again, and its connection may
+ * have closed since the scenario's last call, so an attach that does not get
+ * through (`mayAttachAgain`) is sent again. An attach is safe twice.
+ */
+export async function hideKeys(
+  ctx: AppsContext,
+  app: InstalledApp,
+  ms: number = HIDE_KEYS_MS
+): Promise<boolean> {
+  const sleep =
+    ctx.sleep ??
+    (async (wait: number) => {
+      await new Promise(resolve => setTimeout(resolve, wait))
+    })
+  let isLate = false
+  const attach: DevicesClient['attach'] = async (...args) => {
+    for (let tries = 1; ; ++tries) {
+      try {
+        return await ctx.devices.attach(...args)
+      } catch (error) {
+        if (tries === HIDE_KEYS_ATTACHES || !mayAttachAgain(error)) throw error
+        ctx.say(
+          `${app.deviceId}: Mason did not answer the attach that stops the app; asking again`
+        )
+      }
+      await sleep(1_000)
+      if (isLate) throw new HarnessFault('out of time')
+    }
+  }
+  const devices = { ...ctx.devices, attach }
+  try {
+    const work = stopApp({ ...ctx, devices, noCaptures: true }, app)
+    if (!(await settles(work, ms))) {
+      isLate = true
+      throw new HarnessFault(`no answer within ${ms / 1000} s`)
+    }
+    await work
+    return true
+  } catch (error) {
+    ctx.say(
+      `${app.deviceId}: could not stop the app that shows a key: ${messageOf(
+        error
+      )}`
+    )
+    return false
+  }
+}
+
+/** What makes a run or a lane a harness error when `hideKeys` could not. */
+export const keyMayShow = ({ deviceId }: InstalledApp): string =>
+  `${deviceId} may still show a key or a seed`
+
+/**
+ * Clears the app on a phone a lane signed in to a secret world's account on,
+ * before the phone goes back to Mason: else the next holder would open Edge
+ * to that account's username, its login stash (the PIN key with it) still on
+ * the phone. `clearState`, on a fresh attach; when either fails, an
+ * uninstall, which needs no attach (installBuild's), and the next run installs
+ * the app again. Throws when the uninstall fails too.
+ */
+export async function clearApp(
+  ctx: AppsContext,
+  app: InstalledApp
+): Promise<void> {
+  const { deviceId, appId } = app
+  ctx.say(`${deviceId}: clearState ${appId}, signed in to a secret world`)
+  try {
+    const { state } = await attachApp(ctx, app)
+    await state.device.clearState({ appId })
+    return
+  } catch (error) {
+    ctx.say(
+      `${deviceId}: clearState ${appId} failed (${messageOf(
+        error
+      )}), so it is uninstalled`
+    )
+  }
+  await ctx.devices.uninstall(deviceId, { appId })
+  ctx.say(`${deviceId}: uninstalled ${appId}`)
+}
+
+/**
+ * Puts a phone back as a scenario should leave it, for one that could not:
+ * the notifications away and the home screen up, then a detach, which ends a
+ * recording left running. Nothing is captured meanwhile, since the scenario may
+ * have left the phone's pictures or a key on screen. On an iPhone, Notification
+ * Center is the Cover Sheet: while it is down the phone counts as locked, and
+ * the next stack link fails.
+ */
+export async function putPhoneBack(
+  ctx: AppsContext,
+  app: InstalledApp
+): Promise<void> {
+  const { state } = await attachApp(ctx, app, { noCaptures: true })
+  const { device } = state
+  ctx.say(`${app.deviceId}: back to the home screen`)
+  try {
+    if (app.platform === 'ios')
+      await device.swipe({ start: '50%, 99%', end: '50%, 20%' })
+    await device.pressKey({ key: 'Home' })
+  } finally {
+    await ctx.devices.detach(app.deviceId)
+  }
+}
+
+/** The picture's file in `pictureDir`. */
+export const LINK_PICTURE = 'stack-link-failed.png'
+
+/**
+ * Saves what the phone shows when the stack link never took, since the error
+ * says only what is not there. The link's own error matters more, so a picture
+ * that cannot be taken or saved is only said. A run that must capture nothing
+ * gets none.
+ */
+async function saveLinkPicture(
+  ctx: AppsContext,
+  deviceId: string,
+  device: EdgeDevice
+): Promise<void> {
+  if (ctx.pictureDir == null || ctx.noCaptures === true) return
+  const file = join(ctx.pictureDir, LINK_PICTURE)
+  try {
+    writeFileSync(file, await device.screenshot(), { mode: 0o600 })
+    ctx.say(`${deviceId}: the screen after the link: ${file}`)
+  } catch (error) {
+    ctx.say(`${deviceId}: no picture of the screen: ${messageOf(error)}`)
+  }
+}
+
 /**
  * Attaches the installed app and points it at the stack: clearState, the
  * stack link, the wait for "Test stack set" (up to STACK_LINK_TRIES links; a
@@ -475,13 +672,8 @@ export async function pointAtStack(
   }
 ): Promise<EdgeDevice> {
   const { deviceId, platform, appId } = options
-  const attach = async (): Promise<EdgeDevice> =>
-    await ctx.devices.attach(deviceId, { platform, appId })
-  const reattach = async (): Promise<EdgeDevice> => {
-    await ctx.devices.detach(deviceId).catch(() => undefined)
-    return await attach()
-  }
-  const device = await attach()
+  const { state, reattach } = await attachApp(ctx, options)
+  const { device } = state
   ctx.onStep?.('clearState')
   ctx.say(`${deviceId}: clearState ${appId}`)
   await device.clearState({ appId })
@@ -508,7 +700,10 @@ export async function pointAtStack(
         throw new HarnessFault(
           `${appId} on ${deviceId} refused the stack link ("${STACK_REFUSED}"): it still holds a logged-in account or a saved login after clearState`
         )
-      if (tries >= STACK_LINK_TRIES) throw error
+      if (tries >= STACK_LINK_TRIES) {
+        await saveLinkPicture(ctx, deviceId, device)
+        throw error
+      }
       ctx.say(
         `${deviceId}: no "${STACK_SET}" after the link (try ${tries} of ${STACK_LINK_TRIES}); opening it again in ${
           STACK_LINK_RETRY_MS / 1000
@@ -519,7 +714,6 @@ export async function pointAtStack(
   }
   ctx.say(`${deviceId}: ${STACK_SET}`)
   ctx.onStep?.('launch')
-  const state = { deviceId, device }
   ctx.say(`${deviceId}: killApp ${appId}`)
   await appStep(ctx, state, 'killApp', appId, reattach)
   ctx.say(`${deviceId}: launchApp ${appId}`)

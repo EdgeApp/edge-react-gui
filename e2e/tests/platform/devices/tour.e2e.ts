@@ -6,6 +6,7 @@ import {
   cliSignIn,
   cliWalletNames
 } from '../../../rigs/edgeCli'
+import { navigationBarRegions } from '../../../rigs/goldenMasks'
 import { launchCleared } from '../../../rigs/launch'
 import { SIGN_IN_TEXT, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
@@ -50,6 +51,7 @@ export default defineHarness({
     }
   },
   stack: 'isolated',
+  world: 'fixture',
   fixtures: ['hello'],
   cli: true,
   apps: ['edge-ios', 'edge-android'],
@@ -126,8 +128,9 @@ export default defineHarness({
       await ctx.checkpoint('settings-scrolled', {
         on: 'phone',
         expect: [LAST_SETTINGS_ROW],
-        // The harness leaves the status bar out of every golden:
-        golden: {}
+        // The harness leaves the status bar out of every golden. Android's
+        // navigation bar is the phone's own too, and moves by some pixels:
+        golden: { pointRegions: await navigationBarRegions(ctx, 'phone') }
       })
       await device.scroll({ direction: 'UP' })
 

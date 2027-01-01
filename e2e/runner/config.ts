@@ -1,7 +1,7 @@
 // The runner machine's settings, `~/.config/edge-e2e/local.json` (or the
-// file EDGE_E2E_CONFIG names). It holds no credentials and names no server:
-// the Mason target and both keys come from mason.ts, and the testing secrets
-// from Mason (testingSecrets.ts). Unknown keys are ignored; a missing file
+// file EDGE_E2E_CONFIG names). It holds no credentials and names no server of
+// ours: the Mason target and both keys come from mason.ts, and the testing
+// secrets from Mason (testingSecrets.ts). Unknown keys are ignored; a missing file
 // means every default. A stack's handle copy and logs live under the cache
 // root (`cacheRoot`), derived from HOME, not a setting.
 
@@ -37,6 +37,12 @@ export interface RunnerConfig {
    * local repository so a run needs no network.
    */
   moduleRemotes: Record<string, string>
+  /**
+   * EVM plugin id → the two public RPC servers asked how many transactions a
+   * secret world's wallet has sent, the second when the first fails
+   * (spendReaders.ts).
+   */
+  evmRpcServers: Record<string, string[]>
 }
 
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -73,7 +79,14 @@ export function defaultConfig(
     leaseSeconds: 7200,
     runsDir: join(root, 'runs'),
     buildsDir: join(root, 'builds'),
-    moduleRemotes: {}
+    moduleRemotes: {},
+    evmRpcServers: {
+      ethereum: [
+        'https://ethereum-rpc.publicnode.com',
+        'https://cloudflare-eth.com'
+      ],
+      base: ['https://base-rpc.publicnode.com', 'https://mainnet.base.org']
+    }
   }
 }
 
@@ -99,8 +112,10 @@ function readConfigFile(env: NodeJS.ProcessEnv): RunnerConfig {
   let parsed: any
   try {
     parsed = JSON.parse(text)
-  } catch (error) {
-    throw new Blocked(`${path} is not valid JSON: ${(error as Error).message}`)
+  } catch {
+    // Not the parser's message: it quotes the text around the bad token,
+    // which may be an RPC server's URL with a key in its path.
+    throw new Blocked(`${path} is not valid JSON`)
   }
   if (parsed == null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Blocked(`${path} must hold a JSON object`)
@@ -130,5 +145,40 @@ function readConfigFile(env: NodeJS.ProcessEnv): RunnerConfig {
     if (!(Number.isInteger(out[key]) && out[key] >= 1))
       throw new Blocked(`${path}: ${key} must be a whole number above 0`)
   }
+  const { evmRpcServers } = parsed
+  if (
+    evmRpcServers !== undefined &&
+    (evmRpcServers == null ||
+      typeof evmRpcServers !== 'object' ||
+      Array.isArray(evmRpcServers))
+  ) {
+    throw new Blocked(`${path}: evmRpcServers must map plugin ids to servers`)
+  }
+  for (const [pluginId, servers] of Object.entries(out.evmRpcServers)) {
+    if (!isServerPair(servers)) {
+      // The value is not quoted, since a URL may hold a key:
+      throw new Blocked(
+        `${path}: evmRpcServers.${pluginId} must be two https URLs on different hosts, with no user, query or fragment`
+      )
+    }
+  }
   return out
+}
+
+/**
+ * Two `https` URLs on different hosts, with no user, query or fragment. A key
+ * in the path is not seen, so nothing may print more of one than its host.
+ */
+function isServerPair(raw: unknown): boolean {
+  if (!Array.isArray(raw) || raw.length !== 2) return false
+  const hosts = raw.map(text => {
+    if (typeof text !== 'string' || /[?#@]/.test(text)) return undefined
+    try {
+      const { host, protocol } = new URL(text)
+      return protocol === 'https:' ? host : undefined
+    } catch {
+      return undefined
+    }
+  })
+  return hosts.every(host => host != null) && hosts[0] !== hosts[1]
 }

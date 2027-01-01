@@ -35,7 +35,8 @@ const SWITCHES = Object.values(TEXT_INPUT_SWITCHES)
 const SECTIONS = TEXT_INPUT_SECTIONS.map(({ id }) => id)
 const HEIGHT = 1000
 const SECTION_HEIGHT = 350
-const KEYBOARD_TOP = 660
+/** As on a Galaxy S23, whose keyboard is taller than the other phones'. */
+const KEYBOARD_TOP = 560
 
 interface Faults {
   /** What the field ends up with for the n-th typed text. */
@@ -48,6 +49,8 @@ interface Faults {
   lateMs?: number
   /** When an older text is written over the one the app set. */
   writeBackMs?: number
+  /** How long after its question a screen's answer comes. */
+  readMs?: number
   /** What the number field shows for the number the app sets. */
   setNumber?: string
   /** The cursor of a number goes to the end when it gains a separator. */
@@ -178,7 +181,7 @@ class FakePhone {
       )
     })
     SECTIONS.forEach((id, i) => {
-      const y = 330 + SECTION_HEIGHT * i
+      const y = 357 + SECTION_HEIGHT * i
       const hint = id.includes('Simple') ? PLACEHOLDERS[0] : ''
       add(y, { id: `${id}.held`, text: `[${this.held[id]}]` })
       add(y + 60, {
@@ -193,8 +196,8 @@ class FakePhone {
         this.faults.noMessage !== true
       )
         add(y + 90, { text: SHORT_MESSAGE })
-      add(y + 130, { id: `${id}.set`, text: 'Set text' })
-      add(y + 190, { id: `${id}.empty`, text: 'Empty text' })
+      add(y + 145, { id: `${id}.set`, text: 'Set text' })
+      add(y + 212, { id: `${id}.empty`, text: 'Empty text' })
     })
     if (this.focused != null) out.push({ type: 'Keyboard' })
     return out
@@ -259,13 +262,15 @@ class FakePhone {
       foregroundApp: async () => this.front,
       screenshot: async () => Uint8Array.from([1]),
       hierarchy: async () => {
-        this.time += 400
-        return { children: this.nodes() }
+        const { readMs } = this.faults
+        if (readMs == null) this.time += 400
+        const children = this.nodes()
+        if (readMs != null) this.time += readMs
+        return { children }
       },
-      copyTextFrom: async ({ id }: { id: string }) => {
-        this.time += 900
-        const node = this.nodes().find(node => node.id === id)
-        return { ...stepResult('copyTextFrom'), data: node?.text }
+      waitForAnimationToEnd: async () => {
+        this.time += 800
+        return answer('waitForAnimationToEnd')
       },
       tapOn: async (params: { text?: string }) => {
         if (params.text !== 'Just once') this.tap(params)
@@ -460,13 +465,19 @@ describe('the typing scenarios', () => {
     expect(count(texts, 'typed', true)).toBe(59)
   })
 
-  it('fails an older text written back over the one the app set', async () => {
-    const phone = new FakePhone('ios', { writeBackMs: 1000 })
-    const { checks, failure } = await run('appSimple', phone)
-    const failed = checks.filter(entry => !entry.ok).map(({ name }) => name)
-    expect(failed).toEqual(expect.arrayContaining(['set', 'set again']))
-    expect(failure).toBeInstanceOf(CheckpointFailure)
-  })
+  it.each([
+    ['', undefined],
+    [', on a phone that answers late', 1600]
+  ])(
+    'fails an older text written back over the one the app set%s',
+    async (_on, readMs) => {
+      const phone = new FakePhone('ios', { writeBackMs: 1000, readMs })
+      const { checks, failure } = await run('appSimple', phone)
+      const failed = checks.filter(entry => !entry.ok).map(({ name }) => name)
+      expect(failed).toEqual(expect.arrayContaining(['set', 'set again']))
+      expect(failure).toBeInstanceOf(CheckpointFailure)
+    }
+  )
 
   it.each(['', '1234.5', '500'])(
     'fails a number field that shows %j for the number the app set',

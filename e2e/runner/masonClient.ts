@@ -4,9 +4,9 @@
 // work key) it opens the library's client on the devices target, the
 // `<origin>/api/v2/test-devices` a master serves its nodes' phones under.
 //
-//   - Lazy, one per run. Opening is synchronous, the first call connects, and
-//     a failed connect is not kept, so the next call connects again: an
-//     outage masonOutage.ts rides out covers the connect too.
+//   - Lazy, one per run or lane. Opening is synchronous, the first call
+//     connects, and a failed connect is not kept, so the next call connects
+//     again: an outage masonOutage.ts rides out covers the connect too.
 //   - Mason home. The library records its leases and reads its config under
 //     MASON_DAEMON_HOME and MASON_CONFIG. Both point into the run's own
 //     directory from the first call until `close`, so the library neither

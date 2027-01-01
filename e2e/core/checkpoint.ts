@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 
+import { ASKED_AGAIN, assertGone } from './assertGone'
 import type { CheckpointOptions, GoldenOptions } from './context'
 import type { ControlClient } from './control'
 import {
@@ -17,10 +18,13 @@ import {
   DEFAULT_MAX_DIFFERING_PERCENT,
   goldenKey,
   MAX_DIFFERING_PERCENT_LIMIT,
+  otherDevicePins,
   readGoldenSuite,
   readPin
 } from './goldens'
+import { colourSpaceOf, inSrgb } from './imageColour'
 import {
+  type Box,
   compareImages,
   decodePng,
   encodePng,
@@ -47,8 +51,15 @@ export const DEFAULT_AI_BUDGET_USD = 0.25
 export interface CheckpointDeps {
   device: (role: string) => EdgeDevice
   deviceClass: (role: string) => DeviceClass
-  /** The role's OS and its major, from the handoff; the golden key names them. */
-  deviceOs: (role: string) => { os: Platform; osMajor: number }
+  /**
+   * The role's model, OS and OS major, from the handoff; the golden key names
+   * them.
+   */
+  deviceSpec: (role: string) => {
+    model: string
+    os: Platform
+    osMajor: number
+  }
   /** The role a checkpoint checks when it names none. */
   defaultRole: () => string
   /** The app id on a device role. */
@@ -66,6 +77,7 @@ export interface CheckpointDeps {
   goldensDir?: string
   runDir: string
   records: CheckpointRecord[]
+  log: (line: string) => void
 }
 
 /** The checkpoint's options, refused when they could never be judged. */
@@ -75,6 +87,14 @@ function checkOptions(id: string, opts: CheckpointOptions): void {
       `Checkpoint id ${JSON.stringify(id)} must be letters, digits, _ or -`
     )
   }
+  if (
+    opts.screenshot === false &&
+    (opts.golden != null || opts.compare != null)
+  ) {
+    throw new HarnessError(
+      `Checkpoint ${id}: a golden or an AI check needs a screenshot`
+    )
+  }
   if (opts.compare === 'ai' && (opts.prompt ?? '').trim() === '') {
     throw new HarnessError(`Checkpoint ${id}: compare 'ai' needs a prompt`)
   }
@@ -82,7 +102,8 @@ function checkOptions(id: string, opts: CheckpointOptions): void {
   if ((opts.expect ?? []).some(entry => entry.optional === true)) {
     throw new HarnessError(`Checkpoint ${id}: an expect entry is optional`)
   }
-  for (const region of opts.golden?.regions ?? []) {
+  const { regions = [], pointRegions = [] } = opts.golden ?? {}
+  for (const region of [...regions, ...pointRegions]) {
     const box = 'include' in region ? region.include : region.exclude
     if (box == null || !hasArea(box)) {
       throw new HarnessError(
@@ -152,9 +173,54 @@ function pinnedImage(key: string, deps: CheckpointDeps): string | undefined {
 }
 
 /**
+ * The other devices' goldens for a checkpoint this one has no pin for, each
+ * with the image the runner handed: what the agent judging the run compares
+ * the candidate with. None means that no device has a golden for it.
+ */
+function referencesFor(
+  key: string,
+  deps: CheckpointDeps
+): NonNullable<GoldenRecord['references']> {
+  const { e2eDir, goldensDir, runDir } = deps
+  const references = otherDevicePins(
+    e2eDir,
+    readGoldenSuite(e2eDir).directory,
+    key
+  ).map(pin => {
+    const image =
+      goldensDir == null ? undefined : join(goldensDir, `${pin}.png`)
+    return image == null || !existsSync(image)
+      ? { key: pin }
+      : { key: pin, image: relative(runDir, image) }
+  })
+  // The runner fetches one of them to compare with (its log says why when it
+  // got none), so the others' keys would only name images that are not there:
+  const handed = references.filter(({ image }) => image != null)
+  return handed.length > 0 ? handed : references
+}
+
+/** Turns a box in the hierarchy's points into one in an image's pixels. */
+function pointScale(
+  root: HierarchyNode,
+  width: number,
+  height: number
+): (box: Box) => Box {
+  const screen = root.bounds ?? hierarchyExtent(root)
+  const scaleX = screen.width > 0 ? width / screen.width : 1
+  const scaleY = screen.height > 0 ? height / screen.height : 1
+  return box => ({
+    x: (box.x - screen.x) * scaleX,
+    y: (box.y - screen.y) * scaleY,
+    width: box.width * scaleX,
+    height: box.height * scaleY
+  })
+}
+
+/**
  * The pixels a golden compares on an image of this size: its regions, less
- * the status bar, less each `mask` element's box from the hierarchy (in the
- * screen's points, scaled to the image's pixels).
+ * the status bar, less each `mask` element's box from the hierarchy. The
+ * `pointRegions` and the mask's boxes are in the screen's points, scaled to
+ * the image's pixels.
  */
 async function goldenRegions(
   device: EdgeDevice,
@@ -167,12 +233,17 @@ async function goldenRegions(
     ...(golden.regions ?? []),
     { exclude: statusBarBox(os, width, height) }
   ]
-  const mask = golden.mask ?? []
-  if (mask.length === 0) return regions
+  const { mask = [], pointRegions = [] } = golden
+  if (mask.length === 0 && pointRegions.length === 0) return regions
   const root = await device.hierarchy()
-  const screen = root.bounds ?? hierarchyExtent(root)
-  const scaleX = screen.width > 0 ? width / screen.width : 1
-  const scaleY = screen.height > 0 ? height / screen.height : 1
+  const toPixels = pointScale(root, width, height)
+  for (const region of pointRegions) {
+    regions.push(
+      'include' in region
+        ? { include: toPixels(region.include) }
+        : { exclude: toPixels(region.exclude) }
+    )
+  }
   for (const selector of mask) {
     const bounds = findInHierarchy(root, selector)?.bounds
     // As Mason refuses it: a mask element that is not on screen fails the
@@ -180,25 +251,13 @@ async function goldenRegions(
     if (bounds == null) {
       return `mask element ${JSON.stringify(selector)} not found`
     }
-    regions.push({
-      exclude: {
-        x: (bounds.x - screen.x) * scaleX,
-        y: (bounds.y - screen.y) * scaleY,
-        width: bounds.width * scaleX,
-        height: bounds.height * scaleY
-      }
-    })
+    regions.push({ exclude: toPixels(bounds) })
   }
   return regions
 }
 
 /** The box every node of a hierarchy with no root bounds fits in. */
-function hierarchyExtent(root: HierarchyNode): {
-  x: number
-  y: number
-  width: number
-  height: number
-} {
+function hierarchyExtent(root: HierarchyNode): Box {
   let width = 0
   let height = 0
   const walk = (node: HierarchyNode): void => {
@@ -214,11 +273,11 @@ function hierarchyExtent(root: HierarchyNode): {
 
 /**
  * The golden layer: the checkpoint's screenshot against the pinned image,
- * both masked alike, compared pixel by pixel here until Mason's
+ * both in sRGB and masked alike, compared pixel by pixel here until Mason's
  * `assertScreenshot` takes region masks (EdgeApp/mason#45). The screenshot
  * is kept as the candidate an accept takes; the masked capture with its
  * differing pixels marked is kept beside it. Only a key with no pin is
- * unbaselined.
+ * unbaselined, and then the other devices' goldens are named.
  */
 async function compareGolden(
   device: EdgeDevice,
@@ -226,30 +285,40 @@ async function compareGolden(
   golden: GoldenOptions,
   os: Platform,
   deps: CheckpointDeps,
-  screenshot: Uint8Array
+  screenshot: Uint8Array,
+  capture: Image
 ): Promise<GoldenRecord> {
   const max = golden.maxDifferingPercent ?? DEFAULT_MAX_DIFFERING_PERCENT
   const candidate = join('goldens', `${key}.png`)
   saveRunFile(deps.runDir, candidate, screenshot)
+  const unknownColours = (error: unknown): BlockedError =>
+    new BlockedError(
+      `golden ${key}: comparing the screenshot: ${errorMessage(error)}`
+    )
   const reference = pinnedImage(key, deps)
   if (reference == null) {
-    return { key, verdict: 'unbaselined', maxDifferingPercent: max, candidate }
+    // An accept would pin it, and every later run on this phone would then
+    // stop on the pin:
+    try {
+      colourSpaceOf(screenshot)
+    } catch (error: unknown) {
+      throw unknownColours(error)
+    }
+    return {
+      key,
+      verdict: 'unbaselined',
+      maxDifferingPercent: max,
+      candidate,
+      references: referencesFor(key, deps)
+    }
   }
 
   let pinned: Image
   try {
-    pinned = decodePng(readFileSync(reference))
+    pinned = inSrgb(readFileSync(reference))
   } catch (error: unknown) {
     throw new HarnessError(
       `golden ${key}: decoding the pinned image: ${errorMessage(error)}`
-    )
-  }
-  let capture: Image
-  try {
-    capture = decodePng(screenshot)
-  } catch (error: unknown) {
-    throw new HarnessError(
-      `golden ${key}: decoding the screenshot: ${errorMessage(error)}`
     )
   }
   const failed = (reason: string): GoldenRecord => ({
@@ -273,8 +342,14 @@ async function compareGolden(
   )
   if (typeof regions === 'string') return failed(regions)
 
+  let colours: Image
+  try {
+    colours = inSrgb(screenshot, capture)
+  } catch (error: unknown) {
+    throw unknownColours(error)
+  }
   const kept = keptPixels(capture.width, capture.height, regions)
-  const compared = compareImages(pinned, capture, kept)
+  const compared = compareImages(pinned, colours, kept)
   // A golden that compares nothing would pass whatever the screen showed:
   if (compared.keptPixels === 0) {
     return failed('the masks leave no pixel to compare')
@@ -338,7 +413,7 @@ async function compareAi(
  * checkpoint is of a system screen, and on the first checkpoint that the app
  * talks to the stack), then `expect`, then the golden, then the AI check. The first two
  * stop the scenario; a golden or AI miss is recorded and fails the run at its
- * end. Each checkpoint saves a screenshot.
+ * end. Each checkpoint saves a screenshot, unless it says `screenshot: false`.
  */
 export function makeCheckpoint(
   deps: CheckpointDeps
@@ -391,8 +466,8 @@ export function makeCheckpoint(
       for (const { absent, ...given } of opts.expect ?? []) {
         const selector = { timeout: ELEMENT_TIMEOUT_MS, ...given }
         try {
-          if (absent === true) await device.assertNotVisible(selector)
-          else await device.assertVisible(selector)
+          if (absent !== true) await device.assertVisible(selector)
+          else if (await assertGone(device, selector)) deps.log(ASKED_AGAIN)
         } catch (error: unknown) {
           // Only a step that ran and failed says the app is wrong; any other
           // error is the device's, the runner's or the harness's:
@@ -407,9 +482,13 @@ export function makeCheckpoint(
       expectVerdict = problems.length === before ? 'passed' : 'failed'
     }
 
-    const screenshot = `${id}-${role}.png`
-    const png = await device.screenshot()
-    saveRunFile(deps.runDir, screenshot, png)
+    // None at all with `screenshot: false`, whose screen shows what no run
+    // file may hold:
+    const screenshot =
+      opts.screenshot === false ? undefined : `${id}-${role}.png`
+    const png = screenshot == null ? undefined : await device.screenshot()
+    if (screenshot != null && png != null)
+      saveRunFile(deps.runDir, screenshot, png)
 
     const record: CheckpointRecord = {
       id,
@@ -417,23 +496,35 @@ export function makeCheckpoint(
       status: problems.length === 0 ? 'passed' : 'failed',
       layers: { invariants, expect: expectVerdict },
       problems,
-      screenshot
+      ...(screenshot == null ? {} : { screenshot })
     }
     deps.records.push(record)
     if (problems.length > 0) {
       throw new CheckpointFailure(`Checkpoint ${id}: ${problems.join('; ')}`)
     }
 
-    if (opts.golden != null) {
-      const { os, osMajor } = deps.deviceOs(role)
-      const key = goldenKey(
-        deps.specId,
-        deps.scenario,
-        id,
-        deps.deviceClass(role),
+    if (opts.golden != null && png != null) {
+      const { model, os, osMajor } = deps.deviceSpec(role)
+      let capture: Image
+      try {
+        capture = decodePng(png)
+      } catch (error: unknown) {
+        problems.push(
+          `golden: decoding the screenshot, whose size its key names: ${errorMessage(
+            error
+          )}`
+        )
+        record.status = 'failed'
+        throw new BlockedError(`Checkpoint ${id}: ${problems.join('; ')}`)
+      }
+      const key = goldenKey(deps.specId, deps.scenario, id, {
+        deviceClass: deps.deviceClass(role),
+        model,
+        width: capture.width,
+        height: capture.height,
         os,
         osMajor
-      )
+      })
       try {
         record.layers.golden = await compareGolden(
           device,
@@ -441,7 +532,8 @@ export function makeCheckpoint(
           opts.golden,
           os,
           deps,
-          png
+          png,
+          capture
         )
       } catch (error: unknown) {
         // Whatever stopped the golden, result.json names this checkpoint and

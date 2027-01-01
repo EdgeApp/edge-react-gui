@@ -38,11 +38,12 @@ import {
   hideKeyFields,
   hideSessions,
   psCommandOf,
-  reapOrphanSessions
+  reapOrphanSessions,
+  withheldArgs
 } from './edgeCli'
 import { HarnessFault } from './errors'
 import { type Exec, execFile, type ExecOptions } from './exec'
-import { forgetAll, remember } from './redact'
+import { forgetAll, hide, isRemembered, remember } from './redact'
 
 const KEY = { apiKey: 'cli-key', apiSecret: 'ab'.repeat(32) }
 
@@ -898,6 +899,56 @@ describe('a CLI session', () => {
     await session.close()
   })
 
+  it('hides a key the CLI answered in any text from then on, but not from the caller', async () => {
+    const runDir = tempDir('edge-cli-run-')
+    const stdout = '{\n  "otpKey": "NOT-A-REAL-CODE",\n  "pin": "4821"\n}\n'
+    const b = bench(() => ({
+      code: 0,
+      stdout,
+      // Again outside its field, where only its being remembered before the
+      // log is written hides it:
+      stderr: '{"syncKey":"not-a-real-sync-key"}\nrecorded NOT-A-REAL-CODE'
+    }))
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const answer = await session.run(['enable-otp'], {})
+    assert.equal(answer.stdout, stdout)
+    // As a step that failed while typing it would quote it:
+    assert.equal(
+      hide('inputText "NOT-A-REAL-CODE" failed; not-a-real-sync-key'),
+      'inputText "<hidden>" failed; <hidden>'
+    )
+    // Too short to hide everywhere: its field alone is hidden.
+    assert.equal(isRemembered('4821'), false)
+    const log = readFileSync(join(runDir, 'cli.log'), 'utf8')
+    assert.match(log, /"otpKey": "<hidden>",\n {2}"pin": "<hidden>"/)
+    assert.match(log, /^recorded <hidden>$/m)
+    assert.doesNotMatch(log, /NOT-A-REAL-CODE|4821|not-a-real-sync-key/)
+    await session.close()
+  })
+
+  it('hides a key an answer was cut off in, and keeps the lines after it', async () => {
+    const runDir = tempDir('edge-cli-run-')
+    const b = bench(call =>
+      call.args.includes('enable-otp')
+        ? {
+            code: 1,
+            killed: 'gone',
+            stdout: '{\n  "otpKey": "CUT-OFF-CODE'
+          }
+        : { code: 0 }
+    )
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    await session.run(['enable-otp'], {})
+    assert.equal(hide('typed CUT-OFF-CODE'), 'typed <hidden>')
+    assert.equal(
+      readFileSync(join(runDir, 'cli.log'), 'utf8'),
+      '$ edge-cli enable-otp\n{\n  "otpKey": "<hidden>"\n[exit 1, killed at its time limit]\n\n'
+    )
+    await session.close()
+  })
+
   it('runs one call at a time, so the log never interleaves', async () => {
     const runDir = tempDir('edge-cli-run-')
     let running = 0
@@ -968,6 +1019,64 @@ describe('a CLI session', () => {
     await assert.rejects(session.run(['account-info'], {}), /closed/)
     // No engine ever started, so no engine-stop:
     assert.equal(b.calls.length, 1)
+  })
+
+  it('aborts at once: kills what runs its copy, however it was started, and removes the home', async () => {
+    const b = bench()
+    const running = new Map<number, string>()
+    b.deps.kill = (pid, signal) => {
+      b.signals.push([pid, signal])
+      running.delete(pid)
+      // One that was gone already:
+      if (pid === 1) throw new Error('ESRCH')
+    }
+    const dir = checkout()
+    const cli = await buildEdgeCli(dir, b.deps)
+    const runDir = tempDir('edge-cli-run-')
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    const bin = binOf(dir)
+    // Found by what they run, since no engine.json names the second engine:
+    running.set(1, `node ${join(bin, 'edgeCli.js')} --stack p07`)
+    running.set(2, `node ${join(bin, 'edgeEngine.js')} --stack p07`)
+    running.set(3, `node ${join(dir, 'lib', 'edgeEngine.js')} --stack p07`)
+    let looks = 0
+    b.deps.commands = () => {
+      if (++looks === 2) running.set(4, `node ${join(bin, 'edgeEngine.js')}`)
+      return running
+    }
+    const calls = b.calls.length
+    session.abort()
+    assert.deepEqual(b.signals, [
+      [1, 'SIGKILL'],
+      [2, 'SIGKILL'],
+      [4, 'SIGKILL']
+    ])
+    assert.equal(existsSync(home), false)
+    assert.equal(existsSync(bin), false)
+    assert.equal(b.calls.length, calls)
+    await assert.rejects(session.run(['status'], {}), /session is closed/)
+    await session.close()
+  })
+
+  it('leaves the home of an aborted session to be reaped while something may still run', async () => {
+    // No ps, and an engine no signal ends:
+    for (const canList of [false, true]) {
+      const b = bench()
+      const dir = checkout()
+      const cli = await buildEdgeCli(dir, b.deps)
+      const runDir = tempDir('edge-cli-run-')
+      const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+      const bin = binOf(dir)
+      b.deps.commands = () =>
+        canList
+          ? new Map([[7, `node ${join(bin, 'edgeEngine.js')}`]])
+          : undefined
+      session.abort()
+      assert.ok(existsSync(join(homeOf(b.tmp), 'e2e-owner.json')))
+      assert.ok(existsSync(bin))
+      assert.match(b.lines.at(-1) ?? '', /may still run, so the next CLI build/)
+    }
   })
 
   it('waits for a stopped engine to be gone before it removes the home', async () => {
@@ -1133,6 +1242,158 @@ describe('a CLI session', () => {
     assert.equal(existsSync(home), false)
   })
 
+  it('writes down no answer and keeps no engine log with answers: false', async () => {
+    const theirs = 'bc1qtheothersideofatransaction'
+    const b = bench(call =>
+      !call.args.includes('get-transactions')
+        ? { code: 0, stdout: theirs }
+        : { code: 3, stdout: `{"to":"${theirs}"}`, stderr: `no ${theirs}` }
+    )
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const runDir = tempDir('edge-cli-run-')
+    const session = cli.open({
+      stackName: 'p07',
+      runDir,
+      key: KEY,
+      answers: false
+    })
+    const home = homeOf(b.tmp)
+    startEngine(home)
+    mkdirSync(join(home, '.edge-cli', 'logs'), { recursive: true })
+    writeFileSync(join(home, '.edge-cli', 'logs', 'engine-abc.log'), theirs)
+    const answer = await session.run(['get-transactions', '--limit=0'], {
+      EDGE_CLI_SESSION: 'sess_fMgK47ANfCJgE8mjM3Rse'
+    })
+    assert.match(answer.stdout, /theotherside/)
+    await session.close()
+    assert.equal(
+      readFileSync(join(runDir, 'cli.log'), 'utf8'),
+      '$ edge-cli get-transactions --limit=0   (with EDGE_CLI_SESSION)\n[exit 3]\n\n' +
+        '$ edge-cli --no-spawn engine-stop\n[exit 0]\n\n'
+    )
+    assert.deepEqual(readdirSync(runDir), ['cli.log'])
+    assert.equal(existsSync(home), false)
+  })
+
+  it('logs a txid before withholdAnswers as it is, since nothing withholds it then', async () => {
+    const b = bench()
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const runDir = tempDir('edge-cli-run-')
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    await session.run(['save-tx-metadata', '--txid=abc123'], {})
+    await session.close()
+    assert.match(
+      readFileSync(join(runDir, 'cli.log'), 'utf8'),
+      /save-tx-metadata --txid=abc123\n/
+    )
+  })
+
+  it('withholds only the named flags, and only their values, in either spelling', () => {
+    assert.deepEqual(
+      withheldArgs([
+        'get-transactions',
+        '--txid=abc',
+        '--address=bc1q',
+        '--wallet-id=w1',
+        '--txids=abc'
+      ]),
+      [
+        'get-transactions',
+        '--txid=<withheld>',
+        '--address=<withheld>',
+        '--wallet-id=w1',
+        '--txids=abc'
+      ]
+    )
+    assert.deepEqual(
+      withheldArgs([
+        'save-tx-metadata',
+        '--txid',
+        'abc',
+        '--search-string',
+        'def',
+        '--wallet-id',
+        'w1',
+        '--txids',
+        'ghi'
+      ]),
+      [
+        'save-tx-metadata',
+        '--txid',
+        '<withheld>',
+        '--search-string',
+        '<withheld>',
+        '--wallet-id',
+        'w1',
+        '--txids',
+        'ghi'
+      ]
+    )
+    // A bare flag with no value after it, or another flag after it:
+    assert.deepEqual(withheldArgs(['--txid']), ['--txid'])
+    assert.deepEqual(withheldArgs(['--txid', '--limit=1']), [
+      '--txid',
+      '--limit=1'
+    ])
+  })
+
+  it('writes down no answer from withholdAnswers on, keeps those before it, and keeps no engine log', async () => {
+    const theirs = 'bc1qtheothersideofatransaction'
+    const b = bench(call =>
+      call.args.includes('account-info')
+        ? { code: 0, stdout: '{"rootLoginId":"before"}' }
+        : { code: 0, stdout: `{"to":"${theirs}"}`, stderr: `saw ${theirs}` }
+    )
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const runDir = tempDir('edge-cli-run-')
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    startEngine(home)
+    mkdirSync(join(home, '.edge-cli', 'logs'), { recursive: true })
+    writeFileSync(join(home, '.edge-cli', 'logs', 'engine-abc.log'), theirs)
+    await session.run(['account-info'], {})
+    session.withholdAnswers()
+    // Twice is harmless, and nothing turns it back on:
+    session.withholdAnswers()
+    const answer = await session.run(['get-transactions', '--limit=0'], {})
+    assert.match(answer.stdout, /theotherside/)
+    // A txid and an address the session is handed are withheld too, and
+    // what names neither is kept:
+    const txid =
+      'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16'
+    await session.run(
+      [
+        'save-tx-metadata',
+        '--wallet-id=wallet1',
+        `--txid=${txid}`,
+        '--metadata={"notes":"Phone note"}'
+      ],
+      {}
+    )
+    await session.run(
+      ['get-transactions', '--wallet-id=wallet1', `--search-string=${txid}`],
+      {}
+    )
+    await session.run(['parse-uri', `--uri=${theirs}`], {})
+    await session.run(['save-tx-metadata', '--txid', txid], {})
+    await session.close()
+    const logged = readFileSync(join(runDir, 'cli.log'), 'utf8')
+    assert.equal(
+      logged,
+      '$ edge-cli account-info\n{"rootLoginId":"before"}\n[exit 0]\n\n' +
+        '$ edge-cli get-transactions --limit=0\n[exit 0]\n\n' +
+        '$ edge-cli save-tx-metadata --wallet-id=wallet1 --txid=<withheld> --metadata={"notes":"Phone note"}\n[exit 0]\n\n' +
+        '$ edge-cli get-transactions --wallet-id=wallet1 --search-string=<withheld>\n[exit 0]\n\n' +
+        '$ edge-cli parse-uri --uri=<withheld>\n[exit 0]\n\n' +
+        '$ edge-cli save-tx-metadata --txid <withheld>\n[exit 0]\n\n' +
+        '$ edge-cli --no-spawn engine-stop\n[exit 0]\n\n'
+    )
+    assert.equal(logged.includes(txid.slice(0, 12)), false)
+    assert.equal(logged.includes('theotherside'), false)
+    assert.deepEqual(readdirSync(runDir), ['cli.log'])
+    assert.equal(existsSync(home), false)
+  })
+
   it('says a log it cannot keep, and keeps the rest', async () => {
     const b = bench()
     const cli = await buildEdgeCli(checkout(), b.deps)
@@ -1248,9 +1509,9 @@ describe('hideKeyFields', () => {
   it('hides the value of every key field, and nothing else', () => {
     assert.equal(
       hideKeyFields(
-        '{"loginKey": "a", "recoveryKey":"b","otpKey":"c","otpResetToken":"d","dataKey":"e","syncKey":"f","pin2Key":"h","pin":"1234","bitcoinKey":"i","name":"g","pinEnabled":true,"keyName":"k"}'
+        '{"loginKey": "a", "recoveryKey":"b","otpKey":"c","otpResetToken":"d","dataKey":"e","syncKey":"f","pin2Key":"h","pin":"1234","bitcoinKey":"i","name":"g","pinEnabled":true,"keyName":"k","key":"seed words","keys":"l"}'
       ),
-      '{"loginKey": "<hidden>", "recoveryKey":"<hidden>","otpKey":"<hidden>","otpResetToken":"<hidden>","dataKey":"<hidden>","syncKey":"<hidden>","pin2Key":"<hidden>","pin":"<hidden>","bitcoinKey":"<hidden>","name":"g","pinEnabled":true,"keyName":"k"}'
+      '{"loginKey": "<hidden>", "recoveryKey":"<hidden>","otpKey":"<hidden>","otpResetToken":"<hidden>","dataKey":"<hidden>","syncKey":"<hidden>","pin2Key":"<hidden>","pin":"<hidden>","bitcoinKey":"<hidden>","name":"g","pinEnabled":true,"keyName":"k","key":"<hidden>","keys":"l"}'
     )
   })
 })
