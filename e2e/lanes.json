@@ -302,6 +302,25 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["accounts/light/guest#nameAndLimits"]
+    },
+    {
+      "id": "LANE41",
+      "name": "accounts-passwordReminder",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "accounts/security/passwordReminder#afterPinLogins",
+        "accounts/login/password#refusals"
+      ]
+    },
+    {
+      "id": "LANE42",
+      "name": "accounts-reminderCount",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["accounts/security/passwordReminder#countStartsAgain"]
     }
   ]
 }

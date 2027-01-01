@@ -135,6 +135,18 @@ async function usernameProblem(
   return held === '' ? 'is empty' : `holds "${held}" and not "${username}"`
 }
 
+/** Fails unless the username field comes to hold exactly this name. */
+export async function expectUsername(
+  ctx: EdgeE2eContext,
+  username: string,
+  role?: string
+): Promise<void> {
+  const problem = await usernameProblem(ctx.device(role), username)
+  if (problem != null) {
+    throw new CheckpointFailure(`The username field ${problem}`)
+  }
+}
+
 /**
  * Empties both fields of the password scene, where either may hold text: a
  * refused login leaves both, and a phone with saved accounts prefills the
