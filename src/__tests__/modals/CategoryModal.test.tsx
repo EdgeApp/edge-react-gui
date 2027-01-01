@@ -152,11 +152,16 @@ describe('CategoryModal', () => {
     }
   )
 
-  it.each(['Food', 'FOOD '])(
-    'keeps new capitals of the category it opened with, as "%s"',
-    async text => {
+  it.each([
+    ['Food', ['Expense:food']],
+    ['FOOD ', ['Expense:food']],
+    // An older spelling is saved too:
+    ['FOOD', ['Expense:Food', 'Expense:food']]
+  ])(
+    'keeps new capitals of the category it opened with, as "%s" with %j',
+    async (text, categories) => {
       const { field, rendered, resolve, writes } = open(
-        ['Expense:food'],
+        categories,
         'Expense:food'
       )
       const typed = `Expense:${text.trim()}`
