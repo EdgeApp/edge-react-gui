@@ -5,11 +5,15 @@ import {
   StyleSheet,
   View
 } from 'react-native'
-import { useKeyboardHandler } from 'react-native-keyboard-controller'
+import {
+  useKeyboardHandler,
+  useReanimatedKeyboardAnimation
+} from 'react-native-keyboard-controller'
 import Animated, {
   useAnimatedStyle,
   useSharedValue
 } from 'react-native-reanimated'
+import { scheduleOnUI } from 'react-native-worklets'
 
 import { useHandler } from '../../hooks/useHandler'
 
@@ -53,6 +57,18 @@ export const KeyboardCollapse: React.FC<Props> = props => {
     []
   )
 
+  // What React Native knows of the keyboard can be out of date as this mounts,
+  // and then no event comes to put it right. So start over from the value the
+  // modal's foot follows, now that the handlers above listen:
+  const { progress: keyboard } = useReanimatedKeyboardAnimation()
+  React.useEffect(() => {
+    scheduleOnUI(() => {
+      'worklet'
+      isHeld.value = keyboard.value === 1
+      progress.value = Math.min(1, Math.max(0, keyboard.value))
+    })
+  }, [isHeld, keyboard, progress])
+
   const boxStyle = useAnimatedStyle(() => {
     const shown = 1 - progress.value
     return height == null
@@ -68,6 +84,8 @@ export const KeyboardCollapse: React.FC<Props> = props => {
     <Animated.View
       style={[
         styles.collapse,
+        // Holds the box open as its content leaves the flow, until the animated
+        // style has the height too:
         height == null ? undefined : { height },
         boxStyle
       ]}

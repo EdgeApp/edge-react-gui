@@ -1,10 +1,21 @@
 /**
  * IMPORTANT: Changes in this file MUST be synced between edge-react-gui and
  * edge-login-ui-rn!
+ *
+ * They differ on Android in how the content follows the keyboard: here frame by
+ * frame, with `react-native-keyboard-controller`, and there from React Native's
+ * keyboard events, which have no frames to follow, so it eases.
  */
 
 import * as React from 'react'
-import { BackHandler, Dimensions, Keyboard, Platform, View } from 'react-native'
+import {
+  BackHandler,
+  Dimensions,
+  Keyboard,
+  Platform,
+  useWindowDimensions,
+  View
+} from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 import {
   Gesture,
@@ -139,9 +150,11 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
     }
   }, [handleCancel])
 
-  // Insets are not shared values, so track this on the JS thread. Seed from
-  // the live state, since a modal can mount while the keyboard is already
-  // open:
+  const isAndroid = Platform.OS === 'android'
+
+  // Only an iPhone's gap below the sheet needs this, and it lives in the plain
+  // layout, so track it on the JS thread. Seed from the live state, since a
+  // modal can mount while the keyboard is already open:
   const [isKeyboardOpen, setIsKeyboardOpen] = React.useState(() =>
     Keyboard.isVisible()
   )
@@ -149,18 +162,17 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
     {
       onStart(event) {
         'worklet'
-        runOnJS(setIsKeyboardOpen)(event.progress === 1)
+        if (!isAndroid) runOnJS(setIsKeyboardOpen)(event.progress === 1)
       }
     },
-    []
+    [isAndroid]
   )
 
   // The Airship layer measures the safe area only on iOS, and edge-to-edge
   // Android draws the window under both system bars, so keep the sheet clear
   // of them here. iOS already gets this from the layer, so adding it there
-  // would double the gap. While open, the keyboard covers the navigation bar:
+  // would double the gap:
   const insets = useSafeAreaInsets()
-  const isAndroid = Platform.OS === 'android'
   const insetTop = isAndroid ? insets.top : 0
 
   const gesture = Gesture.Pan()
@@ -188,34 +200,45 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   const { height, progress } = useReanimatedKeyboardAnimation()
   const footPadding = scroll ? 0 : halfRem // Ignore padding on bottom for scrollable content so we don't have a cutoff gap when scrolling content
   const insetBottom = insets.bottom
+  // The gap lets the sheet bleed past the bottom of the screen. On an iPhone it
+  // is rendered behind the keyboard, so drop it there while the keyboard is open
+  // or it pushes the modal's own content underneath. On Android the foot below
+  // holds the content up, so the gap always stays:
+  const bottomGap = (!isAndroid && isKeyboardOpen ? 0 : safeAreaGap) + dragSlop
+
   // The height is negative here, and follows the keyboard as it comes and goes.
-  // An open keyboard changes its height in one step, such as for emoji, so ease
-  // that. It is a small movement, which Reduce Motion leaves alone:
+  // An open keyboard changes its height in one step, such as for emoji. `lift`
+  // is what the sheet still has to go then, and runs out over time, so a
+  // keyboard that closes meanwhile takes the sheet along from where it is. It
+  // is a small movement, which Reduce Motion leaves alone:
   const wasOpen = useSharedValue(false)
+  const lastHeight = useSharedValue(0)
+  const lift = useSharedValue(0)
   const keyboardHeight = useDerivedValue(() => {
-    const isResize = wasOpen.value && progress.value === 1
-    wasOpen.value = progress.value === 1
-    return isResize
-      ? withTiming(-height.value, {
-          duration,
-          reduceMotion: ReduceMotion.Never
-        })
-      : -height.value
+    const now = -height.value
+    const isOpen = progress.value === 1
+    if (wasOpen.value && isOpen && now !== lastHeight.value) {
+      lift.value += lastHeight.value - now
+      lift.value = withTiming(0, {
+        duration,
+        reduceMotion: ReduceMotion.Never
+      })
+    }
+    wasOpen.value = isOpen
+    lastHeight.value = now
+    return now + lift.value
   }, [])
   const androidFootStyle = useAnimatedStyle(() => {
-    // The content rests on the navigation bar, and then one such bar below the
-    // keyboard's top edge. It goes from one to the other in step with the
-    // keyboard. A floating keyboard has next to no height, so never go below
-    // the bar:
+    // The content rests on the navigation bar, and then on the keyboard's top
+    // edge. This height counts the bar, so the bar's share goes as the keyboard
+    // comes. A floating keyboard has next to no height, so never go below the
+    // bar:
     const foot = Math.max(
       insetBottom,
-      keyboardHeight.value + insetBottom * (1 - 2 * progress.value)
+      keyboardHeight.value + insetBottom * (1 - progress.value)
     )
-    return {
-      marginBottom: -safeAreaGap - dragSlop,
-      paddingBottom: safeAreaGap + dragSlop + foot + footPadding
-    }
-  }, [dragSlop, footPadding, insetBottom])
+    return { paddingBottom: bottomGap + foot + footPadding }
+  }, [bottomGap, footPadding, insetBottom])
 
   const underlayStyle = useAnimatedStyle(() => ({
     opacity: opacity.value
@@ -225,10 +248,6 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
     transform: [{ translateY: Math.max(-dragSlop, offset.value) }]
   }))
 
-  // The gap that lets the modal bleed past the bottom of the screen is
-  // rendered behind the keyboard, so drop it while the keyboard is open or
-  // it pushes the modal's own content underneath:
-  const bottomGap = (isKeyboardOpen ? 0 : safeAreaGap) + dragSlop
   const isHeaderless = title == null && onCancel == null
   const isCustomTitle = title != null && typeof title !== 'string'
 
@@ -241,6 +260,18 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
     paddingBottom: bottomGap + footPadding
   }
 
+  // Android's blur draws the whole window again whenever its view changes size,
+  // which the sheet does on each frame of the keyboard's way. So its view there
+  // has one size, higher than any sheet, and the sheet cuts it off:
+  const { height: windowHeight } = useWindowDimensions()
+  const blur = isAndroid ? (
+    <View style={[styles.blurFrame, { height: windowHeight + bottomGap }]}>
+      <ModalBlurBackground />
+    </View>
+  ) : (
+    <ModalBlurBackground />
+  )
+
   const sheet = (
     <GestureDetector gesture={gesture}>
       <Animated.View
@@ -250,7 +281,7 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
             : [styles.modal, modalStyle, modalLayout]
         }
       >
-        <ModalBlurBackground />
+        {blur}
 
         <View style={styles.dragBarContainer}>
           <View style={styles.dragBar} />
@@ -317,6 +348,12 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  blurFrame: {
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0
+  },
   frame: {
     bottom: 0,
     flexDirection: 'row',

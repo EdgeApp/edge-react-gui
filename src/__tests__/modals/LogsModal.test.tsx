@@ -6,13 +6,14 @@ import {
   type RenderResult
 } from '@testing-library/react-native'
 import * as React from 'react'
-import { Platform, StyleSheet } from 'react-native'
+import { Keyboard, Platform, StyleSheet } from 'react-native'
 import { getAnimatedStyle } from 'react-native-reanimated'
 
 import type { MultiLogOutput } from '../../actions/LogActions'
 import { LogsModal } from '../../components/modals/LogsModal'
 import { lstrings } from '../../locales/strings'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
+import { makeFakeDiskletAccount } from '../../util/fake/fakeDisklet'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 
 type KeyboardListener = Partial<
@@ -20,15 +21,14 @@ type KeyboardListener = Partial<
 >
 // The modal around this one listens too:
 const mockListeners = new Set<KeyboardListener>()
+let mockProgress = { value: 0 }
 jest.mock('react-native-keyboard-controller', () => ({
-  KeyboardProvider: async (props: { children: React.ReactNode }) =>
-    await props.children,
   useKeyboardHandler: (listener: KeyboardListener) => {
     mockListeners.add(listener)
   },
   useReanimatedKeyboardAnimation: () => ({
     height: { value: 0 },
-    progress: { value: 0 }
+    progress: mockProgress
   })
 }))
 
@@ -37,12 +37,14 @@ const originalOs = Platform.OS
 describe('LogsModal', () => {
   afterEach(() => {
     Platform.OS = originalOs
+    mockProgress = { value: 0 }
+    jest.restoreAllMocks()
+    jest.useRealTimers()
   })
 
-  const fakeAccount: any = { disklet: { getText: async () => '' } }
   const fakeState: FakeState = {
     core: {
-      account: fakeAccount
+      account: makeFakeDiskletAccount({ synced: '' })
     }
   }
 
@@ -167,8 +169,76 @@ describe('LogsModal', () => {
       })
     }
     rendered.unmount()
-    jest.useRealTimers()
   })
+
+  it('renders nothing again as the keyboard comes and goes, on Android', () => {
+    Platform.OS = 'android'
+    jest.useFakeTimers()
+    const addListener = jest.spyOn(Keyboard, 'addListener')
+    mockListeners.clear()
+    const onRender = jest.fn()
+    const rendered = render(
+      <FakeProviders initialState={fakeState}>
+        <React.Profiler id="modal" onRender={onRender}>
+          <LogsModal bridge={fakeAirshipBridge} logs={fakeLogs} />
+        </React.Profiler>
+      </FakeProviders>
+    )
+    expect(addListener).not.toHaveBeenCalled()
+    onRender.mockClear()
+    for (const progress of [1, 0]) {
+      act(() => {
+        for (const listener of mockListeners) listener.onStart?.({ progress })
+      })
+      act(() => {
+        jest.advanceTimersByTime(50)
+      })
+    }
+    expect(onRender).not.toHaveBeenCalled()
+    rendered.unmount()
+  })
+
+  // React Native can be wrong about the keyboard as the modal mounts:
+  it.each([
+    [true, 1],
+    [false, 1],
+    [true, 0]
+  ])(
+    'starts from the keyboard there is, on Android, with isVisible %s and progress %s',
+    (isVisible, progress) => {
+      Platform.OS = 'android'
+      jest.useFakeTimers()
+      jest.spyOn(Keyboard, 'isVisible').mockReturnValue(isVisible)
+      mockProgress = { value: progress }
+      mockListeners.clear()
+      const rendered = open(fakeLogs)
+      const shown = (): unknown => {
+        act(() => {
+          jest.advanceTimersByTime(50)
+        })
+        return (directionsOf(rendered) as { opacity: number }).opacity
+      }
+      const send = (name: string, progress: number): void => {
+        act(() => {
+          for (const listener of mockListeners) listener[name]?.({ progress })
+        })
+      }
+      expect(shown()).toBe(1 - progress)
+      if (progress === 1) {
+        // The open keyboard changes height:
+        send('onStart', 1)
+        send('onMove', 0.87)
+        expect(shown()).toBe(0)
+        send('onEnd', 1)
+        send('onStart', 0)
+        send('onMove', 0.25)
+        expect(shown()).toBe(0.75)
+        send('onEnd', 0)
+        expect(shown()).toBe(1)
+      }
+      rendered.unmount()
+    }
+  )
 
   it('has no directions to move when the logs hold a key', () => {
     Platform.OS = 'android'

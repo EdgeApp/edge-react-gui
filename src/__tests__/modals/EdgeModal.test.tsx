@@ -1,13 +1,22 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { act, render } from '@testing-library/react-native'
 import * as React from 'react'
-import { Platform, StyleSheet, Text, View, type ViewStyle } from 'react-native'
+import {
+  Dimensions,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle
+} from 'react-native'
 import { getAnimatedStyle, makeMutable } from 'react-native-reanimated'
 
+import { ModalBlurBackground } from '../../components/common/BlurBackground'
 import { EdgeTouchableWithoutFeedback } from '../../components/common/EdgeTouchableWithoutFeedback'
 import { EdgeModal } from '../../components/modals/EdgeModal'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { FakeProviders } from '../../util/fake/FakeProviders'
+import { setReducedMotion } from '../../util/fake/fakeTextField'
 
 const NAVIGATION_BAR = 24
 const mockInsets = { top: 40, right: 0, bottom: NAVIGATION_BAR, left: 0 }
@@ -16,8 +25,6 @@ let mockHeight = { value: 0 }
 let mockProgress = { value: 0 }
 
 jest.mock('react-native-keyboard-controller', () => ({
-  KeyboardProvider: async (props: { children: React.ReactNode }) =>
-    await props.children,
   useKeyboardHandler: () => {},
   useReanimatedKeyboardAnimation: () => ({
     height: mockHeight,
@@ -93,6 +100,7 @@ describe('EdgeModal', () => {
   afterEach(() => {
     Platform.OS = originalOs
     jest.useRealTimers()
+    setReducedMotion(false)
     mockHeight = { value: 0 }
     mockProgress = { value: 0 }
   })
@@ -141,24 +149,29 @@ describe('EdgeModal', () => {
     expect(sheet.marginTop).toBe(mockInsets.top)
   })
 
-  it('rests on the navigation bar, and one bar into the open keyboard, on Android', () => {
+  it('rests on the navigation bar, and on the open keyboard, on Android', () => {
     expect(contentFoot(0, true)).toBe(NAVIGATION_BAR)
-    expect(contentFoot(KEYBOARD, true)).toBe(KEYBOARD - NAVIGATION_BAR)
+    expect(contentFoot(KEYBOARD, true)).toBe(KEYBOARD)
   })
 
   it('moves evenly with the keyboard from its first frame, on Android', () => {
     const feet = [0, 0.25, 0.5, 0.75, 1].map(part =>
       contentFoot(part * KEYBOARD, true)
     )
-    expect(feet).toEqual([24, 93, 162, 231, 300])
+    expect(feet).toEqual([24, 99, 174, 249, 324])
   })
 
   it('stays above the navigation bar over a floating keyboard, on Android', () => {
     expect(contentFoot(0, true, 1)).toBe(NAVIGATION_BAR)
-    expect(contentFoot(30, true, 1)).toBe(NAVIGATION_BAR)
+    expect(contentFoot(10, true, 1)).toBe(NAVIGATION_BAR)
   })
 
-  it('follows the keyboard at once, but eases a new height of an open one, on Android', () => {
+  /** A sheet whose keyboard can move, on Android. */
+  const openMoving = (): {
+    foot: () => number
+    move: (height: number, progress: number, ms: number) => void
+    unmount: () => void
+  } => {
     jest.useFakeTimers()
     Platform.OS = 'android'
     mockHeight = makeMutable(0)
@@ -183,8 +196,9 @@ describe('EdgeModal', () => {
     /** Moves the keyboard, and then lets time pass, a frame at a time. */
     const move = (height: number, progress: number, ms: number): void => {
       act(() => {
-        // A phone sees both change at once. Here each change counts alone, so
-        // the progress, which tells a new height from a move, goes last:
+        // A phone sees both change at once. Here each change counts alone, and
+        // a new height while the progress is 1 is a keyboard that changes size:
+        if (progress < 1) mockProgress.value = progress
         mockHeight.value = -height
         mockProgress.value = progress
       })
@@ -195,26 +209,79 @@ describe('EdgeModal', () => {
       }
     }
 
-    move(KEYBOARD / 2, 0.5, 16)
-    expect(foot()).toBe(KEYBOARD / 2)
-    move(KEYBOARD, 1, 16)
-    expect(foot()).toBe(KEYBOARD - NAVIGATION_BAR)
-
-    // Its emoji are higher than its letters:
-    for (const [from, to] of [
-      [KEYBOARD, KEYBOARD + 120],
-      [KEYBOARD + 120, KEYBOARD]
-    ]) {
-      const feet = [from, to].map(height => height - NAVIGATION_BAR)
-      move(to, 1, 100)
-      expect(foot()).toBeGreaterThan(Math.min(...feet))
-      expect(foot()).toBeLessThan(Math.max(...feet))
-      move(to, 1, 300)
-      expect(foot()).toBe(feet[1])
+    return {
+      foot,
+      move,
+      unmount: () => {
+        rendered.unmount()
+      }
     }
+  }
 
-    move(KEYBOARD / 2, 0.5, 16)
-    expect(foot()).toBe(KEYBOARD / 2)
+  // It is a small movement, so Reduce Motion leaves it alone:
+  it.each([false, true])(
+    'follows the keyboard at once, but eases a new height of an open one, on Android, with Reduce Motion %s',
+    reduced => {
+      setReducedMotion(reduced)
+      const { foot, move, unmount } = openMoving()
+      const half = (KEYBOARD + NAVIGATION_BAR) / 2
+      move(KEYBOARD / 2, 0.5, 16)
+      expect(foot()).toBe(half)
+      move(KEYBOARD, 1, 16)
+      expect(foot()).toBe(KEYBOARD)
+
+      // Its emoji are higher than its letters:
+      for (const [from, to] of [
+        [KEYBOARD, KEYBOARD + 120],
+        [KEYBOARD + 120, KEYBOARD]
+      ]) {
+        move(to, 1, 100)
+        expect(foot()).toBeGreaterThan(Math.min(from, to))
+        expect(foot()).toBeLessThan(Math.max(from, to))
+        move(to, 1, 300)
+        expect(foot()).toBe(to)
+      }
+
+      move(KEYBOARD / 2, 0.5, 16)
+      expect(foot()).toBe(half)
+      unmount()
+    }
+  )
+
+  it('goes down from where it is when the keyboard closes on its way to a new height, on Android', () => {
+    const { foot, move, unmount } = openMoving()
+    move(KEYBOARD, 1, 16)
+    const panel = KEYBOARD + 241
+    move(panel, 1, 96)
+    let last = foot()
+    expect(last).toBeLessThan(panel - 20)
+    for (let part = 0.95; part > 0; part -= 0.05) {
+      move(panel * part, part, 16)
+      // It neither jumps up to the panel's height nor drops:
+      expect(foot()).toBeLessThan(last + 20)
+      expect(foot()).toBeGreaterThan(last - 60)
+      last = foot()
+    }
+    move(0, 0, 300)
+    expect(foot()).toBe(NAVIGATION_BAR)
+    unmount()
+  })
+
+  it('keeps one size of blur while the keyboard moves, on Android', () => {
+    Platform.OS = 'android'
+    const rendered = render(
+      <FakeProviders>
+        <EdgeModal bridge={fakeAirshipBridge} title="title">
+          <Text>content</Text>
+        </EdgeModal>
+      </FakeProviders>
+    )
+    const blur = rendered.UNSAFE_getByType(ModalBlurBackground)
+    const { height, top, bottom } = StyleSheet.flatten<ViewStyle>(
+      blur.parent?.props.style
+    )
+    expect(height).toBeGreaterThan(Dimensions.get('window').height)
+    expect([top, bottom]).toEqual([0, undefined])
     rendered.unmount()
   })
 
