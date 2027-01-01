@@ -179,6 +179,8 @@ export interface FakeMason {
   snapshots: FakeSnapshot[]
   /** The states each new snapshot passes through, one per GET of it. */
   snapshotSteps: string[]
+  /** The disk each new machine gets; a machine made from its snapshot needs as much. */
+  machineDiskGb: number
   /** Where a build download redirects (a `serveSpace` URL), else it answers 200 itself. */
   downloadRedirect?: string
   /** A build's bytes, by id. */
@@ -206,6 +208,7 @@ export interface FakeMachine {
   owner: string
   state: string
   reason?: string
+  diskGb: number
   region: string
   purpose: string
   labels: string[]
@@ -239,6 +242,7 @@ export interface FakeSnapshot {
   state: string
   mode: string
   ttlHours?: number
+  minDiskGb?: number
   steps: string[]
 }
 
@@ -1516,6 +1520,10 @@ function answerMachines(
       fake.snapshots.find(item => item.name === ref && item.state !== 'deleted')
     if (found == null) return json(404, { error: `No snapshot ${ref}` })
     step(found)
+    if (found.state === 'available' && found.minDiskGb == null)
+      found.minDiskGb = fake.machines.find(
+        item => item.id === found.machine
+      )?.diskGb
     const { steps, ...rest } = found
     return json(200, rest)
   }
@@ -1794,12 +1802,14 @@ export function fakeMason(): FakeMason {
     pairs: [],
     snapshots: [],
     snapshotSteps: ['available'],
+    machineDiskGb: 50,
     addMachine: (owner, machine = {}) => {
       const createdAt = machine.createdAt ?? Date.now()
       const made: FakeMachine = {
         id: fakeMachineId(),
         owner,
         state: 'ready',
+        diskGb: fake.machineDiskGb,
         region: 'fixture-1',
         purpose: 'a fake machine',
         labels: [],

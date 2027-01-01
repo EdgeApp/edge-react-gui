@@ -25,6 +25,8 @@ import {
 } from '../test/fakes'
 import {
   BUILDER_CLEANUP,
+  BUILDER_DISK_GB,
+  BUILDER_MAX_DISK_GB,
   BUILDER_PLATFORM,
   ensureImage,
   IMAGE_PREFIX,
@@ -135,15 +137,13 @@ describe('the image script', () => {
     )
   })
 
-  it('names the image by its pre-snapshot cleanup too, so an older image is never reused', () => {
-    const without = createHash('sha256')
-      .update('{}')
-      .update('\0')
-      .update(script)
+  it('names the image by its pins, script, cleanup and the disk its builder asks for', () => {
+    const hash = createHash('sha256')
+      .update(['{}', script, BUILDER_CLEANUP, '50 GB'].join('\0'))
       .digest('hex')
-    assert.notEqual(
+    assert.equal(
       imageNameOf('{}', script, 'fixture-1-fixture-account'),
-      `${IMAGE_PREFIX}${without.slice(0, 12)}-fixture-1-fixture-account`
+      `${IMAGE_PREFIX}${hash.slice(0, 12)}-fixture-1-fixture-account`
     )
     // Mason gives each machine its own keys at first boot: the cleanup
     // leaves root's authorized keys to it.
@@ -299,6 +299,7 @@ describe('ensureImage', () => {
     assert.equal(builder.request.ttlMinutes, 120)
     assert.equal(builder.request.minCores, 4)
     assert.equal(builder.request.minMemoryGb, 8)
+    assert.equal(builder.request.minDiskGb, 50)
     assert.deepEqual(builder.labels, [IMAGE_LABEL, options.id])
     assert.match(builder.request.initScript, /^#!\/bin\/bash\n/)
     assert.equal(builder.request.addressPairName, undefined)
@@ -331,6 +332,7 @@ describe('ensureImage', () => {
     assert.equal(mason.snapshots[0].ttlHours, SNAPSHOT_TTL_HOURS)
     assert.equal(SNAPSHOT_TTL_HOURS, 168)
     assert.ok(lines.includes(`Built the stack image ${options.name}.`))
+    assert.ok(!lines.some(line => line.includes('GB of disk')))
     // No snapshot is ever deleted:
     assert.ok(
       !mason.requests.some(
@@ -338,6 +340,47 @@ describe('ensureImage', () => {
           request.method === 'DELETE' && request.path.includes('snapshots')
       )
     )
+  })
+
+  it('says so when the image needs a larger disk, to its builder and to whoever uses it', async () => {
+    const line =
+      'A stack made from it needs 100 GB of disk, not 50: that is the disk its builder got.'
+    for (const [disk, told] of [
+      [BUILDER_MAX_DISK_GB, true],
+      [BUILDER_DISK_GB, false]
+    ] as const) {
+      const { mason, lines, ctxFor, options } = setup()
+      mason.machineDiskGb = disk
+      // Built here, then used by another key:
+      await ensureImage(ctxFor(TEST_WORK_KEY), options)
+      assert.equal(lines.includes(line), told, 'built')
+      lines.length = 0
+      await ensureImage(ctxFor(KEY_B), options)
+      assert.equal(lines.includes(line), told, 'available')
+      // Used after waiting for another build:
+      lines.length = 0
+      mason.snapshots[0].state = 'creating'
+      mason.snapshots[0].steps = ['creating', 'available']
+      await ensureImage(ctxFor(KEY_B), options)
+      assert.ok(lines.some(text => text.includes('another build is making')))
+      assert.equal(lines.includes(line), told, 'waited for')
+    }
+  })
+
+  it('stops when the builder got more than 100 GB of disk, before any work on it', async () => {
+    const { mason, relay, ctxFor, options, packed } = setup()
+    mason.machineDiskGb = 160
+    await assert.rejects(ensureImage(ctxFor(TEST_WORK_KEY), options), {
+      name: 'Blocked',
+      message:
+        'the image builder got 160 GB of disk, over the 100 GB limit: every stack made from its image would need as much. An admin has to offer a machine of 50 to 100 GB in fixture-1 (e2e/runner/README.md, Machine sizes)'
+    })
+    assert.deepEqual(packed, [])
+    assert.deepEqual(relay.calls, [])
+    assert.deepEqual(mason.snapshots, [])
+    // The builder is not left behind:
+    assert.equal(mason.machines.length, 1)
+    assert.equal(mason.machines[0].state, 'destroying')
   })
 
   it("uses an available snapshot by name, whoever made it: A's image serves B", async () => {
