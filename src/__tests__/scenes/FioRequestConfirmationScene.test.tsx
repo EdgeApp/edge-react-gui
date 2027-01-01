@@ -91,7 +91,8 @@ describe('FioRequestConfirmationScene', () => {
   it.each(["Today's lunch", 'Today\u2019s lunch'])(
     'keeps the memo "%s" with plain punctuation',
     async text => {
-      const { isShown } = await enterMemo(text)
+      const { isShown, modal } = await enterMemo(text)
+      expect(await modal.props.onSubmit?.(text)).toBe(true)
       expect(isShown).toBe(true)
     }
   )
