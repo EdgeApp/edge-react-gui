@@ -303,6 +303,26 @@ export const FilledTextInput = React.forwardRef<
     setHidePassword(!hidePassword)
   }
 
+  // A shown password must not get dictation or suggestions either. On Android,
+  // `secureTextEntry` turning off clears the keyboard type, so the protected
+  // keyboard has to follow in an update of its own:
+  const isPasswordShown = secureTextEntry && !hidePassword
+  const [protectShown, setProtectShown] = React.useState(false)
+  React.useEffect(() => {
+    if (!isAndroid || !isPasswordShown) return
+    // Updates made close together reach Android as one, in no sure order. Two
+    // frames on, the first has certainly arrived:
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        setProtectShown(true)
+      })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      setProtectShown(false)
+    }
+  }, [isPasswordShown])
+
   // Imperative methods:
   const inputRef = useAnimatedRef<TextInput>()
   const { getText, reportText, textProgress, textProps } = useTextInputSync(
@@ -460,11 +480,11 @@ export const FilledTextInput = React.forwardRef<
 
   // Android keyboards offer dictation and suggestions in an ordinary text
   // field, and learn from what is typed there. A field that did not ask for
-  // that gets `visible-password`, which stops both on most keyboards:
+  // that gets `visible-password`, which stops both on most keyboards. A hidden
+  // password must not ask for it, since it can leave the password readable:
   const androidKeyboardType =
     isAndroid &&
-    !allowDictation &&
-    !secureTextEntry &&
+    (secureTextEntry ? isPasswordShown && protectShown : !allowDictation) &&
     (keyboardType == null || keyboardType === 'default')
       ? 'visible-password'
       : keyboardType
@@ -548,6 +568,8 @@ export const FilledTextInput = React.forwardRef<
               autoCorrect={autoCorrect}
               autoComplete={autoComplete}
               blurOnSubmit={multiline ? false : blurOnSubmit}
+              // Not `false` for a plain field, which can make Android drop the
+              // `visible-password` type as the field mounts:
               secureTextEntry={secureTextEntry ? hidePassword : undefined}
               numberOfLines={multiline ? numberOfLines : undefined}
             />
