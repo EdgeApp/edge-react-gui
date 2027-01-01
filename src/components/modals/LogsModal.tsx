@@ -16,6 +16,7 @@ import { useSelector } from '../../types/reactRedux'
 import { ModalButtons } from '../buttons/ModalButtons'
 import { AlertCardUi4 } from '../cards/AlertCard'
 import { WarningCard } from '../cards/WarningCard'
+import { KeyboardCollapse } from '../common/KeyboardCollapse'
 import { showToast } from '../services/AirshipInstance'
 import { Paragraph } from '../themed/EdgeText'
 import { ModalFilledTextInput } from '../themed/FilledTextInput'
@@ -35,6 +36,9 @@ export const LogsModal: React.FC<Props> = props => {
   const account = useSelector(state => state.core.account)
 
   React.useEffect(() => {
+    // `KeyboardCollapse` follows the keyboard by itself there:
+    if (Platform.OS === 'android') return
+
     const keyboardDidShowListener = Keyboard.addListener(
       'keyboardDidShow',
       () => {
@@ -117,6 +121,26 @@ export const LogsModal: React.FC<Props> = props => {
     bridge.resolve(undefined)
   }
 
+  const renderNotice = (): React.ReactElement | null => {
+    if (isDangerous) {
+      return (
+        <WarningCard
+          key="warning"
+          title={lstrings.string_warning}
+          footer={lstrings.settings_modal_send_unsafe}
+          marginRem={0.5}
+        />
+      )
+    }
+    const directions = (
+      <Paragraph>{lstrings.settings_modal_export_logs_directions}</Paragraph>
+    )
+    if (Platform.OS === 'android') {
+      return <KeyboardCollapse>{directions}</KeyboardCollapse>
+    }
+    return isKeyboardVisible ? null : directions
+  }
+
   return (
     <EdgeModal
       bridge={bridge}
@@ -124,16 +148,7 @@ export const LogsModal: React.FC<Props> = props => {
       title={lstrings.settings_button_export_logs}
       scroll
     >
-      {isDangerous ? (
-        <WarningCard
-          key="warning"
-          title={lstrings.string_warning}
-          footer={lstrings.settings_modal_send_unsafe}
-          marginRem={0.5}
-        />
-      ) : isKeyboardVisible ? null : (
-        <Paragraph>{lstrings.settings_modal_export_logs_directions}</Paragraph>
-      )}
+      {renderNotice()}
       <AlertCardUi4
         title={lstrings.settings_modal_export_logs_warning}
         type="warning"

@@ -24,6 +24,9 @@
 - fixed: Dictation and suggestions offered on Android while a password is shown
 - fixed: FIO memo lost in a request, or kept in a payment, when it holds a character FIO does not take
 - fixed: Letters lost while typing fast in search fields on Android
+- fixed: Modal buttons partly behind the keyboard on Android
+- fixed: Modals keep a wrong gap at their foot on iPhone when they open while the keyboard moves
+- fixed: Modals jump on Android when the keyboard opens or closes
 - fixed: Letters lost while typing fast in form fields
 
 ## 4.53.3 (staging)
