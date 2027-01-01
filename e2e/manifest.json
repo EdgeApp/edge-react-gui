@@ -2603,6 +2603,65 @@
       "file": "e2e/tests/wallets/import/seed.e2e.ts"
     },
     {
+      "id": "wallets/list/find#searchSortOptions",
+      "title": "The wallet list is searched, sorted three ways and by hand, and a row offers what its chain has",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletListActions.tsx",
+        "src/actions/WalletListMenuActions.tsx",
+        "src/components/modals/WalletListMenuModal.tsx",
+        "src/components/modals/WalletListSortModal.tsx",
+        "src/components/scenes/TransactionsExportScene.tsx",
+        "src/components/scenes/WalletListScene.tsx",
+        "src/components/services/SortedWalletList.ts",
+        "src/components/themed/SearchFooter.tsx",
+        "src/components/themed/WalletListSortable.tsx",
+        "src/components/themed/WalletListSortableRow.tsx",
+        "src/components/themed/WalletListSwipeable.tsx",
+        "src/components/themed/WalletListSwipeableCurrencyRow.tsx",
+        "e2e/rigs/navigation.ts",
+        "e2e/rigs/walletMenu.ts",
+        "e2e/rigs/walletSort.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 14,
+      "spec": "wallets/list/find",
+      "file": "e2e/tests/wallets/list/find.e2e.ts"
+    },
+    {
       "id": "wallets/manage/lifecycle#createRenameArchiveRestore",
       "title": "A wallet is created, renamed, paused and split, its splits are archived, a new login keeps it so, and one is restored",
       "kind": "e2e",

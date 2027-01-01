@@ -290,6 +290,14 @@
         "settings/privacy/hiddenBalances#everyScreen",
         "settings/privacy/hiddenBalances#amountEditor"
       ]
+    },
+    {
+      "id": "LANE44",
+      "name": "wallets-list",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["wallets/list/find#searchSortOptions"]
     }
   ]
 }
