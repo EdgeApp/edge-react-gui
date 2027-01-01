@@ -246,6 +246,58 @@
       "file": "e2e/tests/accounts/captcha/recaptcha.e2e.ts"
     },
     {
+      "id": "accounts/create/rules#eachStep",
+      "title": "Each step of account creation refuses what breaks its rules, goes back to the step before, and ends in an account that signs in",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/LoginScene.tsx",
+        "src/components/scenes/GettingStartedScene.tsx",
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "src/actions/LoginActions.tsx",
+        "e2e/rigs/credentials.ts",
+        "e2e/rigs/libraryBack.ts",
+        "e2e/rigs/signUp.ts",
+        "e2e/rigs/walletMenu.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "spec": "accounts/create/rules",
+      "file": "e2e/tests/accounts/create/rules.e2e.ts"
+    },
+    {
       "id": "accounts/delete/account#deleted",
       "title": "Deleting an account",
       "kind": "e2e",

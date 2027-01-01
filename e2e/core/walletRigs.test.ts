@@ -47,6 +47,7 @@ import {
   openWalletMenu,
   readSecretModal,
   renameWallet,
+  showWalletRow,
   togglePause,
   waitForPaused,
   waitForRows
@@ -1639,6 +1640,14 @@ describe('openWalletMenu', () => {
     )
     expect(strokes).toEqual(['DOWN', 'DOWN', 'UP'])
     expect(stepsOf(device).slice(1)).toEqual([PRESS, OPENED])
+  })
+
+  it('does not count a row behind an open menu as shown', async () => {
+    const device = makeFakeDevice({ bounds: SCREEN })
+    showing(device, () => [row('ETH', 300), FOOTER, { id: MENU }])
+    await expect(
+      showWalletRow(contextOf(device), { name: 'My ETH', code: 'ETH' })
+    ).rejects.toThrow("A wallet's menu is open over the row")
   })
 
   it('makes the strokes a row far off the screen needs after one read', async () => {

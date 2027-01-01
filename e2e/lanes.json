@@ -286,6 +286,14 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["accounts/security/otpScene#codeAndDisable"]
+    },
+    {
+      "id": "LANE39",
+      "name": "accounts-createRules",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["accounts/create/rules#eachStep"]
     }
   ]
 }

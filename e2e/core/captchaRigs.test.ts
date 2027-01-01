@@ -1353,6 +1353,7 @@ describe('signUpPastWidget', () => {
         'undefined.textInput',
         ...TERMS,
         '^Next$',
+        'Set Password',
         '^Confirm$',
         '^Create$',
         'Your PIN is a 4 digit code',
@@ -1705,6 +1706,9 @@ describe('openSignUp', () => {
 describe('finishSignUp', () => {
   const INPUT = 'undefined.textInput'
   const PASSWORD_STEPS = [
+    // The username scene has left, so the field is the password's:
+    'assertVisible Set Password',
+    'waitForAnimationToEnd',
     `tapOn ${INPUT}`,
     'inputText the-password',
     'pressKey Enter',
@@ -1723,6 +1727,7 @@ describe('finishSignUp', () => {
   const phone = (): FakeDevice =>
     makeFakeDevice({
       screen: [
+        'Set Password',
         INPUT,
         ...TERMS,
         '^Confirm$',

@@ -195,6 +195,25 @@ async function scrollClear(
   throw new CheckpointFailure(`The wallet list never showed ${what}`)
 }
 
+/**
+ * Scrolls the wallet list until a wallet's whole row can be seen. A phone
+ * lists the rows behind the search bar too, so that a row's name is found
+ * proves less.
+ */
+export async function showWalletRow(
+  ctx: EdgeE2eContext,
+  { name, code }: NamedWallet,
+  role?: string
+): Promise<void> {
+  const id = walletRowId(name, code)
+  const clear = await scrollClear(ctx.device(role), `the row ${id}`, elements =>
+    elements.find(element => element.id === id)
+  )
+  if (clear == null) {
+    throw new CheckpointFailure(`A wallet's menu is open over the row ${id}`)
+  }
+}
+
 /** Moves the wallet list a little, up and back, so one of them moves it at an end. */
 async function nudgeList(device: EdgeDevice): Promise<void> {
   const { width, height } = await screenOf(device)
