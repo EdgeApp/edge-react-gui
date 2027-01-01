@@ -119,12 +119,55 @@ describe('LogsModal', () => {
     rendered.unmount()
   })
 
+  it('takes a new height only when the directions really change, on Android', () => {
+    Platform.OS = 'android'
+    const rendered = open(fakeLogs)
+    for (const [height, kept] of [
+      [80, 80],
+      [80.00003, 80],
+      [81, 80],
+      [79, 80],
+      [100, 100]
+    ]) {
+      fireEvent(rendered.getByTestId('keyboardCollapse.content'), 'layout', {
+        nativeEvent: { layout: { height } }
+      })
+      const box = rendered.getByTestId('keyboardCollapse')
+      expect(StyleSheet.flatten(box.props.style)).toMatchObject({
+        height: kept
+      })
+    }
+    rendered.unmount()
+  })
+
   it('leaves the directions out of the layer’s own animation on iPhone', () => {
     const rendered = open(fakeLogs)
     expect(rendered.queryByTestId('keyboardCollapse')).toBeNull()
     expect(
       rendered.getByText(lstrings.settings_modal_export_logs_directions)
     ).toBeTruthy()
+    rendered.unmount()
+  })
+
+  it('takes its directions away with the keyboard and back, on iPhone', () => {
+    const listeners = new Map<string, () => void>()
+    jest
+      .spyOn(Keyboard, 'addListener')
+      .mockImplementation((name: string, listener: any) => {
+        listeners.set(name, listener)
+        return { remove: () => listeners.delete(name) } as any
+      })
+    const rendered = open(fakeLogs)
+    const directions = lstrings.settings_modal_export_logs_directions
+    for (const [name, count] of [
+      ['keyboardDidShow', 0],
+      ['keyboardDidHide', 1]
+    ] as const) {
+      act(() => {
+        listeners.get(name)?.()
+      })
+      expect(rendered.queryAllByText(directions)).toHaveLength(count)
+    }
     rendered.unmount()
   })
 
@@ -212,11 +255,16 @@ describe('LogsModal', () => {
       mockProgress = { value: progress }
       mockListeners.clear()
       const rendered = open(fakeLogs)
-      const shown = (): unknown => {
+      const opacity = (): number =>
+        (directionsOf(rendered) as { opacity: number }).opacity
+      // Before any time passes, this is all there is to go by:
+      expect(opacity()).toBe(isVisible ? 0 : 1)
+
+      const shown = (): number => {
         act(() => {
           jest.advanceTimersByTime(50)
         })
-        return (directionsOf(rendered) as { opacity: number }).opacity
+        return opacity()
       }
       const send = (name: string, progress: number): void => {
         act(() => {

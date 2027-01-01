@@ -217,7 +217,7 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   const keyboardHeight = useDerivedValue(() => {
     const now = -height.value
     const isOpen = progress.value === 1
-    if (wasOpen.value && isOpen && now !== lastHeight.value) {
+    if (isAndroid && wasOpen.value && isOpen && now !== lastHeight.value) {
       lift.value += lastHeight.value - now
       lift.value = withTiming(0, {
         duration,
@@ -227,7 +227,7 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
     wasOpen.value = isOpen
     lastHeight.value = now
     return now + lift.value
-  }, [])
+  }, [isAndroid])
   const androidFootStyle = useAnimatedStyle(() => {
     // The content rests on the navigation bar, and then on the keyboard's top
     // edge. This height counts the bar, so the bar's share goes as the keyboard

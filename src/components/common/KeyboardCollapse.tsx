@@ -77,7 +77,12 @@ export const KeyboardCollapse: React.FC<Props> = props => {
   }, [height])
 
   const handleLayout = useHandler((event: LayoutChangeEvent) => {
-    setHeight(event.nativeEvent.layout.height)
+    const { height } = event.nativeEvent.layout
+    // The box rounds its content to whole pixels where it stands, so the same
+    // content measures a little differently on each frame of the way:
+    setHeight(old =>
+      old != null && Math.abs(height - old) <= 1 ? old : height
+    )
   })
 
   return (

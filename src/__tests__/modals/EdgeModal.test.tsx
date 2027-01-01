@@ -3,6 +3,7 @@ import { act, render } from '@testing-library/react-native'
 import * as React from 'react'
 import {
   Dimensions,
+  Keyboard,
   Platform,
   StyleSheet,
   Text,
@@ -14,6 +15,7 @@ import { getAnimatedStyle, makeMutable } from 'react-native-reanimated'
 import { ModalBlurBackground } from '../../components/common/BlurBackground'
 import { EdgeTouchableWithoutFeedback } from '../../components/common/EdgeTouchableWithoutFeedback'
 import { EdgeModal } from '../../components/modals/EdgeModal'
+import { getTheme } from '../../components/services/ThemeContext'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { FakeProviders } from '../../util/fake/FakeProviders'
 import { setReducedMotion } from '../../util/fake/fakeTextField'
@@ -21,11 +23,17 @@ import { setReducedMotion } from '../../util/fake/fakeTextField'
 const NAVIGATION_BAR = 24
 const mockInsets = { top: 40, right: 0, bottom: NAVIGATION_BAR, left: 0 }
 const KEYBOARD = 324
+interface KeyboardHandlers {
+  onStart?: (event: { progress: number }) => void
+}
+let mockHandlers: KeyboardHandlers = {}
 let mockHeight = { value: 0 }
 let mockProgress = { value: 0 }
 
 jest.mock('react-native-keyboard-controller', () => ({
-  useKeyboardHandler: () => {},
+  useKeyboardHandler: (handlers: KeyboardHandlers) => {
+    mockHandlers = handlers
+  },
   useReanimatedKeyboardAnimation: () => ({
     height: mockHeight,
     progress: mockProgress
@@ -294,6 +302,49 @@ describe('EdgeModal', () => {
   it('reaches past the bottom of the screen at every height, on Android', () => {
     for (const height of [0, 100, KEYBOARD]) {
       expect(layOut('android', height).sheet.marginBottom).toBeLessThan(-64)
+    }
+  })
+
+  it('only drops its gap for the keyboard on iPhone', async () => {
+    Platform.OS = 'ios'
+    const rem = getTheme().rem(1)
+    for (const scroll of [true, false]) {
+      const padding = scroll ? 0 : rem / 2
+      const closed = {
+        marginTop: 0,
+        marginBottom: -64 - rem,
+        paddingBottom: 64 + rem + padding
+      }
+      const open = {
+        marginTop: 0,
+        marginBottom: -rem,
+        paddingBottom: rem + padding
+      }
+      for (const startsOpen of [false, true]) {
+        const isVisible = jest
+          .spyOn(Keyboard, 'isVisible')
+          .mockReturnValue(startsOpen)
+        const rendered = render(
+          <FakeProviders>
+            <EdgeModal bridge={fakeAirshipBridge} title="title" scroll={scroll}>
+              <Text>content</Text>
+            </EdgeModal>
+          </FakeProviders>
+        )
+        const sheet = (): ViewStyle | undefined =>
+          rendered.UNSAFE_root.findAll(node => typeof node.type === 'string')
+            .map(node => StyleSheet.flatten<ViewStyle>(node.props.style))
+            .find(style => style?.alignSelf === 'flex-end')
+        expect(sheet()).toMatchObject(startsOpen ? open : closed)
+        for (const progress of [1, 0]) {
+          await act(async () => {
+            mockHandlers.onStart?.({ progress })
+          })
+          expect(sheet()).toMatchObject(progress === 1 ? open : closed)
+        }
+        rendered.unmount()
+        isVisible.mockRestore()
+      }
     }
   })
 
