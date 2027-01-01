@@ -20,6 +20,18 @@ const UNNAMED_CLEAR = 'undefined.clearIcon'
 /** How many times a username is typed before the scene counts as not taking it. */
 export const USERNAME_TRIES = 3
 
+/** The titles of the scenes that make an account, in their order. */
+export const USERNAME_TITLE = 'Choose Username'
+export const PASSWORD_TITLE = 'Set Password'
+export const PIN_TITLE = 'Set PIN'
+export const TERMS_TITLE = 'Account Confirmation'
+
+/** What the username scene says of the name in its field. */
+export const NAME_FREE = 'Username available'
+export const NAME_TAKEN = 'Username already exists'
+export const NAME_SHORT = 'Minimum 3 characters'
+export const NAME_NOT_ASCII = 'Must only be ascii characters'
+
 /** The pause between two reads of the username field. */
 const FIELD_PAUSE_MS = 500
 
@@ -91,6 +103,34 @@ export async function setPassword(
   await device.pressKey({ key: 'Enter' })
 }
 
+/**
+ * Types two texts into the password scene's two fields, which may hold
+ * others, and submits them with Enter. The scene stays when it refuses them.
+ * Each field is emptied by its clear button, which an empty field shows once
+ * it has focus.
+ */
+export async function typePasswords(
+  ctx: EdgeE2eContext,
+  password: string,
+  confirmation: string,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  const fields = [password, confirmation]
+  for (const [i, text] of fields.entries()) {
+    const index = String(i)
+    // Enter moved the focus on to the second field, clear of the keyboard:
+    if (i === 0) await tapFirm(device, { id: UNNAMED_INPUT, index })
+    await device.waitForAnimationToEnd({})
+    await tapFirm(device, { id: UNNAMED_CLEAR, index })
+    // On an iPhone the clear button can take the focus away:
+    await tapFirm(device, { id: UNNAMED_INPUT, index })
+    await device.inputText({ text })
+    await device.pressKey({ key: 'Enter' })
+  }
+  await device.waitForAnimationToEnd({})
+}
+
 /** The username field as the last read found it. */
 interface UsernameField {
   /** Its text, empty when it has none. */
@@ -152,11 +192,15 @@ const describeField = (held: string, username: string): string =>
  *
  * The scene then asks the login server whether the name is free, which this
  * does not wait for: a CAPTCHA may come first.
+ *
+ * `held` is the name the field must then hold, when it is not the one typed:
+ * the scene turns capitals into small letters.
  */
 export async function typeUsername(
   ctx: EdgeE2eContext,
   username: string,
-  role?: string
+  role?: string,
+  held: string = username
 ): Promise<void> {
   const device = ctx.device(role)
   let problem = ''
@@ -166,8 +210,8 @@ export async function typeUsername(
     if (field.text === '') {
       await tapFirm(device, { id: UNNAMED_INPUT })
       await device.inputText({ text: username })
-      field = await readUsername(device, username)
-      if (field.text === username) return
+      field = await readUsername(device, held)
+      if (field.text === held) return
       problem = `after the name was typed the field ${describeField(
         field.text,
         username
@@ -201,7 +245,7 @@ export async function acceptUsername(
 ): Promise<void> {
   const device = ctx.device(role)
   await device.assertVisible({
-    text: 'Username available',
+    text: NAME_FREE,
     timeout: ELEMENT_TIMEOUT_MS
   })
   const { text } = await readUsername(device, username)

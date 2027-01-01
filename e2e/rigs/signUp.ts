@@ -52,9 +52,23 @@ export async function finishSignUp(
   if (secrets.pin != null) await typeNewPin(ctx, secrets.pin, 'Next', role)
   for (const term of TERMS) await tapFirm(device, { text: term })
   await tapFirm(device, { text: '^Confirm$' })
+  await createReviewed(ctx, undefined, role)
+}
+
+/**
+ * On the way from Confirm to the review scene, waits for that scene, does
+ * what `review` does there, and taps its Create.
+ */
+export async function createReviewed(
+  ctx: EdgeE2eContext,
+  review?: () => Promise<void>,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
   // The review scene slides its button in, which can swallow a tap:
   await device.assertVisible({ text: '^Create$', timeout: REVIEW_MS })
   await device.waitForAnimationToEnd({})
+  await review?.()
   await tapFirm(device, { text: '^Create$' })
   await waitGone(ctx, { text: '^Create$' }, role)
 }
