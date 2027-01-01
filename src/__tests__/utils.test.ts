@@ -1,6 +1,6 @@
 import { describe, expect, test } from '@jest/globals'
 import { eq, log10 } from 'biggystring'
-import type { EdgeTokenId } from 'edge-core-js'
+import type { EdgeTokenId, EdgeTransaction } from 'edge-core-js'
 
 import { selectDisplayDenom } from '../selectors/DenominationSelectors'
 import type { RootState } from '../types/reduxTypes'
@@ -11,6 +11,7 @@ import {
   convertNativeToDenomination,
   convertNativeToDisplay,
   convertNativeToExchange,
+  convertTransactionFeeToDisplayFee,
   daysBetween,
   getNewArrayWithItem,
   getSupportedFiats,
@@ -592,4 +593,71 @@ describe('roundedFee', function () {
       ).toBe(output[index])
     })
   })
+})
+
+describe('convertTransactionFeeToDisplayFee', function () {
+  /** The fiat fee Send shows, for a fee in wei with ether at $2,000. */
+  function fiatFee(fees: {
+    networkFee: string
+    parentNetworkFee?: string
+  }): string {
+    const [ether] = ethCurrencyInfo.denominations
+    const fee = convertTransactionFeeToDisplayFee(
+      'ethereum',
+      null,
+      'iso:USD',
+      {
+        crypto: {
+          ethereum: {
+            '': {
+              'iso:USD': {
+                current: 2000,
+                yesterday: 2000,
+                yesterdayTimestamp: 0,
+                expiration: 0
+              }
+            }
+          }
+        },
+        fiat: {}
+      },
+      fees as EdgeTransaction,
+      ether,
+      ether
+    )
+    expect(fee.fiatSymbol).toBe('$')
+    return fee.fiatAmount
+  }
+
+  test('C780189: gives the fiat fee exactly two decimals', function () {
+    expect(fiatFee({ networkFee: '617000000000000' })).toBe('1.23') // $1.234
+    expect(fiatFee({ networkFee: '1500000000000000' })).toBe('3.00')
+    expect(fiatFee({ networkFee: '50000000000000' })).toBe('0.10')
+  })
+
+  test('C780189: uses the parent fee of a token send', function () {
+    expect(
+      fiatFee({ networkFee: '0', parentNetworkFee: '617000000000000' })
+    ).toBe('1.23')
+  })
+
+  // https://github.com/EdgeApp/edge-react-gui/issues/6421
+  // The app cuts the fee to cents. Once it rounds, these tests report that
+  // they pass, and become a plain `test.each`:
+  const roundedFees = [
+    ['$2.999', '1499500000000000', '3.00'],
+    ['$0.009', '4500000000000', '0.01']
+  ]
+  test.failing.each(roundedFees)(
+    'C780189: rounds a fiat fee of %s to the nearest cent',
+    function (_fee, networkFee, rounded) {
+      expect(fiatFee({ networkFee })).toBe(rounded)
+    }
+  )
+  test.each(roundedFees)(
+    'C780189: shows a fiat fee of %s with two decimals',
+    function (_fee, networkFee) {
+      expect(fiatFee({ networkFee })).toMatch(/^\d+\.\d{2}$/)
+    }
+  )
 })

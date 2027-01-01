@@ -905,19 +905,19 @@ describe('parseDeepLink', function () {
       }
     })
 
-    it('rejects unknown req- params', () => {
+    it('C779448: rejects unknown req- params', () => {
       expect(() =>
         parseDeepLink(`zcash:${tAddress}?amount=0.001&req-future=1`)
       ).toThrow(/Unrecognized required ZIP-321 parameter/)
     })
 
-    it('rejects indexed req- params', () => {
+    it('C779448: rejects indexed req- params', () => {
       expect(() =>
         parseDeepLink(`zcash:${tAddress}?amount=0.001&req-future.1=1`)
       ).toThrow(/Unrecognized required ZIP-321 parameter: req-future/)
     })
 
-    it('rejects multi-recipient indexed form', () => {
+    it('C779448: rejects multi-recipient indexed form', () => {
       expect(() =>
         parseDeepLink(
           `zcash:?address=${tAddress}&amount=0.1&address.1=${sAddress}&amount.1=0.2`
@@ -925,7 +925,7 @@ describe('parseDeepLink', function () {
       ).toThrow(/Multi-recipient ZIP-321/)
     })
 
-    it('rejects a single recipient encoded as top-level address param', () => {
+    it('C779448: rejects a single recipient encoded as top-level address param', () => {
       expect(() =>
         parseDeepLink(`zcash:?address=${tAddress}&amount=0.001`)
       ).toThrow(/Multi-recipient ZIP-321/)

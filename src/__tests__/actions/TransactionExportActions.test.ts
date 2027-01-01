@@ -325,17 +325,24 @@ function parseCsvRow(row: string): string[] {
 }
 
 // Bitwave column letters, as the importer numbers them:
+const COLUMN_A_ID = 0
 const COLUMN_G_FEE = 6
 const COLUMN_H_FEE_TICKER = 7
 const COLUMN_I_TIME = 8
+const COLUMN_J_BLOCKCHAIN_ID = 9
+const COLUMN_K_MEMO = 10
 const COLUMN_M_ACCOUNT_ID = 12
 const COLUMN_R_DESCRIPTION = 17
+const COLUMN_V_CUSTOM_METADATA1 = 21
 const COLUMN_W_CUSTOM_METADATA2 = 22
 
-async function exportBitwaveRows(): Promise<string[][]> {
+async function exportBitwaveRows(
+  accountId: string = BITWAVE_ACCOUNT_ID,
+  txs: EdgeTransaction[] = edgeTxs
+): Promise<string[][]> {
   const out = await exportTransactionsToBitwave(
-    BITWAVE_ACCOUNT_ID,
-    [...edgeTxs],
+    accountId,
+    [...txs],
     'BTC',
     '100'
   )
@@ -344,11 +351,17 @@ async function exportBitwaveRows(): Promise<string[][]> {
   // Guard the column letters this suite asserts on, so a reordered row object
   // fails here rather than silently invalidating every assertion below:
   const headerFields = parseCsvRow(header)
+  expect(headerFields[COLUMN_A_ID]).toEqual('id')
   expect(headerFields[COLUMN_G_FEE]).toEqual('fee')
   expect(headerFields[COLUMN_H_FEE_TICKER]).toEqual('feeTicker')
   expect(headerFields[COLUMN_I_TIME]).toEqual('time')
+  expect(headerFields[COLUMN_J_BLOCKCHAIN_ID]).toEqual('blockchainId')
+  expect(headerFields[COLUMN_K_MEMO]).toEqual('memo')
   expect(headerFields[COLUMN_M_ACCOUNT_ID]).toEqual('accountId')
   expect(headerFields[COLUMN_R_DESCRIPTION]).toEqual('description')
+  expect(headerFields[COLUMN_V_CUSTOM_METADATA1]).toEqual(
+    'metadata:myCustomMetadata1'
+  )
   expect(headerFields[COLUMN_W_CUSTOM_METADATA2]).toEqual(
     'metadata:myCustomMetadata2'
   )
@@ -387,4 +400,74 @@ test('export Bitwave preserves the account id exactly', async function () {
   for (const fields of await exportBitwaveRows()) {
     expect(fields[COLUMN_M_ACCOUNT_ID]).toEqual(BITWAVE_ACCOUNT_ID)
   }
+})
+
+/**
+ * The id has to be unique across all wallets, even for the two sides of a
+ * transfer between two accounts in one Bitwave ledger.
+ */
+test('C779561: export Bitwave gives each row its own id and keeps its notes', async function () {
+  const toAddress = 'bc1qreceiver'
+  const sent: EdgeTransaction = {
+    ...edgeTxs[1],
+    metadata: {
+      name: 'Rent',
+      category: 'Expense:Housing',
+      notes: 'November, flat 4'
+    },
+    nativeAmount: '-50001000',
+    networkFee: '1000',
+    ourReceiveAddresses: [],
+    spendTargets: [
+      {
+        currencyCode: 'BTC',
+        memo: undefined,
+        nativeAmount: '50000000',
+        publicAddress: toAddress,
+        uniqueIdentifier: undefined
+      }
+    ],
+    txid: 'shared-txid'
+  }
+  const received: EdgeTransaction = {
+    ...edgeTxs[0],
+    nativeAmount: '50000000',
+    // The receiving wallet names the fee too, though the sender paid it:
+    networkFee: '1000',
+    ourReceiveAddresses: [toAddress],
+    txid: 'shared-txid'
+  }
+  // The same send to another address. A row names only the first address, and
+  // that alone has to change the id:
+  const sentElsewhere: EdgeTransaction = {
+    ...sent,
+    spendTargets: [
+      { ...(sent.spendTargets ?? [])[0], publicAddress: 'bc1qother' }
+    ]
+  }
+
+  // The same payment again, which only the transaction id tells apart:
+  const sentAgain: EdgeTransaction = { ...sent, txid: 'second-txid' }
+
+  const sender = await exportBitwaveRows('sender', [
+    sent,
+    sentElsewhere,
+    sentAgain,
+    edgeTxs[1]
+  ])
+  const receiver = await exportBitwaveRows('receiver', [received])
+  const ids = [...sender, ...receiver].map(row => row[COLUMN_A_ID])
+  expect(new Set(ids).size).toEqual(5)
+  for (const id of ids) expect(id).toMatch(/^[0-9a-f]{16}$/)
+
+  // Both sides still name the one chain transaction:
+  expect(sender[0][COLUMN_J_BLOCKCHAIN_ID]).toEqual('shared-txid')
+  expect(receiver[0][COLUMN_J_BLOCKCHAIN_ID]).toEqual('shared-txid')
+
+  // A second export of the same row must not look like a new transaction:
+  const again = await exportBitwaveRows('sender', [sent])
+  expect(again[0][COLUMN_A_ID]).toEqual(sender[0][COLUMN_A_ID])
+
+  expect(sender[0][COLUMN_V_CUSTOM_METADATA1]).toEqual('Expense:Housing')
+  expect(sender[0][COLUMN_K_MEMO]).toEqual('November, flat 4')
 })

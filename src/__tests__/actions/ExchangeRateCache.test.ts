@@ -1,13 +1,19 @@
-import { describe, expect, it, jest } from '@jest/globals'
+import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import type { Disklet } from 'disklet'
 
 import type * as ExchangeRateModule from '../../actions/ExchangeRateActions'
 import type * as ConfigModule from '../../config'
 import {
   type FakeServerConfig,
+  flushMicrotasks,
   makeStackDisklet,
   setFakeServerConfig
 } from '../../util/fake/fakeE2eStack'
+import {
+  type FakeFetchCall,
+  installFakeFetch,
+  makeTextResponse
+} from '../../util/fake/fakeFetch'
 
 // The rates cache and `loadE2eStack()` both use the app's document storage.
 // Each case points it at its own disklet:
@@ -115,5 +121,107 @@ describe('exchange rate cache on a test stack', () => {
     expect(JSON.parse(await disklet.getText(RATES_FILE))).not.toHaveProperty(
       'stack'
     )
+  })
+})
+
+describe('exchange rate cache on a re-login', () => {
+  const LOGIN = new Date('2026-11-05T12:00:00Z').getTime()
+  const ONE_HOUR = 1000 * 60 * 60
+
+  let restoreFetch = (): void => {}
+  afterEach(() => {
+    restoreFetch()
+    jest.useFakeTimers()
+  })
+
+  /** Prices in dollars. A euro account needs both to show a balance. */
+  interface ShownRates {
+    bitcoin?: number
+    euro?: number
+  }
+  const NO_RATES: ShownRates = { bitcoin: undefined, euro: undefined }
+  const SAVED_RATES: ShownRates = { bitcoin: 50000, euro: 1.1 }
+
+  /** Logs in at `now` with a fresh registry, as after an app restart. */
+  function login(
+    disklet: Disklet,
+    now: number
+  ): { shown: ShownRates[]; done: Promise<void> } {
+    jest.useFakeTimers({ now })
+    const { updateExchangeRates } = freshRates(disklet, {})
+    const state = {
+      core: {
+        account: {
+          currencyWallets: {
+            btc: {
+              currencyInfo: { pluginId: 'bitcoin' },
+              enabledTokenIds: []
+            }
+          }
+        },
+        context: {}
+      },
+      exchangeRates: { crypto: {}, fiat: {} },
+      ui: { settings: { defaultIsoFiat: 'iso:EUR' } }
+    }
+    const shown: ShownRates[] = []
+    const dispatch = (action: any): void => {
+      const { crypto, fiat } = action.data.exchangeRates
+      shown.push({
+        bitcoin: crypto.bitcoin?.['']?.['iso:USD']?.current,
+        euro: fiat['iso:EUR']?.['iso:USD']?.current
+      })
+    }
+    const done = updateExchangeRates()(dispatch as any, () => state as any)
+    return { shown, done }
+  }
+
+  /**
+   * A first login, whose rates server answers with `SAVED_RATES`. It leaves
+   * the servers silent, and returns the requests they get from then on.
+   */
+  async function firstLogin(disklet: Disklet): Promise<FakeFetchCall[]> {
+    const priced = installFakeFetch(({ body }) => {
+      const { targetFiat, crypto, fiat } = body as {
+        targetFiat: string
+        crypto: object[]
+        fiat: object[]
+      }
+      const response = makeTextResponse(200, {
+        targetFiat,
+        crypto: crypto.map(entry => ({ ...entry, rate: SAVED_RATES.bitcoin })),
+        fiat: fiat.map(entry => ({ ...entry, rate: SAVED_RATES.euro }))
+      })
+      // With no `Date` header, the app goes by the fake clock:
+      return Object.assign(response, { headers: { get: () => null } })
+    })
+    restoreFetch = priced.restore
+    const { shown, done } = login(disklet, LOGIN)
+    await done
+    expect(shown).toStrictEqual([NO_RATES, SAVED_RATES])
+    priced.restore()
+
+    const silent = installFakeFetch(
+      async () => await new Promise<never>(() => {})
+    )
+    restoreFetch = silent.restore
+    return silent.calls
+  }
+
+  it('C780399: shows the saved rates before the server answers', async () => {
+    const disklet = await makeStackDisklet()
+    const requests = await firstLogin(disklet)
+    const { shown } = login(disklet, LOGIN + 23 * ONE_HOUR)
+    await flushMicrotasks()
+    expect(requests).not.toHaveLength(0)
+    expect(shown).toStrictEqual([SAVED_RATES])
+  })
+
+  it('C780399: shows no saved rate once it is a day old', async () => {
+    const disklet = await makeStackDisklet()
+    await firstLogin(disklet)
+    const { shown } = login(disklet, LOGIN + 25 * ONE_HOUR)
+    await flushMicrotasks()
+    expect(shown).toStrictEqual([NO_RATES])
   })
 })
