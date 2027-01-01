@@ -25,6 +25,19 @@ export function recoveryLinkOf(recoveryKey: string): string {
   return `edge://recovery?token=${encodeURIComponent(recoveryKey)}`
 }
 
+/** What the database link does to the account databases on the phone. */
+export type DatabaseDamage = 'header' | 'pages' | 'check'
+
+/**
+ * The link that damages the phone's account databases, or with `check` only
+ * counts the damaged ones, `edge://e2e/database?damage=<damage>`
+ * (`DeepLinkParser.ts`, `e2e`). The app refuses it while an account is
+ * logged in.
+ */
+export function databaseLinkOf(damage: DatabaseDamage): string {
+  return `edge://e2e/database?damage=${damage}`
+}
+
 /**
  * A recovery key no account has: the base58 of 32 random bytes, so core's
  * `fetchRecovery2Questions` parses it and asks the server, whose no-account

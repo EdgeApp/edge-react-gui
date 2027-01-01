@@ -286,6 +286,28 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["components/textInputs/typing#appSimple"]
+    },
+    {
+      "id": "LANE48",
+      "name": "database-history",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/database/history#bitcoin",
+        "wallets/database/history#zksync"
+      ]
+    },
+    {
+      "id": "LANE49",
+      "name": "database-cli",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/database/cliAgrees#bitcoin",
+        "wallets/database/cliAgrees#zksync"
+      ]
     }
   ]
 }

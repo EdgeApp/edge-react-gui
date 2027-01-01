@@ -1028,3 +1028,103 @@ export async function cliTxNotesByNewLogins(
     await sleep(PEER_RELOGIN_PAUSE_MS)
   }
 }
+
+/** `query-transactions`: only each id is read, and whether there is more. */
+const asQueryAnswer = asObject({
+  transactions: asArray(asObject({ txid: asString })),
+  cursor: asOptional(asString)
+})
+const asSummaryAnswer = asObject({ count: asNumber })
+
+/** How many transactions a page holds when `cliQueryAgrees` pages. */
+const QUERY_PAGE = 2
+
+/** A chain's own asset, without which a query counts token transfers too. */
+const MAIN_ASSET = '--token-id=null'
+
+/**
+ * Checks that the account-wide commands answer the wallet's `count`
+ * transactions of its main asset: `summarize-transactions`,
+ * `query-transactions` in one page, and in pages of two with none twice.
+ *
+ * It pages by the cursor each page answers, until one answers none. A cursor
+ * holds a real transaction's id, so no failure quotes one, and the runner
+ * withholds the value of `--after` from cli.log.
+ */
+export async function cliQueryAgrees(
+  ctx: EdgeE2eContext,
+  walletId: string,
+  count: number
+): Promise<void> {
+  const scope = [`--wallet-id=${walletId}`, MAIN_ASSET]
+  const differs = (command: string, got: number): CheckpointFailure =>
+    new CheckpointFailure(
+      `edge-cli ${command} answered ${got} transactions, not the wallet's ${count}`
+    )
+
+  const summary = await cliOkWithheld(
+    ctx,
+    ['summarize-transactions', ...scope],
+    asSummaryAnswer
+  )
+  if (summary.count !== count)
+    throw differs('summarize-transactions', summary.count)
+
+  const whole = await cliOkWithheld(
+    ctx,
+    ['query-transactions', ...scope],
+    asQueryAnswer
+  )
+  const ids = whole.transactions.map(({ txid }) => txid)
+  if (ids.length !== count) throw differs('query-transactions', ids.length)
+
+  const paged: string[] = []
+  let cursor: string | undefined
+  // One page too many is enough to tell that they do not end:
+  do {
+    const page = await cliOkWithheld(
+      ctx,
+      [
+        'query-transactions',
+        ...scope,
+        `--limit=${QUERY_PAGE}`,
+        ...(cursor == null ? [] : [`--after=${cursor}`])
+      ],
+      asQueryAnswer
+    )
+    paged.push(...page.transactions.map(({ txid }) => txid))
+    cursor = page.cursor
+  } while (cursor != null && paged.length <= count)
+  if (paged.length !== count || paged.some((txid, at) => txid !== ids[at]))
+    throw new CheckpointFailure(
+      `edge-cli query-transactions in pages of ${QUERY_PAGE} answered ${
+        paged.length
+      } transactions, ${
+        new Set(paged).size
+      } of them different, not the same ${count} in the same order`
+    )
+}
+
+/**
+ * Checks that a search over the whole account finds the one transaction
+ * `txid`. A failure says how many it found, and never which.
+ */
+export async function cliQueryFindsOnly(
+  ctx: EdgeE2eContext,
+  search: string,
+  txid: string
+): Promise<void> {
+  const { transactions } = await cliOkWithheld(
+    ctx,
+    ['query-transactions', `--search-string=${search}`],
+    asQueryAnswer
+  )
+  if (transactions.length === 1 && transactions[0].txid === txid) return
+  throw new CheckpointFailure(
+    `edge-cli query-transactions found ${
+      transactions.length
+    } transactions for "${search}", ${
+      transactions.some(tx => tx.txid === txid) ? 'with' : 'without'
+    } the one that has it, not that one alone`
+  )
+}
