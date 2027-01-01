@@ -25,6 +25,7 @@ import http from 'http'
 import os from 'os'
 import path from 'path'
 
+import { cliLogsDir } from '../src/cli/engine/cliHome'
 import { TCP_TOKEN_HEADER } from '../src/cli/engine/transportAuth'
 import { errorMessage } from '../src/util/errorMessage'
 import { sleep } from '../src/util/sleep'
@@ -71,7 +72,7 @@ function skip(label: string, why: string): void {
 }
 
 /**
- * One CLI invocation, with a deadline.
+ * One CLI invocation against the engine of `directory`, with a deadline.
  *
  * Two cases below invoke `subscribe`, a command that streams until the
  * engine closes the connection. They terminate only because the engine
@@ -82,11 +83,15 @@ function skip(label: string, why: string): void {
  * its external timeout instead of failing a check, which is the worst way
  * for a suite to report a regression.
  */
-function cli(...args: string[]): { status: number; out: string } {
-  const result = spawnSync('node', [...CLI, ...BASE, ...args], {
-    encoding: 'utf8',
-    timeout: 60_000
-  })
+function cliIn(
+  directory: string,
+  ...args: string[]
+): { status: number; out: string } {
+  const result = spawnSync(
+    'node',
+    [...CLI, '--fake', `--directory=${directory}`, ...args],
+    { encoding: 'utf8', timeout: 60_000 }
+  )
   const out = (result.stdout ?? '') + (result.stderr ?? '')
   if (result.error != null) {
     // A timeout arrives as an `error` with `status: null`, so without this a
@@ -99,16 +104,17 @@ function cli(...args: string[]): { status: number; out: string } {
   return { status: result.status ?? -1, out }
 }
 
+/** One CLI invocation against the suite's own engine. */
+function cli(...args: string[]): { status: number; out: string } {
+  return cliIn(DIR, ...args)
+}
+
 /**
  * Everything the suite creates, torn down whatever happens.
  *
  * A throw mid-suite would otherwise leave engines running, subscriber
- * children orphaned and temp directories behind. A leftover engine keeps its
- * `~/.edge-cli/run/<profile>/engine.json`, so the *next* run's
- * `readTcpToken` can find a stale engine that happens to name the same port
- * (ports collide whenever two pids differ by a multiple of 200), and the
- * Origin and Host checks then fail against the wrong engine's token,
- * spuriously.
+ * children orphaned and temp directories behind. An engine that is not
+ * stopped also keeps its run directory, and the bearer token in it.
  */
 const cleanup: Array<() => void> = []
 
@@ -147,6 +153,71 @@ function registerChild(child: ChildProcess): void {
     if (child.exitCode == null && child.signalCode == null)
       child.kill('SIGKILL')
   })
+}
+
+/**
+ * The log of the engine that printed this `engine-status`, once it holds
+ * `wanted`, or as it stands after 10 seconds.
+ *
+ * Polled, because the engine answers a request without waiting for its log
+ * line to reach the file. Named by the engine's profile rather than taken
+ * from the newest files, because other suites start engines at the same time.
+ *
+ * `detail` is for a failed check to print: the end of the log, or why there
+ * is none to read.
+ */
+async function engineLog(
+  statusOutput: string,
+  wanted: string
+): Promise<{ text: string; detail: string }> {
+  const socketPath = parseLeadingJson(statusOutput)?.socketPath
+  if (typeof socketPath !== 'string') {
+    return {
+      text: '',
+      detail: `no socketPath in: ${statusOutput.slice(0, 200)}`
+    }
+  }
+  const profile = path.basename(runDirOfSocket(socketPath))
+  const logPath = path.join(cliLogsDir(), `engine-${profile}.log`)
+
+  const deadline = Date.now() + 10_000
+  while (true) {
+    let text = ''
+    let detail: string
+    try {
+      text = fs.readFileSync(logPath, 'utf8')
+      detail =
+        text === ''
+          ? `${logPath} is empty`
+          : text.slice(-300).replace(/\s+/g, ' ')
+    } catch (error: unknown) {
+      detail = `cannot read ${logPath}: ${errorMessage(error)}`
+    }
+    if (text.includes(wanted) || Date.now() > deadline) return { text, detail }
+    await sleep(100)
+  }
+}
+
+/**
+ * The first `engine-status` that shows a subscriber holding the engine open,
+ * or the last one once 30 seconds have passed.
+ *
+ * `idleShutdownAt` is null while something holds the engine open or when the
+ * idle timeout is 0, and no case that calls this has an account logged in or
+ * disables the timeout. Polled rather than slept for, because how long a
+ * `subscribe` child takes to attach depends on what else the machine is
+ * running.
+ */
+async function statusOnceSubscribed(
+  status: () => { out: string }
+): Promise<{ attached: boolean; out: string }> {
+  const deadline = Date.now() + 30_000
+  while (true) {
+    const { out } = status()
+    const attached = /"idleShutdownAt":\s*null/.test(out)
+    if (attached || Date.now() > deadline) return { attached, out }
+    await sleep(100)
+  }
 }
 
 async function main(): Promise<void> {
@@ -191,13 +262,11 @@ async function main(): Promise<void> {
       resolve(code ?? -1)
     })
   })
-  await sleep(2500)
 
-  const held = cli('engine-status')
+  const held = await statusOnceSubscribed(() => cli('engine-status'))
   check(
     'a subscriber holds off idle shutdown',
-    /"idleShutdownAt":\s*null/.test(held.out) &&
-      /"sessionCount":\s*0/.test(held.out),
+    held.attached && /"sessionCount":\s*0/.test(held.out),
     held.out.slice(0, 200)
   )
 
@@ -302,13 +371,9 @@ async function main(): Promise<void> {
   const liveDir = `${DIR}-live`
   registerEngine(liveDir)
   fs.mkdirSync(liveDir, { recursive: true })
+  const liveStatus = (): { out: string } => cliIn(liveDir, 'engine-status')
   // Start the engine first, so the signal cannot land during a spawn.
-  spawnSync('node', [
-    ...CLI,
-    '--fake',
-    `--directory=${liveDir}`,
-    'engine-status'
-  ])
+  liveStatus()
   const live: ChildProcess = spawn(
     'node',
     [...CLI, '--fake', `--directory=${liveDir}`, 'subscribe'],
@@ -322,14 +387,16 @@ async function main(): Promise<void> {
       resolve(signal != null ? `signal ${signal}` : `code ${code ?? -1}`)
     })
   })
-  // The engine is already up, so the only work before the stream opens is
-  // the readiness ping and the HTTP GET. The engine sends no frame on
-  // connect — there is nothing to wait *for* on stdout — so this waits long
-  // enough that the stream is certainly open, and then checks the process is
-  // still there, which is what distinguishes "streaming" from "exited
-  // early".
-  await sleep(3000)
-  check('the subscription was still streaming', !liveExited, 'exited early')
+  // The engine sends no frame on connect, so there is nothing to wait *for*
+  // on stdout. The engine's own status says when the stream is open.
+  const liveHeld = await statusOnceSubscribed(liveStatus)
+  // `spawnSync` holds up events, so give an `exit` time to arrive.
+  await sleep(100)
+  check(
+    'the subscription was still streaming',
+    liveHeld.attached && !liveExited,
+    liveExited ? 'exited early' : liveHeld.out.slice(0, 200)
+  )
   live.kill('SIGINT')
   const liveCode = await Promise.race([
     liveExit,
@@ -392,17 +459,11 @@ async function main(): Promise<void> {
   const detachDir = `${DIR}-detach`
   registerEngine(detachDir)
   fs.mkdirSync(detachDir, { recursive: true })
-  const detachBase = ['--fake', `--directory=${detachDir}`]
-  const detachCli = (...args: string[]): { status: number; out: string } => {
-    const result = spawnSync('node', [...CLI, ...detachBase, ...args], {
-      encoding: 'utf8'
-    })
-    return { status: result.status ?? -1, out: result.stdout + result.stderr }
-  }
-  detachCli('engine-status')
+  const detachStatus = (): { out: string } => cliIn(detachDir, 'engine-status')
+  detachStatus()
   const detachSub: ChildProcess = spawn(
     'node',
-    [...CLI, ...detachBase, 'subscribe'],
+    [...CLI, '--fake', `--directory=${detachDir}`, 'subscribe'],
     { stdio: ['ignore', 'pipe', 'pipe'] }
   )
   registerChild(detachSub)
@@ -413,11 +474,10 @@ async function main(): Promise<void> {
       resolve(code ?? -1)
     })
   })
-  await sleep(2500)
-  const whileHeld = detachCli('engine-status')
+  const whileHeld = await statusOnceSubscribed(detachStatus)
   check(
     'the idle timer is disarmed while a subscriber is attached',
-    /"idleShutdownAt":\s*null/.test(whileHeld.out),
+    whileHeld.attached,
     whileHeld.out.slice(0, 200)
   )
 
@@ -425,13 +485,13 @@ async function main(): Promise<void> {
   detachSub.kill('SIGINT')
   await Promise.race([detachExit, sleep(8000)])
   await sleep(500)
-  const afterDetach = detachCli('engine-status')
+  const afterDetach = detachStatus()
   check(
     'the idle timer re-arms on the same engine when the last subscriber detaches',
     /"idleShutdownAt":\s*"/.test(afterDetach.out),
     afterDetach.out.slice(0, 200)
   )
-  detachCli('engine-stop')
+  cliIn(detachDir, 'engine-stop')
   fs.rmSync(detachDir, { recursive: true, force: true })
 
   // A fresh engine must re-arm its idle timer with no subscriber attached.
@@ -448,8 +508,9 @@ async function main(): Promise<void> {
   const tcpDir = `${DIR}-tcp`
   registerEngine(tcpDir)
   fs.mkdirSync(tcpDir, { recursive: true })
-  const tcpPort = 45700 + (process.pid % 200)
-  const tcpBase = ['--fake', `--directory=${tcpDir}`, `--tcp=${tcpPort}`]
+  // Port 0, so the engine binds a port the OS picks: another copy of this
+  // suite can be running, and no number chosen here is reserved.
+  const tcpBase = ['--fake', `--directory=${tcpDir}`, '--tcp=0']
   const viaUnix = spawnSync('node', [...CLI, ...tcpBase, 'engine-status'], {
     encoding: 'utf8'
   })
@@ -457,6 +518,15 @@ async function main(): Promise<void> {
     'an engine with --tcp still answers on its unix socket',
     (viaUnix.status ?? -1) === 0,
     (viaUnix.stdout + viaUnix.stderr).slice(0, 200)
+  )
+  const boundPort = parseLeadingJson(viaUnix.stdout)?.tcpPort
+  // 0 when the engine gave no port. Node sends a request for port 0 to port
+  // 80, so nothing below makes a request until it has checked for that.
+  const tcpPort: number = typeof boundPort === 'number' ? boundPort : 0
+  check(
+    'engine-status reports the TCP port the engine bound',
+    tcpPort > 0,
+    viaUnix.stdout.slice(0, 200)
   )
 
   /**
@@ -473,6 +543,7 @@ async function main(): Promise<void> {
     reqPath = '/engine/status',
     opts: { method?: string; body?: string } = {}
   ): Promise<{ status: number; raw: string }> => {
+    if (tcpPort === 0) return { status: 0, raw: 'ERROR no TCP port' }
     try {
       return await rawRequest(
         { host: '127.0.0.1', port: tcpPort },
@@ -509,28 +580,12 @@ async function main(): Promise<void> {
   // not reach `idle.touch()`, so the guard runs before the idle clock: a
   // rejection that pushed `idleShutdownAt` out by a full `--idle-timeout`
   // would let an unauthenticated poller hold the daemon open for good.
-  const logText = ((): string => {
-    const dir = path.join(os.homedir(), '.edge-cli', 'logs')
-    try {
-      return fs
-        .readdirSync(dir)
-        .filter(name => name.startsWith('engine-'))
-        .map(name => {
-          const file = path.join(dir, name)
-          return { file, mtime: fs.statSync(file).mtimeMs }
-        })
-        .sort((a, b) => b.mtime - a.mtime)
-        .slice(0, 3)
-        .map(({ file }) => fs.readFileSync(file, 'utf8'))
-        .join('\n')
-    } catch {
-      return ''
-    }
-  })()
+  const rejected = 'Rejected a TCP request'
+  const tcpLog = await engineLog(viaUnix.stdout, rejected)
   check(
     'a rejected TCP request is logged',
-    logText.includes('Rejected a TCP request'),
-    logText.slice(-200).replace(/\s+/g, ' ')
+    tcpLog.text.includes(rejected),
+    tcpLog.detail
   )
 
   const wrongOrigin = await tcpRequest({
@@ -647,6 +702,11 @@ async function main(): Promise<void> {
       'the TCP listener is not reachable off-host',
       'this host has no external IPv4 address to probe'
     )
+  } else if (tcpPort === 0) {
+    skip(
+      'the TCP listener is not reachable off-host',
+      'the engine gave no TCP port to probe'
+    )
   } else {
     const external = addresses[0].address
     const reachable = await new Promise<boolean>(resolve => {
@@ -727,27 +787,16 @@ async function main(): Promise<void> {
   )
   // And it is reported in full. `String(error)` on a plain object is
   // `[object Object]`, which carries no plugin name, no chain and no stack.
-  const rejectProfile = /"socketPath":\s*"([^"]+)"/.exec(afterReject.stdout)
-  let rejectLog = ''
-  if (rejectProfile != null) {
-    const logFile = path.join(
-      os.homedir(),
-      '.edge-cli',
-      'logs',
-      `engine-${path.basename(path.dirname(rejectProfile[1]))}.log`
-    )
-    try {
-      rejectLog = fs.readFileSync(logFile, 'utf8')
-    } catch {
-      rejectLog = ''
-    }
-  }
+  const rejectLog = await engineLog(
+    afterReject.stdout,
+    'edge-cli-test-rejection'
+  )
   check(
     'the rejected value is logged, not "[object Object]"',
-    rejectLog.includes('unhandled rejection') &&
-      rejectLog.includes('edge-cli-test-rejection') &&
-      !rejectLog.includes('[object Object]'),
-    rejectLog.slice(-300)
+    rejectLog.text.includes('unhandled rejection') &&
+      rejectLog.text.includes('edge-cli-test-rejection') &&
+      !rejectLog.text.includes('[object Object]'),
+    rejectLog.detail
   )
   spawnSync('node', [...CLI, ...rejectBase, 'engine-stop'], {
     encoding: 'utf8'

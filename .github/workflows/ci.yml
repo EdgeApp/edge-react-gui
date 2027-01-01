@@ -1,0 +1,45 @@
+name: CI
+on:
+  # Changing a pull request's base starts no run. One moved to `develop` from
+  # another branch waits for `verify` until its next push, or until it is
+  # closed and reopened:
+  pull_request:
+    branches: [develop, staging]
+  push:
+    branches: [develop, staging]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its older run. Each push to a branch
+# is its own group, because a group keeps only one waiting run, and a third
+# push would drop the second one's.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # `develop` requires this check by name:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # A failure rather than a job-level `if:`, because a skipped job counts
+      # as passed for a required check:
+      - name: Block direct Dependabot merges
+        if: startsWith(github.head_ref, 'dependabot/')
+        run: |
+          echo "::error::Dependabot updates merge through a branch that has passed integration and end-to-end testing."
+          exit 1
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Node 22: `cli:plugins:check` loads every plugin family the CLI bundles,
+      # and Solana's tools `require()` an ESM-only `uuid`, which Node allows
+      # only from 20.19 / 22.12.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run verify

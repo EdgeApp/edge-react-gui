@@ -1,6 +1,6 @@
 # Edge
 
-[![Build Status](https://travis-ci.com/EdgeApp/edge-react-gui.svg?branch=develop)](https://travis-ci.com/EdgeApp/edge-react-gui)
+[![CI](https://github.com/EdgeApp/edge-react-gui/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/EdgeApp/edge-react-gui/actions/workflows/ci.yml)
 
 ## A multi-currency mobile wallet for Bitcoin, Ethereum, Monero, Dash, Litecoin, Bitcoin Cash, Ripple/XRP, Polkadot, Tron, Solana, Stellar, Fantom, Algorand, Optimism, Zcash, Pirate Chain, and many others
 

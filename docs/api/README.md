@@ -12,10 +12,11 @@ npm run cli:manifest:check  # does the published CLI's npm manifest?
 npm run docs:api:committed  # are the committed artifacts the current ones?
 ```
 
-The two answer different questions, and CI needs both. The five gates
-regenerate and compare, which catches a stale artifact locally — but Travis
-runs `npm run prepare` first, and that regenerates in write mode, so by the
-time the gates run they are comparing fresh output against fresh output.
+The two answer different questions, and `npm run verify`, which is what CI
+runs, needs both. The five gates regenerate and compare, which catches a stale
+artifact when they run alone or from `precommit:cli`. `verify` runs
+`npm run prepare` first, and that regenerates in write mode, so by the time the
+gates run they are comparing fresh output against fresh output.
 `docs:api:committed` asks git instead: prepare skips a write when nothing
 changed, so a dirty generated path is exactly the staleness.
 
@@ -73,18 +74,19 @@ for which paths those are):
 
 | Gate | Checks |
 | --- | --- |
-| `docs:api:check` | the generated files are current — rebuild them and nothing changes. The local staleness check: `npm run prepare` regenerates them, so in CI this compares fresh output against fresh output |
+| `docs:api:check` | the generated files are current — rebuild them and nothing changes. This finds a stale file when run alone or from `precommit:cli`; `verify` runs `npm run prepare` first, which regenerates them, so there it compares fresh output against fresh output |
 | `docs:api:verify` | the surface matches: no route without the command it claims, no command nobody declares, no flag on one side missing from the other, no `core` naming a member `edge-core-js` does not have |
 | `docs:api:contracts` | the contract holds: every field a caller can send is described, nothing described has gone away, and no handler reads a field its cleaner would strip |
 | `docs:api:core` | each route's request matches the real signature of the core call it fronts, or records why it differs in `coreExtra` |
 | `docs:api:coverage` | every command's *handler* is reached by an automated test, or the command is listed with the suite that drives it or the reason it cannot run offline. A refusal — a request the route rejects before the handler body — is counted apart, because it proves the rejection and not the command. the gate prints the current split (today 89 of 119 commands reach a handler offline and 30 are refusal-only); the exceptions are listed in `scripts/checkCliCoverage.ts` with the suite that drives each one |
 
-Two more run on the same generated artifacts — `cli:manifest:check` in CI and
-in `precommit:cli`, `docs:api:committed` in CI only:
+Two more run on the same generated artifacts — `cli:manifest:check` in `verify`
+and in `precommit:cli`, `docs:api:committed` in `verify` only, which is what CI
+runs:
 
 | Gate | Checks |
 | --- | --- |
-| `docs:api:committed` | git is the oracle: `prepare` skips a write when nothing changed, so a dirty path under `src/cli/generated` or `docs/api/dist` *is* the staleness. This is the one that holds in CI |
+| `docs:api:committed` | git is the oracle: `prepare` skips a write when nothing changed, so a dirty path under `src/cli/generated` or `docs/api/dist` *is* the staleness. This is the one that finds a stale file in `verify`, and so in CI |
 | `cli:manifest:check` | the published CLI's npm manifest matches the module graph and this package's version, with every dependency pinned to the exact version `package-lock.json` resolved |
 
 `docs:api:core` exists because checking the core member by name is not enough:

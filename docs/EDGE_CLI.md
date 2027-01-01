@@ -192,7 +192,7 @@ or stash local changes first: the reset discards them.
 **Shell.** npm runs `package.json` scripts through `cmd.exe` there, and the
 scripts here are written for a POSIX shell: `prepare` runs
 `./scripts/prepare.sh`, `build:cli:copy-native` uses `mkdir -p` and `cp`,
-and `test:cli:offline:built` sets a variable inline.
+and `test:cli:offline:bundle` sets a variable inline.
 edge-currency-accountbased's own build needs one too: its `webpack` step
 copies with `cp -r`. Install
 [Git for Windows](https://git-scm.com/download/win) and point npm at its
@@ -972,15 +972,17 @@ trusted.
 | Script | What it runs |
 |--------|--------------|
 | `npm run test:cli:offline` | `testCliFake` + `testCliSubscribe` against the sources, through `sucrase/register`. No network, no Edge API key. |
-| `npm run test:cli:offline:built` | The same suites against `lib/edgeCli.js`, the bundle `build:cli` produces — which is how the CLI is run until a package is published. Part of `verify` and of Travis's `script`. |
+| `npm run test:cli:offline:built` | `build:cli`, then the same suites against the `lib/edgeCli.js` it produces — which is how the CLI is run until a package is published. `verify`, which is what CI runs, makes that build too and runs the suites against it as `test:cli:offline:bundle`. |
 | `npm run test:cli:node-safe` | Loads the GUI modules the CLI shares under plain Node, then runs both CLI entry points — `src/cli/index.ts` and `src/cli/engine/index.ts` — with `--help` under the same poison hook, so a `react-native` import at module scope fails here on either half's graph. |
 | `npm run test:cli:network` | One-shot, CAPTCHA and Edge-login suites. Needs the network and an Edge API key. |
-| `npm run docs:api:gates` | The five documentation gates: `check`, `verify`, `contracts`, `core` and `coverage`. `cli:manifest:check` and `cli:plugins:check` run beside them in both CI and `precommit:cli`; `docs:api:committed` only in CI. |
+| `npm run docs:api:gates` | The five documentation gates: `check`, `verify`, `contracts`, `core` and `coverage`. `cli:manifest:check` and `cli:plugins:check` run beside them in both `verify` and `precommit:cli`; `docs:api:committed` only in `verify`, which is what CI runs. |
 | `npm run test:cli:node-hmac` | The Node HMAC addon against a JS reference, and `makeCoreContext` signing a real `infoRollup` fetch. Needs `npm run build:cli:all` first, so it is in neither hook nor CI. |
 
 The husky `precommit` hook runs the gates, `cli:manifest:check`,
-`cli:plugins:check`, `test:cli:node-safe` and `test:cli:offline` only when
-the commit stages one of the paths `scripts/util/cliGatePaths.js` names —
+`cli:plugins:check`, `test:cli:node-safe`, `build:cli` with
+`verify:bundle:tables` (the check that the client bundle carries no
+translation table), and `test:cli:offline` only when the commit stages one
+of the paths `scripts/util/cliGatePaths.js` names —
 `src/cli`, `scripts`, `docs/api`, `docs/EDGE_CLI.md`, `src/util`,
 `src/locales`, `package.json`, `package-lock.json` and the four single
 modules outside those trees that the CLI's graph reaches
@@ -992,7 +994,7 @@ points and fails on any module no gate path covers — about two and a half
 minutes
 that the great majority of commits in this repository have no reason to pay,
 and a hook people skip with `--no-verify` also skips the `tsc` and `jest` that
-were there before the CLI existed. Travis runs all of them unconditionally.
+were there before the CLI existed. CI runs all of them unconditionally.
 
 Both offline suites run with `EDGE_CLI_CHECK_RESPONSES=strict`, so every
 response they provoke is checked against its route's own `returns` cleaner and

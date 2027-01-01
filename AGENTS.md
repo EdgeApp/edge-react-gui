@@ -14,20 +14,36 @@
 - `npm test` - Run Jest tests (single run)
 - `npm run watch` - Run Jest tests in watch mode
 - `npm test -- --testNamePattern="test name"` - Run specific test by name
-- `npm run verify` - Full verification: lint, typechain, tsc, the five
-  documentation gates, the published CLI manifest check, the plugin-package
-  check, the Node-safety smoke test, Jest, and the CLI's offline suites
-  against both the sources and the built bundle
+- `npm run verify` - Everything CI checks: `prepare`, then, four at a time,
+  lint, tsc, Jest, the five documentation gates, the committed-artifact check,
+  the published CLI manifest check, the plugin-package check, the Node-safety
+  smoke test, the CLI's offline suites against the sources, and `verify:bundle`:
+  a build of the CLI bundle, the offline suites against it, the check that the
+  published manifest declares every package the bundles require, and the check
+  that the client bundle carries no translation table. Commit any change under
+  `src/cli/generated` and `docs/api/dist` first: the committed-artifact check
+  fails on an uncommitted one, staged or not
+- To add a check to `verify`, add its script to `verify:parallel` in
+  `package.json`. The checks run beside each other, so:
+  - One that reads or writes `lib/` goes in `verify:bundle` instead, which
+    builds `lib/`, stops if that fails, and then runs its checks in order
+  - None may write a tracked file, because the committed-artifact check reads
+    `git status` while the others run
+  - Each keeps to one core, which is why lint has `--concurrency=off` and Jest
+    `--maxWorkers=1`
+  - The list is longest first, so a long check does not start last
+  - Jest has `--forceExit` because a handle some test leaves open otherwise
+    keeps it running for about three minutes after its results
 - `npm run precommit` - Pre-commit check: localize, update-eslint-warnings,
   lint-staged, tsc and Jest on every commit. The documentation gates, the
-  manifest check, the plugin-package check, the Node-safety smoke test and
-  the CLI's offline suites run
-  only when the commit stages a path in `GATE_PATHS`
+  manifest check, the plugin-package check, the Node-safety smoke test, the
+  CLI bundle build with its translation-table check, and the CLI's offline
+  suites run only when the commit stages a path in `GATE_PATHS`
   (`scripts/util/cliGatePaths.js`, which is the list) — about two and a half
   minutes that a commit elsewhere has no reason to pay, and a hook people skip
   with `--no-verify` also skips the `tsc` and `jest` that predate the CLI. CI
   runs all of them regardless.
-- `tsc` - TypeScript type checking (via package.json script)
+- `npm run types` - TypeScript type checking
 
 ### Edge CLI
 

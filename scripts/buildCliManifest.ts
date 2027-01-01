@@ -54,9 +54,10 @@ import { writeIfChanged } from './writeIfChanged'
 /**
  * Refuse to finish without the built bundles.
  *
- * `publishCli.ts` passes it, after `build:cli:all` rather than before, so
- * the require cross-check runs against the bundles that are about to be
- * published instead of against whatever `lib/` happened to hold.
+ * `publishCli.ts` and `verify:bundle` pass it, each after a build rather than
+ * before, so the require cross-check runs against the bundles that build made
+ * instead of against whatever `lib/` happened to hold. It also makes an
+ * off-registry pin fatal; see `offRegistryIsFatal`.
  */
 const REQUIRE_BUNDLES = process.argv.includes('--require-bundles')
 
@@ -206,17 +207,17 @@ const bundles = ['lib/edgeCli.js', 'lib/edgeEngine.js'].map(f =>
   path.join(ROOT, f)
 )
 // Only under `--require-bundles`, and that flag is the whole gate. A `lib/`
-// that is merely *present* says nothing: it is gitignored, neither `verify`
-// nor `precommit:cli` builds it before this check, and what is there is
-// whatever some earlier `npm run test:cli:offline:built` left. Reading it
-// anyway would make the `required − declared` direction a trap: drop the last
-// import of a package and the fresh manifest correctly stops declaring it
-// while the old bundle still `require`s it, so a correct commit fails with no
-// message saying to rebuild, and `npm run cli:manifest` cannot fix it because
-// the list is graph-derived.
+// that is merely *present* says nothing: it is gitignored, `precommit:cli`
+// builds it only after this check, and `verify` builds it at the same time, so
+// it may be half written or left by an earlier build. Reading it anyway would
+// make the `required − declared` direction a trap: drop the last import of a
+// package and the fresh manifest correctly stops declaring it while the old
+// bundle still `require`s it, so a correct commit fails with no message saying
+// to rebuild, and `npm run cli:manifest` cannot fix it because the list is
+// graph-derived.
 //
 // The two callers that want the cross-check, `publishCli.ts` and
-// `.travis.yml`'s `script`, pass the flag after a build, so
+// `verify:bundle`, pass the flag after a build, so
 // `cli:manifest:check` is only what its name says.
 const built = REQUIRE_BUNDLES && bundles.every(f => fs.existsSync(f))
 if (REQUIRE_BUNDLES && !built) {
@@ -230,7 +231,7 @@ if (REQUIRE_BUNDLES && !built) {
 if (!built) {
   console.log(
     '  the require cross-check runs under --require-bundles only, after a ' +
-      'build (`npm run publish:cli` and Travis pass it)'
+      'build (`npm run publish:cli` and `npm run verify:bundle` pass it)'
   )
 }
 if (built) {

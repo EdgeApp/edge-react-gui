@@ -72,7 +72,8 @@ const SHARED_MODULES = [
  * having warned. `scripts/prepare.sh` also regenerates it, so
  * `npm run prepare` heals it. Not an install: `.npmrc` sets
  * `ignore-scripts=true`, so neither `npm install` nor `npm ci` runs
- * `prepare`, which is why the README and `.travis.yml` run it by hand.
+ * `prepare`, which is why the README says to run it by hand and `verify` runs
+ * it.
  */
 const GATE_PATHS = [
   'src/cli',
