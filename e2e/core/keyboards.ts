@@ -121,6 +121,10 @@ export function iconContrast(image: Image, box: Box): number {
  * the picture tells them apart. Each is compared with an icon beside it that
  * is never dimmed, in the same picture: the brightness itself changes with the
  * phone's theme.
+ *
+ * The phone must be in English and use button navigation, and the keyboard's
+ * toolbar must be on: the microphone is compared with the Recents button, and
+ * the tools are found by their labels.
  */
 async function readSamsung(
   { nodes, picture }: KeyboardScreen,
@@ -141,22 +145,26 @@ async function readSamsung(
   const isActive = (
     what: string,
     icon: HierarchyNode | undefined,
-    neighbour: HierarchyNode | undefined
+    beside: string,
+    neighbour: HierarchyNode | undefined,
+    needs: string
   ): boolean => {
-    if (
-      icon?.bounds == null ||
-      neighbour?.bounds == null ||
-      !isIn(icon.bounds, area) ||
-      !isIn(neighbour.bounds, area)
-    ) {
+    const boxOf = (name: string, node: HierarchyNode | undefined): Box => {
+      if (node?.bounds != null && isIn(node.bounds, area)) return node.bounds
       throw cannotTell(
         'Samsung Keyboard',
-        `its ${what} or the icon beside it is not on screen`
+        `its ${name} is not on screen. ${needs}`
       )
     }
-    const reference = iconContrast(image, neighbour.bounds)
-    const share =
-      reference === 0 ? NaN : iconContrast(image, icon.bounds) / reference
+    const iconBox = boxOf(what, icon)
+    const reference = iconContrast(image, boxOf(beside, neighbour))
+    if (reference === 0) {
+      throw cannotTell(
+        'Samsung Keyboard',
+        `the picture shows nothing where its ${beside} should be`
+      )
+    }
+    const share = iconContrast(image, iconBox) / reference
     if (share >= ACTIVE_SHARE) return true
     if (share <= DIMMED_SHARE) return false
     throw cannotTell(
@@ -186,12 +194,16 @@ async function readSamsung(
     microphone: isActive(
       'microphone',
       nodes.find(({ id }) => id === `${SAMSUNG}:id/remote_view`),
-      nodes.find(({ id }) => id === 'com.android.systemui:id/recent_apps')
+      'Recents button',
+      nodes.find(({ id }) => id === 'com.android.systemui:id/recent_apps'),
+      'The phone must use button navigation'
     ),
     suggestions: isActive(
       'emoji tool',
       toolIcon('Emojis'),
-      toolIcon('Settings')
+      'settings tool',
+      toolIcon('Settings'),
+      "The keyboard's toolbar must be on, and the phone in English"
     )
   }
 }

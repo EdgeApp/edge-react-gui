@@ -86,7 +86,16 @@ describe('readKeyboard on Samsung Keyboard', () => {
     const image = samsungImage()
     image.data.fill(228)
     await expect(read(image)).rejects.toThrow(
-      /its microphone has NaN of the contrast/
+      'the picture shows nothing where its Recents button should be'
+    )
+  })
+
+  it('cannot tell from tools that the picture does not show', async () => {
+    const image = samsungImage()
+    // The rows of the toolbar:
+    image.data.fill(228, 1332 * 1080 * 4, 1428 * 1080 * 4)
+    await expect(read(image)).rejects.toThrow(
+      'the picture shows nothing where its settings tool should be'
     )
   })
 
@@ -106,17 +115,18 @@ describe('readKeyboard on Samsung Keyboard', () => {
   })
 
   it.each([
-    ['microphone', 'remote_view'],
-    ['microphone', 'recent_apps'],
-    ['emoji tool', 'bee_item_icon'],
-    ['emoji tool', 'bee_item_layout']
-  ])('cannot tell its %s without %s', async (what, missing) => {
+    ['microphone', 'remote_view', /button navigation/],
+    ['Recents button', 'recent_apps', /button navigation/],
+    ['emoji tool', 'bee_item_icon', /toolbar must be on.* in English/],
+    ['emoji tool', 'bee_item_layout', /toolbar must be on.* in English/],
+    ['settings tool', 'Settings', /toolbar must be on.* in English/]
+  ])('names its %s when %s is missing', async (what, missing, needs) => {
     const nodes = samsungNodes().filter(
-      ({ id }) => id?.endsWith(missing) !== true
+      ({ id, text }) => id?.endsWith(missing) !== true && text !== missing
     )
-    await expect(read(samsungImage(), nodes)).rejects.toThrow(
-      `its ${what} or the icon beside it is not on screen`
-    )
+    const seen = read(samsungImage(), nodes)
+    await expect(seen).rejects.toThrow(`its ${what} is not on screen`)
+    await expect(seen).rejects.toThrow(needs)
   })
 
   it('takes no icon from outside the keyboard', async () => {
@@ -126,7 +136,7 @@ describe('readKeyboard on Samsung Keyboard', () => {
         : node
     )
     await expect(read(samsungImage(), nodes)).rejects.toThrow(
-      'its microphone or the icon beside it is not on screen'
+      'its microphone is not on screen'
     )
   })
 })

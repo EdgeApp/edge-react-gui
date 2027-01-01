@@ -1,9 +1,18 @@
+import type { KeyboardVisibleResult } from '@edge.app/mason-types/testing'
+import {
+  asBoolean,
+  asObject,
+  asOptional,
+  asValue,
+  type Cleaner
+} from 'cleaners'
+
 import {
   TEXT_INPUT_SECTIONS,
   TEXT_INPUTS_FIXTURE
 } from '../../src/testing/textInputs'
 import type { EdgeE2eContext } from '../core/context'
-import { findInHierarchy, type HierarchyNode } from '../core/device'
+import { findInHierarchy, findNode, type HierarchyNode } from '../core/device'
 import { decodePng, type Image } from '../core/imageMask'
 import {
   type KeyboardOffer,
@@ -13,6 +22,7 @@ import {
 import { CheckpointFailure, HarnessError } from '../core/result'
 import { dragScreen, launchComponent } from './component'
 import { pollUntil, type WaitClock } from './pollUntil'
+import { nodesWhere } from './readHierarchy'
 import { tapFirm } from './tap'
 
 /**
@@ -35,22 +45,40 @@ const KEYBOARD_MS = 15000
 /** Longer than the keyboard takes to redraw itself for another field. */
 const LOOK_MS = 700
 
-const allNodes = (node: HierarchyNode): HierarchyNode[] => [
-  node,
-  ...(node.children ?? []).flatMap(allNodes)
-]
-
 const describe = ({ microphone, suggestions }: KeyboardOffer): string =>
   `${microphone ? 'a' : 'no'} microphone and ${
     suggestions ? 'its' : 'no'
   } suggestions`
 
+const asKeyboardVisible: Cleaner<
+  Pick<KeyboardVisibleResult, 'visible' | 'state'>
+> = asObject({
+  visible: asBoolean,
+  state: asOptional(asValue('shown', 'hidden', 'animating'))
+})
+
+/** Whether the keyboard is open. Throws on an answer that does not tell. */
 const isKeyboardOpen = async (
   ctx: EdgeE2eContext,
   role?: string
 ): Promise<boolean> => {
   const { data } = await ctx.device(role).keyboardVisible()
-  return (data as { visible?: unknown } | undefined)?.visible === true
+  const { visible, state } = asKeyboardVisible(data)
+  // Mason's answer for an open keyboard whose place Android does not give:
+  if (!visible && state === 'shown') {
+    throw new HarnessError('Mason cannot tell where the open keyboard is')
+  }
+  return visible
+}
+
+/** Gives a look's own fault as what it saw, so that a wait can look again. */
+async function orFault<T>(look: () => Promise<T>): Promise<T | HarnessError> {
+  try {
+    return await look()
+  } catch (error: unknown) {
+    if (error instanceof HarnessError) return error
+    throw error
+  }
 }
 
 /** Waits until the keyboard is open, or closed. */
@@ -61,12 +89,15 @@ async function waitForKeyboard(
   clock?: WaitClock
 ): Promise<void> {
   await pollUntil(
-    async () => await isKeyboardOpen(ctx, role),
+    async () => await orFault(async () => await isKeyboardOpen(ctx, role)),
     isOpen => (isOpen === open ? true : undefined),
     {
       timeoutMs: KEYBOARD_MS,
       intervalMs: 300,
-      failure: () => `The keyboard did not ${open ? 'open' : 'close'}`,
+      failure: last => {
+        if (last instanceof HarnessError) throw last
+        return `The keyboard did not ${open ? 'open' : 'close'}`
+      },
       clock
     }
   )
@@ -94,9 +125,12 @@ const focusedField = (
   screen: HierarchyNode,
   id: string
 ): HierarchyNode | undefined =>
-  allNodes(screen).find(
+  findNode(
+    screen,
     node => node.id === `${id}.textInput` && node.focused === true
   )
+
+const noFocus = (id: string): string => `${id} does not have the focus`
 
 /** Fails unless the field has the focus and the keyboard is open. */
 async function requireFocus(
@@ -105,7 +139,7 @@ async function requireFocus(
   role?: string
 ): Promise<void> {
   if (focusedField(await ctx.device(role).hierarchy(), id) == null) {
-    throw new CheckpointFailure(`${id} does not have the focus`)
+    throw new CheckpointFailure(noFocus(id))
   }
   if (!(await isKeyboardOpen(ctx, role))) {
     throw new CheckpointFailure(`The keyboard closed while ${id} had the focus`)
@@ -167,18 +201,24 @@ async function waitForText(
 ): Promise<void> {
   const device = ctx.device(role)
   await pollUntil(
-    async () => focusedField(await device.hierarchy(), id)?.text ?? '',
+    async () => {
+      const field = focusedField(await device.hierarchy(), id)
+      return field == null ? undefined : field.text ?? ''
+    },
     shown =>
+      shown != null &&
       (hidden ? shown.length === text.length && shown !== text : shown === text)
         ? true
         : undefined,
     {
       timeoutMs: KEYBOARD_MS,
       intervalMs: 300,
-      failure: shown =>
-        hidden
+      failure: shown => {
+        if (shown == null) return noFocus(id)
+        return hidden && shown === text
           ? `${id} does not hide its text of ${text.length} letters`
-          : `${id} shows ${shown.length} letters that are not the ${text.length} typed`,
+          : `${id} shows ${shown.length} letters that are not the ${text.length} typed`
+      },
       clock
     }
   )
@@ -199,16 +239,11 @@ export async function readKeyboardOffer(
   const device = ctx.device(role)
   let before: KeyboardReading | undefined
   return await pollUntil(
-    async (): Promise<KeyboardReading | HarnessError> => {
-      const nodes = allNodes(await device.hierarchy())
+    async () => {
+      const nodes = nodesWhere(await device.hierarchy(), () => true)
       const picture = async (): Promise<Image> =>
         decodePng(await device.screenshot())
-      try {
-        return await readKeyboard({ nodes, picture })
-      } catch (error: unknown) {
-        if (error instanceof HarnessError) return error
-        throw error
-      }
+      return await orFault(async () => await readKeyboard({ nodes, picture }))
     },
     seen => {
       const now = seen instanceof HarnessError ? undefined : seen
@@ -234,6 +269,24 @@ export async function readKeyboardOffer(
 }
 
 /**
+ * What the keyboard offers for this field. A field that lost the focus or its
+ * keyboard leaves nothing to read, and that is the app's failure.
+ */
+async function readOfferFor(
+  ctx: EdgeE2eContext,
+  id: string,
+  role?: string,
+  clock?: WaitClock
+): Promise<KeyboardReading> {
+  try {
+    return await readKeyboardOffer(ctx, role, clock)
+  } catch (error: unknown) {
+    if (error instanceof HarnessError) await requireFocus(ctx, id, role)
+    throw error
+  }
+}
+
+/**
  * Fails unless the keyboard offers for the focused field exactly what it
  * should, with the field still in focus and its keyboard still open.
  */
@@ -244,7 +297,7 @@ export async function expectOffer(
   role?: string,
   clock?: WaitClock
 ): Promise<void> {
-  const seen = await readKeyboardOffer(ctx, role, clock)
+  const seen = await readOfferFor(ctx, id, role, clock)
   ctx.log(`${id}: ${seen.keyboard} offers ${describe(seen)}`)
   await requireFocus(ctx, id, role)
   if (
@@ -270,7 +323,7 @@ export async function requireOffers(
   role?: string,
   clock?: WaitClock
 ): Promise<void> {
-  const seen = await readKeyboardOffer(ctx, role, clock)
+  const seen = await readOfferFor(ctx, id, role, clock)
   if (seen.microphone && seen.suggestions) return
   throw new HarnessError(
     `${seen.keyboard} offers ${describe(seen)} in the ordinary field ${id}, ` +
@@ -296,6 +349,9 @@ export async function bringField(
   role?: string
 ): Promise<void> {
   const place = TEXT_INPUT_SECTIONS.findIndex(section => section.id === id)
+  if (place < 0) {
+    throw new HarnessError(`The text-inputs fixture has no section ${id}`)
+  }
   let before: number | undefined
   await dragScreen(ctx, {
     role,

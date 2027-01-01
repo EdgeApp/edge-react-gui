@@ -3,7 +3,11 @@ import { describe, expect, it, jest } from '@jest/globals'
 import { TEXT_INPUT_SECTIONS } from '../../src/testing/textInputs'
 import type { EdgeE2eContext } from '../core/context'
 import type { HierarchyNode } from '../core/device'
-import { CheckpointFailure, HarnessError } from '../core/result'
+import {
+  CheckpointFailure,
+  HarnessError,
+  isProgrammingError
+} from '../core/result'
 import { makeFakeClock } from '../test/fakeClock'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import {
@@ -146,6 +150,65 @@ describe('focusField and closeKeyboard', () => {
   })
 })
 
+describe('an answer that does not tell whether the keyboard is open', () => {
+  const answer = (device: FakeDevice, data: unknown): void => {
+    device.keyboardVisible = async () =>
+      ({ data } as unknown as Awaited<
+        ReturnType<FakeDevice['keyboardVisible']>
+      >)
+  }
+
+  it.each([[undefined], [{}], [{ visible: 'no' }]])(
+    'ends the run as a fault of the harness: %j',
+    async data => {
+      const { ctx, device } = makePhone()
+      answer(device, data)
+      for (const step of [
+        async () => {
+          await closeKeyboard(ctx, 'phone', clock())
+        },
+        async () => {
+          await focusField(ctx, FIELD, 'phone', clock())
+        }
+      ]) {
+        const error = await step().catch((error: unknown) => error)
+        expect(isProgrammingError(error)).toBe(true)
+      }
+    }
+  )
+
+  it('never takes a keyboard with no place for a closed one', async () => {
+    const { ctx, device } = makePhone()
+    answer(device, { visible: false, state: 'shown' })
+    for (const step of [
+      async () => {
+        await closeKeyboard(ctx, 'phone', clock())
+      },
+      async () => {
+        await focusField(ctx, FIELD, 'phone', clock())
+      }
+    ]) {
+      const error = await step().catch((error: unknown) => error)
+      expect(error).toBeInstanceOf(HarnessError)
+      expect(String(error)).toContain('where the open keyboard is')
+    }
+  })
+
+  it('looks again while the keyboard opens', async () => {
+    const { ctx, device } = makePhone()
+    const { keyboardVisible } = device
+    let looks = 0
+    device.keyboardVisible = async () => {
+      if (++looks > 1) return await keyboardVisible()
+      return { data: { visible: false, state: 'shown' } } as unknown as Awaited<
+        ReturnType<FakeDevice['keyboardVisible']>
+      >
+    }
+    await focusField(ctx, FIELD, 'phone', clock())
+    expect(looks).toBeGreaterThan(1)
+  })
+})
+
 describe('focusNthField', () => {
   it('has Mason tap the field at that place, by no coordinates', async () => {
     const { ctx, device } = makePhone()
@@ -173,6 +236,29 @@ describe('typeInField', () => {
     }
     await expect(
       typeInField(ctx, FIELD, 'hello', {}, 'phone', clock())
+    ).rejects.toThrow(
+      new CheckpointFailure('notes shows 4 letters that are not the 5 typed')
+    )
+  })
+
+  it.each([[false], [true]])(
+    'says that the field lost the focus, hidden: %s',
+    async hidden => {
+      const { ctx } = makePhone({ focused: false })
+      await expect(
+        typeInField(ctx, FIELD, 'hello', { hidden }, 'phone', clock())
+      ).rejects.toThrow(new CheckpointFailure('notes does not have the focus'))
+    }
+  )
+
+  it('tells a lost letter of a hidden text from a readable one', async () => {
+    const { ctx, device, state } = makePhone({ focused: true })
+    device.inputText = async () => {
+      state.text = '••••'
+      return await device.command('pressKey', { key: 'x' })
+    }
+    await expect(
+      typeInField(ctx, FIELD, 'hello', { hidden: true }, 'phone', clock())
     ).rejects.toThrow(
       new CheckpointFailure('notes shows 4 letters that are not the 5 typed')
     )
@@ -276,13 +362,50 @@ describe('reading what the keyboard offers', () => {
     ).rejects.toThrow(`notes: Gboard offers ${seen}, not `)
   })
 
-  it('fails when the keyboard closes under the field', async () => {
-    const { ctx } = makePhone({ focused: true })
-    await expect(
-      expectOffer(ctx, FIELD, OFFERS_ALL, 'phone', clock())
-    ).rejects.toThrow(
+  it.each([
+    ['microphone', { tools: SAMSUNG_DIMMED.tools }],
+    ['suggestions', { microphone: SAMSUNG_DIMMED.microphone }]
+  ])('fails on a keyboard that offers only its %s', async (_, opts) => {
+    const { ctx } = samsungPhone(opts)
+    for (const expected of [OFFERS_ALL, OFFERS_NONE]) {
+      await expect(
+        expectOffer(ctx, FIELD, expected, 'phone', clock())
+      ).rejects.toThrow(CheckpointFailure)
+    }
+  })
+
+  /** The keyboard's window leaves the hierarchy as it closes. */
+  const GONE = { open: false, offers: [undefined] }
+
+  it.each([
+    [
+      'expectOffer',
+      async (ctx: EdgeE2eContext) => {
+        await expectOffer(ctx, FIELD, OFFERS_ALL, 'phone', clock())
+      }
+    ],
+    [
+      'requireOffers',
+      async (ctx: EdgeE2eContext) => {
+        await requireOffers(ctx, FIELD, 'phone', clock())
+      }
+    ]
+  ])('blames the app when the keyboard closes: %s', async (_, step) => {
+    const { ctx } = makePhone({ ...GONE, focused: true })
+    await expect(step(ctx)).rejects.toThrow(
       new CheckpointFailure('The keyboard closed while notes had the focus')
     )
+    const { ctx: blurred } = makePhone({ ...GONE, focused: false })
+    await expect(step(blurred)).rejects.toThrow(
+      new CheckpointFailure('notes does not have the focus')
+    )
+  })
+
+  it('blames the harness when an open keyboard cannot be read', async () => {
+    const { ctx } = makePhone({ ...OPEN, offers: [undefined] })
+    const seen = expectOffer(ctx, FIELD, OFFERS_ALL, 'phone', clock())
+    await expect(seen).rejects.toThrow(HarnessError)
+    await expect(seen).rejects.toThrow(/its window is not in the hierarchy/)
   })
 
   it('proves nothing on a phone that offers nothing anywhere', async () => {
@@ -382,6 +505,16 @@ describe('bringField', () => {
     expect(topOf('appFilledName')).toBe(650)
   })
 
+  it('refuses a section the fixture does not have', async () => {
+    const { ctx, drags } = makeList(0)
+    const brought = bringField(ctx, 'appFiled', 'phone')
+    await expect(brought).rejects.toThrow(HarnessError)
+    await expect(brought).rejects.toThrow(
+      'The text-inputs fixture has no section appFiled'
+    )
+    expect(drags).toEqual([])
+  })
+
   it('fails when the field never shows', async () => {
     const { ctx, device } = makeList(0)
     device.hierarchy = async () => ({ children: [] })
@@ -394,9 +527,9 @@ describe('bringField', () => {
 describe('checkPasswordField and openProvenFixture', () => {
   /** A phone whose field is a password with an eye, or an ordinary one. */
   function passwordPhone(
-    opts: { eyeWorks?: boolean; leaks?: boolean } = {}
+    opts: { eyeWorks?: boolean; leaks?: boolean; offersShown?: boolean } = {}
   ): Phone {
-    const { eyeWorks = true, leaks = false } = opts
+    const { eyeWorks = true, leaks = false, offersShown = false } = opts
     const phone = makePhone({ offers: [false] })
     const { device, state } = phone
     const { tapOn, hierarchy } = device
@@ -405,6 +538,7 @@ describe('checkPasswordField and openProvenFixture', () => {
       const { id } = args[0] as { id?: string }
       if (id !== `${FIELD}.eyeIcon`) return await tapOn(...args)
       shown = eyeWorks && !shown
+      state.offers = [shown && offersShown]
       return await device.command('pressKey', { key: 'x' })
     }
     device.hierarchy = async () => {
@@ -459,8 +593,25 @@ describe('checkPasswordField and openProvenFixture', () => {
     )
   })
 
-  it('leaves the fixture with the keyboard closed, once it has proved it', async () => {
-    const { ctx, device, state } = makePhone()
+  it('fails when the keyboard offers dictation for a shown password', async () => {
+    const { ctx } = passwordPhone({ offersShown: true })
+    const states: string[] = []
+    const failed = await skipping(async () => {
+      await checkPasswordField(ctx, FIELD, async state => {
+        states.push(state)
+      })
+    })
+    expect(failed).toBeInstanceOf(CheckpointFailure)
+    expect(String(failed)).toContain(
+      'notes: Gboard offers a microphone and its suggestions, not '
+    )
+    expect(states).toEqual(['hidden'])
+  })
+
+  /** A phone with the fixture's ordinary field. */
+  function fixturePhone(start: Partial<Phone['state']> = {}): Phone {
+    const phone = makePhone(start)
+    const { ctx, device, state } = phone
     const { hierarchy } = device
     device.tapOn = async () => {
       state.open = state.focused = true
@@ -477,6 +628,20 @@ describe('checkPasswordField and openProvenFixture', () => {
       }
     }
     Object.assign(ctx, { app: () => 'app.edge' })
+    return phone
+  }
+
+  it('ends the run on a phone that offers nothing in an ordinary field', async () => {
+    const { ctx } = fixturePhone({ offers: [false] })
+    const failed = await skipping(async () => {
+      await openProvenFixture(ctx, 'phone')
+    })
+    expect(failed).toBeInstanceOf(HarnessError)
+    expect(String(failed)).toContain('its own settings')
+  })
+
+  it('leaves the fixture with the keyboard closed, once it has proved it', async () => {
+    const { ctx, state } = fixturePhone()
     expect(
       await skipping(async () => {
         await openProvenFixture(ctx, 'phone')
