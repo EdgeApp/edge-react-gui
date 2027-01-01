@@ -47,6 +47,12 @@ import {
   syncConfigOf
 } from './servers'
 
+/**
+ * The push server edge-login-server calls, whatever its settings:
+ * `sendNotification` in its src/util/services/notifications.ts.
+ */
+export const PRODUCTION_PUSH_HOST = 'notif1.edge.app'
+
 let markers = 0
 /** A quoted heredoc writing `text` to `path`. The marker cannot occur in the text. */
 export function heredoc(
@@ -136,6 +142,11 @@ mkdir -p ${ETC} ${LOGS} ${CERT_DIR} /var/log/caddy ${ACME_DIR}/.well-known/acme-
 # The deploy runs under umask 077; the servers' user and Caddy must reach their files:
 chmod 755 ${ETC} ${LOGS} ${CERT_DIR} ${ACME_DIR} ${ACME_DIR}/.well-known ${ACME_DIR}/.well-known/acme-challenge
 chown caddy:caddy /var/log/caddy
+
+# The login server has production's push server written into its code, and calls
+# it when a login waits for approval. Here the name leads back to the stack:
+echo '127.0.0.1 ${PRODUCTION_PUSH_HOST}' >> /etc/hosts
+echo '::1 ${PRODUCTION_PUSH_HOST}' >> /etc/hosts
 
 # The stack's certificate:
 ${heredoc(

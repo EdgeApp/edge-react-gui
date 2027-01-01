@@ -12,7 +12,12 @@ import { readCaptchaModes } from '../captcha'
 import type { Coinrank } from '../coinrank'
 import type { FixedRates } from '../fixedRates'
 import { pinnedServers } from '../stackServers'
-import { type DeployInput, deployScriptOf, heredoc } from './deploy'
+import {
+  type DeployInput,
+  deployScriptOf,
+  heredoc,
+  PRODUCTION_PUSH_HOST
+} from './deploy'
 import {
   bootstrapCaddyfileOf,
   caddyfileOf,
@@ -730,6 +735,16 @@ describe('settings: deploy script', () => {
     assert.ok(both.includes('/root/e2e-src/login.tar.gz'))
     assert.ok(both.includes('/root/e2e-src/info.tar.gz'))
     assert.equal(both.includes('/root/e2e-src/sync.tar.gz'), false)
+  })
+
+  it("keeps the login server off production's push server, before any server starts", () => {
+    const script = deployScriptOf(input())
+    for (const address of ['127.0.0.1', '::1']) {
+      const line = `echo '${address} ${PRODUCTION_PUSH_HOST}' >> /etc/hosts\n`
+      const at = script.indexOf(line)
+      assert.ok(at > 0, line)
+      assert.ok(at < script.indexOf('systemctl'), line)
+    }
   })
 
   it('writes the configs, documents and units, and starts them', () => {
