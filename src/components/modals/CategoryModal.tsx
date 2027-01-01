@@ -57,10 +57,6 @@ export const CategoryModal: React.FC<Props> = props => {
   const [category, setCategory] = React.useState(split.category)
   const [text, setText] = React.useState(split.subcategory)
 
-  // Keyboards put a space after a word picked from their suggestions. A
-  // category that was saved with one stays as it is, unless it is edited:
-  const subcategory = text === split.subcategory ? text : text.trim()
-
   const categories = useSelector(state => state.ui.subcategories)
   // Read at render time, not at module load: `applyLocale` mutates
   // `lstrings` in place, so a module-scope capture of these four names is
@@ -68,6 +64,41 @@ export const CategoryModal: React.FC<Props> = props => {
   // the button row below shows all four; everything on a per-row path uses
   // `categoryName` instead.
   const categoryNames = displayCategories()
+
+  const savedNames = React.useMemo(() => {
+    const out = new Map<string, string>()
+    for (const raw of categories) {
+      const name = simplifyCategory(raw)
+      if (!out.has(name)) out.set(name, raw)
+    }
+    return out
+  }, [categories])
+
+  /**
+   * What to save for the text under this main category. Keyboards add capitals
+   * and a space of their own, which must not make a second category that looks
+   * the same. What was there before stays as it is, unless it is edited.
+   */
+  const pickCategory = React.useCallback(
+    (category: Category): string => {
+      const initial = splitCategory(initialCategory)
+      if (category === initial.category && text === initial.subcategory) {
+        return joinCategory(initial)
+      }
+      const typed = joinCategory({ category, subcategory: text.trim() })
+      if (categories.includes(typed)) return typed
+
+      const saved = savedNames.get(simplifyCategory(typed))
+      if (saved == null) return typed
+
+      // Someone who edits the capitals of this very category means to:
+      const isRecased =
+        saved === joinCategory(initial) &&
+        text.trim() !== initial.subcategory.trim()
+      return isRecased ? typed : saved
+    },
+    [categories, initialCategory, savedNames, text]
+  )
 
   // Load the categories from disk:
   useAsyncEffect(
@@ -91,11 +122,11 @@ export const CategoryModal: React.FC<Props> = props => {
     })
 
     // If the user has entered text, append the text to each main category:
-    if (subcategory !== '') {
+    if (text.trim() !== '') {
       for (const mainCategory of categoryOrder) {
-        const split = { category: mainCategory, subcategory }
-        const raw = joinCategory(split)
-        if (findSaved(categories, raw) != null) continue
+        const raw = pickCategory(mainCategory)
+        if (categories.includes(raw)) continue
+        const split = splitCategory(raw)
         rows.push({
           display: formatCategory(split),
           raw,
@@ -107,7 +138,7 @@ export const CategoryModal: React.FC<Props> = props => {
 
     // Filter and sort this new list:
     // The `toLocaleLowerCase` method fails for blank strings on Android:
-    const search = subcategory.trim()
+    const search = text.trim()
     const target = search === '' ? '' : search.toLocaleLowerCase()
     return rows
       .filter(row => row.display.toLocaleLowerCase().includes(target))
@@ -118,7 +149,7 @@ export const CategoryModal: React.FC<Props> = props => {
         if (!a.selected && b.selected) return 1
         return a.display.localeCompare(b.display)
       })
-  }, [categories, category, subcategory])
+  }, [categories, category, pickCategory, text])
 
   const handleCancel = useHandler(() => {
     bridge.resolve(undefined)
@@ -132,12 +163,7 @@ export const CategoryModal: React.FC<Props> = props => {
   }
 
   const handleSubmit = useHandler(() => {
-    const typed = joinCategory({ category, subcategory })
-    const isEdited = text !== split.subcategory || category !== split.category
-    const fullCategory = isEdited
-      ? findSaved(categories, typed) ?? typed
-      : typed
-    handleCategoryUpdate(fullCategory).catch((error: unknown) => {
+    handleCategoryUpdate(pickCategory(category)).catch((error: unknown) => {
       showError(error)
     })
   })
@@ -209,20 +235,12 @@ export const CategoryModal: React.FC<Props> = props => {
   )
 }
 
-/**
- * Finds the category as it was saved. Keyboards add capitals and spaces of
- * their own, which must not make a second category that looks the same.
- */
-const findSaved = (categories: string[], typed: string): string | undefined => {
-  const simplify = (raw: string): string => {
-    const { category, subcategory } = splitCategory(raw)
-    const name = subcategory.trim()
-    // The `toLocaleLowerCase` method fails for blank strings on Android:
-    return `${category}:${name === '' ? '' : name.toLocaleLowerCase()}`
-  }
-  if (categories.includes(typed)) return typed
-  const target = simplify(typed)
-  return categories.find(raw => simplify(raw) === target)
+/** The same for two categories that differ in capitals or outer spaces. */
+const simplifyCategory = (raw: string): string => {
+  const { category, subcategory } = splitCategory(raw)
+  const name = subcategory.trim()
+  // The `toLocaleLowerCase` method fails for blank strings on Android:
+  return `${category}:${name === '' ? '' : name.toLocaleLowerCase()}`
 }
 
 // This is the order we display the categories in:

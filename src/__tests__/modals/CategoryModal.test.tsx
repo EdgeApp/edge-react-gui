@@ -151,4 +151,51 @@ describe('CategoryModal', () => {
       rendered.unmount()
     }
   )
+
+  it.each(['Food', 'FOOD '])(
+    'keeps new capitals of the category it opened with, as "%s"',
+    async text => {
+      const { field, rendered, resolve, writes } = open(
+        ['Expense:food'],
+        'Expense:food'
+      )
+      const typed = `Expense:${text.trim()}`
+      fireEvent(field, 'changeText', text)
+      expect(rendered.getByText(typed)).toBeTruthy()
+      fireEvent(field, 'submitEditing')
+      await act(async () => {})
+
+      expect(resolve).toHaveBeenCalledWith(typed)
+      expect(writes).toHaveLength(1)
+      rendered.unmount()
+    }
+  )
+
+  it('leaves the spaces behind when only the main category changes', async () => {
+    const { field, rendered, resolve } = open(
+      ['Expense:Coffee '],
+      'Expense:Coffee '
+    )
+    expect(rendered.getByText('Transfer:Coffee')).toBeTruthy()
+    fireEvent.press(rendered.getByText('Income'))
+    fireEvent(field, 'submitEditing')
+    await act(async () => {})
+
+    expect(resolve).toHaveBeenCalledWith('Income:Coffee')
+    rendered.unmount()
+  })
+
+  it('finds the saved category under another main category', async () => {
+    const { field, rendered, resolve, writes } = open(
+      ['Expense:food', 'Income:Food'],
+      'Expense:food'
+    )
+    fireEvent.press(rendered.getByText('Income'))
+    fireEvent(field, 'submitEditing')
+    await act(async () => {})
+
+    expect(resolve).toHaveBeenCalledWith('Income:Food')
+    expect(writes).toEqual([])
+    rendered.unmount()
+  })
 })
