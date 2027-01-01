@@ -1288,6 +1288,8 @@ const strings = {
   e2e_stack_refused_title: 'Test stack not set',
   e2e_stack_refused_message:
     'A test stack can only be set on an app with no saved logins. Delete and reinstall the app, or clear its data, then open the link again.',
+  // An edge://e2e/component link opened in the running app:
+  e2e_component_restart_message: 'Close the app, then open this link again',
   // The Help footer line of a build pointed at an end-to-end test stack:
   e2e_stack_label_1s: 'Test stack: %1$s',
   payment_redirect_checking_order: 'Checking sell order...',

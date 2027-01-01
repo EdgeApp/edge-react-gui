@@ -81,9 +81,13 @@ export class ChangeMiningFeeComponent extends React.PureComponent<
 
     if (
       customFormat != null &&
-      Object.keys(customNetworkFee).length !== customFormat.length
+      (Object.keys(customNetworkFee).length !== customFormat.length ||
+        customFormat.some(key => customNetworkFee[key] == null))
     ) {
-      // Reset the custom fees if they don't match the format:
+      // Reset the custom fees if they don't match the format. The saved fees
+      // can have other keys than the format, even when there are equally many,
+      // so the count alone does not tell. A missing key would reach its field
+      // as an undefined text:
       const defaultCustomFee = {}
       // @ts-expect-error - defaultCustomFee starts as an empty object literal,
       // so TypeScript infers no index signature to write these keys through.

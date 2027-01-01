@@ -29,16 +29,16 @@ npm run -s e2e -- select --changed <file>… | --base <ref>
 npm run -s e2e -- world build|verify <world> --stack <handle file>
 ```
 
-| Path                            | Holds                                                                                                                               |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                |
-| `rigs/`                         | shared navigation (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`) and fixed prices (`prices`)  |
-| `core/`                         | the spec, the harness, its context, checkpoints, goldens and media, world tooling, `validate`, the lint, `manifest` and `select`    |
-| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it |
-| `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, and one folder per world under `worlds/` |
-| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                            |
-| `manifest.json`                 | every spec's id, scenarios, surfaces, needs, `covers` and minutes                                                                   |
-| `stack/`                        | the control server, copied onto every stack                                                                                         |
+| Path                            | Holds                                                                                                                                                         |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                          |
+| `rigs/`                         | shared navigation (`launch`, `component`, `login`, `modals`, `navigation`, `tap`, `textTyping`, `walletList`, `sideMenu`, `swap`) and fixed prices (`prices`) |
+| `core/`                         | the spec, the harness, its context, checkpoints, goldens and media, world tooling, `validate`, the lint, `manifest` and `select`                              |
+| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                           |
+| `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, and one folder per world under `worlds/`                           |
+| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                                                      |
+| `manifest.json`                 | every spec's id, scenarios, surfaces, needs, `covers` and minutes                                                                                             |
+| `stack/`                        | the control server, copied onto every stack                                                                                                                   |
 
 ## Writing a spec
 
@@ -72,6 +72,22 @@ writes.
 - Launch with `launchCleared` (`rigs/launch.ts`), never `clearState`. The runner has cleared the app and pointed it at the stack with `edge://e2e/stack?name=<pool name>`, and clearing again would erase the saved stack. The one exception is a scenario that checks the app off a stack, as its last step: `launchOffStack` (`rigs/launch.ts`) clears the app and launches it on no stack, trying the launch again while an iPhone's reinstall is still in progress.
 - Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. A form field is the other way round: tap its input's id (`usernameFormField.textInput`) only, never its label, since on an iPhone a tap on the field's label does not move focus and the text would go into another field. When a screen has nothing that holds still, ask for a `testID` in the app.
 - A signed-in account lands on Home: open the wallet list with `openAssets`. Go back with `goBack` (`rigs/navigation.ts`), never `back` alone: an iPhone's driver has no back, so it taps the header's chevron there.
+
+## Component tests
+
+A component test types into, taps and reads one component by itself, on a real
+phone. It uses the same `e2e` build and stack as any other test, launched with
+`edge://e2e/component?name=<name>`: the app then shows only that component's
+fixture and never mounts the core, the login screen or an account. Builds
+without `ENABLE_E2E_STACKS` treat the link as unknown.
+
+- Start with `launchComponent(ctx, '<name>', role)` (`rigs/component.ts`). It closes the app, opens the link, waits for the title `Component test: <name>`, and checks that this launch reached the stack. The app reads the link only as it launches; one opened while it runs asks to close it first. The next launch without the link is the normal app.
+- To add a fixture, write `src/testing/fixtures/<Name>Fixture.tsx` with the component as its default export, and add its line to `componentFixtures` in `src/testing/fixtures/index.ts`. A name that is not there is refused.
+- A fixture's texts are plain English, not in the app's string tables, since no user can reach it. None contains the word "Error", which a checkpoint takes for a failure. Give each control a `testID`.
+- The spec goes in `tests/components/`, with `kind: 'integration'`, and needs no `fixtures`, since there is no account to sign in.
+- `scrollUntilVisible` can stop moving a list of text fields on Android. Walk down such a fixture with `showEverySection(ctx, titles, role)`, which drags by the section titles, clear of the fields and of the home gesture at the bottom edge.
+- `text-inputs` holds the app's and the login UI's text fields. Each section shows the text the app holds as `[<text>]` above its field, and `waitForFieldText` waits until the two agree.
+- To check that a field loses no letter, type with `makeTyping` (`rigs/textTyping.ts`), as `tests/components/textInputs/typing.e2e.ts` does. On Android it types by key events (`keyPress: true`), since Mason otherwise sets the whole text in one change. It also reads `inputText`'s answer: Mason types a text again when the whole field reads shorter than it, and says so only there. That can only tell for a text typed into an empty field. Letters added to a text, in the middle or at its end, are judged by the settled text alone, so one that went missing and came back is not seen. A lost text is counted, never typed again.
 
 ## The CLI
 

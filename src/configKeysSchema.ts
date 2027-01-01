@@ -134,6 +134,9 @@ export const asConfigJson = asObject({
   // End-to-end test builds only (the Masonfile's e2e variant): accept the
   // edge://e2e/stack link and point the app at the test stack it saves. The
   // link is refused while a login is saved or logged in (saveE2eStackFromLink).
+  // They also accept edge://e2e/component, logged in or not, which launches one
+  // component by itself. So every launch waits up to 3 s for its link to be
+  // read (ComponentTestGate).
   ENABLE_E2E_STACKS: asOptional(asBoolean, false),
   ENABLE_TEST_SERVERS: asOptional(asBoolean),
   INFO_SERVER: asOptional(asArray(asString)),
