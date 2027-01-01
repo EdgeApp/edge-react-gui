@@ -1,5 +1,7 @@
 import type { EdgeE2eContext, WorldAccount } from '../core/context'
 import {
+  type EdgeDevice,
+  ELEMENT_TIMEOUT_MS,
   findInHierarchy,
   type HierarchyNode,
   hierarchyTexts,
@@ -13,6 +15,9 @@ import { tapFirm, tapOneOf } from './tap'
 
 /** The landing screen's sign-in link, as the phone shows it. */
 export const SIGN_IN_TEXT = 'Already have an account? Sign in'
+
+/** The pause between two reads of a field. */
+const FIELD_PAUSE_MS = 500
 
 /** The password sign-in scene's username field. */
 export const USERNAME_INPUT = 'usernameFormField.textInput'
@@ -101,6 +106,73 @@ export async function typeSignIn(
   const device = ctx.device(role)
   await tapFirm(device, { id: USERNAME_INPUT })
   await device.inputText({ text: account.username })
+  await tapFirm(device, { id: PASSWORD_INPUT })
+  await device.inputText({ text: account.password })
+  await device.pressKey({ key: 'Enter' })
+}
+
+/**
+ * Whether the password sign-in's username field comes to hold exactly this
+ * name, capitals and all. A selector cannot tell: Mason finds a text whatever
+ * its capitals, and as a part of another.
+ */
+async function holdsUsername(
+  device: EdgeDevice,
+  username: string
+): Promise<boolean> {
+  const held = await readUntil(
+    device,
+    ELEMENT_TIMEOUT_MS,
+    tree =>
+      findInHierarchy(tree, { id: USERNAME_INPUT })?.text === username
+        ? true
+        : undefined,
+    FIELD_PAUSE_MS
+  )
+  return held === true
+}
+
+/** Fails unless the username field comes to hold exactly this name. */
+export async function expectUsername(
+  ctx: EdgeE2eContext,
+  username: string,
+  role?: string
+): Promise<void> {
+  if (!(await holdsUsername(ctx.device(role), username))) {
+    throw new CheckpointFailure(`The username field does not hold ${username}`)
+  }
+}
+
+/** How many times `signInChecked` types a username. */
+export const SIGN_IN_TRIES = 3
+
+/**
+ * Signs in on the password scene, typing the username again when the field
+ * does not hold all of it. An Android phone with a guest account saved loses
+ * its first letter (github.com/EdgeApp/edge-login-ui-rn/pull/318 fixes that),
+ * and the login is then refused as for a wrong password. The field selects
+ * its text as it gains focus, so one Backspace empties it; the tap on the
+ * password first makes sure it does gain it.
+ */
+export async function signInChecked(
+  ctx: EdgeE2eContext,
+  account: Pick<WorldAccount, 'username' | 'password'>,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  for (let i = 1; ; ++i) {
+    await tapFirm(device, { id: PASSWORD_INPUT })
+    await tapFirm(device, { id: USERNAME_INPUT })
+    await device.pressKey({ key: 'Backspace' })
+    await device.inputText({ text: account.username })
+    if (await holdsUsername(device, account.username)) break
+    ctx.log(`the username field lost a part of the name, try ${i}`)
+    if (i >= SIGN_IN_TRIES) {
+      throw new CheckpointFailure(
+        `The username field did not take the name in ${SIGN_IN_TRIES} tries`
+      )
+    }
+  }
   await tapFirm(device, { id: PASSWORD_INPUT })
   await device.inputText({ text: account.password })
   await device.pressKey({ key: 'Enter' })
