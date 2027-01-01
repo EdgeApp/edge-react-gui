@@ -11,9 +11,10 @@ private fun classOf(inputType: Int): Int = inputType and InputType.TYPE_MASK_CLA
 private fun variationOf(inputType: Int): Int = inputType and InputType.TYPE_MASK_VARIATION
 
 /**
- * Whether a field of this type hides its text. The variations have to be
- * compared whole, since `visible-password` and web addresses share bits with
- * a hidden password.
+ * Whether a field of this type hides its text. The class comes first, since a
+ * web address and a hidden number have the same variation. The variations have
+ * to be compared whole, since `visible-password` has the bit of a hidden
+ * password.
  */
 fun isHidden(inputType: Int): Boolean =
   when (classOf(inputType)) {

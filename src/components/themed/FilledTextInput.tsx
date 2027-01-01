@@ -570,8 +570,6 @@ export const FilledTextInput = React.forwardRef<
               autoCorrect={autoCorrect}
               autoComplete={autoComplete}
               blurOnSubmit={multiline ? false : blurOnSubmit}
-              // Not `false` for a plain field, which can make Android drop the
-              // `visible-password` type as the field mounts:
               secureTextEntry={secureTextEntry ? hidePassword : undefined}
               numberOfLines={multiline ? numberOfLines : undefined}
             />
