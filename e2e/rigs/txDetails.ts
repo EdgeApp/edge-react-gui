@@ -443,14 +443,14 @@ async function notesInReach(
  * leaves it up, since its `hideKeyboard` on a multiline field types a
  * newline into it. Android's types nothing, and the field is read again after
  * it all the same. Samsung Keyboard stays up through it, which does no harm,
- * since Save stands above the keyboard there too. `typeNotes` types the notes in place
- * of the plain step, for a caller that looks at the keyboard. Returns once
- * the scene shows exactly the notes. A tap that opens no modal fails saying
- * where the title was and what was around the tiles. A scene that shows other
- * notes once saved fails too. Either failure quotes a value the scene shows,
- * in its own words or in `near`, only when it is `notes` or one of `quotable`
- * (values the scenario wrote): the notes slot can hold the wallet's own notes,
- * or the real Transaction ID.
+ * since Save stands above the keyboard there too. `typeNotes` types the notes
+ * in place of the plain step, for a caller that looks at the keyboard. Returns
+ * once the scene shows exactly the notes. A tap that opens no modal fails
+ * saying where the title was and what was around the tiles. A scene that shows
+ * other notes once saved fails too. Either failure quotes a value the scene
+ * shows, in its own words or in `near`, only when it is `notes` or one of
+ * `quotable` (values the scenario wrote): the notes slot can hold the wallet's
+ * own notes, or the real Transaction ID.
  */
 export async function editTxNotes(
   ctx: EdgeE2eContext,
