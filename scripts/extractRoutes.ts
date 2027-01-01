@@ -476,17 +476,20 @@ function readRecord(
     }
     if (!ts.isPropertyAssignment(prop)) continue
     const name = prop.name.getText().replace(/'/g, '')
-    const init = prop.initializer
-    if (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) {
-      out[name] = init.text
-    } else {
-      // A concatenation spanning lines.
-      out[name] = init
-        .getText()
-        .replace(/'\s*\+\s*'/g, '')
-        .replace(/^'|'$/g, '')
-    }
+    out[name] = stringText(prop.initializer)
   }
+}
+
+/** A string's text, joining a concatenation that spans lines. */
+function stringText(node: ts.Expression): string {
+  if (ts.isStringLiteralLike(node)) return node.text
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.PlusToken
+  ) {
+    return stringText(node.left) + stringText(node.right)
+  }
+  return node.getText()
 }
 
 /** Parse the `cli` field: a bare command name, an object spec, or null. */
