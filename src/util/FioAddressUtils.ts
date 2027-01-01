@@ -1441,25 +1441,34 @@ const asBitpayResponse = asObject({
   })
 })
 
+interface FioMemoOptions {
+  /** A request's memo can have several lines, but not a sent one. */
+  allowLines?: boolean
+}
+
 /**
  * Writes a memo with the plain punctuation FIO takes. Dictation and correction
- * write curly quotes, long dashes and the like.
+ * write curly quotes, long dashes and the like. Lines become one where they are
+ * not allowed: the memo of a request being paid can have some.
  */
-export const plainFioMemo = (memo: string): string =>
-  memo
+export const plainFioMemo = (
+  memo: string,
+  opts: FioMemoOptions = {}
+): string => {
+  const { allowLines = false } = opts
+  const plain = memo
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
     .replace(/\u2026/g, '...')
     .replace(/\u00A0/g, ' ')
+  return allowLines ? plain : plain.trim().replace(/ *[\n\x85]+ */g, ' ')
+}
 
-/**
- * Says what is wrong with a memo from `plainFioMemo`, if anything.
- * A request's memo can have several lines, but not a sent one.
- */
+/** Says what is wrong with a memo from `plainFioMemo`, if anything. */
 export const checkFioMemo = (
   memo: string,
-  opts: { allowLines?: boolean } = {}
+  opts: FioMemoOptions = {}
 ): string | undefined => {
   const { allowLines = false } = opts
   const pattern = allowLines ? /^[\x20-\x7E\x85\n]*$/ : /^[\x20-\x7E]*$/

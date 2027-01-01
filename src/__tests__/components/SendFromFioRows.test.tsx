@@ -4,7 +4,6 @@ import * as React from 'react'
 
 import { TextInputModal } from '../../components/modals/TextInputModal'
 import { Airship } from '../../components/services/AirshipInstance'
-import { getTheme } from '../../components/services/ThemeContext'
 import { SendFromFioRowsComponent } from '../../components/themed/SendFromFioRows'
 import { lstrings } from '../../locales/strings'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
@@ -42,7 +41,6 @@ describe('SendFromFioRows', () => {
           navigation={navigation}
           refreshAllFioAddresses={() => {}}
           selected="tester@edge"
-          theme={getTheme()}
           onMemoChange={onMemoChange}
           onSelect={() => {}}
         />
@@ -76,12 +74,19 @@ describe('SendFromFioRows', () => {
     }
   )
 
+  // The memo of a request being paid can have some:
+  it('makes one line of several', async () => {
+    const text = 'Lunch \nDinner\n'
+    const { modal, onMemoChange } = await enterMemo(text)
+    expect(await modal.props.onSubmit(text)).toBe(true)
+    expect(onMemoChange).toHaveBeenCalledWith('Lunch Dinner')
+  })
+
   // The send itself does not check the memo:
   const invalid = lstrings.send_fio_request_error_memo_invalid_character
   const tooLong = lstrings.send_fio_request_error_memo_inline
   it.each([
     ['an emoji', 'Lunch \u{1F355}', invalid],
-    ['two lines', 'Lunch\nDinner', invalid],
     ['more than 64 letters', 'a'.repeat(65), tooLong]
   ])('keeps a memo with %s in the modal', async (_, text, error) => {
     const { modal } = await enterMemo(undefined)

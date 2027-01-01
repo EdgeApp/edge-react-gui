@@ -61,6 +61,9 @@ export interface FioRequestConfirmationParams {
   walletId: string
 }
 
+/** A request's memo can have several lines, unlike a sent one. */
+const MEMO_OPTIONS = { allowLines: true }
+
 interface StateProps {
   exchangeSecondaryToPrimaryRatio: number
   chainCode: string
@@ -400,11 +403,11 @@ export class FioRequestConfirmationConnected extends React.Component<
         title={lstrings.fio_confirm_request_input_title_memo}
         // An error leaves the modal up, so the text can be put right:
         onSubmit={async memo =>
-          checkFioMemo(plainFioMemo(memo), { allowLines: true }) ?? true
+          checkFioMemo(plainFioMemo(memo, MEMO_OPTIONS), MEMO_OPTIONS) ?? true
         }
       />
     ))
-    if (memo != null) this.setState({ memo: plainFioMemo(memo) })
+    if (memo != null) this.setState({ memo: plainFioMemo(memo, MEMO_OPTIONS) })
   }
 
   render(): React.ReactNode {

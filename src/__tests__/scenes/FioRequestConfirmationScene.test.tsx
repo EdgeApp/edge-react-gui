@@ -19,7 +19,8 @@ describe('FioRequestConfirmationScene', () => {
 
   /** Opens the memo modal, answers it, and returns what happened. */
   const enterMemo = async (
-    answer: string | undefined
+    answer: string | undefined,
+    kept = "Today's lunch"
   ): Promise<{
     errors: unknown[]
     isShown: boolean
@@ -66,7 +67,9 @@ describe('FioRequestConfirmationScene', () => {
     await act(async () => {})
     const out = {
       errors: showError.mock.calls.map(([error]) => error),
-      isShown: answer != null && rendered.queryByText("Today's lunch") != null,
+      isShown:
+        answer != null &&
+        rendered.queryByText(kept, { normalizer: text => text }) != null,
       modal: show.mock.calls[0][0](fakeAirshipBridge) as any
     }
     rendered.unmount()
@@ -81,6 +84,13 @@ describe('FioRequestConfirmationScene', () => {
       autoCorrect: true
     })
     expect(errors).toEqual([])
+  })
+
+  it('keeps the lines of a memo, unlike a sent one', async () => {
+    const text = 'Lunch\nDinner'
+    const { isShown, modal } = await enterMemo(text, text)
+    expect(await modal.props.onSubmit?.(text)).toBe(true)
+    expect(isShown).toBe(true)
   })
 
   // Dictation can write a curly quote, which FIO does not take:

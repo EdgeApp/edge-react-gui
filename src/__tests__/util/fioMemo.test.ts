@@ -13,9 +13,15 @@ describe('plainFioMemo', () => {
   })
 
   it('leaves everything else alone', () => {
-    for (const memo of ['', 'Lunch, 10:30!', 'Caf\u00E9 \u{1F355}\nDinner']) {
+    for (const memo of ['', 'Lunch, 10:30!', 'Caf\u00E9 \u{1F355}']) {
       expect(plainFioMemo(memo)).toBe(memo)
     }
+  })
+
+  it('makes one line of several, unless they are allowed', () => {
+    const memo = '\nLunch \n\n Dinner\u0085Tea\n'
+    expect(plainFioMemo(memo)).toBe('Lunch Dinner Tea')
+    expect(plainFioMemo(memo, { allowLines: true })).toBe(memo)
   })
 })
 

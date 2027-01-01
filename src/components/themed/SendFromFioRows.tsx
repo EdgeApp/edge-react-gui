@@ -21,7 +21,6 @@ import { ButtonsModal } from '../modals/ButtonsModal'
 import { TextInputModal } from '../modals/TextInputModal'
 import { EdgeRow } from '../rows/EdgeRow'
 import { Airship, showError } from '../services/AirshipInstance'
-import { type ThemeProps, withTheme } from '../services/ThemeContext'
 
 const asFioBundledError = asObject({
   code: asValue(FIO_NO_BUNDLED_ERR_CODE),
@@ -53,7 +52,7 @@ interface DispatchProps {
   refreshAllFioAddresses: () => void
 }
 
-type Props = OwnProps & StateProps & DispatchProps & ThemeProps
+type Props = OwnProps & StateProps & DispatchProps
 
 interface LocalState {
   loading: boolean
@@ -183,7 +182,7 @@ export class SendFromFioRowsComponent extends React.PureComponent<
         multiline
         submitLabel={lstrings.string_save}
         title={lstrings.fio_sender_memo_label}
-        // An error leaves the modal up, so no refused memo can be sent:
+        // An error leaves the modal up, so a refused memo is never saved:
         onSubmit={async memo => checkFioMemo(plainFioMemo(memo)) ?? true}
       />
     ))
@@ -319,4 +318,4 @@ export const SendFromFioRows = connect<StateProps, DispatchProps, OwnProps>(
       })
     }
   })
-)(withTheme(SendFromFioRowsComponent))
+)(SendFromFioRowsComponent)
