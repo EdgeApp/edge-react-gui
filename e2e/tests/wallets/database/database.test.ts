@@ -8,6 +8,7 @@ import {
   startEachAfresh
 } from '../../../test/walletSpecMocks'
 import cliAgrees from './cliAgrees.e2e'
+import damaged from './damaged.e2e'
 import history from './history.e2e'
 
 jest.mock('../../../rigs/database', () => {
@@ -28,6 +29,7 @@ jest.mock('../../../rigs/database', () => {
     searchForNote: step('search', 1),
     relaunchAndSignIn: step('relaunch'),
     resyncWallet: step('resync'),
+    signInByPin: step('PIN'),
     visitDatabaseLink: step('database', 2, 3)
   }
 })
@@ -161,5 +163,28 @@ describe('wallets/database/cliAgrees', () => {
     expect(String(error)).toContain(
       "summarize-transactions answered 6 transactions, not the wallet's 7"
     )
+  })
+})
+
+describe('wallets/database/damaged', () => {
+  it('signs in over the damaged file, then finds a sound one', async () => {
+    for (const damage of ['header', 'pages'] as const) {
+      mockSteps.length = 0
+      const { error } = await run(damaged.scenarios[damage], 'bitcoin')
+      expect(error).toBeUndefined()
+      const phone = mockSteps.slice(mockSteps.indexOf('sign in'))
+      expect(phone.filter(step => !step.startsWith('checkpoint'))).toEqual([
+        'sign in',
+        'open history',
+        'rows 7',
+        'note',
+        `database ${damage} 1`,
+        'PIN',
+        'open history',
+        'rows 7',
+        'note is there after a login over the damaged file',
+        'database check 0'
+      ])
+    }
   })
 })
