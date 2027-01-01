@@ -32,7 +32,8 @@ const NOTES_FIELD = 'textInputModal'
 
 /**
  * The wallet is a standing one, whose transactions are real. So no picture is
- * taken from its list on, and no failure quotes what those scenes show.
+ * saved from its list on, and no failure quotes what those scenes show.
+ * Samsung Keyboard is read from a picture, which stays in memory.
  */
 export default defineHarness({
   id: 'wallets/transactions/notesKeyboard',
