@@ -88,7 +88,10 @@ public class MessagesWorker extends Worker {
     Intent launchIntent = context.getPackageManager().getLaunchIntentForPackage(packageName);
     PendingIntent pendingIntent =
         PendingIntent.getActivity(
-            context, notificationId, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT);
+            context,
+            notificationId,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
     // Show the notification:
     Notification notification =
