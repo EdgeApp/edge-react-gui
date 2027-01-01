@@ -50,6 +50,7 @@ import {
   writeIsSurveyDiscoverShown
 } from './DeviceSettingsActions'
 import {
+  hasCachedLocalSettings,
   readLocalAccountSettings,
   resetLocalAccountSettingsCache,
   startLocalSettingsSession
@@ -108,15 +109,21 @@ export function initializeAccount(
     const { newAccount } = account
 
     // Load all settings upfront so we can navigate immediately after LOGIN
-    const [syncedSettings, loadedSettings] = await Promise.all([
+    const [syncedSettings, firstSettings] = await Promise.all([
       // The read that fills Redux, so it is also the one whose outcome
       // `syncedSettingsAreTrusted` reports.
       readSyncedSettingsForLogin(account),
       readLocalAccountSettings(account)
     ])
 
-    // Another login may have finished while those reads were pending, so the
-    // cache of local settings has to follow Redux to this account:
+    // Another login may have finished while those reads were pending, and have
+    // taken the cache. A change to this account's settings since then went only
+    // to its file, so read that again:
+    const loadedSettings = hasCachedLocalSettings(account)
+      ? firstSettings
+      : await readLocalAccountSettings(account)
+
+    // The cache of local settings has to follow Redux to this account:
     const localSettings = startLocalSettingsSession(
       account,
       getState().core.account,
