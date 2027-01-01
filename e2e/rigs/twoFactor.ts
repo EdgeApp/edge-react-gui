@@ -3,11 +3,14 @@ import type { EdgeE2eContext } from '../core/context'
 import {
   type EdgeDevice,
   ELEMENT_TIMEOUT_MS,
+  findNode,
   type HierarchyNode,
   hierarchyTexts,
   isCommandFailure
 } from '../core/device'
 import { CheckpointFailure, HarnessError } from '../core/result'
+import { READ_PAUSE_MS } from './readHierarchy'
+import { readUntil } from './readUntil'
 import { tapCenter, tapFirm, tapOneOf } from './tap'
 import { waitGone } from './waitGone'
 
@@ -15,8 +18,14 @@ import { waitGone } from './waitGone'
 const UNLOCK_TEXT = 'Tap to Unlock Account Settings'
 const UNLOCKED_TEXT = 'Tap to Lock Account Settings'
 
-/** The 2FA scene's title while 2FA is on. */
+/** The row of Settings that opens the 2FA scene. */
+export const TWO_FACTOR_ROW = 'Set Up 2-Factor Security'
+/** The 2FA scene's title while 2FA is on, and while it is off. */
 export const TWO_FACTOR_ON_TEXT = '2FA is enabled'
+export const TWO_FACTOR_OFF_TEXT = 'Protect your account with 2FA'
+/** The scene's one button, while 2FA is off and while it is on. */
+export const ENABLE_TEXT = 'Enable 2FA'
+export const DISABLE_TEXT = 'Disable 2FA'
 /** The 2FA scene's row that shows the key, and the same row while it shows. */
 export const SHOW_KEY_TEXT = 'Show 2FA code'
 export const HIDE_KEY_TEXT = 'Hide 2FA code'
@@ -31,6 +40,19 @@ const KEY_PAUSE_MS = 1000
  * it was before it, while the app's JS thread is busy.
  */
 const KEY_RENDER_MS = 3000
+
+/** The toast a tap on the key puts up. */
+const COPIED_TEXT = '2FA code successfully copied to clipboard'
+/** How many taps on the key may bring no toast. */
+const COPY_TRIES = 5
+
+/**
+ * The modal that asks before 2FA goes off: its title, without the question
+ * mark, which a phone would read as part of a pattern, and its text.
+ */
+const DISABLE_TITLE = 'Are you sure you want to disable 2FA'
+const DISABLE_MODAL_TEXT =
+  '2FA is recommended to keep your device secure from unauthorized access from other devices.'
 
 /** The alert a login from a new device raises over the owner's scene. */
 export const ALERT_TEXT = 'A new device would like to log in to your account.'
@@ -93,8 +115,8 @@ interface KeyTap {
 }
 
 /**
- * Shows the key, and answers every text of the first read that has "Hide 2FA
- * code", or undefined once the time is up. The scene can swallow a tap, so a
+ * Shows the key, and answers the first read that has "Hide 2FA code", or
+ * undefined once the time is up. The scene can swallow a tap, so a
  * read that still has "Show 2FA code" taps it again, but only a read that
  * starts once the last tap had `KEY_RENDER_MS` to draw: the row is one
  * toggle, and a tap on a screen that has not yet drawn the last one would
@@ -107,14 +129,14 @@ async function showKey(
   device: EdgeDevice,
   bounds: NonNullable<HierarchyNode['bounds']>,
   tap: KeyTap
-): Promise<string[] | undefined> {
+): Promise<HierarchyNode | undefined> {
   await tapCenter(device, { bounds })
   tap.at = Date.now()
   const deadline = tap.at + KEY_WAIT_MS
   for (;;) {
     const startedAt = Date.now()
     const tree = await device.hierarchy()
-    if (rowOf(tree, HIDE_KEY_TEXT) != null) return hierarchyTexts(tree)
+    if (rowOf(tree, HIDE_KEY_TEXT) != null) return tree
     if (startedAt >= deadline) return undefined
     const row = rowOf(tree, SHOW_KEY_TEXT)
     if (row?.bounds != null && startedAt >= tap.at + KEY_RENDER_MS) {
@@ -169,13 +191,60 @@ async function hideKey(device: EdgeDevice, tappedAt: number): Promise<void> {
   }
 }
 
+/** The first element whose own text is a 2FA key and that has a place. */
+const keyNodeOf = (tree: HierarchyNode): HierarchyNode | undefined =>
+  findNode(
+    tree,
+    node => node.bounds != null && KEY_PATTERN.test(node.text ?? '')
+  )
+
+/**
+ * Taps the key that shows until a read has the toast that says it was copied.
+ * After a tap it reads for as long as the app may take to draw the toast. But
+ * the toast is gone after about 3 s, and one read of an iPhone's screen can
+ * take longer, so it then taps again, which copies the same text and raises
+ * a new toast. It only reads the hierarchy, as everything
+ * does while the key shows, and its failures never quote the key.
+ */
+async function copyKey(device: EdgeDevice, tree: HierarchyNode): Promise<void> {
+  const bounds = keyNodeOf(tree)?.bounds
+  if (bounds == null) {
+    throw new HarnessError('The hierarchy gives no bounds for the 2FA key')
+  }
+  for (let i = 0; i < COPY_TRIES; ++i) {
+    await tapCenter(device, { bounds })
+    const said = await readUntil(
+      device,
+      KEY_RENDER_MS,
+      tree =>
+        hierarchyTexts(tree).some(text => text.includes(COPIED_TEXT))
+          ? true
+          : undefined,
+      READ_PAUSE_MS
+    )
+    if (said === true) return
+  }
+  throw new CheckpointFailure(
+    `${COPY_TRIES} taps on the 2FA key did not show "${COPIED_TEXT}"`
+  )
+}
+
+export interface ReadKeyOptions {
+  /**
+   * Also taps the key, which copies it to the phone's clipboard, and checks
+   * that the app says so. Only for the scenario that proves it: every other
+   * one leaves the clipboard of a shared phone alone.
+   */
+  copy?: boolean
+}
+
 /**
  * On the 2FA scene with 2FA on, shows the account's key, reads it from the
  * screen and hides it again. The key is a run secret: it is in the answer
  * alone, never in an error, a log line or a selector, and it is not on
  * screen when this returns or throws. When it cannot be hidden the app is
- * ended, since a later screenshot would hold it. It is never tapped, which
- * would copy it to the phone's clipboard.
+ * ended, since a later screenshot would hold it. It is tapped, and so copied
+ * to the phone's clipboard, with `copy` alone.
  *
  * Mason saves a screenshot and the hierarchy for each step that fails. So
  * while the key may show, this takes no step that looks for an element: it
@@ -183,7 +252,8 @@ async function hideKey(device: EdgeDevice, tappedAt: number): Promise<void> {
  */
 export async function readTwoFactorKey(
   ctx: EdgeE2eContext,
-  role?: string
+  role?: string,
+  { copy = false }: ReadKeyOptions = {}
 ): Promise<string> {
   const device = ctx.device(role)
   await device.assertVisible({
@@ -202,14 +272,18 @@ export async function readTwoFactorKey(
   let failure: { error: unknown } | undefined
   const tap: KeyTap = { at: Date.now() }
   try {
-    const texts = await showKey(device, row.bounds, tap)
-    if (texts == null) {
+    const tree = await showKey(device, row.bounds, tap)
+    if (tree == null) {
       throw new CheckpointFailure(
         `The 2FA scene did not show its key within ${KEY_WAIT_MS / 1000} s`
       )
     }
     // The row that holds the key carries its text too, on both platforms:
-    keys = [...new Set(texts.filter(text => KEY_PATTERN.test(text)))]
+    keys = [
+      ...new Set(hierarchyTexts(tree).filter(text => KEY_PATTERN.test(text)))
+    ]
+    // With no key, or several, the checks below say what is wrong:
+    if (copy && keys.length === 1) await copyKey(device, tree)
   } catch (error: unknown) {
     failure = { error }
   }
@@ -240,6 +314,32 @@ export async function readTwoFactorKey(
     )
   }
   return key
+}
+
+/**
+ * On the 2FA scene with 2FA on, asks to turn it off and answers the app's
+ * question. The scene's own button has the words of the modal's, and lies
+ * behind it, so the answer is looked for below the modal's text.
+ */
+export async function answerDisable(
+  ctx: EdgeE2eContext,
+  answer: 'cancel' | 'disable',
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await tapFirm(device, { text: DISABLE_TEXT })
+  await device.assertVisible({
+    text: DISABLE_TITLE,
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+  // A tap while the modal still slides in is lost:
+  await device.waitForAnimationToEnd({})
+  await tapFirm(device, {
+    text: answer === 'disable' ? `^${DISABLE_TEXT}$` : '^Cancel$',
+    below: { text: DISABLE_MODAL_TEXT }
+  })
+  await waitGone(ctx, { text: DISABLE_TITLE }, role)
+  await device.waitForAnimationToEnd({})
 }
 
 /**

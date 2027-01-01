@@ -16,7 +16,7 @@ const REVIEW_MS = 60000
 const LOGIN_MS = 60000
 
 /** How each of the four terms of a full account begins. */
-const TERMS = [
+export const TERMS = [
   'I understand that my funds are held securely',
   'I understand that if I lose this device',
   'I understand that if I lose my username and password',
