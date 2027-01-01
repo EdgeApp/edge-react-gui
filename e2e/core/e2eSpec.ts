@@ -127,6 +127,19 @@ export interface EdgeE2eSpec {
    */
   photos?: boolean
   /**
+   * The scenarios cut or slow their phones' networks, through `ctx.network`.
+   * The runner first proves that Mason can shape each phone now, blocks when
+   * it cannot, and puts back what a scenario leaves. It is no phone feature,
+   * so a lane may mix specs with it and without.
+   */
+  network?: boolean
+  /**
+   * The scenarios use a web page beside their phones, in a shared Mason
+   * browser, through `ctx.browser`. The runner leases one for each scenario
+   * and lets it go when the scenario ends, also in a lane.
+   */
+  browser?: boolean
+  /**
    * The scenarios show a private key, a seed, a 2FA key, a recovery link or a
    * backup code on their phones. The phones are attached with Mason's captures
    * off: a step that fails would otherwise keep a picture and a hierarchy of

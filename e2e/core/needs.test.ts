@@ -195,6 +195,8 @@ describe('normalizedNeeds', () => {
       secrets: ['partner'],
       cli: false,
       photos: false,
+      network: false,
+      browser: false,
       showsKeys: false,
       stack: 'isolated',
       stackOptions: {},

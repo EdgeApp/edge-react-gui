@@ -53,6 +53,52 @@ const WC_PAIRING = wcPairingUri(
   'eee1c883447af86b36108b04acec06bb1675244b51ab76a136c5ca8496ea3d96'
 )
 
+/** The issue the first pairing fails on, once the app has been open a while. */
+export const FIRST_PAIRING_ISSUE =
+  'https://github.com/EdgeApp/edge-react-gui/issues/6422'
+
+/** The host of the dapp the WalletConnect scenarios pair with, as the app lists it. */
+export const DAPP_HOST = 'playground.thirdweb.com'
+
+/** The dapp's page that shows Sign-In with Ethereum (`rigs/dapp.ts`). */
+export const DAPP_URL = `https://${DAPP_HOST}/wallets/auth`
+
+/**
+ * The link that hands the app a dapp's own WalletConnect pairing uri,
+ * `edge://wc?uri=<uri>`: an iPhone does not claim `wc:`. The uri holds the
+ * pairing's key.
+ */
+export function walletConnectLinkOf(uri: string): string {
+  return `edge://wc?uri=${encodeURIComponent(uri)}`
+}
+
+export interface AddressRequest {
+  /** The assets asked for: `BTC-ETH_ETH` is Bitcoin and Ether. */
+  codes: string
+  /** Who asks, as the app shows it. */
+  payer: string
+  /** The page the app opens in the phone's browser, with the addresses. */
+  redir?: string
+  /** Where the app posts the addresses. */
+  post?: string
+}
+
+/**
+ * The link another app or site asks the user's addresses with,
+ * `edge://reqaddr?codes=…&payer=…&redir=…`.
+ */
+export function addressRequestLinkOf(request: AddressRequest): string {
+  const query = Object.entries(request)
+    .filter(([, value]) => value != null)
+    .map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`)
+  return `edge://reqaddr?${query.join('&')}`
+}
+
+/** A page of a stack's server that nothing serves, whose requests its log holds. */
+export function unservedUrlOf(hostUrl: string, path: string): string {
+  return new URL(path, hostUrl).href
+}
+
 /** The kinds of link the routing scenario opens once signed in, in its order. */
 export type RoutingKind =
   | 'pay'
@@ -115,7 +161,7 @@ export function routingLinkOf(
     case 'scene':
       return 'edge://scene/swapSettings'
     case 'edgeWc':
-      return `edge://wc?uri=${encodeURIComponent(EDGE_WC_PAIRING)}`
+      return walletConnectLinkOf(EDGE_WC_PAIRING)
     case 'wc':
       return WC_PAIRING
     case 'promotion':

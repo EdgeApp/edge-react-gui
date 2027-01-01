@@ -4,6 +4,75 @@ import { fromNode, userAgentOf } from './serverChecks'
 /** Texts Edge shows only when something went wrong: error modals and banners. */
 const ERROR_TEXTS = [/\bError\b/, /^Oops!/]
 
+/** The button an error's dropdown carries (`AlertDropdown.tsx`). */
+export const REPORT_ERROR = 'Report Error'
+
+/**
+ * How a dropdown's message starts (`alert_dropdown_alert`,
+ * `alert_dropdown_warning`): at the start of a label, or after the ", "
+ * with which an iPhone joins the labels of one element (the dropdown's
+ * icon, then its message). A message can have several lines.
+ */
+const DROPDOWN_MESSAGE = /(?:^|, )((?:Alert|Warning)! .*)$/s
+
+/**
+ * What the dropdowns on a screen say: each label's text from its message
+ * prefix on. Empty when no label holds one.
+ */
+export function dropdownMessages(tree: HierarchyNode): string[] {
+  return hierarchyTexts(tree).flatMap(text => {
+    const match = DROPDOWN_MESSAGE.exec(text)
+    return match == null ? [] : [match[1]]
+  })
+}
+
+type Bounds = NonNullable<HierarchyNode['bounds']>
+
+const overlap = (a: Bounds, b: Bounds): boolean =>
+  a.x < b.x + b.width &&
+  b.x < a.x + a.width &&
+  a.y < b.y + b.height &&
+  b.y < a.y + a.height
+
+/**
+ * What is wrong with a screen that must show one error dropdown, whose message
+ * holds `expected`. Android lists a button's text on its row and again on its
+ * label, so buttons whose bounds overlap are one. Every dropdown opens in the
+ * same place, so two with the same message pass as one: `closeErrorDropdown`
+ * (rigs/links.ts) closes both.
+ */
+export function expectedErrorProblems(
+  hierarchy: HierarchyNode,
+  expected: string
+): string[] {
+  const problems: string[] = []
+  const messages = dropdownMessages(hierarchy)
+  if (!messages.some(message => message.includes(expected))) {
+    problems.push(`no error dropdown says ${JSON.stringify(expected)}`)
+  }
+  for (const message of new Set(messages)) {
+    if (!message.includes(expected))
+      problems.push(`another error dropdown: ${JSON.stringify(message)}`)
+  }
+  const buttons: Bounds[] = []
+  const walk = (node: HierarchyNode): void => {
+    if (node.text === REPORT_ERROR && node.bounds != null) {
+      const { bounds } = node
+      if (!buttons.some(seen => overlap(seen, bounds))) buttons.push(bounds)
+    }
+    for (const child of node.children ?? []) walk(child)
+  }
+  walk(hierarchy)
+  if (buttons.length > 1) {
+    problems.push(`${buttons.length} "${REPORT_ERROR}" buttons on screen`)
+  }
+  for (const text of errorTexts(hierarchy)) {
+    if (text === REPORT_ERROR || text.includes(expected)) continue
+    problems.push(`error text on screen: ${JSON.stringify(text)}`)
+  }
+  return problems
+}
+
 /** Every error text on screen. */
 export function errorTexts(hierarchy: HierarchyNode): string[] {
   return hierarchyTexts(hierarchy).filter(text =>

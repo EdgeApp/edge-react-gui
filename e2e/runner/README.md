@@ -829,7 +829,7 @@ it; a test file of another checkout blocks. In order:
    the screen. In a lane with such a scenario, or one with `photos: true`, the
    setup of every scenario captures nothing too, since the app of the one
    before may still be up. Once the scenario has ended, and before the phone
-   is let go, a run and a lane stop its app (`hideKeys` in `apps.ts`), within
+   is let go, a run and a lane stop its app (`stopAppWithin` in `apps.ts`), within
    `HIDE_KEYS_MS`, 30 seconds, also on a signal. The scenario's calls are
    refused first, and an attach that Mason does not answer is sent up to
    three times. An app that does not stop is a harness error that names the
@@ -853,11 +853,35 @@ it; a test file of another checkout blocks. In order:
    may still show its pictures. The removal itself never throws, so the
    phones are released and the stack goes down whatever fails in it. Nothing
    ever clears a phone's library.
+   For a spec with `network: true`, `ctx.network` (`network.ts`) shapes the
+   phone's traffic through Mason's conditioner. Before the scenario starts,
+   the runner sets a shape of 1 ms on each phone and clears it, and blocks
+   when Mason refuses: its listing says only that a phone has a Wi-Fi
+   address, not that the conditioner shapes that network. A phone that Mason
+   lists without `trafficShaping` is passed over, and said, when a phone is
+   leased. A target that lists no other blocks before the build, unless Mason
+   gives a reason (`trafficShapingReason`), which may pass, such as a missing
+   Wi-Fi address. When the scenario has ended, a shape it left is reset, once
+   the calls in flight have ended or `TAKE_OVER_MS` has passed. A shape that
+   Mason failed is reset too, since it may still hold. When Mason does not
+   answer that reset, the phone's session is ended and the reset sent again on
+   a new one. Each try has `RESTORE_MS`, 20 seconds. Only an answered reset
+   counts: Mason resets a phone whose session ends too, but answers the detach
+   even when that failed. A phone that may still be shaped is a harness error
+   that names its role.
+   For a spec with `browser: true`, the runner also leases a free browser
+   without a GPU, waiting for one as for a phone (a target that lists none it
+   may take blocks before the build), and attaches it with no
+   captures for `ctx.browser`. It is the scenario's own, in a lane too, and
+   is released when the scenario ends.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
 10. Every lease is released, in reverse order, and a stack the run brought
-    up is taken down, whatever happened. After a scenario on a secret world,
+    up is taken down, whatever happened. On a stack it was given with
+    `--stack`, which goes on, a run first stops its app, within
+    `HIDE_KEYS_MS`: left signed in, it would go on syncing with the stack of
+    the next run. An app that does not stop is said, and changes no result. After a scenario on a secret world,
     the app is cleared first (`clearState`, or an uninstall when that fails),
     so the phone's next holder finds no sign-in; when both fail, the run is
     a harness error. A SIGINT (Ctrl-C), a SIGTERM (a
@@ -890,8 +914,11 @@ The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
 used), `setupFailed` (`{ phase, role, device }`
 when setup broke, and not when a signal ended it: `cli`, `build`, `stack`, `stopApp`, `restore`, `lease`, `installApp`,
-`clearState`, `stackLink`, `launch` or `handoff`), `accepted` and
-`acceptInterrupted` (step 10), and `masonOutage`. When
+`clearState`, `stackLink`, `launch`, `handoff`, `network` (the proof that the
+phone can be shaped) or `browser` (its attach)), `accepted` and
+`acceptInterrupted` (step 10), `networkUnchecked` (an iPhone's network was cut,
+and nothing checked afterwards that the phone is still on it, so look at the
+phone, also after a run that passed), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.
 
 A run by itself does not check whether a secret world's accounts sent anything,
@@ -945,7 +972,7 @@ installed once:
    again by the one after a scenario whose `clearState` broke.
    Each one after that stops the app the last one left running, so it cannot sync into a world while it is restored, and then
    restores its fixtures, clears the app and links it to the stack like any
-   run. A scenario that does not pass does not stop the next, but for three:
+   run. A scenario that does not pass does not stop the next, but for four:
 
    - one that ends before the lane has a phone, so a phone is waited for once;
    - one after which the phone's lease has ended (an admin released it, say).
@@ -954,10 +981,13 @@ installed once:
    - one that a stray error (a rejection nothing awaited, a throw from a
      timer) ended and whose own code still runs three minutes later. The next
      one starts only once that code has stopped, since it would share the
-     stack with it.
+     stack with it;
+   - one, even one that passed, that leaves a phone whose network may still be
+     shaped, or an iPhone it cut and did not prove to be back (`proveReached`).
+     The next one's app would fail for it.
 
    The rest are then recorded as `not run`, with its status, or as a
-   `harness-error` when the lease ended.
+   `harness-error` when the lease ended or the phone may have no network.
 
    `ctx.freshAccount({ shared: true })` makes one account for the lane, at
    its first call, and signs each later scenario's CLI in to it by password.
@@ -981,12 +1011,16 @@ After a scenario that ended as a harness error, whose own cleanup a stray error
 or an outage may have cut off, the lane puts the phone back itself: the
 notifications away, the home screen up, and no recording left running.
 
-Images a scenario added to the photo library are removed before the next one
-starts. An interrupted `lane run` removes them before it exits, then stops an
-app that shows a key or a seed, and starts no other scenario. `lanes run`
+Images a scenario added to the photo library are removed, and a shape it left on
+the phone's network is cleared, and its browser is released, before the next one
+starts. When the phone may still be shaped after that, or is an iPhone that was
+cut and not proved to be back, the lane stops, and its other scenarios are not
+run. An interrupted `lane run` removes the images and
+clears the shape before it exits, then stops an app that shows a key or a seed
+and lets the browser go, and starts no other scenario. `lanes run`
 passes a Ctrl-C on as a SIGTERM, which a lane that is already doing so takes as
 the same interrupt; a second Ctrl-C, or a second SIGTERM, exits at once and can
-leave the images, or the key on the screen.
+leave the images, the key on the screen, or the shared phone's network cut.
 
 A stray error that comes while no scenario's own code is running, in a build,
 a bring-up or a scenario's set-up (restore, install, link) say, ends the lane
@@ -1009,20 +1043,26 @@ slashes turned into `_` (`platform_stack_servers-prices`), and so is
 scenario, with every secret hidden:
 
 - `lane`, `id`, `surface`, `with`, `startedAt` and `minutes`, elapsed;
+- `note`, the lane's own from `lanes.json`, when it has one: what whoever judges
+  the lane has to know, such as the open issue that fails it;
 - `label`, its phone's lease label, which no other run has;
 - `status` and `exitCode`, only once the lane has ended. The status is the
   worst of its scenarios', of what stopped the lane, and of the
   [check](#after-a-lane-on-a-secret-world)'s: `failed`, `harness-error`,
   `blocked`, `needs-review`, `unbaselined`, then `passed`. The exit code is
   that status's;
-- `reason`, when the lane itself stopped: in steps 2 to 4, with no phone,
-  with its lease ended, with a scenario that did not stop running, or on a
-  stray error that came while no scenario's own code ran, in a scenario's
-  set-up say. When the lane is a `harness-error` and the check holds wallets
-  against it, those too;
+- `reason`, when the lane itself stopped: in steps 2 to 4, with no phone, with
+  its lease ended, with a scenario that did not stop running, on a phone whose
+  network may still be shaped, on an iPhone that was cut and not proved to be
+  back, or on a stray error that came while no
+  scenario's own code ran, in a scenario's set-up say. When the lane is a
+  `harness-error` and the check holds wallets against it, those too;
 - `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended
   and left it up (a scenario failed, or it could not be taken down);
 - `phone`: `id`, `class` and `os`;
+- `networkUnchecked`, when a signal ended the lane after a scenario cut an
+  iPhone's network: nothing checked that the phone is still on it, so look at
+  the phone. A scenario that ended by itself says so in its own `result.json`;
 - `scenarios`: each one's `id`, `status`, `reason`, elapsed `minutes` and
   `runDir`. One that has not ended has no `status`: the one a lane was in when
   it died, or when a stray error ended it, can have none, as those after it
@@ -1107,7 +1147,9 @@ its own stack and phone:
    phone as a run does. `--parallel` caps them all. When a lane has waited in vain and no other of its class is running, the phones
    are listed again. With none free, the class's other lanes are `blocked`,
    `not run: no free <class> on <target>`, with no stack and no `lane.json`,
-   so one command waits for a class once. The other classes' lanes go on.
+   so one command waits for a class once. The other classes' lanes go on. A
+   lane that shapes its phone's network and waited in vain beside free phones
+   that Mason cannot shape changes nothing for the others.
 4. The lanes start in the order given. One whose class has no phone left
    does not hold up one whose class has. Each line a lane prints is shown as
    `[<lane>] …`.
@@ -1116,8 +1158,9 @@ its own stack and phone:
    in its place, and its `lane.json` then says `kept: false`.
 
 Ctrl-C (or SIGTERM, or the SIGHUP of a terminal that closes) starts no more
-lanes and ends those that run, which first remove a scenario's images and stop
-an app that shows a key or a seed. For up to four minutes
+lanes and ends those that run, which first remove a scenario's images, restore
+its phone's network, stop an app that shows a key or a seed and let its browser
+go. For up to five minutes
 (`INTERRUPTED_WAIT_MS`) the command waits for them and then lets go of each
 one's phone and stack, as for any lane whose process ended early (below), even
 when the Ctrl-C also ended the `tee` its output goes to. Those lanes count as

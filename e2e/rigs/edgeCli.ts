@@ -30,7 +30,8 @@ import { pollUntil, type WaitClock } from './pollUntil'
 
 /**
  * How long a phone has to show what the CLI changed, which takes two syncs:
- * the CLI's, since its change is only local until then, and the phone's.
+ * the CLI's, since its change is only local until then, and the phone's. A
+ * wallet `cliWalletChanges` creates has had the CLI's by the time it answers.
  * Core syncs a login, an account and a wallet every 30 s, the first time 30
  * to 60 s after it opens, so each can take up to 60 s.
  */
@@ -381,7 +382,11 @@ export async function cliWaitForWalletName(
 const asCreatedWallet = asObject({ walletId: asString })
 
 export interface CliWalletChanges {
-  /** Makes a wallet of a type such as `wallet:bitcoin`; answers its id. */
+  /**
+   * Makes a wallet of a type such as `wallet:bitcoin`, and answers its id once
+   * its name is on the server. By itself the CLI sends the name up to a minute
+   * later, and a phone that signs in before that lists the wallet without it.
+   */
   create: (walletType: string, name: string) => Promise<string>
   rename: (walletId: string, name: string) => Promise<void>
   archive: (walletId: string) => Promise<void>
@@ -400,6 +405,7 @@ export function cliWalletChanges(ctx: EdgeE2eContext): CliWalletChanges {
         ],
         asCreatedWallet
       )
+      await cliWalletSync(ctx, walletId)
       return walletId
     },
     async rename(walletId, name) {
@@ -752,27 +758,55 @@ export async function cliSignInWithPin(
   )
 }
 
-/** `get-addresses`: the wallet's receive addresses, of which only the text is read. */
+/** `get-addresses`: the wallet's receive addresses, each with its type. */
 const asAddressesAnswer = asObject({
-  addresses: asArray(asObject({ publicAddress: asString }))
+  addresses: asArray(
+    asObject({ addressType: asString, publicAddress: asString })
+  )
 })
+type WalletAddress = ReturnType<typeof asAddressesAnswer>['addresses'][number]
+
+/** The receive addresses of a wallet of the CLI's signed-in account, at least one. */
+async function cliAddresses(
+  ctx: EdgeE2eContext,
+  walletId: string
+): Promise<[WalletAddress, ...WalletAddress[]]> {
+  const { addresses } = await cliOk(
+    ctx,
+    ['get-addresses', `--wallet-id=${walletId}`],
+    asAddressesAnswer
+  )
+  const [first, ...others] = addresses
+  if (first == null)
+    throw new CheckpointFailure(
+      `edge-cli get-addresses answered no address for wallet ${walletId}`
+    )
+  return [first, ...others]
+}
 
 /** The first receive address of a wallet of the CLI's signed-in account. */
 export async function cliReceiveAddress(
   ctx: EdgeE2eContext,
   walletId: string
 ): Promise<string> {
-  const { addresses } = await cliOk(
-    ctx,
-    ['get-addresses', `--wallet-id=${walletId}`],
-    asAddressesAnswer
-  )
-  const [first] = addresses
-  if (first == null)
-    throw new CheckpointFailure(
-      `edge-cli get-addresses answered no address for wallet ${walletId}`
-    )
+  const [first] = await cliAddresses(ctx, walletId)
   return first.publicAddress
+}
+
+/**
+ * The wallet's address of the type `publicAddress`, else its first: the one the
+ * app gives out as the wallet's own (`getReceiveAddress` of edge-core-js). A
+ * Litecoin wallet, say, has a SegWit address first.
+ */
+export async function cliPublicAddress(
+  ctx: EdgeE2eContext,
+  walletId: string
+): Promise<string> {
+  const addresses = await cliAddresses(ctx, walletId)
+  const own = addresses.find(
+    ({ addressType }) => addressType === 'publicAddress'
+  )
+  return (own ?? addresses[0]).publicAddress
 }
 
 /** `get-num-transactions`: how many transactions the wallet knows of. */

@@ -87,6 +87,21 @@ export async function tapCenter(
   })
 }
 
+/** Holds the middle of an element, by the bounds the hierarchy gave for it. */
+export async function holdCenter(
+  device: EdgeDevice,
+  { bounds }: { bounds: NonNullable<HierarchyNode['bounds']> },
+  duration: number
+): Promise<void> {
+  const { x, y, width, height } = bounds
+  await device.tapOnPoint({
+    x: Math.round(x + width / 2),
+    y: Math.round(y + height / 2),
+    longPress: true,
+    duration
+  })
+}
+
 /**
  * Taps the first of several ways to find one element, in the order given,
  * for screens whose ids may not reach the native view (a library's testID

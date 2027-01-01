@@ -11,6 +11,7 @@ import {
   cliEdgeLoginHeld,
   cliEnable2fa,
   cliNewestTxid,
+  cliPublicAddress,
   cliReceiveAddress,
   cliRecoveryKey,
   cliRejectVoucher,
@@ -60,6 +61,7 @@ describe('cliWalletChanges', () => {
         '--wallet-type=wallet:bitcoin',
         '--name=Peer Wallet'
       ],
+      ['wallet-sync', '--wallet-id=id+/='],
       ['rename-wallet', '--wallet-id=id+/=', '--name=Peer Renamed'],
       ['change-wallet-states', '--wallet-id=id+/=', '--archived=true']
     ])
@@ -93,6 +95,23 @@ describe('cliWalletChanges', () => {
     await expect(peer.archive('id')).rejects.toThrow(
       /^edge-cli change-wallet-states exited 1/
     )
+  })
+
+  it("quotes nothing of a new wallet's sync that failed", async () => {
+    const { ctx } = makeCliContext(([command]) =>
+      command === 'wallet-sync'
+        ? {
+            code: 1,
+            stderr:
+              '{"error":{"code":"SYNC","message":"its words","status":500}}'
+          }
+        : json({ walletId: 'id' })
+    )
+    const error: unknown = await cliWalletChanges(ctx)
+      .create('wallet:bitcoin', 'A')
+      .catch((error: unknown) => error)
+    expect(String(error)).toMatch(/edge-cli wallet-sync exited 1/)
+    expect(String(error)).not.toContain('its words')
   })
 })
 
@@ -662,6 +681,21 @@ describe('cliReceiveAddress', () => {
       new CheckpointFailure(
         'edge-cli get-addresses answered no address for wallet wallet1'
       )
+    )
+  })
+})
+
+describe('cliPublicAddress', () => {
+  it('answers the one the app gives out, wherever it is listed', async () => {
+    const first = { addressType: 'segwitAddress', publicAddress: 'bc1first' }
+    const own = { addressType: 'publicAddress', publicAddress: '1second' }
+    const { ctx } = makeCliContext(() => json({ addresses: [first, own] }))
+    expect(await cliPublicAddress(ctx, 'wallet1')).toBe('1second')
+    const other = makeCliContext(() => json({ addresses: [first] }))
+    expect(await cliPublicAddress(other.ctx, 'wallet1')).toBe('bc1first')
+    const none = makeCliContext(() => json({ addresses: [] }))
+    await expect(cliPublicAddress(none.ctx, 'wallet1')).rejects.toThrow(
+      /answered no address for wallet wallet1/
     )
   })
 })

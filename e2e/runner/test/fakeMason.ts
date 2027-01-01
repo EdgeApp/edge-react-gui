@@ -482,7 +482,8 @@ export const CHOOSER_ROWS = [
 
 export interface FakePhone {
   id: string
-  platform: 'ios' | 'android'
+  /** `web` is a shared browser, of the kind `browser`. */
+  platform: 'ios' | 'android' | 'web'
   kind: string
   name: string
   /** The hardware model Mason lists; none when undefined. */
@@ -490,6 +491,10 @@ export interface FakePhone {
   /** The OS version Mason lists (`26.1`, `16`); none when undefined. */
   osVersion?: string
   capabilities?: unknown
+  /** Mason lists the phone as one whose network it can shape, as by default. */
+  trafficShaping: boolean
+  /** Why it lists it as one it cannot shape: a missing address, or no reason. */
+  trafficShapingReason?: string
   ready: boolean
   /** The lease id holding it. */
   lease?: string
@@ -619,7 +624,7 @@ export interface FakeDevices {
   screenshotPng: Buffer
   streamChunk: Buffer
   addPhone: (
-    phone: Partial<FakePhone> & { id: string; platform: 'ios' | 'android' }
+    phone: Partial<FakePhone> & Pick<FakePhone, 'id' | 'platform'>
   ) => FakePhone
 }
 
@@ -758,6 +763,8 @@ export function fakeDevices(): FakeDevices {
         osVersion: phone.platform === 'ios' ? '26.1' : '16',
         name: phone.id.split('@')[0],
         model: phone.platform === 'ios' ? 'iPhone15,4' : 'Pixel 6 Pro',
+        trafficShaping: true,
+        trafficShapingReason: 'no Wi-Fi IPv4 address',
         ready: true,
         stackSet: false,
         signedIn: false,
@@ -858,6 +865,11 @@ function answerDevices(
       ...(phone.capabilities === undefined
         ? {}
         : { capabilities: phone.capabilities }),
+      ...(phone.trafficShaping
+        ? { trafficShaping: true }
+        : phone.trafficShapingReason == null
+        ? {}
+        : { trafficShapingReason: phone.trafficShapingReason }),
       ...(held == null
         ? {}
         : { lease: { holder: held.holder, label: held.label } })

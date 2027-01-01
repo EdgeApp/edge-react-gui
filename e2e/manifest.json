@@ -889,6 +889,56 @@
       "file": "e2e/tests/accounts/security/otp.e2e.ts"
     },
     {
+      "id": "accounts/security/otpSync#enabledElsewhere",
+      "title": "2FA turned on by another device reaches a signed-in phone, which then signs in by password without being asked for a code",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/OtpSettingsScene.tsx",
+        "src/components/scenes/OtpRepairScene.tsx",
+        "src/components/services/EdgeContextCallbackManager.tsx",
+        "src/actions/AccountActions.tsx",
+        "src/cli/engine/routes/otp.ts",
+        "e2e/rigs/twoFactor.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "accounts/security/otpSync",
+      "file": "e2e/tests/accounts/security/otpSync.e2e.ts"
+    },
+    {
       "id": "components/textInputs/launch#opens",
       "title": "A launch link opens the text fields by themselves, and the next launch is the normal app",
       "kind": "integration",
@@ -1048,6 +1098,104 @@
       "file": "e2e/tests/components/textInputs/typing.e2e.ts"
     },
     {
+      "id": "deeplinks/requestAddress/link#bitcoinAndEther",
+      "title": "A link that asks for addresses gets the picked wallets' own, and none after a No",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/ScanActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/modals/WalletListModal.tsx",
+        "e2e/rigs/addressRequest.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "deeplinks/requestAddress/link",
+      "file": "e2e/tests/deeplinks/requestAddress/link.e2e.ts"
+    },
+    {
+      "id": "deeplinks/requestAddress/link#returnsAddress",
+      "title": "A link that asks for addresses gets the picked wallets' own, and none after a No",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/ScanActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/modals/WalletListModal.tsx",
+        "e2e/rigs/addressRequest.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7,
+      "spec": "deeplinks/requestAddress/link",
+      "file": "e2e/tests/deeplinks/requestAddress/link.e2e.ts"
+    },
+    {
       "id": "deeplinks/routing/all#links",
       "title": "Each link kind opens its scene, before and after login",
       "kind": "e2e",
@@ -1112,6 +1260,55 @@
       "minutes": 6.5,
       "spec": "deeplinks/routing/all",
       "file": "e2e/tests/deeplinks/routing/all.e2e.ts"
+    },
+    {
+      "id": "navigation/home/quickAction#saveTwoFactor",
+      "title": "Holding the app’s icon offers \"Save 2FA First!\", which opens the support article on uninstalling",
+      "kind": "e2e",
+      "covers": [
+        "src/components/services/QuickActionsManager.tsx",
+        "src/theme/edgeConfig.ts",
+        "e2e/rigs/homeScreen.ts"
+      ],
+      "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "spec": "navigation/home/quickAction",
+      "file": "e2e/tests/navigation/home/quickAction.e2e.ts"
     },
     {
       "id": "navigation/home/shortcuts#everyTile",
@@ -1315,6 +1512,59 @@
       "minutes": 10,
       "spec": "platform/devices/tour",
       "file": "e2e/tests/platform/devices/tour.e2e.ts"
+    },
+    {
+      "id": "platform/network/offline#loginAndRecover",
+      "title": "Without a network, PIN login says why it cannot, a password opens the account, and the app recovers",
+      "kind": "e2e",
+      "covers": [
+        "src/components/services/NetworkActivity.ts",
+        "src/reducers/NetworkReducer.ts",
+        "src/components/navigation/AlertDropdown.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/actions/LoginActions.tsx",
+        "e2e/core/network.ts",
+        "e2e/rigs/offline.ts"
+      ],
+      "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 9,
+      "spec": "platform/network/offline",
+      "file": "e2e/tests/platform/network/offline.e2e.ts"
     },
     {
       "id": "platform/permissions/camera#deniedThenSettings",
@@ -2247,6 +2497,109 @@
       "file": "e2e/tests/sync/crossDevice/standingKeys.e2e.ts"
     },
     {
+      "id": "walletconnect/session/evm#connectSignDisconnect",
+      "title": "A dapp connects to an Ethereum wallet, gets a message signed, and is disconnected from the phone",
+      "kind": "e2e",
+      "covers": [
+        "src/components/services/WalletConnectService.tsx",
+        "src/hooks/useWalletConnect.tsx",
+        "src/components/scenes/WcConnectionsScene.tsx",
+        "src/components/scenes/WcConnectScene.tsx",
+        "src/components/scenes/WcDisconnectScene.tsx",
+        "src/components/modals/WcSmartContractModal.tsx",
+        "src/util/walletConnectSessionStore.ts",
+        "e2e/core/browser.ts",
+        "e2e/rigs/dapp.ts",
+        "e2e/rigs/walletConnect.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "walletconnect/session/evm",
+      "file": "e2e/tests/walletconnect/session/evm.e2e.ts"
+    },
+    {
+      "id": "walletconnect/session/firstPairing#afterIdle",
+      "title": "The first dapp link opens the wallet picker in an app that was idle",
+      "kind": "e2e",
+      "covers": [
+        "src/components/services/WalletConnectService.tsx",
+        "src/hooks/useWalletConnect.tsx",
+        "src/components/scenes/WcConnectionsScene.tsx",
+        "e2e/rigs/dapp.ts",
+        "e2e/rigs/walletConnect.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "walletconnect/session/firstPairing",
+      "file": "e2e/tests/walletconnect/session/firstPairing.e2e.ts"
+    },
+    {
       "id": "wallets/create/allTypes#dataDriven",
       "title": "Every creatable wallet type is found by search and created",
       "kind": "e2e",
@@ -2492,6 +2845,56 @@
       "minutes": 18,
       "spec": "wallets/manage/lifecycle",
       "file": "e2e/tests/wallets/manage/lifecycle.e2e.ts"
+    },
+    {
+      "id": "wallets/split/ecashWarning#cardWhilePending",
+      "title": "A Bitcoin wallet warns while the eCash wallet split from it has yet to sync, and no longer",
+      "kind": "e2e",
+      "covers": [
+        "src/components/cards/EcashSplitWarningCard.tsx",
+        "src/hooks/useEcashSplitPending.ts",
+        "src/components/scenes/TransactionListScene.tsx",
+        "src/components/scenes/CreateWalletEditNameScene.tsx",
+        "e2e/core/network.ts",
+        "e2e/rigs/walletMenu.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 13,
+      "spec": "wallets/split/ecashWarning",
+      "file": "e2e/tests/wallets/split/ecashWarning.e2e.ts"
     }
   ]
 }

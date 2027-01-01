@@ -138,13 +138,22 @@ export function candidates(
   need: Need,
   options: CandidateOptions = {}
 ): ListedDevice[] {
+  return leastLoaded(
+    splitMatches(devices, need, options).usable.filter(isFree),
+    devices
+  )
+}
+
+/** The devices, those on the node with the fewest active leases first, then by id. */
+function leastLoaded(
+  some: ListedDevice[],
+  devices: ListedDevice[]
+): ListedDevice[] {
   const counts = leasesByNode(devices)
-  return splitMatches(devices, need, options)
-    .usable.filter(isFree)
-    .sort((a, b) => {
-      const load = (counts.get(nodeOf(a)) ?? 0) - (counts.get(nodeOf(b)) ?? 0)
-      return load !== 0 ? load : byCodeUnit(String(a.id), String(b.id))
-    })
+  return [...some].sort((a, b) => {
+    const load = (counts.get(nodeOf(a)) ?? 0) - (counts.get(nodeOf(b)) ?? 0)
+    return load !== 0 ? load : byCodeUnit(String(a.id), String(b.id))
+  })
 }
 
 export interface Timers {
@@ -329,7 +338,10 @@ export async function leaseFirstFree(
  * A role's device: lists the target, blocks at once when every match is
  * excluded (naming them), else leases the best free match, waiting up to
  * `wait.minutes` for one; then blocks with `no free <class> on <target>`,
- * and the phones it passed over (splitMatches) with their models.
+ * and the phones it passed over, with why: their models (splitMatches), or,
+ * for a run that shapes its phones' networks, that Mason lists them as ones
+ * it cannot shape. One it lists as shapeable may still not be, which the
+ * run's proof finds out (network.ts).
  */
 export async function procureDevice(
   mason: Pick<MasonView, 'devices' | 'lease'>,
@@ -338,10 +350,17 @@ export async function procureDevice(
     /** The target's name, for the message. */
     target: string
     taken?: Set<string>
+    /** The run shapes the phone's network. */
+    shapesNetwork?: boolean
     wait: WaitOptions
   }
 ): Promise<Held> {
-  const { taken, excluded, say = () => undefined } = options
+  const {
+    taken,
+    excluded,
+    shapesNetwork = false,
+    say = () => undefined
+  } = options
   /** Why each phone was passed over, by id: said once, though each listing has it again. */
   const passedOver = new Map<string, string>()
   const find = async (): Promise<Held | undefined> => {
@@ -357,22 +376,35 @@ export async function procureDevice(
         )} that is not excluded (excluded: ${excludedMatches.join(', ')})`
       )
     }
-    for (const { id, model } of splitMatches(devices, need, {
-      taken,
-      excluded
-    }).unnamed) {
-      if (passedOver.has(id)) continue
-      const why = `${id}, ${
-        model == null
-          ? 'which reports no model'
-          : `whose model ${model} e2e/runner/models.json does not name`
-      }`
+    const passOver = (id: string, reason: string): void => {
+      if (passedOver.has(id)) return
+      const why = `${id}, ${reason}`
       passedOver.set(id, why)
       say(`${options.role ?? 'device'}: passing over ${why}`)
     }
+    const { usable, unnamed } = splitMatches(devices, need, { taken, excluded })
+    for (const { id, model } of unnamed)
+      passOver(
+        id,
+        model == null
+          ? 'which reports no model'
+          : `whose model ${model} e2e/runner/models.json does not name`
+      )
+    const isFit = ({ trafficShaping }: ListedDevice): boolean =>
+      !shapesNetwork || trafficShaping === true
+    for (const device of usable) {
+      if (isFit(device)) continue
+      const { trafficShapingReason: reason } = device
+      passOver(
+        device.id,
+        `whose network Mason cannot shape${
+          reason == null ? '' : ` (${reason})`
+        }`
+      )
+    }
     return await leaseFirstFree(
       mason,
-      candidates(devices, need, { taken, excluded }),
+      candidates(devices, need, { taken, excluded }).filter(isFit),
       options
     )
   }
@@ -389,4 +421,66 @@ export async function procureDevice(
       signal: options.signal
     }
   )
+}
+
+/**
+ * Whether the device is one of the mesh's plain browsers. Those with a GPU are
+ * few, and kept for the work that needs one.
+ */
+const isPlainBrowser = (device: ListedDevice): boolean =>
+  device.platform === 'web' &&
+  device.kind === 'browser' &&
+  device.features?.includes('gpu') !== true
+
+/**
+ * The browser's pre-check, before any build, stack or lease: a target that
+ * lists no plain browser, or only excluded ones, blocks now. One that is only
+ * busy does not: procurement waits for it.
+ */
+export function checkBrowserListed(
+  listing: ListedDevice[],
+  excluded: Set<string>,
+  target: string
+): void {
+  const browsers = listing.filter(isPlainBrowser)
+  if (browsers.length === 0) throw new Blocked(`no browser on ${target}`)
+  if (browsers.every(device => isExcluded(device, excluded)))
+    throw new Blocked(
+      `no browser that is not excluded on ${target} (excluded: ${browsers
+        .map(({ id }) => id)
+        .sort(byCodeUnit)
+        .join(', ')})`
+    )
+}
+
+/**
+ * A shared browser for a scenario with `browser: true`: the best free plain
+ * one, waited for as a phone is, then `no free browser on <target>`.
+ */
+export async function procureBrowser(
+  mason: Pick<MasonView, 'devices' | 'lease'>,
+  options: LeaseOptions & { target: string; wait: WaitOptions }
+): Promise<Held> {
+  const { excluded, say, signal, target } = options
+  const find = async (): Promise<Held | undefined> => {
+    const devices = await unlessAborted(
+      signal,
+      async () => await mason.devices()
+    )
+    const free = devices.filter(
+      device =>
+        isPlainBrowser(device) &&
+        isFree(device) &&
+        !isExcluded(device, excluded)
+    )
+    return await leaseFirstFree(mason, leastLoaded(free, devices), {
+      role: 'browser',
+      ...options
+    })
+  }
+  return await waitForDevice(find, `browser on ${target}`, {
+    ...options.wait,
+    say,
+    signal
+  })
 }

@@ -60,8 +60,9 @@ export const TAKE_OVER_MS = 30_000
  * look went through the whole list, which adds about 10 s.
  *
  * `INTERRUPTED_WAIT_MS` (lanes.ts) holds TAKE_OVER_MS, this, LEAVE_MS twice,
- * HIDE_KEYS_MS (apps.ts) and 40 s more, in which `lanes run` lets go of the
- * phone and the stack: raise it with any of these.
+ * then for the network TAKE_OVER_MS again and RESTORE_MS twice (network.ts),
+ * HIDE_KEYS_MS (apps.ts), END_BROWSER_MS (lanes.ts) and 40 s more, in which
+ * `lanes run` lets go of the phone and the stack: raise it with any of these.
  */
 export const CLEAN_MS = 100_000
 
@@ -592,7 +593,7 @@ async function removeOnAndroid(removal: Removal): Promise<Outcome> {
 // The library:
 
 /** A scenario's phone, by its role. */
-export interface PhotoPhone {
+export interface ScenarioPhone {
   id: string
   platform: Platform
   /** The app the scenario runs, which the attach names. */
@@ -603,7 +604,7 @@ export interface PhotoLibraryDeps {
   runDir: string
   runId: string
   say: (line: string) => void
-  phones: Record<string, PhotoPhone>
+  phones: Record<string, ScenarioPhone>
   /**
    * Takes the phones over from the scenario (`MasonWatch.takeOver`): answers
    * the client the removal goes through, and when the scenario's calls in
@@ -821,7 +822,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
    */
   const attach = async (
     client: DevicesClient,
-    { id, platform, appId }: PhotoPhone,
+    { id, platform, appId }: ScenarioPhone,
     /** Throws once there is no time for another try. */
     mayGoOn: () => void
   ): Promise<EdgeDevice> => {
@@ -853,7 +854,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
    */
   const leave = async (
     client: DevicesClient,
-    phone: PhotoPhone,
+    phone: ScenarioPhone,
     device: EdgeDevice | undefined
   ): Promise<void> => {
     const tries: Array<() => Promise<unknown>> = [
@@ -890,7 +891,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
   /** Removes one phone's images and settles each of them. Never rejects. */
   const clean = async (
     client: DevicesClient,
-    phone: PhotoPhone,
+    phone: ScenarioPhone,
     own: Image[]
   ): Promise<void> => {
     let isOver = false

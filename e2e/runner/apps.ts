@@ -512,27 +512,32 @@ export async function stopApp(
 }
 
 /**
- * The longest a phone that shows a key is held for its app to stop.
- * `INTERRUPTED_WAIT_MS` (lanes.ts) holds it: raise that one with it.
+ * The longest a phone is held for its app to stop: one that shows a key, or
+ * whose app is on a stack that outlives a `run`. `INTERRUPTED_WAIT_MS`
+ * (lanes.ts) holds it for the first alone, since a lane never does the second:
+ * raise that one with it.
  */
 export const HIDE_KEYS_MS = 30_000
 
-/** How often `hideKeys` asks for a phone that Mason does not answer for. */
+/** How often `stopAppWithin` asks for a phone that Mason does not answer for. */
 export const HIDE_KEYS_ATTACHES = 3
 
 /**
- * Stops the app of a scenario that shows a key or a seed, before the phone's
- * next holder, whose attach may capture again, finds it on the screen. Nothing
- * is captured. Answers whether the app stopped. Never throws, and takes at
- * most `ms`, since the phone and the stack are let go after it.
+ * Stops a scenario's app before its phone is let go: one that shows a key or a
+ * seed, which the phone's next holder, whose attach may capture again, would
+ * find on the screen, or any app on a stack that goes on. Nothing is captured.
+ * `which` says in a failure's line why the app had to stop. Answers whether it
+ * stopped. Never throws, and takes at most `ms`, since the phone and the stack
+ * are let go after it.
  *
  * The client may be the one that sends nothing again, and its connection may
  * have closed since the scenario's last call, so an attach that does not get
  * through (`mayAttachAgain`) is sent again. An attach is safe twice.
  */
-export async function hideKeys(
+export async function stopAppWithin(
   ctx: AppsContext,
   app: InstalledApp,
+  which: 'that shows a key' | 'on a kept stack',
   ms: number = HIDE_KEYS_MS
 ): Promise<boolean> {
   const sleep =
@@ -566,15 +571,13 @@ export async function hideKeys(
     return true
   } catch (error) {
     ctx.say(
-      `${app.deviceId}: could not stop the app that shows a key: ${messageOf(
-        error
-      )}`
+      `${app.deviceId}: could not stop the app ${which}: ${messageOf(error)}`
     )
     return false
   }
 }
 
-/** What makes a run or a lane a harness error when `hideKeys` could not. */
+/** What makes a run or a lane a harness error when `stopAppWithin` could not. */
 export const keyMayShow = ({ deviceId }: InstalledApp): string =>
   `${deviceId} may still show a key or a seed`
 

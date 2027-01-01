@@ -6,6 +6,8 @@
 import type { DeviceAttachOptions } from '@edge.app/mason'
 
 import type { PhotoLibraryMaker } from '../core/context'
+import type { EdgeDevice } from '../core/device'
+import type { PhoneNetworkMaker } from '../core/network'
 import type { WorldAccount } from '../stack/world'
 import { Blocked, HarnessFault } from './errors'
 
@@ -49,6 +51,10 @@ export interface NormalizedNeeds {
   cli?: boolean
   /** The spec adds pictures to its phones' libraries, with `ctx.photoLibrary`. */
   photos?: boolean
+  /** The spec cuts or slows its phones' networks, with `ctx.network`. */
+  network?: boolean
+  /** The spec uses a shared browser beside its phones, with `ctx.browser`. */
+  browser?: boolean
   /** The scenarios show a private key or a seed on their phones. */
   showsKeys?: boolean
   stack: 'isolated'
@@ -129,6 +135,8 @@ export interface HarnessModule {
       oneRunPrivateKey?: unknown
       standingKeys?: unknown
       photoLibrary?: PhotoLibraryMaker
+      network?: PhoneNetworkMaker
+      browser?: EdgeDevice
       /** Secret world → its accounts. */
       worlds?: Record<string, WorldAccount[]>
       hide?: (value: unknown) => unknown
@@ -157,6 +165,8 @@ export function readNeeds(harness: HarnessModule, spec: Spec): NormalizedNeeds {
     secrets: Array.isArray(needs.secrets) ? needs.secrets : [],
     cli: needs.cli === true,
     photos: needs.photos === true,
+    network: needs.network === true,
+    browser: needs.browser === true,
     showsKeys: needs.showsKeys === true
   }
 }

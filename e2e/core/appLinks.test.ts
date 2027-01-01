@@ -3,6 +3,7 @@ import { describe, expect, it } from '@jest/globals'
 import { parseDeepLink } from '../../src/util/DeepLinkParser'
 import { base58 } from '../../src/util/encoding'
 import {
+  addressRequestLinkOf,
   ASSET_LINKS,
   assetUriOf,
   bitcoinLinkOf,
@@ -11,7 +12,9 @@ import {
   recoveryLinkOf,
   ROUTING_LINKS,
   routingLinkOf,
-  shownAddressOf
+  shownAddressOf,
+  unservedUrlOf,
+  walletConnectLinkOf
 } from './appLinks'
 
 describe('edgeLoginLinkOf', () => {
@@ -224,5 +227,39 @@ describe('asset payment requests', () => {
         link.payee ??
           (['ethereum', 'base', 'token'].includes(link.row) ? evm : EVM)
       )
+  })
+})
+
+describe('walletConnectLinkOf', () => {
+  it("hands the app the dapp's whole uri", () => {
+    const uri = 'wc:topic@2?relay-protocol=irn&symKey=key'
+    expect(parseDeepLink(walletConnectLinkOf(uri))).toEqual({
+      type: 'walletConnect',
+      uri
+    })
+  })
+})
+
+describe('addressRequestLinkOf', () => {
+  it('asks for the assets, as the app reads it back', () => {
+    const page = unservedUrlOf('https://info.p07.example.test', '/a-page')
+    expect(page).toBe('https://info.p07.example.test/a-page')
+    const request = { codes: 'BTC-ETH_ETH', payer: 'E2E Shop' }
+    const assets = [
+      { nativeCode: 'BTC', tokenCode: 'BTC' },
+      { nativeCode: 'ETH', tokenCode: 'ETH' }
+    ]
+    expect(
+      parseDeepLink(addressRequestLinkOf({ ...request, redir: page }))
+    ).toEqual({
+      type: 'requestAddress',
+      assets,
+      payer: 'E2E Shop',
+      redir: page,
+      post: undefined
+    })
+    expect(
+      parseDeepLink(addressRequestLinkOf({ ...request, post: page }))
+    ).toMatchObject({ post: page, redir: undefined })
   })
 })

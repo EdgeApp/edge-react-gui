@@ -21,6 +21,7 @@ import { Containment } from './contain'
 import { Blocked, EXIT_CODES, type RunStatus } from './errors'
 import { execFile } from './exec'
 import {
+  END_BROWSER_MS,
   INTERRUPTED_WAIT_MS,
   LANE_JSON,
   LANE_STACK_TTL_MINUTES,
@@ -35,6 +36,7 @@ import {
   worstStatus
 } from './lanes'
 import { loadSpec } from './load'
+import { RESTORE_MS } from './network'
 import { CLEAN_MS, LEAVE_MS, TAKE_OVER_MS } from './photos'
 import { forgetAll, remember, rememberRunKey } from './redact'
 import { EVM_SETTLE_MS } from './secretWorlds'
@@ -243,6 +245,347 @@ function occupy(b: Bench, id = 'lease-9@lab', label = 'someone'): void {
   b.fake.devices.phones[0].lease = id
 }
 
+describe("lane run with a phone's network", () => {
+  const CUT =
+    "await ctx.network.shape('phone', ctx.device('phone'), { lossPct: 100 })"
+  const shapes = (b: Bench): string[] =>
+    b.fake.devices.commands
+      .map(({ name }) => name)
+      .filter((command: string) => command.endsWith('TrafficShape'))
+  const SET_AND_RESET = ['setTrafficShape', 'resetTrafficShape']
+
+  it('restores it before the next scenario, which may declare no network', async () => {
+    const other = 'cat/other'
+    const b = await bench({
+      lane: { scenarios: [`${SPEC}#one`, `${other}#two`] },
+      specs: {
+        [SPEC]: specOf(
+          SPEC,
+          {
+            one: `async ctx => { ${CUT}; ctx.network.reached('phone'); return 'passed' }`
+          },
+          'network: true,'
+        ),
+        [other]: specOf(other, { two: PASS })
+      }
+    })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.deepEqual(shapes(b), [...SET_AND_RESET, ...SET_AND_RESET])
+  })
+
+  it('restores it on a signal, though the ending lane attaches no phone else', async () => {
+    const b = await bench({
+      scenarios: {
+        one: `async ctx => { ${CUT}; globalThis.edgeE2eSignals.send('SIGTERM'); for (;;) await ctx.device('phone').tapOn({ text: 'mine' }) }`,
+        two: PASS
+      },
+      extra: 'network: true,'
+    })
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    ;(globalThis as any).edgeE2eSignals = signals
+    const atExit = signals.exited.then(() => shapes(b))
+    const answer = await b.lane()
+    assert.deepEqual(await atExit, [...SET_AND_RESET, ...SET_AND_RESET])
+    assert.deepEqual(signals.exits, [143])
+    assert.match(laneJson(answer).networkUnchecked ?? '', /phone was cut/)
+    assert.equal(laneJson(answer).scenarios[1].runDir, undefined)
+  })
+
+  it('says in lane.json that a signal left it shaped', async () => {
+    const b = await bench({
+      scenarios: {
+        one: `async ctx => { ${CUT}; globalThis.edgeE2eSignals.send('SIGTERM'); for (;;) await ctx.device('phone').tapOn({ text: 'mine' }) }`
+      },
+      extra: 'network: true,'
+    })
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    ;(globalThis as any).edgeE2eSignals = signals
+    let resets = 0
+    b.fake.devices.fail = ({ path }) =>
+      // The proof's own reset is the first:
+      path.endsWith('/commands/resetTrafficShape') && ++resets > 1
+        ? { status: 422, code: 'COMMAND_FAILED', message: 'gateway away' }
+        : undefined
+    // As the process leaves it, which goes no further than its exit:
+    const laneDir = mkdtempSync(join(tmpdir(), 'edge-e2e-lane-shaped-'))
+    let atExit = ''
+    const { exit } = signals
+    signals.exit = code => {
+      atExit = JSON.parse(readFileSync(join(laneDir, LANE_JSON), 'utf8')).reason
+      exit(code)
+    }
+    await b.lane({ runDir: laneDir })
+    assert.deepEqual(signals.exits, [143])
+    assert.equal(resets, 3)
+    assert.match(atExit, /the network of phone may still be shaped/)
+  })
+
+  it('starts no other scenario on a phone that may still be shaped', async () => {
+    const other = 'cat/other'
+    const b = await bench({
+      lane: { scenarios: [`${SPEC}#one`, `${other}#two`] },
+      specs: {
+        [SPEC]: specOf(
+          SPEC,
+          { one: `async ctx => { ${CUT}; return 'passed' }` },
+          'network: true,'
+        ),
+        [other]: specOf(other, { two: PASS })
+      }
+    })
+    let resets = 0
+    b.fake.devices.fail = ({ path }) =>
+      // The proof's own reset is the first:
+      path.endsWith('/commands/resetTrafficShape') && ++resets > 1
+        ? { status: 422, code: 'COMMAND_FAILED', message: 'gateway away' }
+        : undefined
+    const answer = await b.lane()
+    assert.equal(answer.status, 'harness-error')
+    const why = `after ${SPEC}#one, the network of phone may still be shaped`
+    assert.equal(answer.reason, why)
+    const [one, two] = laneJson(answer).scenarios
+    assert.equal(one.status, 'harness-error')
+    assert.equal(two.status, 'harness-error')
+    assert.equal(two.reason, `not run: ${why}`)
+    assert.equal(two.runDir, undefined)
+    assert.equal(b.fake.devices.leases.size, 0)
+  })
+
+  it('starts no other scenario on an iPhone that was cut and not proved to be back', async () => {
+    const other = 'cat/other'
+    for (const [end, status] of [
+      ["return 'passed'", 'passed'],
+      ["throw new Error('not reached')", 'failed']
+    ]) {
+      const b = await bench({
+        lane: { scenarios: [`${SPEC}#one`, `${other}#two`] },
+        specs: {
+          [SPEC]: specOf(
+            SPEC,
+            { one: `async ctx => { ${CUT}; ${end} }` },
+            'network: true,'
+          ),
+          [other]: specOf(other, { two: PASS })
+        }
+      })
+      const answer = await b.lane()
+      const [one, two] = laneJson(answer).scenarios
+      assert.equal(one.status, status, one.reason)
+      // Every reset was answered:
+      assert.deepEqual(shapes(b), [...SET_AND_RESET, ...SET_AND_RESET])
+      const why = `after ${SPEC}#one, the network of phone was cut, and where the phone is was not checked afterwards`
+      assert.equal(answer.reason, why)
+      assert.equal(two.status, 'harness-error')
+      assert.equal(two.reason, `not run: ${why}`)
+      assert.equal(two.runDir, undefined)
+      assert.equal(
+        answer.status,
+        status === 'passed' ? 'harness-error' : status
+      )
+    }
+  })
+
+  it('blocks before the build when Mason can shape no phone', async () => {
+    const b = await bench({
+      scenarios: { one: PASS },
+      extra: 'network: true,'
+    })
+    b.fake.devices.phones[0].trafficShaping = false
+    b.fake.devices.phones[0].trafficShapingReason = undefined
+    const answer = await b.lane()
+    assert.equal(answer.status, 'blocked')
+    assert.match(answer.reason ?? '', /whose network Mason can shape/)
+    assert.ok(!b.events.includes('build'))
+  })
+
+  it('proves it again for each scenario that declares it', async () => {
+    const b = await bench({
+      scenarios: { one: PASS, two: PASS },
+      extra: 'network: true,'
+    })
+    let sets = 0
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/commands/setTrafficShape') && ++sets > 1
+        ? {
+            status: 422,
+            code: 'COMMAND_FAILED',
+            message: 'not on a shaped network'
+          }
+        : undefined
+    const answer = await b.lane()
+    const [one, two] = laneJson(answer).scenarios
+    assert.equal(one.status, 'passed', one.reason)
+    assert.equal(two.status, 'blocked')
+    assert.match(two.reason ?? '', /cannot shape .*not on a shaped network/)
+  })
+
+  it('takes a phone that can be shaped, also for a first scenario that shapes none', async () => {
+    const other = 'cat/other'
+    const b = await bench({
+      lane: { scenarios: [`${other}#two`, `${SPEC}#one`] },
+      specs: {
+        [SPEC]: specOf(SPEC, { one: PASS }, 'network: true,'),
+        [other]: specOf(other, { two: PASS })
+      }
+    })
+    b.fake.devices.phones[0].trafficShaping = false
+    b.fake.devices.addPhone({ id: 'phone-9@lab', platform: 'ios' })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.equal(laneJson(answer).phone?.id, 'phone-9@lab')
+  })
+})
+
+describe('lane run with a browser', () => {
+  const BROWSER = 'browser-1@lab'
+  const addBrowser = (b: Bench): void => {
+    b.fake.devices.addPhone({
+      id: BROWSER,
+      platform: 'web',
+      kind: 'browser',
+      capabilities: undefined
+    })
+  }
+  /** Notes which devices are leased, by name, as the scenario runs. */
+  const isHeld = (b: Bench): boolean =>
+    b.fake.devices.phones.some(
+      ({ id, lease }) => id === BROWSER && lease != null
+    )
+
+  it("is the scenario's, not the lane's, and the lane says its note", async () => {
+    const other = 'cat/other'
+    const b = await bench({
+      lane: {
+        scenarios: [`${SPEC}#one`, `${other}#two`],
+        note: 'Fails until the issue is fixed.'
+      },
+      specs: {
+        [SPEC]: specOf(
+          SPEC,
+          { one: "async ctx => { globalThis.edgeE2eHeld(); return 'passed' }" },
+          'browser: true,'
+        ),
+        [other]: specOf(other, {
+          two: "async ctx => { globalThis.edgeE2eHeld(); return 'passed' }"
+        })
+      }
+    })
+    addBrowser(b)
+    const seen: boolean[] = []
+    ;(globalThis as any).edgeE2eHeld = () => seen.push(isHeld(b))
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.deepEqual(seen, [true, false])
+    assert.equal(b.fake.devices.leases.size, 0)
+    assert.equal(laneJson(answer).note, 'Fails until the issue is fixed.')
+    assert.ok(b.deps.lines.includes('note: Fails until the issue is fixed.'))
+  })
+
+  it('is let go on a signal', async () => {
+    const b = await bench({
+      scenarios: {
+        one: "async ctx => { globalThis.edgeE2eSignals.send('SIGTERM'); for (;;) await ctx.browser.tapOn({ text: 'mine' }) }",
+        two: PASS
+      },
+      extra: 'browser: true,'
+    })
+    addBrowser(b)
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    ;(globalThis as any).edgeE2eSignals = signals
+    const atExit = signals.exited.then(() => isHeld(b))
+    await b.lane()
+    assert.equal(await atExit, false)
+    assert.deepEqual(signals.exits, [143])
+  })
+
+  it('is let go on a signal that finds its lease on the way', async () => {
+    const b = await bench({
+      scenarios: { one: "async () => { throw new Error('it ran') }" },
+      extra: 'browser: true,'
+    })
+    addBrowser(b)
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    const { devices } = b.deps
+    b.deps.devices = dir => {
+      const client = devices(dir)
+      return {
+        ...client,
+        lease: async (id, given) => {
+          if (id === BROWSER) {
+            signals.send('SIGTERM')
+            // Mason grants it after the signal:
+            await new Promise(resolve => setTimeout(resolve, 50))
+          }
+          return await client.lease(id, given)
+        }
+      }
+    }
+    // The process goes no further than its exit, so by then Mason has granted
+    // the lease and it is released:
+    const atExit = signals.exited.then(() => ({
+      held: isHeld(b),
+      released: b.deps.lines.some(line =>
+        line.startsWith(`released ${BROWSER}`)
+      )
+    }))
+    await b.lane()
+    assert.deepEqual(await atExit, { held: false, released: true })
+    assert.deepEqual(signals.exits, [143])
+  })
+
+  it('holds up an interrupted lane no longer than its limit', async () => {
+    const b = await bench({
+      scenarios: {
+        one: "async ctx => { globalThis.edgeE2eSignals.send('SIGTERM'); for (;;) await ctx.browser.tapOn({ text: 'mine' }) }"
+      },
+      extra: 'browser: true,'
+    })
+    addBrowser(b)
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    ;(globalThis as any).edgeE2eSignals = signals
+    // Mason answers no release of the browser until the process has exited:
+    const { devices } = b.deps
+    b.deps.devices = dir => {
+      const client = devices(dir)
+      return {
+        ...client,
+        release: async leaseId => {
+          const held = b.fake.devices.leases.get(leaseId)
+          if (held?.device === BROWSER) await signals.exited
+          await client.release(leaseId)
+        }
+      }
+    }
+    const began = Date.now()
+    const running = b.lane()
+    await signals.exited
+    assert.ok(Date.now() - began >= END_BROWSER_MS)
+    assert.ok(
+      b.deps.lines.includes(
+        "the scenario's browser was not let go within 10 s; its lease ends by itself"
+      )
+    )
+    await running
+  })
+
+  it('is asked for before the build, and blocks a lane that can have none', async () => {
+    const b = await bench({
+      scenarios: { one: PASS },
+      extra: 'browser: true,'
+    })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'blocked')
+    assert.match(answer.reason ?? '', /^no browser on /)
+    assert.ok(!b.events.includes('build'))
+  })
+})
+
 describe('lane run with images in the photo library', () => {
   const ELEVEN = JSON.stringify(
     Object.fromEntries('abcdefghijk'.split('').map(name => [name, name]))
@@ -393,7 +736,11 @@ describe('lane run with images in the photo library', () => {
     assert.deepEqual(waits, [TAKE_OVER_MS, CLEAN_MS, LEAVE_MS, LEAVE_MS])
     assert.deepEqual(states(laneDir), Array(11).fill('left'))
     const longest = waits.reduce((sum, ms) => sum + ms, 0)
-    assert.ok(longest + HIDE_KEYS_MS + 40_000 <= INTERRUPTED_WAIT_MS)
+    const network = TAKE_OVER_MS + 2 * RESTORE_MS
+    assert.ok(
+      longest + network + HIDE_KEYS_MS + END_BROWSER_MS + 40_000 <=
+        INTERRUPTED_WAIT_MS
+    )
   })
 
   it('is forgotten once its scenario ended, so an ending lane attaches no phone for the next', async () => {
@@ -2306,11 +2653,13 @@ interface LanesBench {
 
 /**
  * Lanes `names`, of one scenario each on an injected process. A lane whose
- * name starts with `plus` needs an ios-phone-plus.
+ * name starts with `plus` needs an ios-phone-plus, and one in `shaping`
+ * declares `network: true`.
  */
 async function lanesBench(
   names: string[],
-  ends: (lane: string) => LaneEnd = () => ({ status: 'passed' })
+  ends: (lane: string) => LaneEnd = () => ({ status: 'passed' }),
+  shaping: string[] = []
 ): Promise<LanesBench> {
   const id = (name: string): string => `cat/${name}`
   const b = await bench({
@@ -2322,7 +2671,11 @@ async function lanesBench(
               "phone('ios-phone')",
               "phone('ios-phone-plus')"
             )
-          : specOf(id(name), { one: PASS })
+          : specOf(
+              id(name),
+              { one: PASS },
+              shaping.includes(name) ? 'network: true,' : ''
+            )
       ])
     )
   })
@@ -3429,6 +3782,15 @@ describe('lanes run', () => {
     )
   })
 
+  it('counts the free phones of a class once, for lanes that shape a network and lanes that do not', async () => {
+    const names = ['a', 'b', 'c', 'd']
+    const b = await lanesBench(names, undefined, ['b', 'd'])
+    b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+    assert.equal((await b.lanes()).status, 'passed')
+    assert.equal(b.most.phone, 2)
+    assert.deepEqual(starts(b), names)
+  })
+
   it('runs no more than --parallel, and one at a time when no phone is free', async () => {
     const names = ['a', 'b', 'c', 'd']
     const capped = await lanesBench(names)
@@ -3455,33 +3817,39 @@ describe('lanes run', () => {
 
   it('runs no more lanes of a class once one has waited for a phone in vain and none is free', async () => {
     const NOT_RUN = 'blocked (0 min) not run: no free ios-phone on 127.0.0.1'
-    const b = await lanesBench(['a', 'b', 'plusA', 'c', 'plusB'], lane =>
-      lane === 'a'
-        ? { status: 'blocked' }
-        : { status: 'passed', phone: 'ios-phone-plus' }
-    )
-    b.fake.devices.phones.splice(0)
-    b.fake.devices.addPhone({
-      id: 'plus-1@lab',
-      platform: 'ios',
-      capabilities: { class: 'ios-phone-plus', features: [] }
-    })
-    // Free, but not for these lanes:
-    b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
-    b.deps.config.excludeDevices = ['phone-3@lab']
-    assert.deepEqual(await b.lanes(), { status: 'blocked', exitCode: 2 })
-    assert.deepEqual(starts(b), ['a', 'plusA', 'plusB'])
-    assert.deepEqual(
-      b.lines.slice(-6).map(line => line.replace(/ \S*lane\.json$/, '')),
-      [
-        'a (LANE1): blocked (3.5 min)',
-        `b (LANE2): ${NOT_RUN}`,
-        'plusA (LANE3): passed (3.5 min)',
-        `c (LANE4): ${NOT_RUN}`,
-        'plusB (LANE5): passed (3.5 min)',
-        'lanes: blocked'
-      ]
-    )
+    // Also when that one shapes its phone's network:
+    for (const shaping of [[], ['a']]) {
+      const b = await lanesBench(
+        ['a', 'b', 'plusA', 'c', 'plusB'],
+        lane =>
+          lane === 'a'
+            ? { status: 'blocked' }
+            : { status: 'passed', phone: 'ios-phone-plus' },
+        shaping
+      )
+      b.fake.devices.phones.splice(0)
+      b.fake.devices.addPhone({
+        id: 'plus-1@lab',
+        platform: 'ios',
+        capabilities: { class: 'ios-phone-plus', features: [] }
+      })
+      // Free, but not for these lanes:
+      b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+      b.deps.config.excludeDevices = ['phone-3@lab']
+      assert.deepEqual(await b.lanes(), { status: 'blocked', exitCode: 2 })
+      assert.deepEqual(starts(b), ['a', 'plusA', 'plusB'])
+      assert.deepEqual(
+        b.lines.slice(-6).map(line => line.replace(/ \S*lane\.json$/, '')),
+        [
+          'a (LANE1): blocked (3.5 min)',
+          `b (LANE2): ${NOT_RUN}`,
+          'plusA (LANE3): passed (3.5 min)',
+          `c (LANE4): ${NOT_RUN}`,
+          'plusB (LANE5): passed (3.5 min)',
+          'lanes: blocked'
+        ]
+      )
+    }
   })
 
   it('goes on with a class after a lane that blocked, while it may still have a phone', async () => {
@@ -3556,6 +3924,39 @@ describe('lanes run', () => {
     await b.lanes()
     assert.deepEqual(starts(b), names)
     assert.equal(b.most.all, 1)
+  })
+
+  it('keeps the places of a class after a lane that found no phone it can shape', async () => {
+    const names = ['a', 'b', 'c', 'd']
+    const placesAfter = async (shaping: string[]): Promise<number> => {
+      const b = await lanesBench(
+        names,
+        lane =>
+          lane === 'a'
+            ? { status: 'blocked' }
+            : { status: 'passed', phone: 'ios-phone' },
+        shaping
+      )
+      b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+      // a ends while b still runs, and c and d are left:
+      let together = 0
+      let running = 0
+      const { laneProcess } = b.deps
+      b.deps.laneProcess = async (args, line, stop) => {
+        const isLast = args[2] === 'c' || args[2] === 'd'
+        if (isLast) together = Math.max(together, ++running)
+        if (args[2] !== 'a')
+          await new Promise(resolve => setTimeout(resolve, 40))
+        const code = await laneProcess(args, line, stop)
+        if (isLast) running--
+        return code
+      }
+      await b.lanes()
+      assert.deepEqual([...starts(b)].sort(), names)
+      return together
+    }
+    assert.equal(await placesAfter(['a']), 2)
+    assert.equal(await placesAfter([]), 1)
   })
 
   it('lists the phones after the image is made, through an outage', async () => {

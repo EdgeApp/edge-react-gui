@@ -269,6 +269,8 @@ describe('readLanes', () => {
       ],
       [{ with: ['a=b'] }, 'things LANE1: with must map modules to refs'],
       [{ with: { a: '' } }, 'things LANE1: with must map modules to refs'],
+      [{ note: '' }, 'things LANE1: note must be a text'],
+      [{ note: 1 }, 'things LANE1: note must be a text'],
       [{ scenarios: 'one' }, 'things LANE1: scenarios must list scenario ids'],
       [{ scenarios: [1] }, 'things LANE1: scenarios must list scenario ids'],
       [{ iosclass: 'ios-phone' }, 'things LANE1: has no field iosclass']
@@ -291,10 +293,10 @@ describe('readLanes', () => {
 })
 
 describe("this checkout's lanes.json", () => {
-  it('holds 28 lanes with no problem, and each manifest scenario in one', () => {
+  it('holds 34 lanes with no problem, and each manifest scenario in one', () => {
     expect(checkTree(E2E_DIR, true).problems).toEqual([])
     const { lanes } = readLanes(E2E_DIR)
-    expect(lanes).toHaveLength(28)
+    expect(lanes).toHaveLength(34)
     const manifest: { scenarios: Array<{ id: string }> } = JSON.parse(
       readFileSync(join(E2E_DIR, 'manifest.json'), 'utf8')
     )

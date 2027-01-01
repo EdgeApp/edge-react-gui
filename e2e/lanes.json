@@ -218,7 +218,10 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": ["accounts/security/otp#enableAndLogin"]
+      "scenarios": [
+        "accounts/security/otp#enableAndLogin",
+        "accounts/security/otpSync#enabledElsewhere"
+      ]
     },
     {
       "id": "LANE23",
@@ -254,6 +257,59 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["navigation/home/shortcuts#everyTile"]
+    },
+    {
+      "id": "LANE27",
+      "name": "platform-network",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "platform/network/offline#loginAndRecover",
+        "navigation/home/quickAction#saveTwoFactor"
+      ]
+    },
+    {
+      "id": "LANE28",
+      "name": "walletconnect-session",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["walletconnect/session/evm#connectSignDisconnect"]
+    },
+    {
+      "id": "LANE29",
+      "name": "walletconnect-first-pairing",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "note": "Fails most of the time until https://github.com/EdgeApp/edge-react-gui/issues/6422 is fixed: the first WalletConnect pairing times out once the app has been open about 10 seconds. It has passed once, so one pass does not show a fix.",
+      "scenarios": ["walletconnect/session/firstPairing#afterIdle"]
+    },
+    {
+      "id": "LANE30",
+      "name": "deeplinks-requestAddress",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["deeplinks/requestAddress/link#returnsAddress"]
+    },
+    {
+      "id": "LANE31",
+      "name": "deeplinks-requestAddress-shared",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "note": "Fails until https://github.com/EdgeApp/edge-react-gui/issues/6424 is fixed: a request for a Bitcoin or an Ethereum address offers other wallets, or none.",
+      "scenarios": ["deeplinks/requestAddress/link#bitcoinAndEther"]
+    },
+    {
+      "id": "LANE32",
+      "name": "wallets-split",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["wallets/split/ecashWarning#cardWhilePending"]
     },
     {
       "id": "LANE34",

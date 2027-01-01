@@ -18,12 +18,14 @@ import { type LeaseHandle, type MasonView, MasonWatch } from './masonOutage'
 import {
   allMatchesExcluded,
   candidates,
+  checkBrowserListed,
   excludedSet,
   isExcluded,
   leaseDevice,
   leaseFirstFree,
   leasesByNode,
   nodeOf,
+  procureBrowser,
   procureDevice,
   renewEvery,
   splitMatches,
@@ -809,6 +811,62 @@ describe('procuring a role', () => {
     assert.equal(polls, 3)
   })
 
+  it('passes over a phone Mason lists as one it cannot shape, for a run that shapes it', async () => {
+    const devices = [
+      phone('a@lab', { trafficShapingReason: 'no Wi-Fi IPv4 address' }),
+      phone('b@lab'),
+      phone('c@lab', { trafficShaping: true })
+    ]
+    const lines: string[] = []
+    const procure = async (
+      listed: ListedDevice[],
+      shapesNetwork?: boolean
+    ): Promise<string> => {
+      let clock = 0
+      const held = await procureDevice(
+        {
+          devices: async () => listed,
+          lease: async ({ device: id }) =>
+            ({
+              id,
+              lease: { id: `lease-${id}`, device: id },
+              renew: async () => undefined,
+              release: async () => undefined
+            } as any)
+        },
+        IOS,
+        {
+          ttlSec: 60,
+          holder: 'l',
+          target: TEST_MASON_HOST,
+          shapesNetwork,
+          timers: { setTimeout: () => 1, clearTimeout: () => undefined },
+          say: line => lines.push(line),
+          wait: {
+            minutes: 1,
+            clock: () => clock,
+            sleep: async ms => {
+              clock += ms
+            }
+          }
+        }
+      )
+      return held.device.id
+    }
+    assert.equal(await procure(devices), 'a@lab')
+    assert.deepEqual(lines, [])
+    assert.equal(await procure(devices, true), 'c@lab')
+    assert.deepEqual(lines, [
+      'device: passing over a@lab, whose network Mason cannot shape (no Wi-Fi IPv4 address)',
+      'device: passing over b@lab, whose network Mason cannot shape'
+    ])
+    await assert.rejects(procure(devices.slice(1, 2), true), {
+      name: 'Blocked',
+      message:
+        'no free ios-phone on mason.example.test; passed over b@lab, whose network Mason cannot shape'
+    })
+  })
+
   it('ends a wait for a busy phone when its signal is aborted', async () => {
     const stop = new AbortController()
     let sleeps = 0
@@ -883,6 +941,142 @@ describe('procuring a role', () => {
         pollMs: 1
       }),
       2
+    )
+  })
+})
+
+describe('procureBrowser', () => {
+  const web = (
+    id: string,
+    extra: Partial<ListedDevice> = {}
+  ): ListedDevice => ({
+    id,
+    kind: 'browser',
+    platform: 'web',
+    ready: true,
+    ...extra
+  })
+  const timers = { setTimeout: () => 1, clearTimeout: () => undefined }
+  const procure = async (
+    listings: ListedDevice[][],
+    excluded?: Set<string>
+  ): Promise<{ id: string; lines: string[] }> => {
+    let looks = 0
+    let clock = 0
+    const lines: string[] = []
+    const { device } = await procureBrowser(
+      {
+        devices: async () => listings[Math.min(looks++, listings.length - 1)],
+        lease: async ({ device: id }) =>
+          ({
+            id,
+            lease: { id: `lease-${id}`, device: id },
+            renew: async () => undefined,
+            release: async () => undefined
+          } as any)
+      },
+      {
+        ttlSec: 60,
+        holder: 'l',
+        target: TEST_MASON_HOST,
+        timers,
+        excluded,
+        say: line => lines.push(line),
+        wait: {
+          minutes: 1,
+          clock: () => clock,
+          sleep: async ms => {
+            clock += ms
+          }
+        }
+      }
+    )
+    return { id: device.id, lines }
+  }
+
+  it('takes a free plain browser, on the node with the fewest leases', async () => {
+    const devices = [
+      phone('a@lab'),
+      web('b@lab', { features: ['gpu'] }),
+      web('c@lab', { lease: { holder: 'x' } }),
+      web('d@lab', { ready: false }),
+      web('e@lab'),
+      web('f@den'),
+      web('g@den')
+    ]
+    assert.equal((await procure([devices])).id, 'f@den')
+    assert.equal((await procure([devices], excludedSet(['f@den']))).id, 'g@den')
+  })
+
+  it('waits for one, then blocks naming the target', async () => {
+    const busy = [web('a@lab', { lease: { holder: 'x' } })]
+    const { id, lines } = await procure([busy, [web('a@lab')]])
+    assert.equal(id, 'a@lab')
+    assert.deepEqual(lines, [
+      'no free browser on mason.example.test yet; waiting up to 1 min'
+    ])
+    await assert.rejects(procure([busy]), {
+      name: 'Blocked',
+      message: 'no free browser on mason.example.test'
+    })
+  })
+
+  it('ends its wait when its signal is aborted, asking no more', async () => {
+    const stop = new AbortController()
+    let asked = 0
+    await assert.rejects(
+      procureBrowser(
+        {
+          devices: async () => {
+            asked += 1
+            return []
+          },
+          lease: async () => {
+            throw new Error('nothing to lease')
+          }
+        },
+        {
+          target: 'x',
+          ttlSec: 60,
+          holder: 'h',
+          signal: stop.signal,
+          wait: {
+            minutes: 1,
+            clock: () => 0,
+            sleep: async () => {
+              stop.abort(new Error('stopped'))
+              await new Promise(() => {})
+            }
+          }
+        }
+      ),
+      /^Error: stopped$/
+    )
+    assert.equal(asked, 1)
+  })
+
+  it('is checked for in the listing, where one that is only busy will do', () => {
+    const none = excludedSet()
+    const busy = web('a@lab', { lease: { holder: 'x' } })
+    checkBrowserListed([phone('p@lab'), busy], none, 'here')
+    assert.throws(
+      () => {
+        checkBrowserListed(
+          [phone('p@lab'), web('g@lab', { features: ['gpu'] })],
+          none,
+          'here'
+        )
+      },
+      { name: 'Blocked', message: 'no browser on here' }
+    )
+    assert.throws(
+      () => {
+        checkBrowserListed([busy], excludedSet(['a@lab']), 'here')
+      },
+      {
+        name: 'Blocked',
+        message: 'no browser that is not excluded on here (excluded: a@lab)'
+      }
     )
   })
 })

@@ -46,6 +46,7 @@ import tour from '../tests/platform/devices/tour.e2e'
 import { ASKED_AGAIN } from './assertGone'
 import type { CheckpointOptions, EdgeE2eContext } from './context'
 import type { ControlClient } from './control'
+import type { EdgeDevice } from './device'
 import type { EdgeE2eSpec } from './e2eSpec'
 import { type GoldenDevice, goldenKey } from './goldens'
 import { type Handoff, runScenario } from './harness'
@@ -185,6 +186,133 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks()
   rmSync(dir, { recursive: true, force: true })
+})
+
+describe('expectError', () => {
+  const NO_NETWORK = 'No Internet connection'
+  const DROPDOWN = [`Alert! ${NO_NETWORK}`, 'Report Error']
+
+  it('passes with the dropdown it names, which any other checkpoint fails on', async () => {
+    fake({ screen: ['Home', ...DROPDOWN] })
+    const named = await checkpoint({
+      expectError: NO_NETWORK,
+      expect: [{ text: 'Home' }]
+    })
+    expect(named.status).toBe('passed')
+    expect(await checkpoint({})).toMatchObject({
+      status: 'failed',
+      reason: 'Checkpoint here: error text on screen: "Report Error"'
+    })
+  })
+
+  it('fails without it, and with another', async () => {
+    expect(await checkpoint({ expectError: NO_NETWORK })).toMatchObject({
+      status: 'failed',
+      reason: `Checkpoint here: no error dropdown says "${NO_NETWORK}"`
+    })
+    fake({ screen: [...DROPDOWN, 'Alert! Timed out'] })
+    expect(await checkpoint({ expectError: NO_NETWORK })).toMatchObject({
+      status: 'failed',
+      reason: 'Checkpoint here: another error dropdown: "Alert! Timed out"'
+    })
+  })
+
+  it('is judged the same when it is only allowed, and not missed', async () => {
+    const allowed = { allowError: NO_NETWORK }
+    expect((await checkpoint(allowed)).status).toBe('passed')
+    fake({ screen: DROPDOWN })
+    expect((await checkpoint(allowed)).status).toBe('passed')
+    fake({ screen: ['Alert! Timed out', 'Report Error'] })
+    expect((await checkpoint(allowed)).reason).toMatch(
+      /another error dropdown: "Alert! Timed out"/
+    )
+    // With no dropdown up, nothing is forgiven:
+    fake({ screen: ['Report Error'] })
+    expect((await checkpoint(allowed)).reason).toBe(
+      'Checkpoint here: error text on screen: "Report Error"'
+    )
+    const both = await checkpoint({ ...allowed, expectError: NO_NETWORK })
+    expect(both.reason).toMatch(/expected or allowed, not both/)
+  })
+
+  it('still needs the app in front', async () => {
+    fake({ screen: DROPDOWN, foreground: 'com.other.app' })
+    const result = await checkpoint({ expectError: NO_NETWORK })
+    expect(result.reason).toMatch(/the app is not in front/)
+  })
+
+  it('is refused on a system screen, and when it names nothing', async () => {
+    const system = await checkpoint({
+      expectError: NO_NETWORK,
+      systemScreen: true
+    })
+    expect(system.status).toBe('harness-error')
+    const empty = await checkpoint({ expectError: ' ' })
+    expect(empty.reason).toMatch(/expectError names no error/)
+  })
+})
+
+describe('ctx.network', () => {
+  const CUT = async (ctx: EdgeE2eContext): Promise<void> => {
+    await ctx.network('phone').cut()
+    await ctx.network().restore()
+  }
+
+  it("hands a phone to the runner's side, for a spec that declares it", async () => {
+    const calls: string[] = []
+    const network = {
+      shape: async (role: string) => {
+        calls.push(`shape ${role}`)
+      },
+      restore: async (role: string) => {
+        calls.push(`restore ${role}`)
+      },
+      reached: () => {}
+    }
+    const run = async (declares: boolean): Promise<RunResult> =>
+      await runScenario(
+        { ...spec(CUT), network: declares },
+        'go',
+        handoff(),
+        { ...makeLive(device), network },
+        { control, e2eDir }
+      )
+    expect((await run(true)).status).toBe('passed')
+    expect(calls).toEqual(['shape phone', 'restore phone'])
+    expect(await run(false)).toMatchObject({
+      status: 'harness-error',
+      reason: "ctx.network needs the spec's network: true"
+    })
+  })
+})
+
+describe('ctx.browser', () => {
+  it('drives the leased browser, for a spec that declares it', async () => {
+    const calls: unknown[] = []
+    const browser = {
+      openLink: async (value: unknown) => {
+        calls.push(value)
+      }
+    } as unknown as EdgeDevice
+    const page = 'https://dapp.example.test/'
+    const open = async (ctx: EdgeE2eContext): Promise<void> => {
+      await ctx.browser.open(page)
+    }
+    const run = async (declares: boolean): Promise<RunResult> =>
+      await runScenario(
+        { ...spec(open), browser: declares },
+        'go',
+        handoff(),
+        { ...makeLive(device), browser },
+        { control, e2eDir }
+      )
+    expect((await run(true)).status).toBe('passed')
+    expect(calls).toEqual([{ link: page }])
+    expect(await run(false)).toMatchObject({
+      status: 'harness-error',
+      reason: "ctx.browser needs the spec's browser: true"
+    })
+  })
 })
 
 describe('expect', () => {

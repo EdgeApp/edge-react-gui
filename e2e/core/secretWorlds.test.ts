@@ -266,7 +266,8 @@ export const go = async (ctx: any) => {
       ["const { swap } = require('../../../rigs/swap')", 'swap'],
       ["const rig = import('../../../rigs/swap')", 'swap'],
       ["import rig = require('../../../rigs/stakeAll')", 'stakeAll'],
-      ["import { all } from '../../../rigs/sweep/all'", 'all']
+      ["import { all } from '../../../rigs/sweep/all'", 'all'],
+      ["import { ok } from '../../../rigs/walletConnect'", 'walletConnect']
     ]
     for (const [line, rig] of imports) {
       write(SPEC, `${READS}${line}\n`)
