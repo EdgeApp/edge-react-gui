@@ -951,6 +951,9 @@ describe('parseDeepLink e2eStack', function () {
         'https://deep.edge.app/e2e/stack?name=p07',
         'edge://e2e/stack?name=x07',
         'edge://e2e/other?name=p07',
+        'edge://e2e/database?damage=header',
+        'https://deep.edge.app/e2e/database?damage=header',
+        'edge://e2e/database?damage=nothing',
         'edge://e2e'
       ])
         expect(() => parseDeepLink(link)).toThrow('Unknown deep link format')
@@ -1055,6 +1058,41 @@ describe('parseDeepLink e2eComponent', function () {
     } finally {
       showSpy.mockRestore()
     }
+  })
+})
+
+describe('parseDeepLink e2eDatabase', function () {
+  it('accepts each kind of damage in a flagged build, in both forms', async () => {
+    await withE2eStacks(true, () => {
+      for (const damage of ['header', 'pages', 'check'])
+        for (const base of ['edge://', 'https://deep.edge.app/'])
+          expect(parseDeepLink(`${base}e2e/database?damage=${damage}`)).toEqual(
+            { type: 'e2eDatabase', damage }
+          )
+    })
+  })
+
+  it('refuses a bad or missing kind of damage', async () => {
+    await withE2eStacks(true, () => {
+      for (const link of [
+        'edge://e2e/database?damage=all',
+        'edge://e2e/database?damage=Header',
+        'edge://e2e/database?damage=',
+        'edge://e2e/database?name=p07',
+        'edge://e2e/database'
+      ])
+        expect(() => parseDeepLink(link)).toThrow('Invalid database damage')
+    })
+  })
+
+  it('refuses anything around the path as unknown', async () => {
+    await withE2eStacks(true, () => {
+      for (const link of [
+        'edge://e2e/database/?damage=header',
+        'edge://e2e/database/extra?damage=header'
+      ])
+        expect(() => parseDeepLink(link)).toThrow('Unknown deep link format')
+    })
   })
 })
 
@@ -1164,6 +1202,7 @@ describe('getDeepLinkReadiness', function () {
     [{ type: 'passwordRecovery', passwordRecoveryKey: 'key' }, 'loggedOut'],
     [{ type: 'e2eComponent', name: 'text-inputs' }, 'loggedOut'],
     [{ type: 'e2eStack', name: 'p07' }, 'loggedOut'],
+    [{ type: 'e2eDatabase', damage: 'check' }, 'loggedOut'],
 
     [{ type: 'edgeLogin', lobbyId: 'lobby' }, 'account'],
     [

@@ -1,4 +1,4 @@
-import { asOptional } from 'cleaners'
+import { asMaybe, asOptional } from 'cleaners'
 import type { EdgeTokenId } from 'edge-core-js'
 import URL from 'url-parse'
 
@@ -12,6 +12,7 @@ import {
 } from '../plugins/gui/fiatPluginTypes'
 import { isComponentFixtureName } from '../testing/fixtures'
 import {
+  asE2eDatabaseDamage,
   asModalNames,
   type DeepLink,
   type PromotionLink
@@ -194,8 +195,13 @@ function parseEdgeProtocol(url: URL<string>): DeepLink {
     case 'e2e': {
       // Test builds only. Anywhere else this is an unknown link:
       if (!CONFIG.ENABLE_E2E_STACKS) break
-      const { name } = parseQuery(url.query)
+      const { damage, name } = parseQuery(url.query)
       // Each path is exact, with no trailing slash or extra parts:
+      if (url.pathname === '/database') {
+        const asked = asMaybe(asE2eDatabaseDamage)(damage)
+        if (asked == null) throw new SyntaxError('Invalid database damage')
+        return { type: 'e2eDatabase', damage: asked }
+      }
       if (url.pathname === '/component') {
         if (!isComponentFixtureName(name)) {
           throw new SyntaxError('Invalid test component name')

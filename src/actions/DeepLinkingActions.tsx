@@ -57,6 +57,7 @@ import { logEvent } from '../util/tracking'
 import { base58ToUuid, isEmail } from '../util/utils'
 import { activatePromotion } from './AccountReferralActions'
 import { checkAndShowLightBackupModal } from './BackupModalActions'
+import { damageDatabasesFromLink } from './E2eDatabaseActions'
 import { logoutRequest } from './LoginActions'
 import { launchPaymentProto } from './PaymentProtoActions'
 import { updateFiatPurchaseCount } from './RequestReviewActions'
@@ -109,10 +110,12 @@ export function getDeepLinkReadiness(link: DeepLink): DeepLinkReadiness {
     // account and no saved login (one never signed in, or cleared). Such a
     // device can still hold caches from its last stack, so whatever the app
     // caches from a stack service must carry its stack (`cacheStackTag`).
-    // A test component's link only shows a message here:
+    // `damageDatabasesFromLink` refuses while an account is logged in too, and
+    // a test component's link only shows a message here:
     case 'passwordRecovery':
     case 'noop':
     case 'e2eComponent':
+    case 'e2eDatabase':
     case 'e2eStack':
       return 'loggedOut'
 
@@ -370,6 +373,16 @@ async function handleLink(
       showError(lstrings.e2e_component_restart_message, { trackError: false })
       break
 
+    case 'e2eDatabase': {
+      const { title, message } = await damageDatabasesFromLink(
+        link.damage,
+        // The placeholder account before a login has no `loggedIn`:
+        Boolean(account.loggedIn)
+      )
+      await showTestLinkAnswer(title, message)
+      break
+    }
+
     case 'e2eStack': {
       const { title, message } = await saveE2eStackFromLink(
         link.name,
@@ -380,14 +393,7 @@ async function handleLink(
           localUserCount: context.localUsers.length
         }
       )
-      await Airship.show<'ok' | undefined>(bridge => (
-        <ButtonsModal
-          bridge={bridge}
-          title={title}
-          message={message}
-          buttons={{ ok: { label: lstrings.string_ok } }}
-        />
-      ))
+      await showTestLinkAnswer(title, message)
       break
     }
 
@@ -1039,6 +1045,21 @@ const PAYMENT_REDIRECT_NOTICES = {
     title: lstrings.payment_redirect_unverified_title,
     message: lstrings.payment_redirect_unverified_message
   }
+}
+
+/** Shows what an end-to-end test link did, until the test taps OK. */
+async function showTestLinkAnswer(
+  title: string,
+  message: string
+): Promise<void> {
+  await Airship.show<'ok' | undefined>(bridge => (
+    <ButtonsModal
+      bridge={bridge}
+      title={title}
+      message={message}
+      buttons={{ ok: { label: lstrings.string_ok } }}
+    />
+  ))
 }
 
 /** Tell the user why a sell link opened no Send scene. */
