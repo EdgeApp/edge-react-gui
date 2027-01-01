@@ -714,6 +714,36 @@ describe('FilledTextInput', () => {
       return out
     }
 
+    // With one frame, the two changes can reach the phone in the wrong order,
+    // and the password would stay hidden:
+    it('waits two frames before it protects a shown password, on Android', () => {
+      const Field = loadAndroidField()
+      const callbacks: Array<(time: number) => void> = []
+      const request = jest
+        .spyOn(global, 'requestAnimationFrame')
+        .mockImplementation(callback => callbacks.push(callback))
+      const rendered = render(
+        <FakeProviders>
+          <Field secureTextEntry testID="field" value="Letter 1" />
+        </FakeProviders>
+      )
+      const frame = (): void => {
+        act(() => {
+          for (const run of callbacks.splice(0)) run(0)
+        })
+      }
+      callbacks.length = 0
+      press('field.eyeIcon')
+      const seen = [input().props.keyboardType]
+      for (let i = 0; i < 2; ++i) {
+        frame()
+        seen.push(input().props.keyboardType)
+      }
+      expect(seen).toEqual([undefined, undefined, 'visible-password'])
+      rendered.unmount()
+      request.mockRestore()
+    })
+
     it.each([false, true])(
       'protects a password while it is shown, on Android, with dictation %s',
       allowDictation => {
