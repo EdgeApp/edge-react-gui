@@ -276,6 +276,18 @@ describe('EdgeModal', () => {
     unmount()
   })
 
+  it('turns back from where it is when the keyboard takes its old height again, on Android', () => {
+    const { foot, move, unmount } = openMoving()
+    move(KEYBOARD, 1, 16)
+    move(KEYBOARD + 120, 1, 96)
+    const last = foot()
+    move(KEYBOARD, 1, 16)
+    expect(Math.abs(foot() - last)).toBeLessThan(20)
+    move(KEYBOARD, 1, 400)
+    expect(foot()).toBe(KEYBOARD)
+    unmount()
+  })
+
   it('keeps one size of blur while the keyboard moves, on Android', () => {
     Platform.OS = 'android'
     const rendered = render(
