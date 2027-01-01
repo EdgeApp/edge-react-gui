@@ -55,7 +55,10 @@ export const CategoryModal: React.FC<Props> = props => {
   // We split the state into category and subcategory internally:
   const split = splitCategory(initialCategory)
   const [category, setCategory] = React.useState(split.category)
-  const [subcategory, setSubcategory] = React.useState(split.subcategory)
+  const [text, setText] = React.useState(split.subcategory)
+
+  // Keyboards put a space after a word picked from their suggestions:
+  const subcategory = text.trim()
 
   const categories = useSelector(state => state.ui.subcategories)
   // Read at render time, not at module load: `applyLocale` mutates
@@ -181,9 +184,9 @@ export const CategoryModal: React.FC<Props> = props => {
         returnKeyType="done"
         autoCapitalize="words"
         placeholder={lstrings.sub_category_label}
-        onChangeText={setSubcategory}
+        onChangeText={setText}
         onSubmitEditing={handleSubmit}
-        value={subcategory}
+        value={text}
       />
       <View style={styles.categoryListContainer}>
         <FlatList

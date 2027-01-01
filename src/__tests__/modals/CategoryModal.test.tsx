@@ -44,12 +44,49 @@ describe('CategoryModal', () => {
     rendered.unmount()
   })
 
-  // Android's ordinary keyboard starts each word with a capital here:
-  it('finds a saved category by a word with a capital', async () => {
+  // Android's ordinary keyboard starts each word with a capital here, and
+  // puts a space after a word picked from its suggestions:
+  it.each(['Coffee', 'Coffee beans '])(
+    'finds a saved category by "%s"',
+    async text => {
+      const setText = jest.fn(async () => {})
+      const resolve = jest.fn()
+      const bridge: any = { ...fakeAirshipBridge, resolve }
+      const saved = { categories: ['Expense:coffee beans', 'Income:Salary'] }
+      const rendered = render(
+        <FakeProviders
+          initialState={{
+            core: {
+              account: {
+                disklet: { getText: async () => JSON.stringify(saved), setText }
+              } as any
+            },
+            ui: { subcategories: saved.categories }
+          }}
+        >
+          <CategoryModal bridge={bridge} initialCategory="Expense:" />
+        </FakeProviders>
+      )
+      fireEvent(
+        rendered.UNSAFE_getByType(ModalFilledTextInput),
+        'changeText',
+        text
+      )
+      expect(rendered.queryByText('Income:Salary')).toBeNull()
+      fireEvent.press(rendered.getByText('Expense:coffee beans'))
+      await act(async () => {})
+
+      expect(resolve).toHaveBeenCalledWith('Expense:coffee beans')
+      expect(setText).not.toHaveBeenCalled()
+      rendered.unmount()
+    }
+  )
+
+  it('saves no second category for a space at the end', async () => {
     const setText = jest.fn(async () => {})
     const resolve = jest.fn()
     const bridge: any = { ...fakeAirshipBridge, resolve }
-    const saved = { categories: ['Expense:coffee beans', 'Income:Salary'] }
+    const saved = { categories: ['Expense:Coffee Beans'] }
     const rendered = render(
       <FakeProviders
         initialState={{
@@ -64,16 +101,13 @@ describe('CategoryModal', () => {
         <CategoryModal bridge={bridge} initialCategory="Expense:" />
       </FakeProviders>
     )
-    fireEvent(
-      rendered.UNSAFE_getByType(ModalFilledTextInput),
-      'changeText',
-      'Coffee'
-    )
-    expect(rendered.queryByText('Income:Salary')).toBeNull()
-    fireEvent.press(rendered.getByText('Expense:coffee beans'))
+    const field = rendered.UNSAFE_getByType(ModalFilledTextInput)
+    fireEvent(field, 'changeText', 'Coffee Beans ')
+    expect(field.props.value).toBe('Coffee Beans ')
+    fireEvent(field, 'submitEditing')
     await act(async () => {})
 
-    expect(resolve).toHaveBeenCalledWith('Expense:coffee beans')
+    expect(resolve).toHaveBeenCalledWith('Expense:Coffee Beans')
     expect(setText).not.toHaveBeenCalled()
     rendered.unmount()
   })

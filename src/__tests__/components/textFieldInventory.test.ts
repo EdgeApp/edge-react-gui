@@ -211,9 +211,9 @@ const DICTATION_FILES = [
   'components/themed/FilledTextInput.tsx'
 ]
 
-const LABEL_PROPS = ['title', 'inputLabel', 'label', 'placeholder']
+const LABEL_PROPS = ['title', 'message', 'inputLabel', 'label', 'placeholder']
 const SECRET_WORDS =
-  /password|passphrase|passcode|seed|mnemonic|private[ _]?key|(^|[^a-z])pin([^a-z]|$)/i
+  /password|passphrase|passcode|seed|mnemonic|(private|recovery)[ _]?(key|phrase)|social[ _]security|(^|[^a-z])(pin|ssn)([^a-z]|$)/i
 
 const HELP =
   'Choose a group for it in textFieldInventory.test.ts. ' +
@@ -337,7 +337,8 @@ function checkRule(group: Group, use: FieldUse): string | undefined {
   const { component, id, props, spreads } = use
   const file = id.split(' ')[0]
   const keyboardType = props.get('keyboardType')
-  const isHidden = props.has('secureTextEntry')
+  const secureTextEntry = props.get('secureTextEntry') ?? 'false'
+  const isHidden = secureTextEntry !== 'false'
 
   if (group === 'passThrough') {
     return props.has('allowDictation') && !DICTATION_FILES.includes(file)
@@ -594,8 +595,28 @@ describe('text field inventory checks', () => {
       '<TextInputModal allowDictation inputLabel={lstrings.spending_limits_enter_pin} />',
       'a secret'
     ],
+    [
+      'marked',
+      '<TextInputModal allowDictation message="Enter your seed phrase" />',
+      'a secret'
+    ],
+    [
+      'marked',
+      '<FilledTextInput allowDictation placeholder="Recovery phrase" />',
+      'a secret'
+    ],
+    [
+      'marked',
+      '<FilledTextInput allowDictation label="Social Security Number" />',
+      'a secret'
+    ],
     ['marked', '<FilledTextInput allowDictation {...props} />', 'spread'],
     ['ordinary', '<SimpleTextInput placeholder="Seed" />', 'a secret'],
+    [
+      'ordinary',
+      '<SimpleTextInput placeholder="PIN" secureTextEntry={false} />',
+      'a secret'
+    ],
     ['ordinary', '<FilledTextInput />', 'must be a'],
     ['listModal', '<ListModal title="Passphrase" />', 'a secret'],
     ['listModal', '<ListModal allowDictation />', 'must not pass'],

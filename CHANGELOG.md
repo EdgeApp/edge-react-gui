@@ -22,6 +22,7 @@
 - fixed: "The mark 'runJsBundleStart' does not exist" error screen after a JS reload of a development build on iOS.
 - fixed: An Edge CLI release still installs after a git dependency's default branch moves, because its `npm-shrinkwrap.json` keeps the commit the app pins for each, where it named an npm tarball that `npm ci` refuses once upstream moves on.
 - fixed: Dictation and suggestions offered on Android while a password is shown
+- fixed: FIO request memo lost when it holds a character FIO does not take
 - fixed: Letters lost while typing fast in search fields on Android
 - fixed: Modals jump on Android when the keyboard opens or closes
 - fixed: Letters lost while typing fast in form fields

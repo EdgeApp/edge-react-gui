@@ -396,18 +396,20 @@ export class FioRequestConfirmationConnected extends React.Component<
         multiline
         submitLabel={lstrings.string_save}
         title={lstrings.fio_confirm_request_input_title_memo}
+        // An error leaves the modal up, so the text can be put right. Dictation
+        // and correction can write a curly quote, which FIO does not take:
+        onSubmit={async memo => {
+          if (memo.length > 64) {
+            return lstrings.send_fio_request_error_memo_inline
+          }
+          if (!/^[\x20-\x7E\x85\n]*$/.test(memo)) {
+            return lstrings.send_fio_request_error_memo_invalid_character
+          }
+          return true
+        }}
       />
     ))
-    if (memo == null) return
-    if (memo.length > 64) {
-      showError(lstrings.send_fio_request_error_memo_inline)
-      return
-    }
-    if (memo !== '' && !/^[\x20-\x7E\x85\n]*$/.test(memo)) {
-      showError(lstrings.send_fio_request_error_memo_invalid_character)
-      return
-    }
-    this.setState({ memo })
+    if (memo != null) this.setState({ memo })
   }
 
   render(): React.ReactNode {
