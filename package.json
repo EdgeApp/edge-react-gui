@@ -129,7 +129,7 @@
     "@types/jsrsasign": "^10.5.13",
     "@unstoppabledomains/resolution": "^9.3.0",
     "@walletconnect/react-native-compat": "^2.21.6",
-    "@walletconnect/web3wallet": "^1.10.1",
+    "@walletconnect/web3wallet": "1.10.2",
     "assert": "^2.0.0",
     "async-lock": "^1.1.2",
     "base-x": "^4.0.0",
