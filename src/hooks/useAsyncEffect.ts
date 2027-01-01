@@ -32,14 +32,17 @@ export function useAsyncEffect(
     running: false
   })
 
-  // Handle component unmount:
-  React.useEffect(
-    () => () => {
-      state.current.closed = true
-      wakeup(state.current, tag)
-    },
-    [tag]
-  )
+  // Handle component unmount. A Fast Refresh runs the cleanup on a component
+  // that stays open, so mounting again reopens the state:
+  React.useEffect(() => {
+    const currentState = state.current
+    currentState.closed = false
+    wakeup(currentState, tag)
+    return () => {
+      currentState.closed = true
+      wakeup(currentState, tag)
+    }
+  }, [tag])
 
   // Check for differences:
   if (!matchDeps(deps, state.current.lastDeps)) state.current.dirty = true
@@ -73,8 +76,9 @@ function wakeup(state: State, tag?: string): void {
     state.lastCleanup = undefined
   }
 
-  // Run the effect again, if needed:
-  if (state.dirty) {
+  // Run the effect again, if needed. A run that was waiting when the component
+  // closed has nothing left to update:
+  if (state.dirty && !state.closed) {
     state.running = true
     // Leave the rendering thread before running the effect:
     Promise.resolve()
