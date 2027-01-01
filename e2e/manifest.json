@@ -2726,6 +2726,60 @@
       "minutes": 18,
       "spec": "wallets/manage/lifecycle",
       "file": "e2e/tests/wallets/manage/lifecycle.e2e.ts"
+    },
+    {
+      "id": "wallets/transactions/search#standingBitcoin",
+      "title": "A wallet's transactions are found by payee, note and category, and a search is kept on the whole list",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/TransactionListScene.tsx",
+        "src/components/scenes/WalletDetailsScene.tsx",
+        "src/components/themed/SearchFooter.tsx",
+        "src/components/themed/SimpleTextInput.tsx",
+        "src/components/themed/TransactionListRow.tsx",
+        "src/hooks/useTransactionList.ts",
+        "e2e/rigs/navigation.ts",
+        "e2e/rigs/txDetails.ts",
+        "e2e/rigs/txSearch.ts",
+        "e2e/rigs/walletMenu.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "spec": "wallets/transactions/search",
+      "file": "e2e/tests/wallets/transactions/search.e2e.ts"
     }
   ]
 }

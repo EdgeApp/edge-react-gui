@@ -45,7 +45,7 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
 | `stack/`                        | the control server, copied onto every stack                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 More of `rigs/`: `background` (a stay on the phone's home screen),
-`hiddenBalances` and `walletSort`.
+`hiddenBalances`, `walletSort` and `txSearch`.
 
 ## Writing a spec
 

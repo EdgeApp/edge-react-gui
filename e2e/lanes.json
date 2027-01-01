@@ -298,6 +298,14 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["wallets/list/find#searchSortOptions"]
+    },
+    {
+      "id": "LANE45",
+      "name": "wallets-txSearch",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["wallets/transactions/search#standingBitcoin"]
     }
   ]
 }
