@@ -120,6 +120,11 @@ check them, so a spec can be written before it has a lane.
 `select` prints each scenario a change touches with its lane, such as
 `platform/stack/servers#prices  platform-rates (LANE5)`, or `(no lane)`.
 
+One lane is expected to fail: `accounts-reminderCount` (LANE42), until
+https://github.com/EdgeApp/edge-react-gui/issues/6433 is fixed. Its scenario
+fails with "The app asks for the password when no reminder is due"; any other
+failure of it is news.
+
 `npm run -s e2e -- lane run <lane> --surface <s>` runs a lane, and
 `lanes run --lanes <lane>,… --surface <s>` several at once: see the runner
 README's [A lane](runner/README.md#a-lane).
