@@ -24,6 +24,7 @@ step fails and its text does not help, stop there. Nothing is lost by waiting.
 - [Repairs](#repairs): [an open payment](#an-open-payment),
   [a payment the chain dropped](#a-payment-the-chain-dropped),
   [a wallet that waits](#a-wallet-that-waits),
+  [a funding wallet that shows an old balance](#a-funding-wallet-that-shows-an-old-balance),
   [a wallet that will not load](#a-wallet-that-will-not-load),
   [money that comes late to a worn-out wallet](#money-that-comes-late-to-a-worn-out-wallet),
   [a recovered key's wallet that stays](#a-recovered-keys-wallet-that-stays),
@@ -819,7 +820,8 @@ start_job app.edge.fund-pool
 ## Update
 
 First wait until no test run uses the pool: `budget` shows no wallet with
-`"leased":true` and nothing in `unresolved`.
+`"leased":true` and nothing in `unresolved`, and an explorer shows the funding
+wallets' last payments in a block.
 
 1. Stop the service: `stop_job app.edge.fund-pool`. It lets a payment under way
    end, so this can take 6 minutes.
@@ -1046,8 +1048,10 @@ The wallet pays again a minute or so later. Never void the payment before its
 number is used, but on the XRP Ledger: the first request's address could be
 paid twice.
 
-**On every other chain** a dropped payment blocks nothing, and `settle` refuses
-it once it is saved. It stays in the ledger and counts. Make
+**On every other chain** a dropped payment blocks nothing, but on Litecoin,
+Dogecoin and Bitcoin it can
+[stop payments for a day](#a-funding-wallet-that-shows-an-old-balance). `settle`
+refuses it once it is saved. It stays in the ledger and counts. Make
 [the chain's check](#the-check-for-each-chain), and have the caller ask again
 with a **new** `requestId`. On Litecoin, Dogecoin and Bitcoin it must ask for
 **another amount** too, less by the chain's [least payment](#add-another-chain)
@@ -1055,8 +1059,11 @@ or by more. The same coins, address and amount give the same transaction, which
 belongs to the first request, and the answer is `blocked: payment amount` each
 time. If the wallet's balance stays too low, its
 coins are still marked as used. On Litecoin, Dogecoin and Bitcoin type
-`edge-cli --no-spawn resync-blockchain --wallet-id='<wallet id>'`. On Cardano,
-restart the engine, as in step 6 of [an open payment](#an-open-payment).
+`edge-cli --no-spawn resync-blockchain --wallet-id='<wallet id>'`, with the
+service stopped. It pays with those coins again a day after the first payment that
+was refused for them, as [here](#a-funding-wallet-that-shows-an-old-balance).
+On Cardano, restart the engine, as in step 6 of
+[an open payment](#an-open-payment).
 
 ### A wallet that waits
 
@@ -1083,6 +1090,70 @@ confirmed`, look for that payment in a block explorer. While the chain still
   one is still named after a restart of the engine, go to the next part.
 
 `503` with `busy` means that something else was first, and the caller asks again.
+
+### A funding wallet that shows an old balance
+
+On Litecoin, Dogecoin and Bitcoin the engine's servers tell it of new blocks and
+payments. When they stop, the wallet goes on showing what it had, and says that
+it is synced. It looks like this:
+
+- `budget` and `wallets` give a balance that is too low, though an explorer shows
+  the money at the wallet's address in a block;
+- `recover` answers `sent, not confirmed` for a one-run key, though an explorer
+  shows the payment in a block;
+- a payment is refused with `blocked: pool funds`, though the money is there.
+
+The money is not lost: only the view is old. **The service mends this by itself.**
+It looks every 5 minutes. When the wallet has read no new block, or does not show
+a payment home in one, for 30 minutes (2 hours on Bitcoin), it has the wallet read
+the chain again. Its log then says `The funding wallet on <chain> reads the chain
+again`, and why. It waits an hour before it does so once more, and twice as long
+each time that it did not help. It never does so while a payment out of the wallet
+is open.
+
+So first close [an open payment](#an-open-payment) if `budget` lists one, and wait
+40 minutes, or 2 hours and 10 minutes on Bitcoin. If the wallet still shows the old
+balance, or the log says that it read the chain again and that did not help, do it
+by hand. Only do this on Litecoin, Dogecoin and Bitcoin:
+
+1. Stop the service: `stop_job app.edge.fund-pool`. It lets a payment under way
+   end, so this can take 6 minutes.
+2. Have the wallet read the chain, with the chain's `fundingWalletId` from
+   `pool.json`:
+
+   ```sh
+   edge-cli --no-spawn resync-blockchain --wallet-id='<wallet id>'
+   ```
+
+3. Type `pool check` until it says that the chain's funding wallet is synced. That
+   takes some seconds, or some minutes when its history is long.
+4. Start the service: `start_job app.edge.fund-pool`
+
+While a wallet reads, `budget` has no balance for it, and payments wait or are
+refused with `wallets loading`.
+
+**When payments are refused** with `wallets loading` and the log says `it would
+spend the coins of` with an intent id: the wallet read the chain again, and its
+server does not know that earlier payment. Other nodes may still have it, so the
+service does not pay with the same coins for a day after the first refusal. That
+one day is for all earlier payments together. The wallet takes its largest coins
+first, so **this can stop all payments on the chain for that day**. Look for the
+earlier payment's `txid`, as in step 2 of [an open payment](#an-open-payment), in
+two explorers:
+
+- **One of them has it, in a block:** the wallet missed it. Do the four steps above.
+- **One of them has it, in no block:** wait. Payments go on when the wallet's server
+  has it too. If it is still in no block when the day ends, a new payment may spend
+  its coins, and then it never arrives.
+- **None has it:** wait for the day to end. Do not restart the service meanwhile,
+  since the day then begins anew. After it the service pays with those coins by
+  itself.
+
+Until other payments spend its coins, the earlier payment can still arrive. So
+whoever asked for it asks again **only after**
+[the chain's check](#the-check-for-each-chain) says that it can never land: an
+explorer shows another confirmed payment that spent the same coins. Else it could
+be paid twice.
 
 ### A wallet that will not load
 

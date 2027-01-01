@@ -384,6 +384,12 @@ export interface FakeWallet {
   detectedTokenIds: string[]
   /** The polls that do not run. */
   held: Set<PollKind>
+  /**
+   * Its servers tell it of no more payments, or of no more blocks either, as
+   * can happen to a UTXO plugin. It shows what it had and says that it is
+   * synced, until a resync.
+   */
+  frozen: 'no' | 'payments' | 'all'
   /** Balance polls still needed before it is synced. */
   slowPolls: number
   ratio: number
@@ -420,6 +426,20 @@ export const highFee = (fee: bigint): bigint => (fee * BigInt(7)) / BigInt(5)
 /** What XRP's plugin leaves behind. The fee comes out of the reserve. */
 const keptXrp = (fee: bigint, reserve: bigint): bigint =>
   reserve > fee ? reserve : fee
+
+/** A wallet's coins as the UTXO plugins pick them: confirmed, then largest. */
+function inOrder(
+  chain: FakeChain,
+  wallet: FakeWallet
+): Array<[id: string, value: bigint]> {
+  const waiting = new Set(
+    chain.txs.filter(({ height }) => height === 0).map(({ txid }) => txid)
+  )
+  const isWaiting = ([id]: [string, bigint]): boolean =>
+    waiting.has(id.split(':')[0])
+  const coins = [...wallet.coins].sort(([, a], [, b]) => Number(b - a))
+  return [...coins.filter(coin => !isWaiting(coin)), ...coins.filter(isWaiting)]
+}
 
 interface Handle {
   objectId: string
@@ -624,6 +644,7 @@ export class FakeEngine {
       enabledTokenIds: opts.enabledTokenIds ?? [],
       detectedTokenIds: [],
       held: new Set(),
+      frozen: 'no',
       slowPolls: 0,
       ratio: 0,
       balances: new Map(),
@@ -676,7 +697,10 @@ export class FakeEngine {
     if (chain.down || wallet.archived || !wallet.loaded) return () => {}
     const { pluginId, address } = wallet
     const does = (kind: PollKind): boolean =>
-      kinds.includes(kind) && !wallet.held.has(kind)
+      kinds.includes(kind) &&
+      !wallet.held.has(kind) &&
+      wallet.frozen !== 'all' &&
+      !(kind === 'balance' && wallet.frozen === 'payments')
     const number = chain.shownNumber(address)
     const { height } = chain
     const txs = chain.txs.filter(
@@ -899,6 +923,7 @@ export class FakeEngine {
       case 'resync': {
         const wallet = this.find(input.walletId)
         wallet.ratio = 0
+        wallet.frozen = 'no'
         wallet.balances = new Map()
         wallet.txs = []
         wallet.savedTxs = []
@@ -1331,7 +1356,7 @@ export class FakeEngine {
     const coins: string[] = []
     let picked = BigInt(0)
     let least = coin
-    for (const [id, value] of chain.hasCoins ? wallet.coins : []) {
+    for (const [id, value] of chain.hasCoins ? inOrder(chain, wallet) : []) {
       if (picked >= least) break
       if (wallet.usedCoins.has(id)) continue
       coins.push(id)

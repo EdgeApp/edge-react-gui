@@ -263,6 +263,9 @@ async function serve(config: PoolConfig, deps: CliDeps): Promise<number> {
     upkeep.start('The look at open payments', async () => {
       await spender.reconcile()
     })
+    upkeep.start('The look at the funding wallets', async () => {
+      await spender.refreshFunding()
+    })
     leases.start(upkeep)
     recoveries.start(upkeep)
     const { size } = ledger.state.open

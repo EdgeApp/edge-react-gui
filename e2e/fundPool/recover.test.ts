@@ -887,6 +887,7 @@ describe('a wallet’s key', () => {
     ])
     pool.fake.onCall = () => {}
     // The caller deletes the first file, and the chain drops its payment:
+    pool.refreshes = true
     chain.drop(chain.txs[0].txid)
     chain.stalled = false
     const [wallet] = imported(pool)
@@ -1890,6 +1891,7 @@ describe('the archive', () => {
     assert.equal(wallet.archived, false)
     const [{ txid }] = chain.txs
     // The chain drops the payment that the key was answered with:
+    pool.refreshes = true
     chain.drop(txid)
     chain.stalled = false
     // And one gets a token that the settings do not name, days later:
@@ -2269,6 +2271,8 @@ describe('the archive', () => {
         'litecoin',
         [50000, 500]
       ])
+      // Its payment is late too, while the nodes are down:
+      pool.refreshes = true
       const chain = pool.fake.chain('litecoin')
       pool.fake.next('broadcastTx', hang, hang)
       pool.startJobs()

@@ -19,6 +19,7 @@ import {
   type Clock,
   ENGINE_ROUTES,
   type EngineClient,
+  EngineLate,
   EngineRefused,
   type EngineTx,
   EngineUnavailable,
@@ -83,6 +84,22 @@ const QUIET_MS = 2 * MINUTES
 const RECENT_MS = 10 * MINUTES
 /** After this long no chain still takes a payment that it did not take. */
 const LANDS_MS = 14 * 24 * 60 * MINUTES
+/** After this long a payment home has its wallet read again no more. */
+const HOME_MS = 24 * 60 * MINUTES
+/**
+ * Between two resyncs of a funding wallet, also when the first one failed. A
+ * wallet whose reading stands still for so long is read again too. The time
+ * doubles while that does not help, so that a long history can be read.
+ */
+const REFRESH_MS = 60 * MINUTES
+const REFRESH_MOST_MS = 16 * REFRESH_MS
+/**
+ * How long no other payment may spend the coins of one that was sent, once the
+ * wallet has offered such coins. One that read the chain again does that when its
+ * server does not know the payment, and other nodes still may. One that is in no
+ * block after that day may be pushed out: then its money stays in the wallet.
+ */
+const COINS_MS = 24 * 60 * MINUTES
 /** A transaction's own date can be before its intent. */
 const EARLIER_MS = 180 * MINUTES
 
@@ -230,7 +247,8 @@ interface Order {
 
 /** A place in a funding wallet's queue. The first one has its turn. */
 interface Place {
-  order: Order
+  /** Left out where it pays nothing. */
+  order?: Order
   start: () => void
 }
 
@@ -284,6 +302,25 @@ interface View {
   kept: boolean
   /** No resync before this, when the last one failed. */
   resyncAt: number
+}
+
+/** How far a funding wallet had read, and since when it says so. */
+interface Look {
+  firstAt: number
+  height: number
+  heightAt: number
+  ratio: number
+  ratioAt: number
+  /** The late payments home that it showed in a block, or was read again for. */
+  done: ReadonlySet<string>
+}
+
+interface Refresh {
+  at: number
+  /** No other one for so long after it. */
+  waitMs: number
+  /** Whether the wallet has read a new block since. */
+  helped: boolean
 }
 
 /** Tokens as one text, whatever their order. */
@@ -345,6 +382,16 @@ export class Spender {
   private readonly addresses = new Map<string, Set<string>>()
   /** The intents whose turn is not over: the reconciler leaves them alone. */
   private readonly sending = new Set<string>()
+  /** When each funding wallet was last told to read the chain again. */
+  private readonly refreshes = new Map<string, Refresh>()
+  /** What each funding wallet showed at the last look at its view. */
+  private readonly looks = new Map<string, Look>()
+  /**
+   * When a payment was first refused for the coins of earlier ones, by the
+   * intent of each earlier one. A new service begins the wait anew, which only
+   * makes it longer.
+   */
+  private readonly offeredAt = new Map<string, number>()
   /** When a payment was last broadcast again, by its intent. */
   private readonly sentAgainAt = new Map<string, number>()
   private readonly waitingForEnd: Array<() => void> = []
@@ -480,13 +527,24 @@ export class Spender {
   // -------------------------------------------------------------------------
   // The queue
 
-  /**
-   * Waits for the funding wallet's queue and holds it for the whole turn. One
-   * that waited too long leaves with nothing sent.
-   */
   private async takeTurn(order: Order): Promise<Payment> {
+    return await this.inQueue(
+      order.chain.fundingWalletId,
+      async () => await this.turn(order),
+      order
+    )
+  }
+
+  /**
+   * Waits for the funding wallet's queue and holds it for the whole work. One
+   * that waited too long leaves with nothing done.
+   */
+  private async inQueue<T>(
+    fundingWalletId: string,
+    work: () => Promise<T>,
+    order?: Order
+  ): Promise<T> {
     const { clock, stopping } = this.parts
-    const { fundingWalletId } = order.chain
     const queue = this.queues.get(fundingWalletId) ?? []
     this.queues.set(fundingWalletId, queue)
     const place: Place = { order, start: () => {} }
@@ -516,7 +574,7 @@ export class Spender {
       }
     }
     try {
-      return await this.turn(order)
+      return await work()
     } finally {
       queue.shift()
       queue[0]?.start()
@@ -657,9 +715,9 @@ export class Spender {
         if (feeRate != null) return { nativeAmount, feeRate }
       }
       const coins =
-        order.privateKeys == null
-          ? null
-          : this.checkSweep(order, transaction.signedTx)
+        order.privateKeys != null || rules.isBitcoinLike === true
+          ? this.checkCoins(order, transaction.signedTx)
+          : null
       stopping.check()
       const amount = nativeAmount ?? sweptAmount(transaction, feeNative)
       const least =
@@ -700,14 +758,44 @@ export class Spender {
   }
 
   /**
-   * The coins that a new sweep spends. Refused while an earlier sweep of the
-   * key is open.
+   * The coins that a new payment spends. A sweep is refused while an earlier
+   * one of its key is open. A payment to somebody else is refused when it would
+   * push out an earlier one that the chain may still take.
+   * What goes home may do that, since the money stays the pool's.
    */
-  private checkSweep(order: Order, signedTx: string): string[] {
-    this.refuseHold(order.source)
+  private checkCoins(order: Order, signedTx: string): string[] {
     const coins = signedCoins(signedTx)
+    if (order.privateKeys != null) this.refuseHold(order.source)
     if (coins == null) {
-      throw new EngineUnavailable('The engine gave a sweep that cannot be read')
+      throw new EngineUnavailable(
+        'The engine gave a payment whose coins cannot be read'
+      )
+    }
+    if (order.address == null) return coins
+    const now = this.now()
+    const earlier = this.parts.ledger.state
+      .paymentsFrom(order.source)
+      .filter(payment => !payment.void && now - this.sentAt(payment) < LANDS_MS)
+    const shared = earlier.filter(
+      ({ line }) => line.coins?.some(coin => coins.includes(coin)) === true
+    )
+    if (shared.length === 0) return coins
+    // The wallet takes its largest coins first, so this one tells nothing of the
+    // others. Their days begin with it, and do not come one after another:
+    for (const { line } of earlier) {
+      if (!this.offeredAt.has(line.id)) this.offeredAt.set(line.id, now)
+    }
+    const id = shared
+      .map(({ line }) => line.id)
+      .find(id => now - (this.offeredAt.get(id) ?? now) < COINS_MS)
+    if (id != null) {
+      this.parts.log(
+        `A ${order.purpose} on ${order.chainName} was not sent: it would spend the coins of ${id}. The chain may have dropped ${id}`
+      )
+      throw new SpendRefused(
+        'wallets loading',
+        'The wallet offers the coins of an earlier payment'
+      )
     }
     return coins
   }
@@ -1242,6 +1330,170 @@ export class Spender {
   }
 
   // -------------------------------------------------------------------------
+  // The funding wallets' own views
+
+  /**
+   * Has a funding wallet read the chain again when its view is old. The plugins
+   * of Bitcoin's kind are told of blocks and payments by their servers. One that
+   * is told no more goes on showing what it had, and says that it is synced: a
+   * sweep that landed is waited for without end, and money that came home is not
+   * in the balance.
+   *
+   * The other plugins ask for all that again and again, and a resync takes away
+   * the number that some of them sign with. So those wallets are left alone.
+   */
+  async refreshFunding(): Promise<void> {
+    const { chains, log } = this.parts
+    await Promise.all(
+      [...chains].map(async ([chainName, chain]) => {
+        const { staleMs } = rulesOf(chain.pluginId)
+        if (staleMs == null) return
+        await this.refresh(chainName, chain.fundingWalletId, staleMs).catch(
+          (error: unknown) => {
+            log(
+              `The funding wallet on ${chainName} was not read again: ${wordsOf(
+                error
+              )}`
+            )
+          }
+        )
+      })
+    )
+  }
+
+  private async refresh(
+    chainName: string,
+    walletId: string,
+    staleMs: number
+  ): Promise<void> {
+    const { engine, log, stopping } = this.parts
+    const isSoon = (): boolean => {
+      const last = this.refreshes.get(walletId)
+      return last != null && this.now() - last.at < last.waitMs
+    }
+    const stale = await stopping.whileRunning(
+      async () => await this.whyStale(chainName, walletId, staleMs)
+    )
+    if (stale == null || isSoon()) return
+
+    // A resync forgets which coins are spent, until the wallet has read that.
+    // So none is made while a payment is signed, sent or saved, nor while one
+    // out of the wallet may be news to the nodes:
+    await this.inQueue(walletId, async () => {
+      if (isSoon() || !this.isQuiet(walletId)) return
+      stopping.check()
+      const before = this.refreshes.get(walletId)
+      const waitMs =
+        before == null || before.helped
+          ? REFRESH_MS
+          : Math.min(2 * before.waitMs, REFRESH_MOST_MS)
+      this.refreshes.set(walletId, { at: this.now(), waitMs, helped: false })
+      log(
+        `The funding wallet on ${chainName} reads the chain again: ${stale.why}`
+      )
+      const look = this.looks.get(walletId)
+      try {
+        await engine.resync(walletId)
+      } catch (error) {
+        if (!(error instanceof EngineLate)) throw error
+        log(
+          `The funding wallet on ${chainName} may read the chain again: ${wordsOf(
+            error
+          )}`
+        )
+      }
+      if (look != null) look.done = new Set([...look.done, ...stale.homeIds])
+    })
+  }
+
+  /** Why a funding wallet's view is old, if it is. Notes what it shows now. */
+  private async whyStale(
+    chainName: string,
+    walletId: string,
+    staleMs: number
+  ): Promise<{ why: string; homeIds: string[] } | undefined> {
+    const { engine } = this.parts
+    const { blockHeight: height, syncStatus } = await engine.wallet(walletId)
+    const ratio = syncStatus.totalRatio
+    const now = this.now()
+    const last = this.looks.get(walletId)
+    const look: Look = {
+      firstAt: last?.firstAt ?? now,
+      height,
+      heightAt: last?.height === height ? last.heightAt : now,
+      ratio,
+      ratioAt: last?.ratio === ratio ? last.ratioAt : now,
+      done: last?.done ?? new Set()
+    }
+    this.looks.set(walletId, look)
+
+    const { waitMs = REFRESH_MS } = this.refreshes.get(walletId) ?? {}
+    if (ratio !== 1) {
+      // A resync can fail half way, and leave the wallet's engine stopped:
+      return now - look.ratioAt < waitMs
+        ? undefined
+        : { why: 'its reading stands still', homeIds: [] }
+    }
+    if (last?.ratio === 1 && last.height !== height) {
+      const refresh = this.refreshes.get(walletId)
+      if (refresh != null) {
+        refresh.helped = true
+        refresh.waitMs = REFRESH_MS
+      }
+    }
+    // A height of 0 is not known:
+    if (height > 0 && now - look.heightAt >= staleMs) {
+      const since = new Date(look.heightAt).toISOString()
+      return { why: `it shows no new block since ${since}`, homeIds: [] }
+    }
+    if (now - look.firstAt < staleMs) return
+    const late = this.lateHome(chainName, staleMs)
+    const unlanded = await this.findUnlanded(
+      walletId,
+      late.filter(({ line }) => !look.done.has(line.id))
+    )
+    look.done = new Set(
+      late
+        .filter(payment => !unlanded.includes(payment))
+        .map(({ line }) => line.id)
+    )
+    if (unlanded.length === 0) return
+    const homeIds = unlanded.map(({ line }) => line.id)
+    return { why: `it shows no block for ${homeIds.join(', ')}`, homeIds }
+  }
+
+  /** The payments home on a chain that should be in a block by now. */
+  private lateHome(chainName: string, staleMs: number): IntentState[] {
+    return [...this.parts.ledger.state.intents.values()].filter(payment => {
+      const { chain, purpose } = payment.line
+      const age = this.now() - this.sentAt(payment)
+      return (
+        chain === chainName &&
+        (purpose === 'return' || purpose === 'recovery') &&
+        !payment.void &&
+        age >= staleMs &&
+        age < HOME_MS
+      )
+    })
+  }
+
+  /** Whether each payment out of a wallet is closed, and not just sent. */
+  private isQuiet(walletId: string): boolean {
+    return this.parts.ledger.state
+      .paymentsFrom(walletId)
+      .every(
+        payment =>
+          payment.void ||
+          (payment.saved && this.now() - this.sentAt(payment) >= QUIET_MS)
+      )
+  }
+
+  /** When a payment was last sent or, when that is not known, entered. */
+  private sentAt({ line, sentAt }: IntentState): number {
+    return this.sentAgainAt.get(line.id) ?? Date.parse(sentAt ?? line.at)
+  }
+
+  // -------------------------------------------------------------------------
   // A current view
 
   /**
@@ -1685,7 +1937,7 @@ export class Spender {
     return [...this.queues.values()].some(queue =>
       queue.some(
         ({ order }) =>
-          order.address != null &&
+          order?.address != null &&
           addresses?.has(sameAddress(order.address)) === true
       )
     )
@@ -1723,10 +1975,9 @@ export class Spender {
    */
   private async isSettled(walletId: string): Promise<boolean> {
     if (!this.isClosed(walletId)) return false
-    const recent = this.paymentsOf(walletId).filter(({ line, sentAt }) => {
-      const at = this.sentAgainAt.get(line.id) ?? Date.parse(sentAt ?? line.at)
-      return this.now() - at <= RECENT_MS
-    })
+    const recent = this.paymentsOf(walletId).filter(
+      payment => this.now() - this.sentAt(payment) <= RECENT_MS
+    )
     return (await this.findUnlanded(walletId, recent)).length === 0
   }
 

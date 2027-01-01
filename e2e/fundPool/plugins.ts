@@ -69,6 +69,11 @@ export interface PluginRules {
    */
   isBitcoinLike?: true
   /**
+   * For those: about the time of ten blocks, or more. A wallet that reads no new
+   * block for so long, or shows none for a payment, has an old view.
+   */
+  staleMs?: number
+  /**
    * It has a maximum of its own. For any other one core tries amounts, and
    * takes every error for too much, so its answer can be too low.
    */
@@ -141,6 +146,7 @@ const RULES: Record<string, PluginRules> = {
   // address is paid:
   bitcoin: {
     isBitcoinLike: true,
+    staleMs: 2 * HOURS,
     least: '546',
     dustRate: 3,
     neverLands: byCoins
@@ -165,9 +171,15 @@ const RULES: Record<string, PluginRules> = {
     isUnread: isLateSequence,
     neverLands: byNumber
   },
-  dogecoin: { isBitcoinLike: true, least: '1000000', neverLands: byCoins },
+  dogecoin: {
+    isBitcoinLike: true,
+    staleMs: 30 * MINUTES,
+    least: '1000000',
+    neverLands: byCoins
+  },
   litecoin: {
     isBitcoinLike: true,
+    staleMs: 30 * MINUTES,
     least: '5460',
     dustRate: 30,
     neverLands: byCoins

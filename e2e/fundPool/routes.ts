@@ -398,7 +398,14 @@ export function poolRoutes(parts: PoolParts): Routes {
           return
         }
         try {
-          for (const [currency, holding] of await holdingsOf(chain)) {
+          const holdings = await holdingsOf(chain)
+          // One that began to read again meanwhile shows too little:
+          const wallet = await engine.wallet(chain.fundingWalletId)
+          if (wallet.syncStatus.totalRatio !== 1) {
+            if (state === 'ready') state = 'loading'
+            return
+          }
+          for (const [currency, holding] of holdings) {
             known.set(currency, holding)
           }
         } catch (error) {
@@ -461,11 +468,16 @@ export function poolRoutes(parts: PoolParts): Routes {
         const isLoaded = all.currencyWallets.some(
           ({ walletId }) => walletId === fundingWalletId
         )
-        const synced = isSynced(all, fundingWalletId)
-        const [addresses, balances] = await Promise.all([
+        const wasSynced = isSynced(all, fundingWalletId)
+        const [addresses, read] = await Promise.all([
           isLoaded ? engine.addresses(fundingWalletId) : [],
-          synced ? engine.balances(fundingWalletId) : []
+          wasSynced ? engine.balances(fundingWalletId) : []
         ])
+        // One that began to read again meanwhile shows too little:
+        const synced =
+          wasSynced &&
+          (await engine.wallet(fundingWalletId)).syncStatus.totalRatio === 1
+        const balances = synced ? read : []
         return [...assets].map(([currency, { tokenId }]) => {
           const balance = balances.find(item => item.tokenId === tokenId)
           return {

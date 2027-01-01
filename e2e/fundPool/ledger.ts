@@ -159,8 +159,9 @@ const LINES = {
     /** The sequence or nonce it was signed with, where the chain has one. */
     signedWith: orNull(asNativeAmount),
     /**
-     * The coins a sweep spends, and null for any other payment. Of two sweeps
-     * that share one, only one can ever land.
+     * The coins it spends on Litecoin, Dogecoin and Bitcoin, and null on any
+     * other chain. Of two payments that share one, only one can ever land. An
+     * older entry has null where it is no sweep.
      */
     coins: orNull(asList(asText))
   }),

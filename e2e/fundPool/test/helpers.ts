@@ -18,7 +18,7 @@ import {
 import { Holdings } from '../holdings'
 import { Leases } from '../leases'
 import { initLedger, Ledger } from '../ledger'
-import { PLUGIN_IDS } from '../plugins'
+import { PLUGIN_IDS, rulesOf } from '../plugins'
 import { Prices } from '../prices'
 import { Recoveries } from '../recover'
 import { Requests } from '../requests'
@@ -166,6 +166,8 @@ export class Pool {
   recoveries!: Recoveries
   upkeep!: Upkeep
   readonly maxLeaseMinutes = 60
+  /** Whether the test expects a funding wallet to be read again. */
+  refreshes = false
   private callCount = 0
 
   constructor(start = NOON, plugins = PLUGIN_IDS) {
@@ -302,6 +304,9 @@ export class Pool {
     upkeep.start('Open payments', async () => {
       await spender.reconcile()
     })
+    upkeep.start('Funding wallets', async () => {
+      await spender.refreshFunding()
+    })
     leases.start(upkeep)
     recoveries.start(upkeep)
   }
@@ -320,7 +325,11 @@ export class Pool {
     this.ledger.close()
     await this.fake.stop()
     for (const { route, body } of this.fake.calls) {
-      if (route === 'resync' && String(body.walletId).endsWith('Funding')) {
+      if (route !== 'resync') continue
+      const id = String(body.walletId)
+      if (!id.endsWith('Funding')) continue
+      const { pluginId } = this.fake.wallet(id)
+      if (!this.refreshes || rulesOf(pluginId).isBitcoinLike !== true) {
         throw new Error('A funding wallet was resynced')
       }
     }

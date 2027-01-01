@@ -123,6 +123,9 @@ export class EngineUnavailable extends OwnError {
   }
 }
 
+/** It was asked, and did not answer in time. It may do the work all the same. */
+export class EngineLate extends EngineUnavailable {}
+
 /** The engine answered with an error of its own. */
 export class EngineRefused extends OwnError {
   readonly code = 'refused by the engine'
@@ -635,11 +638,10 @@ export class EngineClient {
         limit.signal
       ))
     } catch {
-      throw new EngineUnavailable(
-        limit.signal.aborted
-          ? `${route.path} passed its limit`
-          : `${route.path} could not be reached`
-      )
+      if (limit.signal.aborted) {
+        throw new EngineLate(`${route.path} passed its limit`)
+      }
+      throw new EngineUnavailable(`${route.path} could not be reached`)
     } finally {
       cancel()
     }
