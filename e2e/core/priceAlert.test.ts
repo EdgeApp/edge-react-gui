@@ -5,6 +5,7 @@ import {
   priceAlertHistory,
   priceAlertRate,
   priceChangeReport,
+  priceModalButtons,
   publishFailures,
   publishReport,
   type PushUnit,
@@ -293,5 +294,45 @@ describe('checkDelivered', () => {
     expect(failure.message).toBe(
       'Checkpoint push-real-shade: no\nthe publish log could not be read: control down'
     )
+  })
+})
+
+describe('priceModalButtons', () => {
+  const TABS = ['Home', 'Assets', 'Buy', 'Sell', 'Exchange']
+  const MESSAGE =
+    'Bitcoin (BTC) is up +6% to $10,600 in the last hour. Would you like to buy, sell, or exchange BTC?'
+
+  it('finds the three buttons after the message', () => {
+    expect(
+      priceModalButtons([
+        ...TABS,
+        'Price Notification',
+        MESSAGE,
+        'Buy',
+        'Sell',
+        'Exchange'
+      ])
+    ).toEqual(['Buy', 'Sell', 'Exchange'])
+  })
+
+  it('ignores the tab bar before the message', () => {
+    expect(priceModalButtons([...TABS, MESSAGE])).toEqual([])
+  })
+
+  it('leaves out a missing button, and a longer label that holds its name', () => {
+    expect(
+      priceModalButtons([...TABS, MESSAGE, 'Buy', 'Sell Crypto', 'Exchange'])
+    ).toEqual(['Buy', 'Exchange'])
+  })
+
+  it('answers none without the message', () => {
+    expect(priceModalButtons(TABS)).toEqual([])
+  })
+
+  it('reads a label listed twice once', () => {
+    // As Android lists a button and the text inside it:
+    expect(
+      priceModalButtons([MESSAGE, 'Buy', 'Buy', 'Sell', 'Exchange', 'Exchange'])
+    ).toEqual(['Buy', 'Sell', 'Exchange'])
   })
 })

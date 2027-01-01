@@ -165,12 +165,26 @@ chown ${SERVICE_USER}: ${commitFile(name)}`
 }
 
 /**
- * What the builder runs just before its snapshot: the uploaded sources and
- * the script go. Mason gives each machine made from the snapshot its own
- * host key and authorized key at first boot. It is part of the image's
- * name, so an image built before it changed is never reused.
+ * What the builder runs just before its snapshot. The uploaded sources and
+ * the script go. Then the firewall is set up anew, since a snapshot keeps it:
+ * the builder's admits SSH only from the address Mason's master had that day,
+ * and once that changes, Mason can log in to no machine made from the image.
+ * This one admits SSH from anywhere and nothing else, so a new machine is
+ * never without a firewall, and its init script (`initScriptOf`) narrows SSH
+ * to the master's address of the day.
+ *
+ * Mason gives each machine made from the snapshot its own host key and
+ * authorized key at first boot. The cleanup is part of the image's name, so
+ * an image built before it changed is never reused.
  */
-export const BUILDER_CLEANUP = `rm -rf ${UPLOAD_DIR} /root/e2e-image.sh /root/e2e-image.log`
+export const BUILDER_CLEANUP = [
+  `rm -rf ${UPLOAD_DIR} /root/e2e-image.sh /root/e2e-image.log`,
+  'ufw --force reset',
+  'ufw default deny incoming',
+  'ufw default allow outgoing',
+  'ufw allow 22/tcp',
+  'ufw --force enable'
+].join(' && ')
 
 /** The place of the pool's address pairs, `<region>-<account>`, which an image's name carries. */
 export function placeOf(pairs: AddressPair[]): {

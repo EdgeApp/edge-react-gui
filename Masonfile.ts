@@ -101,7 +101,8 @@ import { basename, join } from 'node:path'
 // ad hoc signed iOS device build and a signed release APK, each with the
 // Maestro flag, ENABLE_E2E_STACKS and the e2e/fixtures/stack/apiKeys.json app
 // key in place of the project's edgeKey.json, published as variant e2e. No
-// other build sets the flag or carries that key.
+// other build sets the flag or carries that key. It sends no analytics to
+// PostHog and no reports to Sentry (turnReportsOff).
 //
 // An e2e run builds the develop app, app.edge.develop, on any branch but a
 // store branch or coinhub: the develop profile's configs, deploy patches
@@ -705,6 +706,10 @@ async function prepare(
       async () =>
         await setConfigFlags(ctx.workspace, { ENABLE_E2E_STACKS: true })
     )
+    await ctx.log.section(
+      'E2E reports off',
+      async () => await turnReportsOff(ctx.workspace)
+    )
     // Read and checked once, in its own section, so a refusal is logged
     // there. The key is named by a digest, never its values:
     const key = await ctx.log.section(
@@ -1015,16 +1020,42 @@ export async function setConfigFlags(
   root: string,
   flags: Record<string, boolean>
 ): Promise<void> {
-  const file = join(root, 'config.json')
+  await mergeJson(root, 'config.json', flags)
+}
+
+/**
+ * Keeps an e2e build's analytics and crash reports out of Edge's own PostHog
+ * and Sentry projects, where they would count as users'. The app starts
+ * PostHog only with a host and a key (src/util/tracking.ts). Its native code
+ * leaves Sentry off while the DSN still is its own placeholder, which
+ * scripts/patchFiles.ts writes there from keys.json, and its JavaScript then
+ * has no DSN to send to (src/app.ts). The other Sentry values stay, since the
+ * native builds read them.
+ */
+export async function turnReportsOff(root: string): Promise<void> {
+  await mergeJson(root, 'config.json', { POSTHOG_API_HOST: '' })
+  await mergeJson(root, 'keys.json', {
+    POSTHOG_API_KEY: '',
+    SENTRY_DSN_URL: 'SENTRY_DSN_URL'
+  })
+}
+
+/** Sets top-level values in one of the checkout's JSON files, keeping the rest. */
+async function mergeJson(
+  root: string,
+  name: string,
+  values: Record<string, boolean | string>
+): Promise<void> {
+  const file = join(root, name)
   const text = await readFile(file, 'utf8')
-  let config
+  let json
   try {
-    config = JSON.parse(text)
+    json = JSON.parse(text)
   } catch {
     // JSON.parse's own message quotes the text around the error:
-    throw new Error('config.json is not valid JSON')
+    throw new Error(`${name} is not valid JSON`)
   }
-  await writeFile(file, JSON.stringify({ ...config, ...flags }, null, 2))
+  await writeFile(file, JSON.stringify({ ...json, ...values }, null, 2))
 }
 
 interface ApiKeyPair {

@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
 import {
+  cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
+  realpathSync,
   statSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,8 +19,10 @@ import {
   cacheOf,
   type CliDeps,
   contextOf,
+  lanesDepsOf,
   main,
   NO_CHECKOUT,
+  parallelOf,
   parseArgs,
   pushOf,
   runDepsOf,
@@ -27,6 +34,7 @@ import {
 import type { BuildAnswer } from './compositions/build/compose'
 import { defaultConfig, loadConfig } from './config'
 import type { PushMode } from './harness'
+import { CHECKOUT } from './load'
 import { machinesClient } from './machines'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
@@ -112,6 +120,10 @@ interface Harness {
     env: Record<string, string>,
     homeDir?: string
   ) => Promise<unknown>
+  /** What a test gives the world commands in place of the real thing. */
+  world: NonNullable<CliDeps['world']>
+  /** What the stack commands are wired to, on the first work key. */
+  deps: () => CliDeps
 }
 
 async function harness(): Promise<Harness> {
@@ -169,6 +181,7 @@ async function harness(): Promise<Harness> {
     lookup: lookupIn(mason),
     acmeFor: acme.acmeFor
   })
+  const world: Harness['world'] = {}
   const run = async (
     args: string[],
     env: Record<string, string> = MASON_ENV,
@@ -182,6 +195,7 @@ async function harness(): Promise<Harness> {
       openMaster: mason.open,
       s3For: () => s3,
       context: contextFor(env.MASON_API_KEY ?? ''),
+      world,
       masonBin: async () => FAKE_MASON_BIN,
       interactive: async (file, runArgs, runEnv) => {
         interactive.push({ file, args: runArgs, key: runEnv.MASON_API_KEY })
@@ -246,7 +260,12 @@ async function harness(): Promise<Harness> {
     mason,
     s3,
     interactive,
-    readStackAs
+    readStackAs,
+    world,
+    deps: () => ({
+      openMaster: mason.open,
+      context: contextFor(TEST_WORK_KEY)
+    })
   }
 }
 
@@ -578,6 +597,21 @@ describe('the e2e CLI', () => {
     assert.equal(await run(['stack', 'down', UP_ID]), 0)
   })
 
+  it("gives a run's stack the minutes asked for, else the settings' day, and answers when it ends", async () => {
+    const minutesUp = async (ttlMinutes?: number): Promise<number> => {
+      const { gui, mason, stackUpAs } = await harness()
+      const up = await stackUpAs(gui.path, undefined, undefined, { ttlMinutes })
+      const machine = mason.machines.find(({ labels }) =>
+        labels.includes(up.id)
+      )
+      assert.ok(machine != null)
+      assert.equal(up.expiresAt, new Date(machine.expiresAt).toISOString())
+      return (machine.expiresAt - machine.createdAt) / 60_000
+    }
+    assert.equal(await minutesUp(120), 120)
+    assert.equal(await minutesUp(), 1440)
+  })
+
   it('reads --push: capture by default, or deliver', () => {
     assert.equal(pushOf(undefined), 'capture')
     assert.equal(pushOf('capture'), 'capture')
@@ -897,6 +931,81 @@ describe('the e2e CLI', () => {
     )
   })
 
+  it('checks whether a stack reaches the CAPTCHA providers, by id and by handle file', async () => {
+    const { gui, run, lines, relay, home, mason } = await harness()
+    assert.equal(await run(['stack', 'up', '--api-keys', gui.apiKeysPath]), 0)
+    const handle = join(home, '.cache', 'edge-e2e', 'stacks', `${UP_ID}.json`)
+    const answer = (prosopo: string): void => {
+      relay.sshAnswers = [
+        {
+          match: 'siteverify',
+          result: {
+            stdout: `api.hcaptcha.com 200 0\napi.prosopo.io ${prosopo}\nwww.google.com 200 0\n`
+          }
+        }
+      ]
+    }
+    const check = async (
+      ref: string,
+      env?: Record<string, string>
+    ): Promise<number> => {
+      lines.length = 0
+      return await run(['stack', 'check', 'egress', '--stack', ref], env)
+    }
+    answer('400 0')
+    for (const ref of [UP_ID, handle]) {
+      assert.equal(await check(ref), 0)
+      assert.deepEqual(lines, [
+        'api.hcaptcha.com: answered 200',
+        'api.prosopo.io: answered 400',
+        'www.google.com: answered 200'
+      ])
+      const [last] = relay.calls.slice(-1)
+      assert.equal(last.machine, mason.machines[0].id)
+    }
+    answer('000 28')
+    assert.equal(await check(handle), 2)
+    assert.deepEqual(lines, [
+      'api.hcaptcha.com: answered 200',
+      'api.prosopo.io: no answer (curl exit 28)',
+      'www.google.com: answered 200',
+      'blocked: the stack cannot reach api.prosopo.io'
+    ])
+    // A relay that fails says nothing of the providers:
+    relay.sshAnswers = [{ match: 'siteverify', result: { code: 255 } }]
+    assert.equal(await check(UP_ID), 3)
+    assert.match(lines[0], /^harness-error: the egress check did not run/)
+
+    // The refusals:
+    assert.equal(await check(handle, { ...MASON_ENV, MASON_API_KEY: KEY_B }), 2)
+    assert.match(lines[0], /^blocked: no stack .* among the machines/)
+    const bare = join(home, 'bare.json')
+    writeFileSync(bare, '{"name":"p01"}')
+    assert.equal(await check(bare), 2)
+    assert.equal(lines[0], `blocked: ${bare} names no stack id`)
+    writeFileSync(bare, '{')
+    assert.equal(await check(bare), 2)
+    assert.equal(lines[0], `blocked: ${bare} is not a JSON handle file`)
+    const missing = join(home, 'missing.json')
+    assert.equal(await check(missing), 2)
+    assert.equal(
+      lines[0],
+      `blocked: --stack takes a stack id or a handle file, not ${missing}`
+    )
+    assert.equal(await run(['stack', 'check', 'egress']), 2)
+    assert.match(
+      lines[lines.length - 1],
+      /^blocked: stack check egress needs --stack/
+    )
+    for (const words of [[], ['ingress'], ['egress', 'x']]) {
+      assert.equal(await run(['stack', 'check', ...words, '--stack', UP_ID]), 2)
+      assert.match(
+        lines[lines.length - 1],
+        /^blocked: stack check takes egress/
+      )
+    }
+  })
+
   it('hands the stack commands a module cache, and refuses the bucket to a command that did not fetch it', () => {
     const config = defaultConfig({ HOME: tmpdir() })
     const print = (): void => undefined
@@ -931,8 +1040,257 @@ describe('the e2e CLI', () => {
     assert.equal(await run(['stack', 'image', 'x']), 2)
     assert.equal(await run(['stack', 'nope']), 2)
     assert.equal(await run(['other']), 2)
+    for (const args of [
+      ['lane'],
+      ['lane', 'run'],
+      ['lane', 'run', 'a', 'b', '--surface', 'ios-app'],
+      ['lane', 'stop', 'a', '--surface', 'ios-app']
+    ]) {
+      assert.equal(await run(args), 2)
+      assert.match(lines[lines.length - 1], /^blocked: usage: e2e run/)
+    }
+    assert.equal(await run(['lane', 'run', 'a']), 2)
+    assert.match(lines[lines.length - 1], /^blocked: lane run needs --surface/)
+    assert.equal(await run(['lane', 'run', 'a', '--with', 'b=c']), 2)
+    assert.match(lines[lines.length - 1], /unknown flag --with/)
+    const lanes = ['--lanes', 'a,b', '--surface', 'ios-app']
+    for (const args of [
+      ['lanes'],
+      ['lanes', 'stop', ...lanes],
+      ['lanes', 'run', 'a', ...lanes]
+    ]) {
+      assert.equal(await run(args), 2)
+      assert.match(lines[lines.length - 1], /^blocked: usage: e2e run/)
+    }
+    for (const args of [lanes.slice(0, 2), lanes.slice(2)]) {
+      assert.equal(await run(['lanes', 'run', ...args]), 2)
+      assert.match(
+        lines[lines.length - 1],
+        /^blocked: lanes run needs --lanes and --surface/
+      )
+    }
+    assert.equal(await run(['lanes', 'run', ...lanes, '--parallel', '0']), 2)
+    assert.match(lines[lines.length - 1], /--parallel takes a whole number/)
     assert.equal(await run(['stack', 'up', '--bogus', 'x']), 2)
     assert.match(lines[lines.length - 1], /unknown flag --bogus/)
+  })
+})
+
+describe('world capture and verify', () => {
+  const PASSWORD = 'a-captured-password'
+
+  it('refuses a command line that is not whole, before any request', async () => {
+    const { run, lines, mason } = await harness()
+    const cases: Array<[string[], RegExp]> = [
+      [['capture'], /world capture needs a world and --stack/],
+      [['capture', 'secret-x'], /world capture needs a world and --stack/],
+      [['capture', 'secret-x', '--stack', 's'], /needs --accounts/],
+      [
+        ['capture', 'secret-x', '--stack', 's', '--accounts', 'a.json'],
+        /needs --secret/
+      ],
+      [['verify', 'secret-x'], /world verify needs a world and --stack/],
+      [['verify', 'hello', '--stack', 's'], /hello is a public world: npm run/],
+      [['build', 'secret-x', '--stack', 's'], /^blocked: usage/],
+      [['verify', 'secret-x', 'y', '--stack', 's'], /^blocked: usage/],
+      [['capture', 'secret-x', '--bogus', 's'], /unknown flag --bogus/],
+      // A capture's flags on a verify, which would be of another world:
+      [
+        ['verify', 'secret-x', '--stack', 's', '--as', 'secret-y'],
+        /unknown flag --as/
+      ],
+      [
+        ['verify', 'secret-x', '--stack', 's', '--accounts', 'a.json'],
+        /unknown flag --accounts/
+      ],
+      [
+        ['verify', 'secret-x', '--stack', 's', '--secret'],
+        /unknown flag --secret/
+      ],
+      // The harness pair is the stack's own, from its handle:
+      [
+        ['verify', 'secret-x', '--stack', 's', '--api-keys', 'k.json'],
+        /unknown flag --api-keys/
+      ]
+    ]
+    for (const [args, pattern] of cases) {
+      assert.equal(await run(['world', ...args]), 2, args.join(' '))
+      assert.match(lines[lines.length - 1], pattern)
+    }
+    assert.deepEqual(mason.requests, [])
+  })
+
+  it('captures from a running stack and verifies what it pinned', async () => {
+    const h = await harness()
+    const { gui, home, lines, run, s3, world } = h
+    assert.equal(await run(['stack', 'up', '--api-keys', gui.apiKeysPath]), 0)
+    const name = 'secret-cli'
+    const dir = join(gui.path, 'e2e', 'fixtures', 'worlds', name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'world.ts'),
+      `export const world = { accounts: [
+        { role: 'user', ipValidation: 'bypass', wallets: [] }
+      ] }`
+    )
+    const accounts = join(home, 'accounts.json')
+    const row = { role: 'user', username: 'a captured one', password: PASSWORD }
+    writeFileSync(accounts, JSON.stringify({ accounts: [row] }), {
+      mode: 0o600
+    })
+    const account = {
+      rootLoginId: '1',
+      allKeys: [],
+      currencyWallets: {},
+      currencyWalletErrors: {},
+      sync: async () => {},
+      waitForAllWallets: async () => {},
+      logout: async () => {}
+    }
+    const hosts: unknown[] = []
+    const keys: unknown[] = []
+    const login: { error?: Error } = {}
+    world.openContext = async options => {
+      hosts.push(options.hosts.login)
+      keys.push(options.key)
+      return {
+        loginWithPassword: async () => {
+          if (login.error != null) throw login.error
+          return account
+        },
+        close: async () => {}
+      } as any
+    }
+    const restored: string[] = []
+    world.control = () => ({
+      captureWorld: async () => ({
+        couch: {
+          'login-logins': [{ _id: 'AA==', _rev: '1-a' }],
+          'login-key-boxes': [],
+          sync_store: []
+        }
+      }),
+      restoreWorld: async restoredName => {
+        restored.push(restoredName)
+        return {} as any
+      }
+    })
+    const flags = ['--stack', UP_ID]
+    const capture = ['world', 'capture', name, '--secret', ...flags]
+    // A relative path starts where the command was typed:
+    const code = await run([...capture, '--accounts', 'accounts.json'], {
+      ...MASON_ENV,
+      INIT_CWD: home
+    })
+    assert.equal(code, 0, lines.join('\n'))
+    const blobs = s3.puts.filter(put => put.name.includes(`/worlds/${name}/`))
+    assert.equal(blobs.length, 1)
+    assert.equal(blobs[0].acl, 'private')
+    assert.ok(existsSync(join(dir, 'pin.sha256')))
+    assert.equal(await run(['world', 'verify', name, ...flags]), 0)
+    assert.deepEqual(restored, [name])
+    assert.equal(lines[lines.length - 1], `world ${name}: verified`)
+    assert.equal(new Set(hosts).size, 1)
+    // Every sign-in used the stack's own harness pair, from its handle:
+    const record = JSON.parse(
+      readFileSync(
+        join(home, '.cache', 'edge-e2e', 'stacks', `${UP_ID}.json`),
+        'utf8'
+      )
+    )
+    assert.ok(keys.length > 0)
+    for (const key of keys) assert.deepEqual(key, record.apiKeys.harness)
+
+    // Each path starts there, and `--as` pins the other world alone:
+    const pin = readFileSync(join(dir, 'pin.sha256'), 'utf8')
+    const handle = join(
+      ...[home, '.cache', 'edge-e2e', 'stacks', `${UP_ID}.json`]
+    )
+    cpSync(handle, join(home, 'handle.json'))
+    const typed = { ...MASON_ENV, INIT_CWD: home }
+    const files = ['--stack', './handle.json']
+    assert.equal(
+      await run(
+        [
+          ...['world', 'capture', name, '--secret', '--as', 'secret-other'],
+          ...[...files, '--accounts', 'accounts.json']
+        ],
+        typed
+      ),
+      0,
+      lines.join('\n')
+    )
+    assert.equal(readFileSync(join(dir, 'pin.sha256'), 'utf8'), pin)
+    const other = join(dir, '..', 'secret-other', 'pin.sha256')
+    assert.notEqual(readFileSync(other, 'utf8'), pin)
+    assert.equal(
+      await run(['world', 'verify', 'secret-other', ...files], typed),
+      0
+    )
+
+    // A failed login is exit 1, and hides what core quotes:
+    login.error = new Error(`no login with ${PASSWORD}`)
+    assert.equal(await run(['world', 'verify', name, ...flags]), 1)
+    assert.ok(lines.some(line => /^problem: .*<hidden>/.test(line)))
+    assert.ok(lines.every(line => !line.includes(PASSWORD)))
+  })
+})
+
+describe('lanes run', () => {
+  it('makes the stack image once, and runs each lane as a command line of its own', async () => {
+    const { run, lines, mason, deps } = await harness()
+    const checkout = mkdtempSync(join(tmpdir(), 'edge-e2e-lanes-cli-'))
+    mkdirSync(join(checkout, 'e2e'))
+    // Stands in for e2e/cli.ts, saying what it was given:
+    writeFileSync(
+      join(checkout, 'e2e', 'cli.ts'),
+      `console.log(JSON.stringify([process.argv.slice(2), process.env.MASON_URL, process.env.MASON_CONFIG, process.cwd()])); process.exitCode = 4`
+    )
+    symlinkSync(join(CHECKOUT, 'node_modules'), join(checkout, 'node_modules'))
+    const name = mason.snapshots[0].name
+    mason.snapshots.splice(0)
+    const MASON_CONFIG = join(checkout, 'mine.json')
+    const env = { ...process.env, ...MASON_ENV, MASON_CONFIG }
+    const wired = { ...deps(), checkout }
+    const made = lanesDepsOf(
+      testConfig(),
+      wiringOf(env, wired),
+      wired,
+      line => lines.push(line),
+      env
+    )
+    assert.equal(await made.stackImage(), name)
+    assert.equal(mason.machines.length, 1)
+    // As while this process has a Mason client open, whose home is its own:
+    env.MASON_CONFIG = join(checkout, 'mason-home', 'config.json')
+    const said: string[] = []
+    const args = ['lane', 'run', 'a', '--surface', 'ios-app']
+    const stop = new AbortController()
+    const line = (text: string): number => said.push(text)
+    assert.equal(await made.laneProcess(args, line, stop.signal), 4)
+    assert.deepEqual(
+      said.map(text => JSON.parse(text)),
+      [[args, TEST_MASON_URL, MASON_CONFIG, realpathSync(checkout)]]
+    )
+    // One still running when the lanes are interrupted is ended:
+    writeFileSync(
+      join(checkout, 'e2e', 'cli.ts'),
+      `setInterval(() => {}, 1000); console.log('up')`
+    )
+    const onUp = (text: string): void => {
+      said.push(text)
+      stop.abort()
+    }
+    assert.equal(await made.laneProcess(args, onUp, stop.signal), 1)
+    assert.deepEqual(said.slice(1), ['up', 'killed by SIGTERM'])
+
+    // Through main, a lane the checkout lacks starts none:
+    assert.equal(
+      await run(['lanes', 'run', '--lanes', 'a,b', '--surface', 'ios-app']),
+      2
+    )
+    assert.equal(lines[lines.length - 1], 'lanes: blocked')
+    assert.ok(lines.some(line => line.includes('lanes.json has no lane b')))
   })
 })
 
@@ -967,6 +1325,17 @@ describe('argument parsing', () => {
         name: 'Blocked',
         message: '--dry-run takes no value, or =true or =false'
       })
+  })
+
+  it('reads --parallel: a whole number of lanes, 1 or more', () => {
+    assert.equal(parallelOf(undefined), undefined)
+    assert.equal(parallelOf('1'), 1)
+    assert.equal(parallelOf('12'), 12)
+    for (const bad of ['0', '-1', '1.5', 'two', ''])
+      assert.throws(
+        () => parallelOf(bad),
+        /--parallel takes a whole number of lanes, 1 or more/
+      )
   })
 
   it('maps server modules to servers', () => {

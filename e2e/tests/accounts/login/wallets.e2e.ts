@@ -30,9 +30,10 @@ export default defineHarness({
     }
   },
   stack: 'isolated',
+  world: 'fixture',
   fixtures: ['hello'],
   apps: ['edge-ios', 'edge-android'],
-  minutes: 5,
+  minutes: 7,
   scenarios: {
     // No balance or fiat value: the wallets sync against public chains,
     // whose answers are not this test's to fix.

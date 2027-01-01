@@ -1,39 +1,48 @@
-// The checkout's own CLI for a scenario's `ctx.cli`, never one installed
-// elsewhere:
+// The checkout's own CLI for a scenario's `ctx.cli`, and for the check after a
+// lane on a secret world (secretWorlds.ts), never one installed elsewhere:
 //
 //   - `buildEdgeCli` runs the checkout's `npm run build:cli` once, before the
 //     run procures anything, holding the checkout's `lib/` lock so two runs
 //     from one checkout never build at once, and keeps a copy of the two
 //     bundles it wrote, so a later run's build cannot rewrite them under this
 //     run's calls;
-//   - `open` gives one scenario a session on its stack: the bundle's copy in
-//     a private directory under the checkout's `lib/`, so its bare requires
-//     resolve from the checkout's `node_modules` and never walk up through a
-//     shared directory such as `/tmp`, whose `node_modules` any local user
-//     could plant; and a private home under `/tmp` (the engine's socket
-//     lives under it, and macOS caps a socket's path at 104 bytes, which the
-//     per-user temporary directory's long path can exceed), holding a data
-//     directory, the stack's own `cli` pair (from its handle) as
-//     `keys.json` and as `.edge-cli/stacks/<name>.json`, the file
-//     `--stack` takes a stack's pairs from, and a `config.json` of the checkout's own
+//   - `open` gives one scenario, or one check, a session on its stack: the
+//     bundle's copy in a private directory under the checkout's `lib/`, so its
+//     bare requires resolve from the checkout's `node_modules` and never walk
+//     up through a shared directory such as `/tmp`, whose `node_modules` any
+//     local user could plant; and a private home under `/tmp` (the engine's
+//     socket lives under it, and macOS caps a socket's path at 104 bytes, which
+//     the per-user temporary directory's long path can exceed), holding a data
+//     directory, the stack's own `cli` pair (from its handle) as `keys.json`
+//     and as `.edge-cli/stacks/<name>.json`, the file `--stack` takes a
+//     stack's pairs from, and a `config.json` of the checkout's own
 //     `corePlugins`, `swapPlugins` and `BETA_FEATURES`. A stack's info server
-//     gives every key an empty layer, so that file is what turns on the
-//     plugins that need keys, as the app's does. Each call is
+//     gives every key an empty layer, so that file is what turns on the plugins
+//     that need keys, as the app's does. Each call is
 //     `node <lib>/e2e-cli-…/edgeCli.js --stack <name> -d <data>
 //     --timeout=270 …`, run one at a time, with no other variable of the
 //     runner's than PATH, so the work and tester keys never reach it. Each
 //     is written to `<runDir>/cli.log` (mode 0600) through `hide`, with each
 //     sessionId's token, each key field and each value of 8 or more
 //     characters the call passed hidden too (a PIN, shorter, only as a
-//     `pin` field);
+//     `pin` field). With `answers: false`, or from `withholdAnswers()` on,
+//     it holds each command and exit code and nothing of what was answered,
+//     the value of each flag that names a transaction or an address
+//     (`WITHHELD_FLAGS`: `--txid`, `--search-string`, `--address`, …) is
+//     written as `<withheld>`, and no engine log is kept at close.
+//     A key the CLI answers is hidden from then on in all the runner writes;
 //   - `close` stops the session's engines, waits for them to be gone (ending
 //     by pid any still there that `ps` shows running this session's engine
 //     bundle; one `ps` cannot describe is waited for, never signalled),
 //     keeps their logs in the run directory and, whatever failed before,
 //     removes the home and the bundle's copy;
-//   - a run killed before its sessions close (Ctrl-C, SIGKILL) leaves them
-//     behind, engine and all: each home records the run that opened it, and
-//     the next `buildEdgeCli` reaps the sessions whose run is gone.
+//   - `abort` does the least of that at once: it kills the session's engines
+//     and calls and removes both. The check calls it when a signal ends its
+//     process, and the lane when a check it cut off does not end;
+//   - a run killed before its sessions close leaves them behind, engine and
+//     all: a scenario's after Ctrl-C, and either's after a SIGKILL. Each home
+//     records the run that opened it, and the next `buildEdgeCli` reaps the
+//     sessions whose run is gone.
 
 import { execFileSync } from 'node:child_process'
 import {
@@ -58,7 +67,8 @@ import { SHUTDOWN_WAIT_MS } from '../../src/cli/engine/shutdownTiming'
 import { isStackName } from '../../src/cli/engine/stackName'
 import type { ApiKeyPair } from '../../src/util/apiKeyPair'
 import { errorMessage } from '../../src/util/errorMessage'
-import type { CliRunner } from '../core/cliCalls'
+import { type CliRunner, parseCliJson } from '../core/cliCalls'
+import { cliErrorCode } from '../rigs/edgeCli'
 import {
   type LockProcess,
   pidAlive,
@@ -96,6 +106,8 @@ const REAP_STOP_MS = 30_000
 export const ENGINE_GONE_MS = SHUTDOWN_WAIT_MS + 10_000
 /** How often a stopped engine is looked for. */
 const ENGINE_POLL_MS = 250
+/** How long `abort` waits for the processes it killed to be gone. */
+const ABORT_MS = 3000
 
 /** The file in a session's home naming the run that opened it. */
 const OWNER_FILE = 'e2e-owner.json'
@@ -108,17 +120,67 @@ const BUNDLE_FILES = ['edgeCli.js', 'edgeEngine.js']
 /** The plugin settings the CLI's `config.json` holds. */
 export type CliAppConfig = ReturnType<typeof asAppConfigFile>
 
-/** A scenario's CLI session: the harness's `CliRunner`, and its close. */
+/** A scenario's or a check's CLI session: the harness's `CliRunner`, and its close. */
 export interface CliSession extends CliRunner {
   close: () => Promise<void>
+  /**
+   * Ends the session before it answers, for a process a signal is ending or
+   * a check that does not end: kills each engine and call of its bundle's
+   * copy that `ps` shows, and removes the home and the copy. Nothing is
+   * logged out or kept. When one may still run, the home stays for a later
+   * run to reap. It blocks the whole process for at most `ABORT_MS`.
+   */
+  abort: () => void
+  /**
+   * From now on writes each call's command and exit code to `cli.log`, never
+   * its answer, with the value of each flag in `WITHHELD_FLAGS` (a txid, an
+   * address) as `<withheld>`, and keeps no engine log at close: what the
+   * session reads next holds what nothing remembers to hide. It cannot be
+   * turned back on.
+   */
+  withholdAnswers: () => void
+}
+
+export interface SessionOptions {
+  stackName: string
+  /** Where `cli.log` goes, and the engine's logs. */
+  runDir: string
+  key: ApiKeyPair
+  /**
+   * False for a session whose answers may not be written down, since they
+   * hold what nothing remembers to hide, such as the other side's address in
+   * a transaction. True by default.
+   */
+  answers?: boolean
 }
 
 export interface EdgeCli {
-  open: (options: {
-    stackName: string
-    runDir: string
-    key: ApiKeyPair
-  }) => CliSession
+  open: (options: SessionOptions) => CliSession
+}
+
+/**
+ * Runs one CLI call that must succeed, and answers its JSON, or nothing when
+ * it printed none. An error names the command and the CLI's error code, and
+ * never quotes what the CLI said.
+ */
+export async function cliStep(
+  cli: CliRunner,
+  args: string[],
+  env: Record<string, string> = {}
+): Promise<Record<string, unknown>> {
+  const [command] = args
+  const answer = await cli.run(args, env).catch((error: unknown) => {
+    throw new HarnessFault(`${command} did not run: ${errorMessage(error)}`)
+  })
+  if (answer.killed === true)
+    throw new HarnessFault(`${command} was killed at its time limit`)
+  if (answer.code !== 0) {
+    const code = cliErrorCode(answer)
+    throw new HarnessFault(
+      `${command} exited ${answer.code}${code == null ? '' : ` with ${code}`}`
+    )
+  }
+  return (parseCliJson(answer.stdout) ?? {}) as Record<string, unknown>
 }
 
 export interface EdgeCliDeps {
@@ -135,6 +197,8 @@ export interface EdgeCliDeps {
    * `ps` by default.
    */
   commandOf?: (pid: number) => string | undefined
+  /** Every process's pid and command line, or undefined when `ps` cannot tell; `ps` by default. */
+  commands?: () => Map<number, string> | undefined
   /** Waits; a timer by default. */
   pause?: (ms: number) => Promise<void>
   /** Runs the build holding the checkout's `lib/` lock; `withDirLock` by default. */
@@ -516,13 +580,25 @@ export function hideSessions(text: string): string {
  * Answer fields that hold a secret, as the CLI's JSON names them: every
  * field named `…Key` (an account's `loginKey`, `recoveryKey`, `otpKey`,
  * `pin2Key`, `dataKey` and `syncKey`, and a wallet's `bitcoinKey` and the
- * like), `otpResetToken`, and `pin`. A PIN is too short for `remember`.
+ * like), a bare `key` (`get-display-private-key`'s seed), `otpResetToken`,
+ * and `pin`. A PIN is too short for `remember`. A value also ends with its
+ * line, for an answer cut off inside it.
  */
-const KEY_FIELD = /("(?:[A-Za-z0-9]*Key|otpResetToken|pin)"\s*:\s*)"[^"]*"/g
+const KEY_FIELD =
+  /("(?:[A-Za-z0-9]*Key|key|otpResetToken|pin)"\s*:\s*)"([^"\n]*)(?:"|$)/gm
 
 /** Hides the value of every key field in a JSON answer. */
 export function hideKeyFields(text: string): string {
   return text.replace(KEY_FIELD, '$1"<hidden>"')
+}
+
+/**
+ * Remembers the value of every key field in a JSON answer, so `hide` removes
+ * it wherever else it turns up: a scenario may type a key on a phone, and a
+ * failed step quotes what it typed.
+ */
+function rememberKeyFields(text: string): void {
+  for (const [, , value] of text.matchAll(KEY_FIELD)) remember(value)
 }
 
 /**
@@ -545,6 +621,27 @@ export function psCommandOf(pid: number): string | undefined {
   }
 }
 
+/** Every process's command line by its pid, whole as `psCommandOf`'s are, or undefined when `ps` cannot tell. */
+export function psCommands(): Map<number, string> | undefined {
+  const { COLUMNS, ...env } = process.env
+  try {
+    const lines = execFileSync('ps', ['-axww', '-o', 'pid=,command='], {
+      encoding: 'utf8',
+      env,
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).split('\n')
+    const commands = new Map<number, string>()
+    for (const line of lines) {
+      const [, pid, command] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? []
+      if (pid != null) commands.set(Number(pid), command)
+    }
+    return commands
+  } catch {
+    return undefined
+  }
+}
+
 /** The pids of the engines a session's home recorded in their `engine.json`. */
 export function enginePids(home: string): number[] {
   const runs = join(home, '.edge-cli', 'run')
@@ -557,6 +654,39 @@ export function enginePids(home: string): number[] {
   return pids
 }
 
+/**
+ * The flags whose values name a wallet's transactions or addresses: a
+ * session that withholds answers logs each of their values as `<withheld>`,
+ * since a standing wallet's are real and nothing remembers to hide them.
+ */
+export const WITHHELD_FLAGS: readonly string[] = [
+  'txid',
+  'search-string',
+  'address',
+  'addresses',
+  'public-address',
+  'destination-address',
+  'uri'
+]
+
+/**
+ * The arguments as a withholding session logs them: each withheld flag's
+ * value hidden, whether it is spelled `--flag=value` or `--flag value`.
+ */
+export function withheldArgs(args: readonly string[]): string[] {
+  return args.map((arg, index) => {
+    const match = /^--([a-z-]+)=/.exec(arg)
+    if (match != null && WITHHELD_FLAGS.includes(match[1]))
+      return `--${match[1]}=<withheld>`
+    const flag = /^--([a-z-]+)$/.exec(args[index - 1] ?? '')
+    return flag != null &&
+      WITHHELD_FLAGS.includes(flag[1]) &&
+      !arg.startsWith('--')
+      ? '<withheld>'
+      : arg
+  })
+}
+
 /** Output and its trailing newline: nothing for nothing. */
 function lineEnded(text: string): string {
   return text === '' || text.endsWith('\n') ? text : `${text}\n`
@@ -566,9 +696,11 @@ function openSession(
   bundle: Record<string, Buffer>,
   appConfig: Partial<CliAppConfig>,
   lib: string,
-  options: { stackName: string; runDir: string; key: ApiKeyPair },
+  options: SessionOptions,
   deps: EdgeCliDeps
 ): CliSession {
+  // Turned off once, by the option or by `withholdAnswers`, never on again:
+  let answers = options.answers ?? true
   const home = mkdtempSync(join(sessionRoot(deps), SESSION_PREFIX))
   const data = join(home, 'data')
   const log = join(options.runDir, 'cli.log')
@@ -651,15 +783,20 @@ function openSession(
       ],
       { cwd: home, env: env(extra), timeoutMs: CLI_CALL_MS }
     )
+    rememberKeyFields(answer.stdout)
+    rememberKeyFields(answer.stderr)
+    const said = answers
+      ? `${lineEnded(answer.stdout)}${lineEnded(answer.stderr)}`
+      : ''
     // The command, its answer and its exit, in one append:
     transcript(
-      `$ edge-cli ${args.join(' ')}${
+      `$ edge-cli ${(answers ? args : withheldArgs(args)).join(' ')}${
         Object.keys(extra).length > 0
           ? `   (with ${Object.keys(extra).sort().join(', ')})`
           : ''
-      }\n${lineEnded(answer.stdout)}${lineEnded(answer.stderr)}[exit ${
-        answer.code
-      }${answer.killed != null ? ', killed at its time limit' : ''}]\n\n`
+      }\n${said}[exit ${answer.code}${
+        answer.killed != null ? ', killed at its time limit' : ''
+      }]\n\n`
     )
     return answer
   }
@@ -720,6 +857,35 @@ function openSession(
     }
   }
 
+  /**
+   * Kills what runs this copy of the bundle, and looks again until nothing
+   * does: a call that was starting an engine may have started it since, and
+   * no file names that engine yet. Answers whether nothing is left.
+   */
+  const killAll = (): boolean => {
+    const scripts = BUNDLE_FILES.map(name => join(binDir, name))
+    for (const ends = Date.now() + ABORT_MS; Date.now() < ends; ) {
+      const commands = (deps.commands ?? psCommands)()
+      if (commands == null) return false
+      const ours = [...commands].filter(([, command]) =>
+        scripts.some(script => command.includes(script))
+      )
+      if (ours.length === 0) return true
+      for (const [pid] of ours) {
+        try {
+          kill(pid, 'SIGKILL')
+        } catch {}
+      }
+      // Synchronous, so a signal handler can run it before the process ends.
+      // The wait blocks the whole process, for at most ABORT_MS in all: no
+      // matter when a signal is ending it, and for the lane that cut off a
+      // check, nothing it still has to do (take the stack down, write
+      // lane.json) is that pressed for time.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+    }
+    return false
+  }
+
   let closed = false
   return {
     async run(args, extra) {
@@ -772,7 +938,7 @@ function openSession(
         // A log that cannot be kept never leaves the home, and its keys,
         // behind:
         try {
-          keepEngineLogs()
+          if (answers) keepEngineLogs()
         } catch (error) {
           deps.say(
             `could not keep the CLI engine's logs: ${errorMessage(error)}`
@@ -780,6 +946,20 @@ function openSession(
         }
         await removeHome()
       }
+    },
+    withholdAnswers() {
+      answers = false
+    },
+    abort() {
+      closed = true
+      if (!killAll()) {
+        deps.say(
+          `a process of the CLI session ${home} may still run, so the next CLI build removes it`
+        )
+        return
+      }
+      rmSync(binDir, { recursive: true, force: true, maxRetries: 3 })
+      rmSync(home, { recursive: true, force: true, maxRetries: 3 })
     }
   }
 }

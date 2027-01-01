@@ -69,9 +69,11 @@ const REFUSED_COMMAND_FLAGS = new Set(['out'])
  * Commands that print an account's or a wallet's keys, or the PIN: their
  * answers would reach cli.log. `get-wallet-info` answers the wallet's `keys`
  * object, and `admin-repo-get` a repo's decrypted text, which for a wallet
- * repo is its keys.
+ * repo is its keys. `enable-otp` is left out on purpose, though it prints the
+ * key `otp-key` does: a scenario needs the backup code it answers, and the
+ * runner hides that value in everything it writes.
  */
-const KEY_EXPORT_COMMANDS = new Set([
+export const KEY_EXPORT_COMMANDS = new Set([
   'all-keys',
   'get-display-private-key',
   'get-raw-private-key',
@@ -80,6 +82,22 @@ const KEY_EXPORT_COMMANDS = new Set([
   'get-wallet-info',
   'get-pin',
   'admin-repo-get'
+])
+
+/**
+ * The CLI's commands that broadcast a transaction, and the two that only
+ * build one, `sweep-private-keys` and `accelerate`, since a spec has no use
+ * for either but to send it. Those that build or sign any other,
+ * `make-spend` and `sign-tx`, send nothing without `broadcast-tx`.
+ */
+export const SPEND_COMMANDS = new Set([
+  'spend',
+  'spend-max',
+  'sweep-private-keys',
+  'approve-swap-quote',
+  'broadcast-tx',
+  'accelerate',
+  'split'
 ])
 
 /**
