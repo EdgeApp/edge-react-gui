@@ -37,6 +37,15 @@ export type WorldKind = (typeof WORLD_KINDS)[number]
 
 export type Platform = 'ios' | 'android'
 
+/** The name in a spec's `builds` of the build installed before the scenario starts. */
+export const FIRST_BUILD = 'app'
+/** The value in a spec's `builds` that is the run's own build, not a commit's. */
+export const RUN_BUILD = 'run'
+
+/** Whether a value in a spec's `builds` is a commit, which it names whole. */
+export const isFullCommit = (value: unknown): boolean =>
+  typeof value === 'string' && /^[0-9a-f]{40}$/.test(value)
+
 /** The app each surface runs. */
 export const SURFACE_APP: Record<Surface, AppKind> = {
   'ios-app': 'edge-ios',
@@ -105,6 +114,14 @@ export interface EdgeE2eSpec {
   stack: 'isolated'
   /** Scenario name → what its stack needs beyond the default. */
   stackOptions?: Record<string, StackOptions>
+  /**
+   * The builds the scenarios install, by name: `run`, the run's own build, or
+   * the full commit whose e2e build Mason has. `app` is installed before the
+   * scenario starts, and is `run` when absent; a scenario installs any other
+   * over it with `ctx.installOver`. `run --build <name>=<commit>` chooses
+   * others. Mason keeps a build two weeks, so prefer `run`.
+   */
+  builds?: Record<string, string>
   /** Where the accounts come from; a lane holds scenarios of one kind. */
   world: WorldKind
   /** The scenarios spend real money from the fund pool. */

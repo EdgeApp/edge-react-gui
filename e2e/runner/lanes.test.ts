@@ -40,6 +40,7 @@ import { forgetAll, remember, rememberRunKey } from './redact'
 import { EVM_SETTLE_MS } from './secretWorlds'
 import { type RunSignal, SIGNAL_ECHO_MS } from './signals'
 import { NonceUnread } from './spendReaders'
+import { makeIpa } from './test/fakeBuilds'
 import { envelope, fakeMason } from './test/fakeMason'
 import {
   type FakePhotos,
@@ -709,6 +710,32 @@ describe('lane run with a one-run private key', () => {
     )
   })
 
+  it('installs no other build once a signal has ended it', async () => {
+    const signals = fakeSignals()
+    ;(globalThis as any).edgeE2eSignals = signals
+    const b = await bench({
+      extra: "builds: { upgrade: 'run' },",
+      scenarios: { one: "async ctx => { await ctx.installOver('upgrade') }" }
+    })
+    b.fake.buildBytes = () => makeIpa({ appId: 'co.edgesecure.app' })
+    b.deps.signals = signals
+    // The signal comes as the phone's session is let go for the install:
+    const { answer } = b.fake
+    let installsBefore: number | undefined
+    b.fake.answer = async request => {
+      const isDetach = request.url.pathname.endsWith('/detach')
+      if (isDetach && installsBefore == null) {
+        installsBefore = count(b.events, 'install')
+        signals.send('SIGTERM')
+      }
+      return await answer(request)
+    }
+    await b.lane()
+    assert.equal(await signals.exited, 143)
+    assert.equal(installsBefore, 1)
+    assert.equal(count(b.events, 'install'), 1)
+  })
+
   it('names the file with a key, not the key, before it exits on a signal', async () => {
     const signals = fakeSignals()
     ;(globalThis as any).edgeE2eSignals = signals
@@ -872,6 +899,33 @@ describe('lane run', () => {
     assert.ok(b.events.includes('stack up deliver 120 [edge-core-js=paul/x]'))
     assert.deepEqual(laneJson(answer).with, { 'edge-core-js': 'paul/x' })
     assert.equal(laneJson(answer).phone?.class, 'android-phone')
+  })
+
+  it("runs a scenario whose builds are all commits' on the lane's own composition", async () => {
+    const b = await bench({
+      lane: { with: { 'edge-core-js': 'paul/x' } },
+      scenarios: { one: PASS },
+      extra: `builds: { app: '${'d'.repeat(40)}' },`
+    })
+    b.deps.compose = async () => {
+      throw new Error('the checkout is resolved again')
+    }
+    b.deps.findBuild = async commit => ({
+      ...BUILD.builds.ios,
+      id: 141,
+      commit
+    })
+    b.fake.buildBytes = () => Buffer.from('a build')
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    const result = JSON.parse(
+      readFileSync(
+        join(laneJson(answer).scenarios[0].runDir!, 'result.json'),
+        'utf8'
+      )
+    )
+    assert.equal(result.build.buildId, '141')
+    assert.equal(result.goldens.stage, 'paul_e2eHarness')
   })
 
   it('checks the keys its scenarios need, each once, before it builds', async () => {
@@ -1688,6 +1742,43 @@ describe('lane run', () => {
     )
     assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
     assert.ok(b.fake.devices.leases.has('lease-9@lab'))
+  })
+
+  it('goes on after a scenario its own builds stopped before the lane had a phone', async () => {
+    const commit = 'a'.repeat(40)
+    // The first's commit has no build; then one is signed by another team:
+    for (const builds of [`{ app: '${commit}' }`, `{ upgrade: '${commit}' }`]) {
+      const pinned = 'cat/pinned'
+      const b = await bench({
+        specs: {
+          [pinned]: specOf(pinned, { one: PASS }, `builds: ${builds},`),
+          [SPEC]: specOf(SPEC, { two: PASS })
+        },
+        lane: { scenarios: [`${pinned}#one`, `${SPEC}#two`] }
+      })
+      b.fake.buildBytes = id =>
+        makeIpa({ appId: 'co.edgesecure.app', team: `T${id}` })
+      b.deps.findBuild = async () => {
+        if (builds.includes('app')) throw new Blocked('no e2e build of it')
+        return { ...BUILD.builds.ios, id: 150, commit }
+      }
+      const answer = await b.lane()
+      const { scenarios, phone } = laneJson(answer)
+      assert.deepEqual(
+        scenarios.map(({ status }) => status),
+        ['blocked', 'passed'],
+        b.deps.lines.join('\n')
+      )
+      assert.match(
+        scenarios[0].reason ?? '',
+        builds.includes('app') ? /no e2e build/ : /signed by another team/
+      )
+      assert.equal(answer.status, 'blocked')
+      assert.equal(phone?.id, IOS)
+      assert.equal(count(b.events, 'lease'), 1)
+      assert.equal(b.fake.devices.leases.size, 0)
+      assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+    }
   })
 
   it('refuses a lane it cannot run before anything is procured', async () => {

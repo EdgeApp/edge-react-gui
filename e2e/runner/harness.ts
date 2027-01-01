@@ -6,6 +6,7 @@
 import type { DeviceAttachOptions } from '@edge.app/mason'
 
 import type { PhotoLibraryMaker } from '../core/context'
+import type { PhoneBuilds } from '../core/harness'
 import type { WorldAccount } from '../stack/world'
 import { Blocked, HarnessFault } from './errors'
 
@@ -54,6 +55,8 @@ export interface NormalizedNeeds {
   stack: 'isolated'
   /** Scenario name → its stack's needs (`push: 'deliver'`); absent from an older harness. */
   stackOptions?: Record<string, { push?: PushMode }>
+  /** Name → the build it stands for (namedBuilds.ts); absent from an older harness. */
+  builds?: Record<string, string>
   /** Scenario name → its own minutes; an older harness gives one number for them all. */
   minutes: Record<string, number>
 }
@@ -129,6 +132,7 @@ export interface HarnessModule {
       oneRunPrivateKey?: unknown
       standingKeys?: unknown
       photoLibrary?: PhotoLibraryMaker
+      builds?: PhoneBuilds
       /** Secret world → its accounts. */
       worlds?: Record<string, WorldAccount[]>
       hide?: (value: unknown) => unknown

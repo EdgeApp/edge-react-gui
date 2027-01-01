@@ -1,6 +1,8 @@
 // `lane run`: one lane of `e2e/lanes.json` on one surface, its scenarios in
 // order on one build, one stack and one leased phone, with the app installed
-// once, and again after a scenario whose `clearState` broke. In order:
+// once, and again when the phone holds, or may hold, another build than the
+// scenario's `app`: after a `ctx.installOver`, an install that failed or a
+// `clearState` that broke. In order:
 //
 //   1. read the lane and its specs, and hold it to the lane rules
 //      (core/lanes.ts), to modules --with knows and to one phone on the
@@ -15,8 +17,9 @@
 //   5. run each scenario with run.ts's `runTest` on that stack and the lane's
 //      phone, which restores its worlds and clears and links the app each
 //      time. A scenario that fails does not stop the next. One that ends
-//      before the lane has a phone does, so a phone is waited for once, and
-//      so does one whose own code will not stop, since it shares the stack.
+//      before the lane has a phone does, so a phone is waited for once, but
+//      for one that its own `builds` stopped, which never asked for a phone.
+//      So does one whose own code will not stop, since it shares the stack.
 //      So does one that did not pass and whose phone's lease has ended: its
 //      app, still signed in, can then no longer be stopped;
 //   6. after scenarios on secret worlds, stop the app, and once the phone is
@@ -624,6 +627,10 @@ export async function runLane(
         goOn()
         return await devices.attach(...args)
       },
+      install: async (...args) => {
+        goOn()
+        return await devices.install(...args)
+      },
       attachDevice: async opts => {
         // The removal of a scenario's images goes on as the lane ends:
         if (phone.photoLibrary?.isEnding() !== true) goOn()
@@ -639,6 +646,9 @@ export async function runLane(
         edgeDevice: device => devices.edgeDevice(device, dir)
       }),
       build: async () => build,
+      // For a scenario whose builds are all commits', which would resolve the
+      // checkout's branch again:
+      compose: async () => build.composition,
       // Asked for only by a scenario that declares `cli`, as above:
       edgeCli: async () => edgeCli!,
       secretWorld: async (_checkout, world) => worlds.get(world)!
@@ -734,11 +744,16 @@ export async function runLane(
           say(`could not put ${app.deviceId} back: ${errorMessage(error)}`)
         }
       // Without a phone there is nothing to run the rest on, and waiting again
-      // would cost as long. A scenario still running, or an app on a phone
-      // that is no longer the lane's, could change the stack under the next:
+      // would cost as long. One that ended in `build` asked for none: the
+      // lane's own build is answered from memory, so its named builds stopped
+      // it, which the next may not have. A scenario still running, or an app
+      // on a phone that is no longer the lane's, could change the stack under
+      // the next:
       const reason =
         held == null
-          ? answer.reason ?? 'the lane has no phone'
+          ? answer.setupPhase === 'build'
+            ? undefined
+            : answer.reason ?? 'the lane has no phone'
           : state.lost
           ? `${held.device.id} lost the lane's lease during ${id}`
           : phone.stuck === true

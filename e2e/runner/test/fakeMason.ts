@@ -780,7 +780,8 @@ const READ_PATH =
 
 /**
  * Attaches the phone with the options as sent, so a test sees each one, or
- * answers the refusal of an app file that was never uploaded.
+ * answers the refusal of an app file that was never uploaded. A session that
+ * is open already keeps the options it was opened with, as Mason's does.
  */
 function attachPhone(
   devices: FakeDevices,
@@ -792,7 +793,7 @@ function attachPhone(
     if (ref == null || !devices.blobs.has(ref[1]))
       return deviceError('USAGE', 'the appFile blob was never sent')
   }
-  phone.attached = options
+  phone.attached ??= options
 }
 
 /** The fake devices target's answer to one request under the prefix. */
@@ -1639,11 +1640,14 @@ export function fakeMason(): FakeMason {
             build =>
               (query.get('branch') == null ||
                 build.branch === query.get('branch')) &&
+              (query.get('platform') == null ||
+                build.platform === query.get('platform')) &&
               (query.get('variant') == null ||
                 build.variant === query.get('variant')) &&
               (query.get('run') == null || build.run === query.get('run'))
           )
           .sort((a, b) => b.publishedAt - a.publishedAt)
+          .slice(0, Number(query.get('limit') ?? 50))
       )
     }
     if (request.method === 'GET' && request.url.pathname === '/api/v2/runs') {
