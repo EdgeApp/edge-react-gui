@@ -19,12 +19,20 @@ jest.mock('../../../rigs/database', () => {
     async (...args: unknown[]) => {
       mockSteps.push([name, ...at.map(i => String(args[i]))].join(' '))
     }
+  const limitOf = (opts: { limitMs?: number } = {}): string =>
+    opts.limitMs == null ? '' : ` in ${opts.limitMs / 1000} s`
   return {
     ...actual,
     signInShowingAll: step('sign in'),
-    openHistory: step('open history'),
+    openHistory: async (...args: Parameters<typeof actual.openHistory>) => {
+      mockSteps.push(`open history${limitOf(args[3])}`)
+    },
     leaveHistory: step('leave history'),
-    waitForRowCount: step('rows', 1),
+    waitForRowCount: async (
+      ...args: Parameters<typeof actual.waitForRowCount>
+    ) => {
+      mockSteps.push(`rows ${args[1]}${limitOf(args[3])}`)
+    },
     noteNewest: step('note'),
     requireNote: step('note is there', 1),
     searchForNote: step('search', 1),
@@ -83,8 +91,8 @@ describe('wallets/database/history', () => {
       'rows 7',
       'note',
       'relaunch',
-      'open history',
-      'rows 7',
+      'open history in 30 s',
+      'rows 7 in 30 s',
       'note is there after a relaunch',
       'search 7',
       'leave history',
@@ -129,6 +137,15 @@ describe('wallets/database/cliAgrees', () => {
       'query-transactions',
       '--search-string=Database note'
     ])
+    // The phone lists small receives too, and a page is 50 by default:
+    expect(
+      calls.find(
+        call => call[0] === 'get-transactions' && call.includes('--limit=1')
+      )
+    ).toContain('--spam-threshold=0')
+    expect(
+      calls.find(([command]) => command === 'query-transactions')
+    ).toContain('--limit=8')
     expect(calls.flat().filter(arg => arg.startsWith('--after'))).toEqual([
       '--after=c1',
       '--after=c2',
@@ -157,6 +174,69 @@ describe('wallets/database/cliAgrees', () => {
       'in pages of 2 answered 8 transactions, 2 of them different, not the same 7'
     )
     expect(String(error)).not.toContain(TXID)
+  })
+
+  it('fails on empty pages that never end', async () => {
+    const { calls, error } = await run(
+      cliAgrees.scenarios.bitcoin,
+      'bitcoin',
+      command => {
+        if (command === 'summarize-transactions') return { count: 7 }
+        if (command !== 'query-transactions') return undefined
+        const first = whole
+        whole = false
+        return {
+          transactions: first ? txids.map(txid => ({ txid })) : [],
+          cursor: 'again'
+        }
+      }
+    )
+    expect(String(error)).toContain('answered 0 transactions')
+    expect(String(error)).toContain('and did not end')
+    expect(
+      calls.filter(([command]) => command === 'query-transactions')
+    ).toHaveLength(5)
+  })
+
+  it('fails when the whole list is short, naming no transaction', async () => {
+    const { error } = await run(
+      cliAgrees.scenarios.bitcoin,
+      'bitcoin',
+      command => {
+        if (command === 'summarize-transactions') return { count: 7 }
+        if (command !== 'query-transactions') return undefined
+        return { transactions: txids.slice(0, 6).map(txid => ({ txid })) }
+      }
+    )
+    expect(String(error)).toContain(
+      "query-transactions answered 6 transactions, not the wallet's 7"
+    )
+    expect(txids.filter(txid => String(error).includes(txid))).toEqual([])
+  })
+
+  it('fails when the search finds another too, naming neither', async () => {
+    const pages = [
+      { ids: txids },
+      { ids: txids.slice(0, 2), cursor: 'c1' },
+      { ids: txids.slice(2, 4), cursor: 'c2' },
+      { ids: txids.slice(4, 6), cursor: 'c3' },
+      { ids: txids.slice(6) },
+      { ids: txids.slice(0, 2) }
+    ]
+    const { error } = await run(
+      cliAgrees.scenarios.bitcoin,
+      'bitcoin',
+      command => {
+        if (command === 'summarize-transactions') return { count: 7 }
+        if (command !== 'query-transactions') return undefined
+        const { ids = [], cursor } = pages.shift() ?? {}
+        return { transactions: ids.map(txid => ({ txid })), cursor }
+      }
+    )
+    expect(String(error)).toContain(
+      'found 2 transactions for "Database note", with the one that has it, not that one alone'
+    )
+    expect(txids.filter(txid => String(error).includes(txid))).toEqual([])
   })
 
   it('fails when the CLI counts otherwise', async () => {
@@ -212,10 +292,11 @@ describe('wallets/database/upgrade', () => {
         'read the balance',
         'install upgrade',
         'relaunch',
-        'balance 0.5',
-        'open history',
-        'rows 7',
+        'open history in 30 s',
+        'rows 7 in 30 s',
         'note is there after the upgrade',
+        'leave history',
+        'balance 0.5',
         'database check 0'
       ])
     }

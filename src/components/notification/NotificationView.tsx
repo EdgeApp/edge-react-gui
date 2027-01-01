@@ -322,6 +322,7 @@ export const NotificationView: React.FC<Props> = props => {
             onPress={handlePressNewToken}
             onDismiss={handleCloseNewToken}
             isPriority={isPriority}
+            testID="notifNewToken"
           />
         )
       }

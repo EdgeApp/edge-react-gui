@@ -778,6 +778,18 @@ export async function cliReceiveAddress(
 /** `get-num-transactions`: how many transactions the wallet knows of. */
 const asNumTransactions = asObject({ numTransactions: asNumber })
 
+async function countTransactions(
+  ctx: EdgeE2eContext,
+  walletId: string
+): Promise<number> {
+  const { numTransactions } = await cliOkWithheld(
+    ctx,
+    ['get-num-transactions', `--wallet-id=${walletId}`],
+    asNumTransactions
+  )
+  return numTransactions
+}
+
 /**
  * Waits until a wallet of the CLI's signed-in account knows of at least
  * `atLeast` transactions, as many as it held when its key was stored (its
@@ -792,14 +804,7 @@ export async function cliWaitForTransactions(
   timeoutMs: number = PEER_SYNC_MS
 ): Promise<number> {
   return await pollUntil(
-    async () => {
-      const { numTransactions } = await cliOkWithheld(
-        ctx,
-        ['get-num-transactions', `--wallet-id=${walletId}`],
-        asNumTransactions
-      )
-      return numTransactions
-    },
+    async () => await countTransactions(ctx, walletId),
     count => (count >= atLeast ? count : undefined),
     {
       timeoutMs,
@@ -808,6 +813,42 @@ export async function cliWaitForTransactions(
         `edge-cli's wallet knows of ${count} transactions within ${Math.round(
           timeoutMs / 1000
         )} s, not the ${atLeast} it held`,
+      clock
+    }
+  )
+}
+
+/** How many looks in a row must give one count before it is settled. */
+export const SETTLED_LOOKS = 6
+
+/**
+ * The same, for a caller that needs the exact count: the wallet may have gained
+ * transactions since its key was stored, so it also waits until the count has
+ * stopped growing.
+ */
+export async function cliSettledTransactions(
+  ctx: EdgeE2eContext,
+  walletId: string,
+  atLeast: number,
+  clock?: WaitClock
+): Promise<number> {
+  const timeoutMs = PEER_SYNC_MS + SETTLED_LOOKS * PEER_POLL_MS
+  let last: number | undefined
+  let same = 0
+  return await pollUntil(
+    async () => await countTransactions(ctx, walletId),
+    count => {
+      same = count === last ? same + 1 : 1
+      last = count
+      return count >= atLeast && same >= SETTLED_LOOKS ? count : undefined
+    },
+    {
+      timeoutMs,
+      intervalMs: PEER_POLL_MS,
+      failure: count =>
+        `edge-cli's wallet knows of ${count} transactions after ${Math.round(
+          timeoutMs / 1000
+        )} s, not a settled count of at least ${atLeast}`,
       clock
     }
   )
@@ -828,24 +869,6 @@ const asTxsAnswer = asObject({
 
 /** A transaction as `get-transactions` lists it. */
 type ListedTx = ReturnType<typeof asTxsAnswer>['transactions'][number]
-
-/** The newest transaction of a wallet, as `get-transactions --limit=1` lists it. */
-async function newestTx(
-  ctx: EdgeE2eContext,
-  walletId: string
-): Promise<ListedTx> {
-  const { transactions } = await cliOkWithheld(
-    ctx,
-    ['get-transactions', `--wallet-id=${walletId}`, '--limit=1'],
-    asTxsAnswer
-  )
-  const [newest] = transactions
-  if (newest == null)
-    throw new CheckpointFailure(
-      'edge-cli get-transactions listed no transaction for the wallet'
-    )
-  return newest
-}
 
 /**
  * A wallet's transaction by its id, or undefined when the wallet lists none
@@ -874,14 +897,31 @@ async function txById(
 }
 
 /**
- * The id of a wallet's newest transaction, the one a phone lists first.
+ * The id of a wallet's newest transaction, the one a phone lists first. Both
+ * hide small receives by default: pass `showSpam` for a phone that shows them.
  * Never log it: it is a real transaction's.
  */
 export async function cliNewestTxid(
   ctx: EdgeE2eContext,
-  walletId: string
+  walletId: string,
+  { showSpam = false }: { showSpam?: boolean } = {}
 ): Promise<string> {
-  return (await newestTx(ctx, walletId)).txid
+  const { transactions } = await cliOkWithheld(
+    ctx,
+    [
+      'get-transactions',
+      `--wallet-id=${walletId}`,
+      '--limit=1',
+      ...(showSpam ? ['--spam-threshold=0'] : [])
+    ],
+    asTxsAnswer
+  )
+  const [newest] = transactions
+  if (newest == null)
+    throw new CheckpointFailure(
+      'edge-cli get-transactions listed no transaction for the wallet'
+    )
+  return newest.txid
 }
 
 /** What `save-tx-metadata` writes; a field left out is left as it is. */
@@ -1072,7 +1112,8 @@ export async function cliQueryAgrees(
 
   const whole = await cliOkWithheld(
     ctx,
-    ['query-transactions', ...scope],
+    // One more than it should answer, since the default is 50:
+    ['query-transactions', ...scope, `--limit=${count + 1}`],
     asQueryAnswer
   )
   const ids = whole.transactions.map(({ txid }) => txid)
@@ -1080,6 +1121,7 @@ export async function cliQueryAgrees(
 
   const paged: string[] = []
   let cursor: string | undefined
+  let pages = 0
   // One page too many is enough to tell that they do not end:
   do {
     const page = await cliOkWithheld(
@@ -1094,14 +1136,21 @@ export async function cliQueryAgrees(
     )
     paged.push(...page.transactions.map(({ txid }) => txid))
     cursor = page.cursor
-  } while (cursor != null && paged.length <= count)
-  if (paged.length !== count || paged.some((txid, at) => txid !== ids[at]))
+    ++pages
+  } while (cursor != null && pages <= count / QUERY_PAGE)
+  if (
+    cursor != null ||
+    paged.length !== count ||
+    paged.some((txid, at) => txid !== ids[at])
+  )
     throw new CheckpointFailure(
       `edge-cli query-transactions in pages of ${QUERY_PAGE} answered ${
         paged.length
       } transactions, ${
         new Set(paged).size
-      } of them different, not the same ${count} in the same order`
+      } of them different, not the same ${count} in the same order${
+        cursor == null ? '' : ', and did not end'
+      }`
     )
 }
 

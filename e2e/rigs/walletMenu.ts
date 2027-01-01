@@ -87,7 +87,8 @@ const ROW_PRESSES = 3
 const MENU_ID = 'walletListMenu.walletSettings'
 /** What lies over the foot of the wallet list. */
 const FOOTER_ID = 'WalletListScene-SearchFooter'
-const CARD_PREFIX = 'notif'
+/** How the ids of the notification cards start, which lie there too. */
+export const CARD_PREFIX = 'notif'
 const ROW_PREFIX = 'walletListRow.'
 /** The button under the last wallet, once there are archived ones. */
 const RESTORE_WALLETS = 'Restore Wallets'

@@ -226,7 +226,8 @@ a phone signed out by `logOutToPin` of `rigs/securitySettings.ts`),
 its duress PIN), `cliReceiveAddress` (a wallet's first address, for the
 payment links `core/appLinks.ts` spells), and, for a wallet's transactions,
 `cliWaitForTransactions` (until the wallet knows of a count, for up to
-`PEER_SYNC_MS`), `cliNewestTxid`, `cliSaveTxMetadata` (payee, category and
+`PEER_SYNC_MS`), `cliSettledTransactions` (until that count has also stopped
+growing), `cliNewestTxid`, `cliSaveTxMetadata` (payee, category and
 notes as one JSON field), `cliWalletSync` (pushes and pulls the wallet's
 store before it answers) and `cliTxNotesByNewLogins` (reads a transaction by
 its txid after each of repeated new logins, until it has the notes a phone
