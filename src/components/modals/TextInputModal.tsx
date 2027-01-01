@@ -1,9 +1,12 @@
 /**
  * IMPORTANT: Changes in this file MUST be synced between edge-react-gui and
- * edge-login-ui-rn!
- *
- * Only this one has `allowDictation`, since the login UI asks for nothing but
- * usernames, passwords and codes.
+ * edge-login-ui-rn! They differ on purpose in these ways:
+ * - Only the app's copy has `allowDictation` and `textSizeRem`. The login UI
+ *   asks for no text that needs them.
+ * - In the app's copy, a multiline field keeps its focus on return, which adds
+ *   a line. In the login UI, return submits.
+ * - Each builds its title, message and buttons from its own repository's
+ *   components.
  */
 
 import * as React from 'react'

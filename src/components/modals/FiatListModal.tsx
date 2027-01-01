@@ -36,9 +36,7 @@ export const FiatListModal: React.FC<Props> = props => {
       ),
     [defaultFiat]
   )
-  // Not state, since nothing on screen depends on it, and the list reports it
-  // again and again while the keyboard moves:
-  const visibleRows = React.useRef<FiatListViewToken[]>([])
+  const [visibleRows, setVisibleRows] = React.useState<FiatListViewToken[]>([])
 
   const fiatModalRowFilter = (
     searchText: string,
@@ -85,13 +83,13 @@ export const FiatListModal: React.FC<Props> = props => {
 
   const onViewableItemsChanged = useHandler(
     (info: { viewableItems: ViewToken[] }) => {
-      visibleRows.current = info.viewableItems
+      setVisibleRows(info.viewableItems)
     }
   )
 
   const onSubmitEditing = useHandler(() => {
-    if (visibleRows.current.length === 1) {
-      bridge.resolve(visibleRows.current[0].item)
+    if (visibleRows.length === 1) {
+      bridge.resolve(visibleRows[0].item)
     }
   })
 
