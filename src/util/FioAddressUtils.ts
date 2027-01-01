@@ -1440,3 +1440,31 @@ const asBitpayResponse = asObject({
     })
   })
 })
+
+/**
+ * Writes a memo with the plain punctuation FIO takes. Dictation and correction
+ * write curly quotes, long dashes and the like.
+ */
+export const plainFioMemo = (memo: string): string =>
+  memo
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u2026/g, '...')
+    .replace(/\u00A0/g, ' ')
+
+/**
+ * Says what is wrong with a memo from `plainFioMemo`, if anything.
+ * A request's memo can have several lines, but not a sent one.
+ */
+export const checkFioMemo = (
+  memo: string,
+  opts: { allowLines?: boolean } = {}
+): string | undefined => {
+  const { allowLines = false } = opts
+  const pattern = allowLines ? /^[\x20-\x7E\x85\n]*$/ : /^[\x20-\x7E]*$/
+  if (!pattern.test(memo)) {
+    return lstrings.send_fio_request_error_memo_invalid_character
+  }
+  if (memo.length > 64) return lstrings.send_fio_request_error_memo_inline
+}

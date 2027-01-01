@@ -272,7 +272,6 @@ interface FioSenderInfo {
   fioWallet: EdgeCurrencyWallet | null
   fioError: string
   memo: string
-  memoError: string
   skipRecord?: boolean
 }
 
@@ -382,8 +381,7 @@ const SendComponent: React.FC<Props> = props => {
     fioAddress: fioPendingRequest?.payer_fio_address ?? '',
     fioWallet: null,
     fioError: '',
-    memo: fioPendingRequest?.content.memo ?? '',
-    memoError: ''
+    memo: fioPendingRequest?.content.memo ?? ''
   })
 
   // -1 = no max spend, otherwise equal to the index the spendTarget that requested the max spend.
@@ -2930,15 +2928,9 @@ const SendComponent: React.FC<Props> = props => {
     }
   )
 
-  const handleMemoChange = useHandler(
-    (memo: string, memoError: string): void => {
-      setFioSender({
-        ...fioSender,
-        memo,
-        memoError
-      })
-    }
-  )
+  const handleMemoChange = useHandler((memo: string): void => {
+    setFioSender({ ...fioSender, memo })
+  })
 
   const renderSelectFioAddress = (): React.ReactElement | null => {
     if (hiddenFeaturesMap.fioAddressSelect === true) return null
@@ -2956,7 +2948,6 @@ const SendComponent: React.FC<Props> = props => {
         navigation={navigation}
         selected={fioSender.fioAddress}
         memo={fioSender.memo}
-        memoError={fioSender.memoError}
         onSelect={handleFioAddressSelect}
         onMemoChange={handleMemoChange}
         coreWallet={coreWallet}

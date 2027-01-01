@@ -9,9 +9,11 @@ import { connect } from '../../types/reactRedux'
 import type { EdgeAppSceneProps } from '../../types/routerTypes'
 import type { FioAddress, FioRequest } from '../../types/types'
 import {
+  checkFioMemo,
   checkRecordSendFee,
   findWalletByFioAddress,
-  FIO_NO_BUNDLED_ERR_CODE
+  FIO_NO_BUNDLED_ERR_CODE,
+  plainFioMemo
 } from '../../util/FioAddressUtils'
 import { SectionView } from '../layout/SectionView'
 import { AddressModal } from '../modals/AddressModal'
@@ -20,7 +22,6 @@ import { TextInputModal } from '../modals/TextInputModal'
 import { EdgeRow } from '../rows/EdgeRow'
 import { Airship, showError } from '../services/AirshipInstance'
 import { type ThemeProps, withTheme } from '../services/ThemeContext'
-import { EdgeText } from './EdgeText'
 
 const asFioBundledError = asObject({
   code: asValue(FIO_NO_BUNDLED_ERR_CODE),
@@ -31,13 +32,12 @@ interface OwnProps {
   navigation: EdgeAppSceneProps<'send2'>['navigation']
   selected: string
   memo: string
-  memoError: string
   onSelect: (
     fioAddress: string,
     fioWallet: EdgeCurrencyWallet,
     error: string
   ) => void
-  onMemoChange: (memo: string, memoError: string) => void
+  onMemoChange: (memo: string) => void
   fioRequest?: FioRequest
   isSendUsingFioAddress?: boolean
   currencyCode: string
@@ -183,9 +183,11 @@ export class SendFromFioRowsComponent extends React.PureComponent<
         multiline
         submitLabel={lstrings.string_save}
         title={lstrings.fio_sender_memo_label}
+        // An error leaves the modal up, so no refused memo can be sent:
+        onSubmit={async memo => checkFioMemo(plainFioMemo(memo)) ?? true}
       />
     ))
-    if (memo != null) this.handleMemoChange(memo)
+    if (memo != null) this.props.onMemoChange(plainFioMemo(memo))
   }
 
   setFioAddress = async (
@@ -254,17 +256,6 @@ export class SendFromFioRowsComponent extends React.PureComponent<
     this.props.onSelect(fioAddress, resolvedWallet, error)
   }
 
-  handleMemoChange = (memo: string): void => {
-    let memoError = ''
-    if (memo !== '' && memo.length > 64) {
-      memoError = lstrings.send_fio_request_error_memo_inline
-    }
-    if (memo !== '' && !/^[\x20-\x7E]*$/.test(memo)) {
-      memoError = lstrings.send_fio_request_error_memo_invalid_character
-    }
-    this.props.onMemoChange(memo, memoError)
-  }
-
   renderFioFromAddress(): React.ReactElement {
     const { fioRequest, selected } = this.props
     const { loading } = this.state
@@ -281,23 +272,11 @@ export class SendFromFioRowsComponent extends React.PureComponent<
   }
 
   renderFioMemo(): React.ReactElement | null {
-    const { memo, memoError, theme } = this.props
+    const { memo } = this.props
     const { loading } = this.state
 
     if (loading) {
       return null
-    }
-
-    if (memoError !== '') {
-      return (
-        <EdgeRow
-          rightButtonType="touchable"
-          title={lstrings.select_fio_address_address_memo_error}
-          onPress={this.handleOpenMessageInput}
-        >
-          <EdgeText style={{ color: theme.dangerText }}>{memoError}</EdgeText>
-        </EdgeRow>
-      )
     }
 
     return (

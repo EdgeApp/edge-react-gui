@@ -23,10 +23,12 @@ import type { EdgeAppSceneProps } from '../../../types/routerTypes'
 import { getCurrencyCode } from '../../../util/CurrencyInfoHelpers'
 import {
   addToFioAddressCache,
+  checkFioMemo,
   checkPubAddress,
   fioMakeSpend,
   fioSignAndBroadcast,
-  getRemainingBundles
+  getRemainingBundles,
+  plainFioMemo
 } from '../../../util/FioAddressUtils'
 import { DECIMAL_PRECISION, removeIsoPrefix } from '../../../util/utils'
 import { EdgeCard } from '../../cards/EdgeCard'
@@ -396,20 +398,13 @@ export class FioRequestConfirmationConnected extends React.Component<
         multiline
         submitLabel={lstrings.string_save}
         title={lstrings.fio_confirm_request_input_title_memo}
-        // An error leaves the modal up, so the text can be put right. Dictation
-        // and correction can write a curly quote, which FIO does not take:
-        onSubmit={async memo => {
-          if (memo.length > 64) {
-            return lstrings.send_fio_request_error_memo_inline
-          }
-          if (!/^[\x20-\x7E\x85\n]*$/.test(memo)) {
-            return lstrings.send_fio_request_error_memo_invalid_character
-          }
-          return true
-        }}
+        // An error leaves the modal up, so the text can be put right:
+        onSubmit={async memo =>
+          checkFioMemo(plainFioMemo(memo), { allowLines: true }) ?? true
+        }
       />
     ))
-    if (memo != null) this.setState({ memo })
+    if (memo != null) this.setState({ memo: plainFioMemo(memo) })
   }
 
   render(): React.ReactNode {

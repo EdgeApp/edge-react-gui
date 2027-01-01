@@ -66,7 +66,7 @@ describe('FioRequestConfirmationScene', () => {
     await act(async () => {})
     const out = {
       errors: showError.mock.calls.map(([error]) => error),
-      isShown: answer != null && rendered.queryByText(answer) != null,
+      isShown: answer != null && rendered.queryByText("Today's lunch") != null,
       modal: show.mock.calls[0][0](fakeAirshipBridge) as any
     }
     rendered.unmount()
@@ -83,17 +83,20 @@ describe('FioRequestConfirmationScene', () => {
     expect(errors).toEqual([])
   })
 
-  it('keeps a plain memo', async () => {
-    const { errors, isShown } = await enterMemo("Today's lunch")
-    expect(errors).toEqual([])
-    expect(isShown).toBe(true)
-  })
-
   // Dictation can write a curly quote, which FIO does not take:
+  it.each(["Today's lunch", 'Today\u2019s lunch'])(
+    'keeps the memo "%s" with plain punctuation',
+    async text => {
+      const { errors, isShown } = await enterMemo(text)
+      expect(errors).toEqual([])
+      expect(isShown).toBe(true)
+    }
+  )
+
   it.each([
     [
-      'a curly quote',
-      'Today\u2019s lunch',
+      'an emoji',
+      'Lunch \u{1F355}',
       lstrings.send_fio_request_error_memo_invalid_character
     ],
     [

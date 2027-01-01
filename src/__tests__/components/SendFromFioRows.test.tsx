@@ -20,7 +20,7 @@ describe('SendFromFioRows', () => {
   const enterMemo = async (
     answer: string | undefined
   ): Promise<{
-    modal: React.ReactElement
+    modal: React.ReactElement<any>
     onMemoChange: jest.Mock
   }> => {
     const show = jest.spyOn(Airship, 'show').mockResolvedValue(answer)
@@ -39,7 +39,6 @@ describe('SendFromFioRows', () => {
           fioWallets={[fakeWallet]}
           isSendUsingFioAddress
           memo=""
-          memoError=""
           navigation={navigation}
           refreshAllFioAddresses={() => {}}
           selected="tester@edge"
@@ -54,7 +53,7 @@ describe('SendFromFioRows', () => {
     await act(async () => {})
     const modal = show.mock.calls[0][0](fakeAirshipBridge)
     rendered.unmount()
-    return { modal: modal as React.ReactElement, onMemoChange }
+    return { modal: modal as React.ReactElement<any>, onMemoChange }
   }
 
   it('offers dictation and correction for the memo', async () => {
@@ -67,17 +66,25 @@ describe('SendFromFioRows', () => {
     expect(onMemoChange).not.toHaveBeenCalled()
   })
 
-  it('accepts a plain memo', async () => {
-    const { onMemoChange } = await enterMemo("Today's lunch")
-    expect(onMemoChange).toHaveBeenCalledWith("Today's lunch", '')
-  })
-
   // Dictation can write a curly quote, which FIO does not take:
-  it('refuses a memo with a curly quote', async () => {
-    const { onMemoChange } = await enterMemo('Today\u2019s lunch')
-    expect(onMemoChange).toHaveBeenCalledWith(
-      'Today\u2019s lunch',
-      lstrings.send_fio_request_error_memo_invalid_character
-    )
+  it.each(["Today's lunch", 'Today\u2019s lunch'])(
+    'takes the memo "%s" with plain punctuation',
+    async text => {
+      const { modal, onMemoChange } = await enterMemo(text)
+      expect(await modal.props.onSubmit(text)).toBe(true)
+      expect(onMemoChange).toHaveBeenCalledWith("Today's lunch")
+    }
+  )
+
+  // The send itself does not check the memo:
+  const invalid = lstrings.send_fio_request_error_memo_invalid_character
+  const tooLong = lstrings.send_fio_request_error_memo_inline
+  it.each([
+    ['an emoji', 'Lunch \u{1F355}', invalid],
+    ['two lines', 'Lunch\nDinner', invalid],
+    ['more than 64 letters', 'a'.repeat(65), tooLong]
+  ])('keeps a memo with %s in the modal', async (_, text, error) => {
+    const { modal } = await enterMemo(undefined)
+    expect(await modal.props.onSubmit(text)).toBe(error)
   })
 })
