@@ -278,6 +278,18 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["components/textInputs/typing#appSimple"]
+    },
+    {
+      "id": "LANE55",
+      "name": "components-keyboards",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "components/textInputs/keyboard#userText",
+        "components/textInputs/keyboard#protected",
+        "components/textInputs/keyboard#passwords"
+      ]
     }
   ]
 }

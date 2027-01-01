@@ -35,7 +35,9 @@ const inventory: Record<Group, string[]> = {
     'components/scenes/Fio/FioRequestConfirmationScene.tsx TextInputModal fio_confirm_request_memo',
     'components/scenes/ManageTokensScene.tsx FilledTextInput search_tokens',
     'components/scenes/TransactionDetailsScene.tsx TextInputModal transaction_details_notes_title',
-    'components/themed/SendFromFioRows.tsx TextInputModal fio_sender_memo_placeholder'
+    'components/themed/SendFromFioRows.tsx TextInputModal fio_sender_memo_placeholder',
+    'testing/fixtures/TextInputsFixture.tsx FilledTextInput NOTES_PLACEHOLDER',
+    'testing/fixtures/TextInputsFixture.tsx FilledTextInput NAME_PLACEHOLDER'
   ],
   ordinary: [
     'components/FioAddress/DomainListModal.tsx SimpleTextInput fio_domain_label',
