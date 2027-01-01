@@ -49,6 +49,13 @@ jest.mock('react-native-safe-area-context', () => ({
 
 const originalOs = Platform.OS
 
+/** Lets what was sent to the UI thread run, which takes a frame here. */
+const nextFrame = async (): Promise<void> => {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 50))
+  })
+}
+
 /** The styles around the sheet's content, from the inside out. */
 const stylesAround = (
   os: typeof Platform.OS,
@@ -337,6 +344,7 @@ describe('EdgeModal', () => {
         const isVisible = jest
           .spyOn(Keyboard, 'isVisible')
           .mockReturnValue(startsOpen)
+        mockProgress = { value: startsOpen ? 1 : 0 }
         const rendered = render(
           <FakeProviders>
             <EdgeModal bridge={fakeAirshipBridge} title="title" scroll={scroll}>
@@ -348,6 +356,8 @@ describe('EdgeModal', () => {
           rendered.UNSAFE_root.findAll(node => typeof node.type === 'string')
             .map(node => StyleSheet.flatten<ViewStyle>(node.props.style))
             .find(style => style?.alignSelf === 'flex-end')
+        expect(sheet()).toMatchObject(startsOpen ? open : closed)
+        await nextFrame()
         expect(sheet()).toMatchObject(startsOpen ? open : closed)
         // The end alone must do, for a sheet that mounts after the start:
         for (const name of ['onStart', 'onEnd'] as const) {
@@ -363,6 +373,34 @@ describe('EdgeModal', () => {
       }
     }
   })
+
+  it.each([0, 1])(
+    'takes the keyboard from the provider when React Native is behind, on iPhone, with progress %s',
+    async progress => {
+      Platform.OS = 'ios'
+      mockProgress = { value: progress }
+      const isVisible = jest
+        .spyOn(Keyboard, 'isVisible')
+        .mockReturnValue(progress === 0)
+      const rendered = render(
+        <FakeProviders>
+          <EdgeModal bridge={fakeAirshipBridge} title="title">
+            <Text>content</Text>
+          </EdgeModal>
+        </FakeProviders>
+      )
+      await nextFrame()
+      const sheet = rendered.UNSAFE_root.findAll(
+        node => typeof node.type === 'string'
+      )
+        .map(node => StyleSheet.flatten<ViewStyle>(node.props.style))
+        .find(style => style?.alignSelf === 'flex-end')
+      const rem = getTheme().rem(1)
+      expect(sheet?.marginBottom).toBe(progress === 1 ? -rem : -64 - rem)
+      rendered.unmount()
+      isVisible.mockRestore()
+    }
+  )
 
   it('has no frame on iPhone, where the layer moves the sheet', () => {
     expect(layOut('ios', KEYBOARD).frame).toBeUndefined()

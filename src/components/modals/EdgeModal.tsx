@@ -1,10 +1,9 @@
 /**
  * IMPORTANT: Changes in this file MUST be synced between edge-react-gui and
- * edge-login-ui-rn!
- *
- * They differ on Android in how the content follows the keyboard: here frame by
- * frame, with `react-native-keyboard-controller`, and there from React Native's
- * keyboard events, which have no frames to follow, so it eases.
+ * edge-login-ui-rn! They differ on purpose in how they learn of the keyboard.
+ * This copy follows it frame by frame through react-native-keyboard-controller.
+ * The login UI's gets React Native's events, and eases the Android sheet to the
+ * height they give.
  */
 
 import * as React from 'react'
@@ -35,7 +34,7 @@ import Animated, {
   withTiming
 } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { runOnJS } from 'react-native-worklets'
+import { runOnJS, scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useHandler } from '../../hooks/useHandler'
@@ -152,26 +151,33 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
 
   const isAndroid = Platform.OS === 'android'
 
+  const { height, progress } = useReanimatedKeyboardAnimation()
+
   // Only an iPhone's gap below the sheet needs this, and it lives in the plain
   // layout, so track it on the JS thread. Seed from the live state, since a
   // modal can mount while the keyboard is already open:
   const [isKeyboardOpen, setIsKeyboardOpen] = React.useState(() =>
     Keyboard.isVisible()
   )
-  useKeyboardHandler(
-    {
-      onStart(event) {
-        'worklet'
-        if (!isAndroid) runOnJS(setIsKeyboardOpen)(event.progress === 1)
-      },
-      // A sheet can mount after the keyboard has started to move:
-      onEnd(event) {
-        'worklet'
-        if (!isAndroid) runOnJS(setIsKeyboardOpen)(event.progress === 1)
-      }
-    },
-    [isAndroid]
-  )
+  const trackKeyboard = (event: { progress: number }): void => {
+    'worklet'
+    if (!isAndroid) scheduleOnRN(setIsKeyboardOpen, event.progress === 1)
+  }
+  // A sheet can mount after the keyboard has started to move, so the end counts
+  // too:
+  useKeyboardHandler({ onStart: trackKeyboard, onEnd: trackKeyboard }, [
+    isAndroid
+  ])
+
+  // The keyboard can also finish a move while the sheet mounts, and then no
+  // event comes. So look once more, now that the handlers above listen:
+  React.useEffect(() => {
+    if (isAndroid) return
+    scheduleOnUI(() => {
+      'worklet'
+      scheduleOnRN(setIsKeyboardOpen, progress.value === 1)
+    })
+  }, [isAndroid, progress])
 
   // The Airship layer measures the safe area only on iOS, and edge-to-edge
   // Android draws the window under both system bars, so keep the sheet clear
@@ -202,7 +208,6 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   // Its own padding holds its content above the keyboard, on the UI thread, so
   // the scene behind never shows between the two. An iPhone's layer animates
   // by itself.
-  const { height, progress } = useReanimatedKeyboardAnimation()
   const footPadding = scroll ? 0 : halfRem // Ignore padding on bottom for scrollable content so we don't have a cutoff gap when scrolling content
   const insetBottom = insets.bottom
   // The gap lets the sheet bleed past the bottom of the screen. On an iPhone it
