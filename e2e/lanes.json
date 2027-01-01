@@ -254,6 +254,14 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["navigation/home/shortcuts#everyTile"]
+    },
+    {
+      "id": "LANE38",
+      "name": "accounts-twoFactorScene",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["accounts/security/otpScene#codeAndDisable"]
     }
   ]
 }

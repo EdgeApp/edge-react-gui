@@ -26,7 +26,11 @@ const SETTINGS_OPEN = [
 ]
 const OFF = ['Protect your account with 2FA', 'Enable 2FA']
 const ON = ['2FA is enabled', 'Show 2FA code', 'Disable 2FA']
-const DISABLE_MODAL = [...ON, '^Disable 2FA$']
+const DISABLE_MODAL = [
+  ...ON,
+  'Are you sure you want to disable 2FA',
+  '^Disable 2FA$'
+]
 const ALERT = ['A new device would like to log in to your account.', '^Deny$']
 const NEW_PASSWORD = ['Your password is used to encrypt your account', '^SKIP$']
 const NEW_PIN = ['Your PIN is a 4 digit code', '^SKIP$']

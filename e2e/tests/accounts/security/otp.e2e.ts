@@ -14,6 +14,7 @@ import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
 import { tapFirm } from '../../../rigs/tap'
 import {
   ALERT_TEXT,
+  answerDisable,
   DENY_TEXT,
   denySecurityAlert,
   HIDE_KEY_TEXT,
@@ -28,10 +29,6 @@ import {
  * the login server for news of its account every 30 s.
  */
 const ALERT_WAIT_MS = 90000
-
-/** The text of the modal that asks before 2FA goes off, above its buttons. */
-const DISABLE_MODAL_TEXT =
-  '2FA is recommended to keep your device secure from unauthorized access from other devices.'
 
 /**
  * 2FA, from turning it on to turning it off, with the CLI as the account's
@@ -125,12 +122,7 @@ export default defineHarness({
       }
       await peerForget(ctx)
 
-      await tapFirm(device, { text: 'Disable 2FA' })
-      // The scene's own button has the same words, and lies behind the modal:
-      await tapFirm(device, {
-        text: '^Disable 2FA$',
-        below: { text: DISABLE_MODAL_TEXT }
-      })
+      await answerDisable(ctx, 'disable', 'phone')
       await ctx.checkpoint('two-factor-off', {
         on: 'phone',
         expect: [
