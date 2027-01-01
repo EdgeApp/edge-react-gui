@@ -38,6 +38,12 @@ setup_permissions([
   'Notifications',
 ])
 
+# Edge addition: the end-to-end test builds, and only those, compile in the
+# core's native call that damages its databases (`EDGE_CORE_TESTING`):
+config_json = File.join(__dir__, '..', 'config.json')
+edge_core_testing = File.exist?(config_json) &&
+  JSON.parse(File.read(config_json))['ENABLE_E2E_STACKS'] == true
+
 # Edge modification:
 use_frameworks! :linkage => :static
 
@@ -101,6 +107,12 @@ target 'edge' do
         # their textual imports resolve directly.
         if target.name.start_with?('RNFB')
           config.build_settings['CLANG_ENABLE_MODULES'] = 'NO'
+        end
+
+        # Edge addition, for end-to-end test builds:
+        if edge_core_testing && target.name == 'edge-core-js'
+          conditions = config.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] || '$(inherited)'
+          config.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = [conditions, 'EDGE_CORE_TESTING'].flatten.join(' ')
         end
 
         # Xcode 17+ / iOS 26 SDK workaround: Re-enable std::allocator<const T>
