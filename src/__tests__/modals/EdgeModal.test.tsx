@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
-import { render } from '@testing-library/react-native'
+import { act, render } from '@testing-library/react-native'
 import * as React from 'react'
 import { Platform, StyleSheet, Text, View, type ViewStyle } from 'react-native'
+import { getAnimatedStyle, makeMutable } from 'react-native-reanimated'
 
 import { EdgeTouchableWithoutFeedback } from '../../components/common/EdgeTouchableWithoutFeedback'
 import { EdgeModal } from '../../components/modals/EdgeModal'
@@ -11,8 +12,8 @@ import { FakeProviders } from '../../util/fake/FakeProviders'
 const NAVIGATION_BAR = 24
 const mockInsets = { top: 40, right: 0, bottom: NAVIGATION_BAR, left: 0 }
 const KEYBOARD = 324
-const mockHeight = { value: 0 }
-const mockProgress = { value: 0 }
+let mockHeight = { value: 0 }
+let mockProgress = { value: 0 }
 
 jest.mock('react-native-keyboard-controller', () => ({
   KeyboardProvider: async (props: { children: React.ReactNode }) =>
@@ -91,6 +92,9 @@ const contentFoot = (
 describe('EdgeModal', () => {
   afterEach(() => {
     Platform.OS = originalOs
+    jest.useRealTimers()
+    mockHeight = { value: 0 }
+    mockProgress = { value: 0 }
   })
 
   it('stands in a frame like the layer it leaves, on Android', () => {
@@ -152,6 +156,66 @@ describe('EdgeModal', () => {
   it('stays above the navigation bar over a floating keyboard, on Android', () => {
     expect(contentFoot(0, true, 1)).toBe(NAVIGATION_BAR)
     expect(contentFoot(30, true, 1)).toBe(NAVIGATION_BAR)
+  })
+
+  it('follows the keyboard at once, but eases a new height of an open one, on Android', () => {
+    jest.useFakeTimers()
+    Platform.OS = 'android'
+    mockHeight = makeMutable(0)
+    mockProgress = makeMutable(0)
+    const rendered = render(
+      <FakeProviders>
+        <EdgeModal bridge={fakeAirshipBridge} title="title" scroll>
+          <Text>content</Text>
+        </EdgeModal>
+      </FakeProviders>
+    )
+    const foot = (): number => {
+      const view: any = rendered.UNSAFE_root.findAll(
+        node =>
+          typeof node.type === 'string' &&
+          StyleSheet.flatten<ViewStyle>(node.props.style)?.alignSelf ===
+            'flex-end'
+      )[0]
+      const { marginBottom, paddingBottom } = getAnimatedStyle(view) as any
+      return Number(marginBottom) + Number(paddingBottom)
+    }
+    /** Moves the keyboard, and then lets time pass, a frame at a time. */
+    const move = (height: number, progress: number, ms: number): void => {
+      act(() => {
+        // A phone sees both change at once. Here each change counts alone, so
+        // the progress, which tells a new height from a move, goes last:
+        mockHeight.value = -height
+        mockProgress.value = progress
+      })
+      for (let at = 0; at < ms; at += 16) {
+        act(() => {
+          jest.advanceTimersByTime(16)
+        })
+      }
+    }
+
+    move(KEYBOARD / 2, 0.5, 16)
+    expect(foot()).toBe(KEYBOARD / 2)
+    move(KEYBOARD, 1, 16)
+    expect(foot()).toBe(KEYBOARD - NAVIGATION_BAR)
+
+    // Its emoji are higher than its letters:
+    for (const [from, to] of [
+      [KEYBOARD, KEYBOARD + 120],
+      [KEYBOARD + 120, KEYBOARD]
+    ]) {
+      const feet = [from, to].map(height => height - NAVIGATION_BAR)
+      move(to, 1, 100)
+      expect(foot()).toBeGreaterThan(Math.min(...feet))
+      expect(foot()).toBeLessThan(Math.max(...feet))
+      move(to, 1, 300)
+      expect(foot()).toBe(feet[1])
+    }
+
+    move(KEYBOARD / 2, 0.5, 16)
+    expect(foot()).toBe(KEYBOARD / 2)
+    rendered.unmount()
   })
 
   it('keeps its padding under content that does not scroll, on Android', () => {

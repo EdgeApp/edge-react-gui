@@ -17,7 +17,9 @@ import {
 } from 'react-native-keyboard-controller'
 import { cacheStyles } from 'react-native-patina'
 import Animated, {
+  ReduceMotion,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
@@ -186,14 +188,28 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   const { height, progress } = useReanimatedKeyboardAnimation()
   const footPadding = scroll ? 0 : halfRem // Ignore padding on bottom for scrollable content so we don't have a cutoff gap when scrolling content
   const insetBottom = insets.bottom
+  // The height is negative here, and follows the keyboard as it comes and goes.
+  // An open keyboard changes its height in one step, such as for emoji, so ease
+  // that. It is a small movement, which Reduce Motion leaves alone:
+  const wasOpen = useSharedValue(false)
+  const keyboardHeight = useDerivedValue(() => {
+    const isResize = wasOpen.value && progress.value === 1
+    wasOpen.value = progress.value === 1
+    return isResize
+      ? withTiming(-height.value, {
+          duration,
+          reduceMotion: ReduceMotion.Never
+        })
+      : -height.value
+  }, [])
   const androidFootStyle = useAnimatedStyle(() => {
     // The content rests on the navigation bar, and then one such bar below the
     // keyboard's top edge. It goes from one to the other in step with the
-    // keyboard, whose height is negative here. A floating keyboard has next to
-    // no height, so never go below the bar:
+    // keyboard. A floating keyboard has next to no height, so never go below
+    // the bar:
     const foot = Math.max(
       insetBottom,
-      -height.value + insetBottom * (1 - 2 * progress.value)
+      keyboardHeight.value + insetBottom * (1 - 2 * progress.value)
     )
     return {
       marginBottom: -safeAreaGap - dragSlop,
