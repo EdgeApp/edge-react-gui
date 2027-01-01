@@ -15,8 +15,13 @@ module.exports = {
   // msw -> node export conditions (the RN preset's react-native condition nulls them).
   resolver: './scripts/jestResolver.js',
   setupFilesAfterEnv: ['./jestSetup.js'],
-  // e2e/runner holds node:test suites (npm run test:runner), not Jest's:
-  testPathIgnorePatterns: ['/node_modules/', '<rootDir>/e2e/runner/'],
+  // e2e/runner and e2e/fundPool hold node:test suites (npm run test:runner),
+  // not Jest's:
+  testPathIgnorePatterns: [
+    '/node_modules/',
+    '<rootDir>/e2e/runner/',
+    '<rootDir>/e2e/fundPool/'
+  ],
   transform: {
     // Jest cannot run a native `import()`, which the React Native preset keeps
     // for Metro. The plugin comes with @babel/preset-env:

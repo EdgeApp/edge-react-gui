@@ -1,0 +1,10 @@
+{
+  // The fund pool's service is Node code, like the runner: checked with the
+  // app's settings as its own project, so Node's globals stay out of the app.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["**/*.ts"],
+  "exclude": []
+}

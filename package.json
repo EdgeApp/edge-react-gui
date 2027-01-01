@@ -58,7 +58,7 @@
     "start": "react-native start",
     "test": "NODE_ENV=test TZ=America/Los_Angeles jest",
     "test:all": "npm test && npm run test:cli:offline && npm run test:cli:offline:built",
-    "test:runner": "tsc -p e2e/runner && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_PREFIX c8 --all --check-coverage --lines 90 --include 'e2e/runner/**/*.ts' --exclude 'e2e/runner/**/*.test.ts' --exclude 'e2e/runner/test/**' node -r sucrase/register --test 'e2e/runner/**/*.test.ts'",
+    "test:runner": "tsc -p e2e/runner && tsc -p e2e/fundPool && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_PREFIX c8 --all --check-coverage --lines 90 --include 'e2e/runner/**/*.ts' --exclude 'e2e/runner/**/*.test.ts' --exclude 'e2e/runner/test/**' --include 'e2e/fundPool/**/*.ts' --exclude 'e2e/fundPool/**/*.test.ts' --exclude 'e2e/fundPool/test/**' node -r sucrase/register --test 'e2e/runner/**/*.test.ts' 'e2e/fundPool/**/*.test.ts'",
     "typechain": "rm -rf './src/plugins/contracts/' && typechain --target ethers-v5 --out-dir ./src/plugins/contracts/ './src/plugins/abis/*.json'",
     "theme": "node -r sucrase/register ./scripts/themeServer.ts",
     "updateVersion": "node -r sucrase/register scripts/updateVersion.ts",
