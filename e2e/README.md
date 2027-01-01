@@ -46,7 +46,8 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
 
 More of `rigs/`: `background` (a stay on the phone's home screen),
 `hiddenBalances`, `walletSort`, `txSearch`, `language` (the app in another
-language for one launch, on an iPhone) and `aiCheck`.
+language for one launch, on an iPhone), `aiCheck`, `survey`, `statusCard`,
+`developer` and `promotion`.
 
 ## Writing a spec
 

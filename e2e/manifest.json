@@ -676,6 +676,55 @@
       "file": "e2e/tests/accounts/login/qrLogin.e2e.ts"
     },
     {
+      "id": "accounts/login/survey#oncePerInstall",
+      "title": "The install survey comes to an existing account, and does not come again once it is dismissed",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/DeviceSettingsActions.ts",
+        "src/actions/LoginActions.tsx",
+        "src/components/modals/SurveyModal.tsx",
+        "e2e/rigs/hiddenBalances.ts",
+        "e2e/rigs/survey.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "accounts/login/survey",
+      "file": "e2e/tests/accounts/login/survey.e2e.ts"
+    },
+    {
       "id": "accounts/login/wallets#hello",
       "title": "A fixture account signs in on a stack and sees its wallets",
       "kind": "e2e",
@@ -2091,6 +2140,7 @@
         "e2e/rigs/newPhone.ts",
         "e2e/rigs/permissions.ts",
         "e2e/rigs/priceAlert.ts",
+        "e2e/rigs/promotion.ts",
         "e2e/rigs/readHierarchy.ts",
         "e2e/rigs/readUntil.ts",
         "e2e/rigs/relogin.ts",
@@ -2184,6 +2234,108 @@
       "minutes": 9,
       "spec": "settings/autoLogout/timer",
       "file": "e2e/tests/settings/autoLogout/timer.e2e.ts"
+    },
+    {
+      "id": "settings/developer/scenes#debugAndTheme",
+      "title": "Developer Mode picks a theme that a restart keeps, and its Debug scene shows servers and a wallet dump, and opens its logs",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/DeviceSettingsActions.ts",
+        "src/app.ts",
+        "src/components/modals/RadioListModal.tsx",
+        "src/components/scenes/DebugScene.tsx",
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/services/ThemeContext.ts",
+        "e2e/rigs/developer.ts",
+        "e2e/rigs/settings.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "spec": "settings/developer/scenes",
+      "file": "e2e/tests/settings/developer/scenes.e2e.ts"
+    },
+    {
+      "id": "settings/exchange/promotion#chosenExchange",
+      "title": "Exchange Settings names the exchange a promotion prefers, and removing it brings the default back",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/AccountReferralActions.ts",
+        "src/components/scenes/PromotionSettingsScene.tsx",
+        "src/components/scenes/SwapSettingsScene.tsx",
+        "src/util/ReferralHelpers.ts",
+        "e2e/rigs/promotion.ts",
+        "e2e/rigs/settings.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "settings/exchange/promotion",
+      "file": "e2e/tests/settings/exchange/promotion.e2e.ts"
     },
     {
       "id": "settings/language/all#firstHalf",
@@ -2576,6 +2728,58 @@
       "minutes": 18,
       "spec": "wallets/create/allTypes",
       "file": "e2e/tests/wallets/create/allTypes.e2e.ts"
+    },
+    {
+      "id": "wallets/details/statusCard#shownAndDismissed",
+      "title": "An asset's status card shows on that asset's wallet alone, and stays away once it is dismissed",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/AccountReferralActions.ts",
+        "src/components/cards/InfoCard.tsx",
+        "src/components/cards/InfoCardCarousel.tsx",
+        "src/components/scenes/WalletDetailsScene.tsx",
+        "src/util/infoUtils.ts",
+        "e2e/rigs/navigation.ts",
+        "e2e/rigs/statusCard.ts",
+        "e2e/rigs/walletMenu.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "wallets/details/statusCard",
+      "file": "e2e/tests/wallets/details/statusCard.e2e.ts"
     },
     {
       "id": "wallets/import/privateKey#nonPrivacy",

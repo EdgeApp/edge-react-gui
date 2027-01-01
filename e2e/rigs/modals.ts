@@ -10,6 +10,11 @@ export interface DismissOptions {
   notifications?: 'cancel' | 'enable'
 }
 
+/** The install survey's title (`src/locales/strings/enUS.json`). */
+export const SURVEY_TITLE = 'How Did You Discover Edge?'
+/** Its button that closes it without an answer. */
+export const SURVEY_DISMISS = { text: 'Dismiss', below: { text: SURVEY_TITLE } }
+
 /**
  * Dismisses the "How did you discover Edge?" survey if it shows. It shows
  * once per install, and an iPhone's notifications sheet puts it off from the
@@ -22,8 +27,7 @@ export async function dismissSurvey(
   role?: string
 ): Promise<void> {
   await ctx.device(role).tapOn({
-    text: 'Dismiss',
-    below: { text: 'How Did You Discover Edge?' },
+    ...SURVEY_DISMISS,
     optional: true,
     timeout: ELEMENT_TIMEOUT_MS
   })

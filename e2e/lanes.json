@@ -317,6 +317,19 @@
         "settings/language/all#firstHalf",
         "settings/language/all#secondHalf"
       ]
+    },
+    {
+      "id": "LANE47",
+      "name": "app-gaps",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "accounts/login/survey#oncePerInstall",
+        "wallets/details/statusCard#shownAndDismissed",
+        "settings/developer/scenes#debugAndTheme",
+        "settings/exchange/promotion#chosenExchange"
+      ]
     }
   ]
 }
