@@ -153,11 +153,7 @@ describe('two logins that overlap', () => {
       expect(savedSettings(files)).toMatchObject(limit(isWritten ? 10 : 1))
       first.release()
       await login
-      // This login read the file before the finished write reached it:
-      expect(logins[1]).toEqual({
-        account: first.account,
-        amount: isWritten ? 1 : 10
-      })
+      expect(logins[1]).toEqual({ account: first.account, amount: 10 })
 
       // The next change keeps the earlier one:
       await updateLocalAccountSettings(first.account, settings => ({
