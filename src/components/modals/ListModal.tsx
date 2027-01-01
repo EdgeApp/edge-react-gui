@@ -88,11 +88,14 @@ export function ListModal<T>({
   }
   const handleChangeText = (text: string): void => {
     setText(text)
-    setFilteredRows(text)
+    // Keyboards put a space after a word picked from their suggestions:
+    setFilteredRows(text.trim())
   }
 
   const handleSubmitEditing = (): void => {
-    onSubmitEditing != null ? onSubmitEditing(text) : bridge.resolve(text)
+    // Leave what was there before alone, as it can be saved with a space:
+    const entry = text === initialValue ? text : text.trim()
+    onSubmitEditing != null ? onSubmitEditing(entry) : bridge.resolve(entry)
   }
 
   const scrollPadding = React.useMemo<ViewStyle>(() => {
@@ -110,6 +113,8 @@ export function ListModal<T>({
           ref={textInputRef}
           // Our props:
           searchIcon
+          // Only ever a search or a payee, never a secret:
+          allowDictation
           blurOnClear={false}
           autoCorrect={false}
           autoCapitalize="words"

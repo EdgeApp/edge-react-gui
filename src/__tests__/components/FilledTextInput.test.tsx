@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals'
 import { act, fireEvent, render, screen } from '@testing-library/react-native'
 import * as React from 'react'
+import type * as ReactNative from 'react-native'
 import {
   ActivityIndicator,
   Platform,
@@ -591,6 +592,104 @@ describe('FilledTextInput', () => {
       press('field.eyeIcon')
       advance(16)
       expect(glyphState()).toEqual([HIDDEN, SHOWN])
+    })
+  })
+
+  describe('keyboard type', () => {
+    const keyboardTypes = [
+      'number-pad',
+      'decimal-pad',
+      'numeric',
+      'email-address',
+      'phone-pad',
+      'visible-password'
+    ] as const
+
+    /** The field as it loads on Android, where it picks its own keyboard. */
+    const loadAndroidField = (): typeof FilledTextInput => {
+      let AndroidField = FilledTextInput
+      jest.isolateModules(() => {
+        // The field needs the renderer's own React:
+        jest.doMock('react', () => React)
+        // It reads the platform as it loads:
+        const { Platform } =
+          jest.requireActual<typeof ReactNative>('react-native')
+        Platform.OS = 'android'
+        AndroidField = jest.requireActual<{
+          FilledTextInput: typeof FilledTextInput
+        }>('../../components/themed/FilledTextInput').FilledTextInput
+      })
+      jest.dontMock('react')
+      return AndroidField
+    }
+
+    /** The props that reach the native field. */
+    const nativeProps = (
+      Field: typeof FilledTextInput,
+      props: FieldProps
+    ): FieldProps => {
+      const rendered = render(
+        <FakeProviders>
+          <Field {...props} testID="field" value="" />
+        </FakeProviders>
+      )
+      const { keyboardType, secureTextEntry } = input().props
+      rendered.unmount()
+      return { keyboardType, secureTextEntry }
+    }
+
+    it('protects a field that did not ask for dictation, on Android', () => {
+      const Field = loadAndroidField()
+      const isProtected = {
+        keyboardType: 'visible-password',
+        secureTextEntry: undefined
+      }
+      expect(nativeProps(Field, {})).toEqual(isProtected)
+      expect(nativeProps(Field, { keyboardType: 'default' })).toEqual(
+        isProtected
+      )
+      expect(nativeProps(Field, { allowDictation: false })).toEqual(isProtected)
+      expect(nativeProps(Field, { autoCorrect: true })).toEqual(isProtected)
+    })
+
+    it('gives a field that allows dictation the ordinary keyboard, on Android', () => {
+      const Field = loadAndroidField()
+      expect(nativeProps(Field, { allowDictation: true })).toEqual({
+        keyboardType: undefined,
+        secureTextEntry: undefined
+      })
+      expect(
+        nativeProps(Field, { allowDictation: true, keyboardType: 'default' })
+      ).toEqual({ keyboardType: 'default', secureTextEntry: undefined })
+    })
+
+    it('hides a password even when it allows dictation, on Android', () => {
+      const Field = loadAndroidField()
+      const hidden = { keyboardType: undefined, secureTextEntry: true }
+      expect(nativeProps(Field, { secureTextEntry: true })).toEqual(hidden)
+      expect(
+        nativeProps(Field, { allowDictation: true, secureTextEntry: true })
+      ).toEqual(hidden)
+    })
+
+    it.each(keyboardTypes)('passes %s through, on Android', keyboardType => {
+      const Field = loadAndroidField()
+      for (const allowDictation of [false, true]) {
+        expect(
+          nativeProps(Field, { allowDictation, keyboardType }).keyboardType
+        ).toBe(keyboardType)
+      }
+    })
+
+    it('changes nothing on an iPhone', () => {
+      for (const allowDictation of [false, true]) {
+        for (const keyboardType of [undefined, 'default', ...keyboardTypes]) {
+          const props = { allowDictation, keyboardType } as const
+          expect(
+            nativeProps(FilledTextInput, props as FieldProps).keyboardType
+          ).toBe(keyboardType)
+        }
+      }
     })
   })
 
