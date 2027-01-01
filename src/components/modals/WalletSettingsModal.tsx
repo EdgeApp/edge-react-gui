@@ -99,7 +99,8 @@ export const WalletSettingsModal: React.FC<Props> = props => {
   })
 
   const handleSubmit = useHandler(async () => {
-    const result = { name, settings: localSettings }
+    // A keyboard adds a space after a word picked from its suggestions:
+    const result = { name: name.trim(), settings: localSettings }
 
     if (wallet == null) {
       bridge.resolve(result)
