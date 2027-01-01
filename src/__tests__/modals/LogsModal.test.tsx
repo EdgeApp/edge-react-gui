@@ -231,7 +231,10 @@ describe('LogsModal', () => {
     onRender.mockClear()
     for (const progress of [1, 0]) {
       act(() => {
-        for (const listener of mockListeners) listener.onStart?.({ progress })
+        for (const listener of mockListeners) {
+          listener.onStart?.({ progress })
+          listener.onEnd?.({ progress })
+        }
       })
       act(() => {
         jest.advanceTimersByTime(50)
