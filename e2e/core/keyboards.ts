@@ -212,7 +212,7 @@ async function readSamsung(
 // ---------------------------------------------------------------------
 
 /** The keyboards a test can read. */
-export const KEYBOARDS: Record<string, Keyboard> = {
+const KEYBOARDS: Record<string, Keyboard> = {
   [GBOARD]: { name: 'Gboard', read: readGboard },
   [SAMSUNG]: {
     name: 'Samsung Keyboard',

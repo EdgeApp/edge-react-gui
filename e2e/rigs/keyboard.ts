@@ -325,6 +325,7 @@ export async function requireOffers(
 ): Promise<void> {
   const seen = await readOfferFor(ctx, id, role, clock)
   if (seen.microphone && seen.suggestions) return
+  await requireFocus(ctx, id, role)
   throw new HarnessError(
     `${seen.keyboard} offers ${describe(seen)} in the ordinary field ${id}, ` +
       'so this phone cannot tell a protected field from its own settings'

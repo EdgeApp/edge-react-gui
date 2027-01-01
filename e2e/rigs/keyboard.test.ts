@@ -446,11 +446,18 @@ describe('reading what the keyboard offers', () => {
   })
 
   it('fails when the field loses the focus under the keyboard', async () => {
+    const lost = new CheckpointFailure('notes does not have the focus')
     const { ctx, state } = makePhone({ open: true, focused: false })
     await expect(
       expectOffer(ctx, FIELD, OFFERS_ALL, 'phone', clock())
-    ).rejects.toThrow(new CheckpointFailure('notes does not have the focus'))
+    ).rejects.toThrow(lost)
     expect(state.open).toBe(true)
+
+    // Nor does it blame the phone's settings for that:
+    const none = makePhone({ open: true, focused: false, offers: [false] })
+    await expect(
+      requireOffers(none.ctx, FIELD, 'phone', clock())
+    ).rejects.toThrow(lost)
   })
 })
 
