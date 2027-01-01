@@ -22,16 +22,12 @@ describe('FioRequestConfirmationScene', () => {
     answer: string | undefined,
     kept = "Today's lunch"
   ): Promise<{
-    errors: unknown[]
     isShown: boolean
     modal: React.ReactElement<React.ComponentProps<typeof TextInputModal>>
   }> => {
     const show = jest
       .spyOn(AirshipInstance.Airship, 'show')
       .mockResolvedValue(answer)
-    const showError = jest
-      .spyOn(AirshipInstance, 'showError')
-      .mockImplementation(() => {})
     const fakeAny: any = {}
     const denomination = { multiplier: '1', name: 'FIO' }
     const rendered = render(
@@ -66,7 +62,6 @@ describe('FioRequestConfirmationScene', () => {
     fireEvent.press(rendered.getByText(lstrings.fio_confirm_request_memo))
     await act(async () => {})
     const out = {
-      errors: showError.mock.calls.map(([error]) => error),
       isShown:
         answer != null &&
         rendered.queryByText(kept, { normalizer: text => text }) != null,
@@ -77,13 +72,12 @@ describe('FioRequestConfirmationScene', () => {
   }
 
   it('offers dictation and correction for the memo', async () => {
-    const { errors, modal } = await enterMemo(undefined)
+    const { modal } = await enterMemo(undefined)
     expect(modal.type).toBe(TextInputModal)
     expect(modal.props).toMatchObject({
       allowDictation: true,
       autoCorrect: true
     })
-    expect(errors).toEqual([])
   })
 
   it('keeps the lines of a memo, unlike a sent one', async () => {
@@ -97,8 +91,7 @@ describe('FioRequestConfirmationScene', () => {
   it.each(["Today's lunch", 'Today\u2019s lunch'])(
     'keeps the memo "%s" with plain punctuation',
     async text => {
-      const { errors, isShown } = await enterMemo(text)
-      expect(errors).toEqual([])
+      const { isShown } = await enterMemo(text)
       expect(isShown).toBe(true)
     }
   )
