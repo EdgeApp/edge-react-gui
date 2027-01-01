@@ -394,6 +394,27 @@ const SendComponent: React.FC<Props> = props => {
   const [isAmountModalOpen, setIsAmountModalOpen] = useState<boolean>(false)
   // Max was pressed, and `spendInfo` does not hold its amount yet:
   const [isMaxAmountPending, setIsMaxAmountPending] = useState<boolean>(false)
+  // Bumped when a max that is still being calculated stops applying, so its
+  // result is ignored. Every bump comes with a change the calculation watches,
+  // which runs it again:
+  const maxAmountGeneration = React.useRef<number>(0)
+
+  /** Forgets Max, for an amount or a recipient that replaces it. */
+  const dropMax = (): void => {
+    maxAmountGeneration.current++
+    setMaxSpendSetter(-1)
+    setIsMaxAmountPending(false)
+  }
+
+  /**
+   * Has a standing max calculated again for a new wallet or address. Stealth
+   * waits for the result, since the amount shown until then is the old one.
+   */
+  const recalculateMax = (): void => {
+    if (maxSpendSetter < 0) return
+    maxAmountGeneration.current++
+    setIsMaxAmountPending(true)
+  }
 
   // Send-to-address swap state (Stealth Send / cross-asset recipient). The
   // recipient asset defaults to the source asset (undefined); picking another
@@ -1052,6 +1073,8 @@ const SendComponent: React.FC<Props> = props => {
       })
 
       if (parsedUri != null) {
+        const previousAmount = spendTarget.nativeAmount
+        let statesReceiveAmount = false
         // The recipient is one of the terms a quote was priced against, so a
         // new address retires it exactly as a new amount, wallet or toggle
         // does. Dropping the quote rather than only re-requesting one matters
@@ -1125,6 +1148,7 @@ const SendComponent: React.FC<Props> = props => {
           spendTarget.nativeAmount =
             uriAmount?.side === 'send' ? uriAmount.nativeAmount : undefined
           if (uriAmount != null) {
+            statesReceiveAmount = uriAmount.side === 'receive'
             setReceiveNativeAmount(
               uriAmount.side === 'receive' ? uriAmount.nativeAmount : undefined
             )
@@ -1139,6 +1163,15 @@ const SendComponent: React.FC<Props> = props => {
             parsedUri.tokenId === undefined || parsedUri.tokenId === tokenId
               ? parsedUri.nativeAmount
               : undefined
+        }
+
+        // An amount the address states replaces a max. Otherwise the max
+        // stands, and is calculated again for the new address:
+        if (spendTarget.nativeAmount != null || statesReceiveAmount) {
+          dropMax()
+        } else if (maxSpendSetter >= 0) {
+          spendTarget.nativeAmount = previousAmount
+          recalculateMax()
         }
 
         const memos: EdgeMemo[] = []
@@ -1195,6 +1228,13 @@ const SendComponent: React.FC<Props> = props => {
     }
 
   /**
+   * The amount to carry over to a re-entered address. A max is not one: the
+   * address handler keeps it as a max.
+   */
+  const getEnteredAmount = (spendTarget: EdgeSpendTarget): string | undefined =>
+    maxSpendSetter >= 0 ? undefined : spendTarget.nativeAmount
+
+  /**
    * Adopt a destination asset together with its address: the recipient asset
    * becomes that asset, any tag and quote held for the previous one is
    * dropped, and the address lands in the tile. Shared by address detection,
@@ -1236,7 +1276,7 @@ const SendComponent: React.FC<Props> = props => {
           crossChainNativeAmount == null
             ? keepEnteredAmount(
                 { publicAddress, tokenId },
-                spendTarget.nativeAmount
+                getEnteredAmount(spendTarget)
               )
             : { publicAddress },
         addressEntryMethod,
@@ -1266,7 +1306,10 @@ const SendComponent: React.FC<Props> = props => {
 
       await handleChangeAddress(spendTarget)(
         {
-          parsedUri: keepEnteredAmount(parsedUri, spendTarget.nativeAmount),
+          parsedUri: keepEnteredAmount(
+            parsedUri,
+            getEnteredAmount(spendTarget)
+          ),
           addressEntryMethod
         },
         true
@@ -1340,7 +1383,10 @@ const SendComponent: React.FC<Props> = props => {
       const parsedUri = await coreWallet.parseUri(address, currencyCode)
       await handleChangeAddress(spendTarget)(
         {
-          parsedUri: keepEnteredAmount(parsedUri, spendTarget.nativeAmount),
+          parsedUri: keepEnteredAmount(
+            parsedUri,
+            getEnteredAmount(spendTarget)
+          ),
           addressEntryMethod: 'other',
           walletAddresses
         },
@@ -1656,6 +1702,7 @@ const SendComponent: React.FC<Props> = props => {
     spendTarget.publicAddress = undefined
     spendTarget.nativeAmount = undefined
     spendTarget.memo = spendTarget.uniqueIdentifier = undefined
+    dropMax()
     // Keep the locked-state card if a broadcast has been attempted. Otherwise
     // clear through the owners, not `setError` directly: a bare clear leaves
     // `swapErrorShown` believing a swap error is still on screen, and the next
@@ -1791,8 +1838,7 @@ const SendComponent: React.FC<Props> = props => {
       // the spendInfo object
       setProcessingAmountChanged(true)
       setSpendInfo({ ...spendInfo })
-      setMaxSpendSetter(-1)
-      setIsMaxAmountPending(false)
+      dropMax()
       setFieldChanged(newField)
       needsScrollToEnd.current = true
     }
@@ -1988,7 +2034,10 @@ const SendComponent: React.FC<Props> = props => {
           // only makes the user type it again.
           // Written once, as the whole spend: a second `setSpendInfo` here
           // would close over the pre-reset value and put the old targets back.
-          if (reset === 'destinationAndRecipient') {
+          if (reset === 'destination') {
+            recalculateMax()
+          } else {
+            dropMax()
             setSpendInfo({
               tokenId: assetChanged ? result.tokenId : tokenId,
               spendTargets: [{}],
@@ -2372,7 +2421,7 @@ const SendComponent: React.FC<Props> = props => {
         setGuaranteedSide('send')
         // This amount replaces a max from the plain send. Turning the swap off
         // would otherwise calculate the max again and send the whole balance:
-        setMaxSpendSetter(-1)
+        dropMax()
         setSpendInfo({ ...spendInfo })
       })
       .catch((error: unknown) => {
@@ -2386,6 +2435,18 @@ const SendComponent: React.FC<Props> = props => {
   const destFlipWallet = Object.values(currencyWallets).find(
     wallet => wallet.currencyInfo.pluginId === destPluginId
   )
+
+  /**
+   * The recipient's amount replaces a max, along with the send amount the max
+   * left behind: a plain send would otherwise still pay the whole balance if
+   * the swap is turned off before its quote prices the send side.
+   */
+  const replaceMaxWithReceiveAmount = (): void => {
+    if (maxSpendSetter < 0) return
+    spendInfo.spendTargets[0].nativeAmount = undefined
+    setSpendInfo({ ...spendInfo })
+    dropMax()
+  }
 
   const handleEditRecipientGets = useHandler((): void => {
     if (destExchangeDenom == null) return
@@ -2414,7 +2475,7 @@ const SendComponent: React.FC<Props> = props => {
           setReceiveNativeAmount(nativeAmount)
           replaceSwapQuote()
           setGuaranteedSide('receive')
-          setMaxSpendSetter(-1)
+          replaceMaxWithReceiveAmount()
         })
         .catch((error: unknown) => {
           showError(error)
@@ -2457,7 +2518,7 @@ const SendComponent: React.FC<Props> = props => {
         setReceiveNativeAmount(nativeAmount)
         replaceSwapQuote()
         setGuaranteedSide('receive')
-        setMaxSpendSetter(-1)
+        replaceMaxWithReceiveAmount()
       })
       .catch((error: unknown) => {
         showError(error)
@@ -4016,18 +4077,24 @@ const SendComponent: React.FC<Props> = props => {
         return
       }
       pendingInsufficientFees.current = undefined
+      const maxGeneration = maxAmountGeneration.current
       try {
         setProcessingAmountChanged(true)
         if (spendInfo.spendTargets[0].publicAddress == null) {
           setEdgeTransaction(null)
-          setMaxSpendSetter(-1)
-          setIsMaxAmountPending(false)
+          dropMax()
           setProcessingAmountChanged(false)
           return
         }
         if (maxSpendSetter === 0) {
-          spendInfo.spendTargets[0].nativeAmount = '0' // Some currencies error without a nativeAmount
-          const maxSpendable = await coreWallet.getMaxSpendable(spendInfo)
+          // Some currencies error without a nativeAmount. The zero goes in a
+          // copy, since the scene shows and checks the live amount meanwhile:
+          const [target, ...otherTargets] = spendInfo.spendTargets
+          const maxSpendable = await coreWallet.getMaxSpendable({
+            ...spendInfo,
+            spendTargets: [{ ...target, nativeAmount: '0' }, ...otherTargets]
+          })
+          if (maxGeneration !== maxAmountGeneration.current) return
           spendInfo.spendTargets[0].nativeAmount = maxSpendable
           // A max that throws or is zero leaves this set until the next amount
           // or a recipient asset that makes this a swap, since arming Stealth
@@ -4090,6 +4157,8 @@ const SendComponent: React.FC<Props> = props => {
         // effect, and a makeSpend that succeeded says nothing about it.
         clearPlainSendError()
       } catch (err: unknown) {
+        // The wallet, address or amount this error is about is gone:
+        if (maxGeneration !== maxAmountGeneration.current) return
         let error = err
         const insufficientFunds = asMaybeInsufficientFundsError(error)
         if (insufficientFunds != null) {
