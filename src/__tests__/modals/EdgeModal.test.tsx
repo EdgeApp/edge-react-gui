@@ -25,6 +25,7 @@ const mockInsets = { top: 40, right: 0, bottom: NAVIGATION_BAR, left: 0 }
 const KEYBOARD = 324
 interface KeyboardHandlers {
   onStart?: (event: { progress: number }) => void
+  onEnd?: (event: { progress: number }) => void
 }
 let mockHandlers: KeyboardHandlers = {}
 let mockHeight = { value: 0 }
@@ -336,11 +337,14 @@ describe('EdgeModal', () => {
             .map(node => StyleSheet.flatten<ViewStyle>(node.props.style))
             .find(style => style?.alignSelf === 'flex-end')
         expect(sheet()).toMatchObject(startsOpen ? open : closed)
-        for (const progress of [1, 0]) {
-          await act(async () => {
-            mockHandlers.onStart?.({ progress })
-          })
-          expect(sheet()).toMatchObject(progress === 1 ? open : closed)
+        // The end alone must do, for a sheet that mounts after the start:
+        for (const name of ['onStart', 'onEnd'] as const) {
+          for (const progress of [1, 0]) {
+            await act(async () => {
+              mockHandlers[name]?.({ progress })
+            })
+            expect(sheet()).toMatchObject(progress === 1 ? open : closed)
+          }
         }
         rendered.unmount()
         isVisible.mockRestore()

@@ -163,6 +163,11 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
       onStart(event) {
         'worklet'
         if (!isAndroid) runOnJS(setIsKeyboardOpen)(event.progress === 1)
+      },
+      // A sheet can mount after the keyboard has started to move:
+      onEnd(event) {
+        'worklet'
+        if (!isAndroid) runOnJS(setIsKeyboardOpen)(event.progress === 1)
       }
     },
     [isAndroid]
