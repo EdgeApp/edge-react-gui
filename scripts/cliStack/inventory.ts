@@ -255,8 +255,8 @@ export const sameNames = (a: string[], b: string[]): boolean =>
 /**
  * What is wrong with the list: a command nobody accounts for, one accounted
  * for twice, one the CLI does not have, a note on one its group does not
- * prove, a file that is gone, a group with no row, or one whose claims are
- * not its row.
+ * prove, a file that is gone, a group with no row or no file, or one whose
+ * claims are not its row.
  */
 export function inventoryProblems(
   commands: string[],
@@ -297,6 +297,11 @@ export function inventoryProblems(
     }
     if (by.length > 1) {
       problems.push(`${command} is accounted for twice: ${by.join(', ')}`)
+    }
+  }
+  for (const name of Object.keys(OWNERS)) {
+    if (!groups.some(group => group.name === name)) {
+      problems.push(`${name} has no file in groups/`)
     }
   }
   for (const group of groups) {

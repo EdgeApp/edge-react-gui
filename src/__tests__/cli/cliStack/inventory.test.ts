@@ -54,6 +54,22 @@ describe('the inventory', () => {
     ).toEqual(['stranger has no row in OWNERS'])
   })
 
+  it('needs a file for every group', () => {
+    const others = everyGroup().filter(({ name }) => name !== 'admin')
+    expect(inventoryProblems(listCommands(), others, ROOT)).toEqual([
+      'admin has no file in groups/'
+    ])
+  })
+
+  it('is the table in the README', () => {
+    const readme = fs.readFileSync(
+      path.join(ROOT, 'scripts/cliStack/README.md'),
+      'utf8'
+    )
+    const table = readme.slice(readme.indexOf('| Command | What proves it |'))
+    expect(table.trim()).toBe(inventoryTable(loadGroups()))
+  })
+
   it('refuses a command found in two places', () => {
     const { split } = NOT_RUN
     NOT_RUN.touch = split

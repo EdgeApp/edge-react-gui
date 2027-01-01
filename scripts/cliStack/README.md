@@ -111,3 +111,134 @@ Two rules:
 
 The commands that can move money are refused before any process starts; see
 `MONEY_COMMANDS` in `device.ts`.
+
+## Every command, and what proves it
+
+This is what `--list` prints, and a unit test holds it to that. After a change
+to a command, a group's claims or `inventory.ts`, paste it again:
+
+```bash
+npm run -s test:cli:stack -- --list
+```
+
+| Command | What proves it |
+| --- | --- |
+| `accelerate` | Not run. Spends, or needs funds. Proven by `src/__tests__/cli/spendHandlers.test.ts` |
+| `account-info` | `accounts` |
+| `admin-auth-request` | `admin` |
+| `admin-fetch-lobby-request` | `admin` |
+| `admin-hash-username` | `admin` |
+| `admin-lobby-handle-delete` | `admin` |
+| `admin-make-lobby` | `admin` |
+| `admin-repo-delete` | `admin` |
+| `admin-repo-get` | `admin` |
+| `admin-repo-list` | `admin` |
+| `admin-repo-set` | `admin` |
+| `admin-send-lobby-reply` | `admin` |
+| `admin-sync-repo` | `admin` |
+| `all-keys` | `wallets` |
+| `approve-login-request` | `edgeLogin` |
+| `approve-swap-quote` | Not run. Needs a quote from production servers. Proven by `src/__tests__/cli/swapApprove.test.ts` |
+| `approve-voucher` | `twoFactor` |
+| `balance-map` | `wallets` |
+| `broadcast-tx` | Not run. Spends, or needs funds. Proven by `src/__tests__/cli/spendHandlers.test.ts` |
+| `cancel-otp-reset` | `twoFactor` (only that it leaves 2FA as it was: a stack has no reset to cancel) |
+| `cancel-request` | `edgeLogin` |
+| `change-enabled-token-ids` | `walletData` |
+| `change-password` | `accounts` |
+| `change-paused` | `wallets` |
+| `change-pin` | `pinRecovery` |
+| `change-recovery` | `pinRecovery` |
+| `change-username` | `accounts` |
+| `change-wallet-states` | `wallets` |
+| `check-password` | `accounts` |
+| `check-password-rules` | `accounts` |
+| `check-pin` | `pinRecovery` |
+| `close-swap-quote` | Not run. Needs a quote from production servers. Proven by `src/__tests__/cli/swapApprove.test.ts` |
+| `create-account` | `accounts` |
+| `create-currency-wallet` | `wallets` |
+| `create-currency-wallets` | `wallets` |
+| `create-wallet` | `wallets` |
+| `currency-configs` | `engine` |
+| `currency-wallets` | `wallets` |
+| `delete-item` | `walletData` |
+| `delete-password` | `accounts`, only refused: the login server has no route for it, https://github.com/EdgeApp/edge-core-js/issues/770 |
+| `delete-pin` | `pinRecovery` |
+| `delete-recovery` | `pinRecovery` |
+| `delete-remote-account` | `accounts` |
+| `delete-store` | `walletData` |
+| `disable-otp` | `twoFactor` |
+| `dump-data` | `wallets` |
+| `enable-otp` | `twoFactor` |
+| `encode-uri` | `ratesUris` |
+| `engine-config` | `engine` |
+| `engine-sessions` | `engine` |
+| `engine-status` | `engine` |
+| `engine-stop` | `engine` |
+| `export-prefs` | `wallets` |
+| `fetch-challenge` | `admin`, only refused: the core cannot read the answer of a server that needs no CAPTCHA, https://github.com/EdgeApp/edge-core-js/issues/767 |
+| `fetch-lobby` | `edgeLogin` |
+| `fetch-login-messages` | `accounts` |
+| `fetch-recovery-questions` | `pinRecovery` |
+| `fetch-swap-quotes` | Not run. Asks production servers for quotes. Proven by `src/__tests__/cli/fetchSwapQuotes.test.ts` |
+| `fix-username` | `accounts` |
+| `forget-account` | `accounts` |
+| `get-addresses` | `wallets` |
+| `get-display-private-key` | `wallets` |
+| `get-display-public-key` | `wallets` |
+| `get-item` | `walletData` |
+| `get-login-key` | `accounts` |
+| `get-max-spendable` | Not run. Needs funds to mean anything. Proven by `scripts/testCliFake.ts` (only that it answers for an empty wallet, and its refusals) |
+| `get-num-transactions` | `wallets` |
+| `get-payment-protocol-info` | Not run. Needs a merchant's payment request. Proven by `scripts/testCliFake.ts` (only its refusal) |
+| `get-pin` | `pinRecovery` |
+| `get-raw-private-key` | `wallets` |
+| `get-raw-public-key` | `wallets` |
+| `get-transactions` | `wallets` |
+| `get-wallet-info` | `wallets` |
+| `help` | `engine` |
+| `list-item-ids` | `walletData` |
+| `list-splittable-wallet-types` | `wallets` |
+| `list-store-ids` | `walletData` |
+| `local-settings` | `walletData` |
+| `local-users` | `accounts` |
+| `login-with-key` | `accounts` |
+| `login-with-password` | `accounts` |
+| `login-with-pin` | `pinRecovery` |
+| `login-with-recovery` | `pinRecovery` |
+| `logout` | `accounts` |
+| `make-spend` | Not run. Spends, or needs funds. Proven by `src/__tests__/cli/spendHandlers.test.ts` |
+| `object-delete` | Not run. Its handle comes from a spend or a swap. Proven by `src/__tests__/cli/routeHelpers.test.ts` |
+| `object-get` | Not run. Its handle comes from a spend or a swap. Proven by `src/__tests__/cli/routeHelpers.test.ts` |
+| `otp-key` | `twoFactor` |
+| `parse-uri` | `ratesUris` |
+| `pending-vouchers` | `twoFactor` |
+| `poll-edge-login` | `edgeLogin` |
+| `rates-query` | `ratesUris` |
+| `rates-usd-to-native` | `ratesUris` |
+| `reject-voucher` | `twoFactor` |
+| `rename-wallet` | `wallets` |
+| `repair-otp` | `twoFactor` |
+| `request-edge-login` | `edgeLogin` |
+| `request-otp-reset` | `twoFactor`, only refused: the login server has no timed 2FA reset any more, https://github.com/EdgeApp/edge-react-gui/issues/6435 |
+| `resync-blockchain` | `wallets` (only that it answers and the addresses stay: not that the wallet scans again) |
+| `save-tx` | Not run. Spends, or needs funds. Proven by `src/__tests__/cli/spendHandlers.test.ts` |
+| `save-tx-action` | Not run. Needs a transaction. Proven by `src/__tests__/cli/saveTxHandlers.test.ts` |
+| `save-tx-metadata` | Not run. Needs a transaction. Proven by `src/__tests__/cli/saveTxHandlers.test.ts` |
+| `set-fiat-currency-code` | `walletData` |
+| `set-item` | `walletData` |
+| `sign-bytes` | `admin` |
+| `sign-tx` | Not run. Spends, or needs funds. Proven by `src/__tests__/cli/spendHandlers.test.ts` |
+| `spend` | Not run. Spends, or needs funds. Proven by `src/__tests__/cli/spendHandlers.test.ts` |
+| `spend-max` | Not run. Spends, or needs funds. Proven by `src/__tests__/cli/spendHandlers.test.ts`, `scripts/testCliFake.ts` (only its handler and the refusals) |
+| `split` | Not run. Guarded with the spending commands. Proven by `scripts/testCliFake.ts` (only an empty list and a refusal, not a split) |
+| `subscribe` | `processes` |
+| `swap-quote-get` | Not run. Needs a quote from production servers. Proven by `scripts/testCliFake.ts` (only its refusal) |
+| `sweep-private-keys` | Not run. Moves funds. Proven by `scripts/testCliFake.ts` (only its refusals) |
+| `sync` | `walletData` |
+| `touch` | `engine` (only that it answers the session: not that it puts off a logout) |
+| `username-available` | `engine` |
+| `wait-for-all-wallets` | `wallets` |
+| `wallet-info` | `wallets` |
+| `wallet-sync` | `walletData` |
+| `wallet-tokens` | `walletData` |
