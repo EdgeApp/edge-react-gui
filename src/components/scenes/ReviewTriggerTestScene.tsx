@@ -138,6 +138,7 @@ export const ReviewTriggerTestScene: React.FC<Props> = () => {
       const newDate = await Airship.show<Date | undefined>(bridge => (
         <DateModal bridge={bridge} initialValue={new Date()} />
       ))
+      if (newDate == null) return
       await dispatch(trackAppUsageAfterUpgrade(newDate))
       showToast('Tracked app usage after upgrade')
       await refreshReviewData()
