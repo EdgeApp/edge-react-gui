@@ -308,6 +308,17 @@
         "wallets/database/cliAgrees#bitcoin",
         "wallets/database/cliAgrees#zksync"
       ]
+    },
+    {
+      "id": "LANE50",
+      "name": "database-damaged",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/database/damaged#header",
+        "wallets/database/damaged#pages"
+      ]
     }
   ]
 }

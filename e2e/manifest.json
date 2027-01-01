@@ -2462,6 +2462,106 @@
       "file": "e2e/tests/wallets/database/cliAgrees.e2e.ts"
     },
     {
+      "id": "wallets/database/damaged#header",
+      "title": "A login over a damaged database brings the history and notes back",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/E2eDatabaseActions.ts",
+        "src/components/scenes/TransactionListScene.tsx",
+        "src/components/scenes/WalletDetailsScene.tsx",
+        "src/hooks/useTransactionList.ts",
+        "e2e/rigs/database.ts",
+        "e2e/rigs/txDetails.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "spec": "wallets/database/damaged",
+      "file": "e2e/tests/wallets/database/damaged.e2e.ts"
+    },
+    {
+      "id": "wallets/database/damaged#pages",
+      "title": "A login over a damaged database brings the history and notes back",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/E2eDatabaseActions.ts",
+        "src/components/scenes/TransactionListScene.tsx",
+        "src/components/scenes/WalletDetailsScene.tsx",
+        "src/hooks/useTransactionList.ts",
+        "e2e/rigs/database.ts",
+        "e2e/rigs/txDetails.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "spec": "wallets/database/damaged",
+      "file": "e2e/tests/wallets/database/damaged.e2e.ts"
+    },
+    {
       "id": "wallets/database/history#bitcoin",
       "title": "A wallet's history and notes survive a relaunch, a search and a resync",
       "kind": "e2e",
