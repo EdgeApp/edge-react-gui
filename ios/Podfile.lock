@@ -3,9 +3,9 @@ PODS:
     - React
   - edge-core-js (2.56.0):
     - React-Core
-  - edge-currency-accountbased (4.111.0):
+  - edge-currency-accountbased (4.111.1):
     - React-Core
-  - edge-currency-plugins (3.18.0):
+  - edge-currency-plugins (3.18.1):
     - React-Core
   - edge-exchange-plugins (2.65.2):
     - React-Core
@@ -1624,7 +1624,7 @@ PODS:
     - Yoga
   - react-native-mail (6.1.1):
     - React-Core
-  - react-native-monero (0.6.0):
+  - react-native-monero (0.6.1):
     - React-Core
   - react-native-netinfo (12.0.1):
     - hermes-engine
@@ -2774,7 +2774,7 @@ PODS:
   - VisionCamera/React (4.7.3):
     - React-Core
   - Yoga (0.0.0)
-  - zcash-native (0.2.0):
+  - zcash-native (0.2.1):
     - React-Core
   - ZIPFoundation (0.9.20)
   - ZXingObjC (3.6.9):
@@ -3233,8 +3233,8 @@ EXTERNAL SOURCES:
 SPEC CHECKSUMS:
   disklet: ef8ef081e35a73fbed579888d29e49edc2f327cc
   edge-core-js: 2ab8dafc77b62fe31734c2111a2a57132a2d7301
-  edge-currency-accountbased: aeab67eaf2d2e4b7c8d6dd8d597476db770e447a
-  edge-currency-plugins: b4dc3fc02b610655eb07d53797b73676fa18bedc
+  edge-currency-accountbased: 1d577609e49ceb95dc58fbf946e60f651ac646dd
+  edge-currency-plugins: d140b9a2e874f1a44ee9b597699eb2bc15431e9c
   edge-exchange-plugins: ea447fcc4475a12ad9ad9a233b4124c1498d3241
   edge-login-ui-rn: c67a248be38c37f3768d1f41b1d87f553709b92f
   EXConstants: 8641fb5fcb789b2bfc9d01c9206a6826ca9d49e6
@@ -3311,7 +3311,7 @@ SPEC CHECKSUMS:
   react-native-in-app-review: 668f4c80d7f95945e0ad7833e98c466cb40d6808
   react-native-keyboard-controller: d85461d7782c025cde04ee265f48846843b2e99d
   react-native-mail: 6e83813066984b26403d3fdfe79ac7bb31857e3c
-  react-native-monero: 8cb1a2e84001f1de2229441b74747a48cef3d8d9
+  react-native-monero: 5c741bbe8799e615d57e8622749bdb959c00fb4b
   react-native-netinfo: adec161a2fc40d327f2c1bab7d8c57a91943ab74
   react-native-performance: c2cf9c69321cd5eacfdba07ced92409a185140a8
   react-native-pirate-wallet: 83d6c97e1a90e1ad7203f41f38606a0846dda84d
@@ -3386,7 +3386,7 @@ SPEC CHECKSUMS:
   Sentry: d587a8fe91ca13503ecd69a1905f3e8a0fcf61be
   VisionCamera: 7187b3dac1ff3071234ead959ce311875748e14f
   Yoga: a9f26333e684a192cbb5d698ed7eab3053929519
-  zcash-native: eb9fc554ecb81b3f3d1e63db42fb9297dd3c578f
+  zcash-native: cc80328cfa4083a67fd84c9484ead2d00384d668
   ZIPFoundation: dfd3d681c4053ff7e2f7350bc4e53b5dba3f5351
   ZXingObjC: 8898711ab495761b2dbbdec76d90164a6d7e14c5
 
