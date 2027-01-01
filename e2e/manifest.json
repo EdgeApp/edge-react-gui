@@ -2186,6 +2186,130 @@
       "file": "e2e/tests/settings/autoLogout/timer.e2e.ts"
     },
     {
+      "id": "settings/privacy/hiddenBalances#amountEditor",
+      "title": "Balances hidden on Home stay hidden on every screen and after a restart, until they are shown again",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/LocalSettingsActions.ts",
+        "src/components/cards/BalanceCard.tsx",
+        "src/components/modals/FlipInputModal2.tsx",
+        "src/components/modals/WalletListModal.tsx",
+        "src/components/scenes/RequestScene.tsx",
+        "src/components/scenes/WalletListScene.tsx",
+        "src/components/text/CryptoText.tsx",
+        "src/components/text/FiatText.tsx",
+        "src/components/themed/TransactionListTop.tsx",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/themed/WalletListSortableRow.tsx",
+        "src/hooks/useCryptoText.ts",
+        "src/hooks/useFiatText.ts",
+        "src/util/cryptoTextUtils.ts",
+        "e2e/rigs/hiddenBalances.ts",
+        "e2e/rigs/navigation.ts",
+        "e2e/rigs/walletMenu.ts",
+        "e2e/rigs/walletSort.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "settings/privacy/hiddenBalances",
+      "file": "e2e/tests/settings/privacy/hiddenBalances.e2e.ts"
+    },
+    {
+      "id": "settings/privacy/hiddenBalances#everyScreen",
+      "title": "Balances hidden on Home stay hidden on every screen and after a restart, until they are shown again",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/LocalSettingsActions.ts",
+        "src/components/cards/BalanceCard.tsx",
+        "src/components/modals/FlipInputModal2.tsx",
+        "src/components/modals/WalletListModal.tsx",
+        "src/components/scenes/RequestScene.tsx",
+        "src/components/scenes/WalletListScene.tsx",
+        "src/components/text/CryptoText.tsx",
+        "src/components/text/FiatText.tsx",
+        "src/components/themed/TransactionListTop.tsx",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/themed/WalletListSortableRow.tsx",
+        "src/hooks/useCryptoText.ts",
+        "src/hooks/useFiatText.ts",
+        "src/util/cryptoTextUtils.ts",
+        "e2e/rigs/hiddenBalances.ts",
+        "e2e/rigs/navigation.ts",
+        "e2e/rigs/walletMenu.ts",
+        "e2e/rigs/walletSort.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 9,
+      "spec": "settings/privacy/hiddenBalances",
+      "file": "e2e/tests/settings/privacy/hiddenBalances.e2e.ts"
+    },
+    {
       "id": "sync/crossDevice/cli#walletsAndSettings",
       "title": "Wallet changes cross between a signed-in phone and the CLI without a new login",
       "kind": "e2e",

@@ -8,6 +8,7 @@ import {
   cliAccountInfo,
   cliApproveVoucher,
   cliCancelEdgeLogin,
+  cliCreateForPhone,
   cliEdgeLoginHeld,
   cliEnable2fa,
   cliNewestTxid,
@@ -789,6 +790,21 @@ describe('cliWalletSync', () => {
     const { ctx, calls } = makeCliContext(() => json({}))
     await cliWalletSync(ctx, 'wallet1')
     expect(calls).toEqual([['wallet-sync', '--wallet-id=wallet1']])
+  })
+})
+
+describe('cliCreateForPhone', () => {
+  it('syncs the wallet it made, and answers its id', async () => {
+    const { ctx, calls } = makeCliContext(([command]) =>
+      json(command === 'create-currency-wallet' ? { walletId: 'wallet1' } : {})
+    )
+    const id = await cliCreateForPhone(ctx, 'wallet:bitcoin', 'My Name')
+    expect(id).toBe('wallet1')
+    expect(calls.map(([command]) => command)).toEqual([
+      'create-currency-wallet',
+      'wallet-sync'
+    ])
+    expect(calls[1]).toEqual(['wallet-sync', '--wallet-id=wallet1'])
   })
 })
 

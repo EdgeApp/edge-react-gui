@@ -23,6 +23,7 @@ import {
   screenOf
 } from './readHierarchy'
 import { escapePattern, PATTERN_CHARS, tapCenter, tapFirm, whole } from './tap'
+import { waitGone } from './waitGone'
 import { type NamedWallet, walletRowId } from './walletList'
 
 /**
@@ -819,29 +820,86 @@ const CLOSE_BUTTON = 'modal-close-button'
 /** What the password question says after a refusal, until something is typed. */
 const REFUSED_PASSWORD = 'Invalid Password'
 
+/** Of some elements, the one whose middle is nearest to the middle of a mark. */
+function nearestTo(marks: Bounds[], bounds: Bounds[]): Bounds | undefined {
+  let nearest: { at: Bounds; away: number } | undefined
+  for (const at of bounds) {
+    for (const mark of marks) {
+      const away = Math.abs(middle(at) - middle(mark))
+      if (nearest == null || away < nearest.away) nearest = { at, away }
+    }
+  }
+  return nearest?.at
+}
+
+/** Where the elements of a read that pass are. */
+const boundsWhere = (
+  elements: ReadElement[],
+  passes: (element: ReadElement) => boolean
+): Bounds[] =>
+  elements
+    .filter(passes)
+    .flatMap(({ bounds }) => (bounds == null ? [] : [bounds]))
+
 /**
- * The close button on the line of a modal's title. The wallet menu stays
- * open behind the modal, with a close button of its own and perhaps a row
- * with the title's words, so the button is the one whose middle is nearest
- * to the middle of such a text: a modal's own two are level.
+ * The close button on the line of a modal's title. What opened the modal stays
+ * open behind it, with a close button of its own and perhaps a row with the
+ * title's words, so the button is the one whose middle is nearest to the
+ * middle of such a text: a modal's own two are level.
  */
 function closeButtonOf(
   elements: ReadElement[],
   title: string
 ): { bounds: Bounds } | undefined {
-  const boundsWhere = (passes: (element: ReadElement) => boolean): Bounds[] =>
-    elements
-      .filter(passes)
-      .flatMap(({ bounds }) => (bounds == null ? [] : [bounds]))
-  const titles = boundsWhere(({ text }) => text === title)
-  let nearest: { bounds: Bounds; away: number } | undefined
-  for (const bounds of boundsWhere(({ id }) => id === CLOSE_BUTTON)) {
-    for (const at of titles) {
-      const away = Math.abs(middle(bounds) - middle(at))
-      if (nearest == null || away < nearest.away) nearest = { bounds, away }
-    }
+  const bounds = nearestTo(
+    boundsWhere(elements, ({ text }) => text === title),
+    boundsWhere(elements, ({ id }) => id === CLOSE_BUTTON)
+  )
+  return bounds == null ? undefined : { bounds }
+}
+
+/** Waits until `find` has an element in one place twice, and taps its middle. */
+async function tapOnceStill(
+  ctx: EdgeE2eContext,
+  what: string,
+  find: (elements: ReadElement[]) => Bounds | undefined,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  let last: Bounds | undefined
+  const bounds = await readScreen(
+    device,
+    screen => {
+      const before = last
+      last = find(elementsIn(screen))
+      return before != null && last != null && samePlace(before, last)
+        ? last
+        : undefined
+    },
+    { limitMs: ELEMENT_TIMEOUT_MS }
+  )
+  if (bounds == null) {
+    throw new CheckpointFailure(
+      `${what} ${last == null ? 'did not show' : 'never held still'}`
+    )
   }
-  return nearest
+  await tapCenter(device, { bounds })
+}
+
+/** Closes the modal with this title by its own button, whatever is open behind it. */
+export async function closeModal(
+  ctx: EdgeE2eContext,
+  title: string,
+  role?: string
+): Promise<void> {
+  await tapOnceStill(
+    ctx,
+    `The close button beside "${title}"`,
+    elements => closeButtonOf(elements, title)?.bounds,
+    role
+  )
+  await waitGone(ctx, { text: title }, role)
+  await ctx.device(role).waitForAnimationToEnd({})
 }
 
 /**

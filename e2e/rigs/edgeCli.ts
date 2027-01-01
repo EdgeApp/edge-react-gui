@@ -947,6 +947,21 @@ export async function cliWalletSync(
 }
 
 /**
+ * Makes a wallet for a phone that has yet to sign in, and answers its id. The
+ * name is in the wallet's data store, which is saved apart from the wallet: a
+ * phone that signs in before that store is on the server shows a default name.
+ */
+export async function cliCreateForPhone(
+  ctx: EdgeE2eContext,
+  walletType: string,
+  name: string
+): Promise<string> {
+  const walletId = await cliWalletChanges(ctx).create(walletType, name)
+  await cliWalletSync(ctx, walletId)
+  return walletId
+}
+
+/**
  * How long the CLI has to read a phone's notes by new logins: the phone
  * pushes its change on its next wallet sync, 30 to 60 s after the save, and
  * each try is a whole login that loads the wallet again.

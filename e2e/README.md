@@ -44,7 +44,8 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
 | `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `stack/`                        | the control server, copied onto every stack                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
-More of `rigs/`: `background` (a stay on the phone's home screen).
+More of `rigs/`: `background` (a stay on the phone's home screen),
+`hiddenBalances` and `walletSort`.
 
 ## Writing a spec
 

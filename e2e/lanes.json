@@ -285,7 +285,11 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": ["settings/autoLogout/timer#afterItsTimeNotBefore"]
+      "scenarios": [
+        "settings/autoLogout/timer#afterItsTimeNotBefore",
+        "settings/privacy/hiddenBalances#everyScreen",
+        "settings/privacy/hiddenBalances#amountEditor"
+      ]
     }
   ]
 }
