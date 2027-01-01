@@ -441,8 +441,9 @@ async function notesInReach(
  * so the text is typed with no newline and never submitted by a key: Save
  * is tapped by its label. The modal rises above the keyboard, so an iPhone
  * leaves it up, since its `hideKeyboard` on a multiline field types a
- * newline into it. Android's is a back press that types nothing; the field
- * is read again after it all the same. `typeNotes` types the notes in place
+ * newline into it. Android's types nothing, and the field is read again after
+ * it all the same. Samsung Keyboard stays up through it, which does no harm,
+ * since Save stands above the keyboard there too. `typeNotes` types the notes in place
  * of the plain step, for a caller that looks at the keyboard. Returns once
  * the scene shows exactly the notes. A tap that opens no modal fails saying
  * where the title was and what was around the tiles. A scene that shows other
