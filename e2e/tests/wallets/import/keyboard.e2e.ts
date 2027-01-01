@@ -1,4 +1,5 @@
 import { defineHarness } from '../../../core/e2eSpec'
+import { HarnessError } from '../../../core/result'
 import {
   leaveCreateList,
   openCreateList,
@@ -19,7 +20,7 @@ import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { openAssets } from '../../../rigs/navigation'
 import { tapFirm } from '../../../rigs/tap'
-import { WALLET_TYPES, walletTypeGroups } from '../../../rigs/walletTypes'
+import { WALLET_TYPE_ROWS, walletTypeGroups } from '../../../rigs/walletTypes'
 
 /**
  * The create list's search and both fields of the import scene have no
@@ -73,6 +74,13 @@ export default defineHarness({
   minutes: 4,
   scenarios: {
     async secrets(ctx) {
+      const zano = WALLET_TYPE_ROWS.filter(({ type }) => type === 'wallet:zano')
+      if (zano.length === 0) {
+        throw new HarnessError(
+          'The app offers no Zano, the asset this test needs for its passphrase field'
+        )
+      }
+
       const device = ctx.device('phone')
       const account = await ctx.freshAccount({ shared: true })
       await launchCleared(ctx, 'phone')
@@ -88,12 +96,7 @@ export default defineHarness({
       await tapFirm(device, { id: `${UNNAMED}.clearIcon` })
       await closeKeyboard(ctx, 'phone')
 
-      const zano = WALLET_TYPES.zano
-      await selectAssets(
-        ctx,
-        walletTypeGroups('notOffered' in zano ? [] : zano),
-        'phone'
-      )
+      await selectAssets(ctx, walletTypeGroups(zano), 'phone')
       await leaveCreateList(device)
       await tapFirm(device, { text: 'Import Wallets' })
       await device.waitForAnimationToEnd({})
