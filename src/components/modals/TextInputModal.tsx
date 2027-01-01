@@ -1,6 +1,9 @@
 /**
  * IMPORTANT: Changes in this file MUST be synced between edge-react-gui and
  * edge-login-ui-rn!
+ *
+ * Only this one has `allowDictation`, since the login UI asks for nothing but
+ * usernames, passwords and codes.
  */
 
 import * as React from 'react'
@@ -51,7 +54,6 @@ interface Props {
     | 'numeric'
     | 'email-address'
     | 'phone-pad'
-    | 'visible-password'
   multiline?: boolean
   maxLength?: number
   returnKeyType?: FilledTextInputReturnKeyType

@@ -1,9 +1,11 @@
 import { describe, expect, it, jest } from '@jest/globals'
-import { fireEvent, render } from '@testing-library/react-native'
+import { act, fireEvent, render } from '@testing-library/react-native'
 import * as React from 'react'
 
 import { CountryListModal } from '../../components/modals/CountryListModal'
+import { FiatListModal } from '../../components/modals/FiatListModal'
 import { ListModal } from '../../components/modals/ListModal'
+import { StateProvinceListModal } from '../../components/modals/StateProvinceListModal'
 import { EdgeText } from '../../components/themed/EdgeText'
 import { ModalFilledTextInput } from '../../components/themed/FilledTextInput'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
@@ -23,22 +25,6 @@ describe('ListModal', () => {
     expect(rendered.UNSAFE_getByType(ModalFilledTextInput).props).toMatchObject(
       { allowDictation: true, autoCorrect: false }
     )
-    rendered.unmount()
-  })
-
-  it('hands on the keyboard type it is given', () => {
-    const rendered = render(
-      <FakeProviders>
-        <ListModal
-          bridge={fakeAirshipBridge}
-          keyboardType="visible-password"
-          title="Pick"
-        />
-      </FakeProviders>
-    )
-    const { keyboardType } =
-      rendered.UNSAFE_getByType(ModalFilledTextInput).props
-    expect(keyboardType).toBe('visible-password')
     rendered.unmount()
   })
 
@@ -107,6 +93,50 @@ describe('ListModal', () => {
     fireEvent(field, 'changeText', 'Green Garden ')
     fireEvent(field, 'submitEditing')
     expect(resolve).toHaveBeenCalledWith('Green Garden')
+    rendered.unmount()
+  })
+
+  it('leaves text it opened with alone when nothing was typed', () => {
+    const resolve = jest.fn()
+    const bridge: any = { ...fakeAirshipBridge, resolve }
+    const rendered = render(
+      <FakeProviders>
+        <ListModal bridge={bridge} initialValue="Green Garden " title="Pick" />
+      </FakeProviders>
+    )
+    const field = rendered.UNSAFE_getByType(ModalFilledTextInput)
+    fireEvent(field, 'submitEditing')
+    expect(resolve).toHaveBeenCalledWith('Green Garden ')
+    rendered.unmount()
+  })
+
+  // The list reports its rows again and again while the keyboard moves:
+  it.each([
+    ['FiatListModal', <FiatListModal key="fiat" bridge={fakeAirshipBridge} />],
+    [
+      'StateProvinceListModal',
+      <StateProvinceListModal
+        key="state"
+        bridge={fakeAirshipBridge}
+        countryCode="US"
+        stateProvinces={[{ name: 'Texas', 'alpha-2': 'TX' }]}
+      />
+    ]
+  ])('renders no row again for a report of rows, in %s', (_, modal) => {
+    const onRender = jest.fn()
+    const rendered = render(
+      <FakeProviders>
+        <React.Profiler id="modal" onRender={onRender}>
+          {modal}
+        </React.Profiler>
+      </FakeProviders>
+    )
+    const list = rendered.UNSAFE_getByType(ListModal)
+    onRender.mockClear()
+    act(() => {
+      list.props.onViewableItemsChanged({ viewableItems: [], changed: [] })
+    })
+    expect(onRender).not.toHaveBeenCalled()
     rendered.unmount()
   })
 })

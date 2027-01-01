@@ -64,8 +64,8 @@ describe('TextInputModal', () => {
     }
     expect(fieldProps({}).allowDictation).toBeUndefined()
     expect(fieldProps({ allowDictation: true }).allowDictation).toBe(true)
-    expect(fieldProps({ keyboardType: 'visible-password' }).keyboardType).toBe(
-      'visible-password'
+    expect(fieldProps({ keyboardType: 'email-address' }).keyboardType).toBe(
+      'email-address'
     )
   })
 })

@@ -38,8 +38,7 @@ interface Props<T> {
     | 'decimal-pad'
     | 'numeric'
     | 'email-address'
-    | 'phone-pad'
-    | 'visible-password' // Defaults to 'default'
+    | 'phone-pad' // Defaults to 'default'
   blurOnSubmit?: boolean // Defaults to 'true'
   maxLength?: number
   onSubmitEditing?: (text: string) => void
@@ -94,7 +93,8 @@ export function ListModal<T>({
   }
 
   const handleSubmitEditing = (): void => {
-    const entry = text.trim()
+    // Leave what was there before alone, as it can be saved with a space:
+    const entry = text === initialValue ? text : text.trim()
     onSubmitEditing != null ? onSubmitEditing(entry) : bridge.resolve(entry)
   }
 
