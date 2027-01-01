@@ -92,8 +92,9 @@ export function GiftCardSearchModal(props: Props): React.ReactElement {
     }
 
     // Filter by search query
-    if (query.trim() !== '') {
-      const lowerQuery = query.toLowerCase()
+    // Keyboards put a space after a word picked from their suggestions:
+    const lowerQuery = query.trim().toLowerCase()
+    if (lowerQuery !== '') {
       filtered = filtered.filter(brand =>
         brand.brandName.toLowerCase().includes(lowerQuery)
       )

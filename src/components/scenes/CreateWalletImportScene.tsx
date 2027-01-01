@@ -233,11 +233,11 @@ const CreateWalletImportComponent = (props: Props): React.JSX.Element => {
   const svgHeight = React.useMemo(() => 36 * theme.rem(0.0625), [theme])
   const svgWidth = React.useMemo(() => 83 * theme.rem(0.0625), [theme])
 
-  // Hack to disable autocomplete since RN sometimes enables it even when not specified
+  // These fields can hold a private key, a seed, or a seed's passphrase. On
+  // Android, any text keyboard but `visible-password` offers suggestions and
+  // dictation. On iPhone, `email-address` is a hack to turn off autocomplete,
+  // since RN sometimes enables it even when not specified:
   // https://www.reddit.com/r/reactnative/comments/rt1who/cant_turn_off_autocomplete_in_textinput_android/
-  //
-  // Android offers dictation and suggestions on any other text keyboard, and
-  // these fields can hold a private key, a seed, or a seed's passphrase:
   const isAndroid = Platform.OS === 'android'
 
   const importOptsEntries = React.useMemo(

@@ -237,9 +237,21 @@ function findFields(file: string, source: string): FieldUse[] {
 
   // Finds a field inside a wrapper like `styled(TextInput)(…)`, but not
   // inside a component, which renders its field as a tag:
+  const followed = new Set<ts.Node>()
   const findWrapped = (node: ts.Node): string | undefined => {
     if (ts.isFunctionLike(node) || ts.isTypeNode(node)) return
-    if (ts.isIdentifier(node)) return components.get(node.text)
+    // This makes an element, and not a component:
+    if (
+      ts.isCallExpression(node) &&
+      /(^|\.)createElement$/.test(node.expression.getText())
+    ) {
+      return
+    }
+    if (ts.isIdentifier(node)) {
+      const name = components.get(node.text)
+      if (name != null) followed.add(node)
+      return name
+    }
     return ts.forEachChild(node, findWrapped)
   }
 
@@ -247,7 +259,13 @@ function findFields(file: string, source: string): FieldUse[] {
     if (ts.isImportDeclaration(statement)) {
       const { importClause } = statement
       if (importClause?.name != null) {
-        addName(importClause.name.text, importClause.name.text)
+        // A default import can have any name, but its file is the component's:
+        const { moduleSpecifier } = statement
+        const from = ts.isStringLiteral(moduleSpecifier)
+          ? path.posix.basename(moduleSpecifier.text)
+          : ''
+        const { text } = importClause.name
+        addName(text, FIELD_COMPONENTS.has(from) ? from : text)
       }
       const bindings = importClause?.namedBindings
       if (bindings == null || !ts.isNamedImports(bindings)) continue
@@ -274,15 +292,35 @@ function findFields(file: string, source: string): FieldUse[] {
 
   const out: FieldUse[] = []
   const visit = (node: ts.Node): void => {
+    // These only name a component, and render nothing:
+    if (ts.isImportDeclaration(node) || ts.isTypeNode(node)) return
+    if (ts.isInterfaceDeclaration(node)) return
+
     ts.forEachChild(node, visit)
+    if (ts.isIdentifier(node) && !followed.has(node) && isOtherUse(node)) {
+      const name = ts.isPropertyAccessExpression(node.parent)
+        ? node.text
+        : components.get(node.text) ?? ''
+      if (FIELD_COMPONENTS.has(name)) {
+        out.push({
+          id: `${file} ${name} (not a tag)`,
+          component: name,
+          props: new Map(),
+          spreads: false
+        })
+      }
+    }
     if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) {
       return
     }
     const { tagName } = node
     const component = ts.isPropertyAccessExpression(tagName)
       ? tagName.name.text
-      : components.get(tagName.getText()) ?? ''
-    if (!FIELD_COMPONENTS.has(component)) return
+      : components.get(tagName.getText()) ?? tagName.getText()
+    const isField =
+      FIELD_COMPONENTS.has(component) &&
+      (ts.isPropertyAccessExpression(tagName) ||
+        components.has(tagName.getText()))
 
     const props = new Map<string, string>()
     let spreads = false
@@ -298,6 +336,8 @@ function findFields(file: string, source: string): FieldUse[] {
           : initializer
       props.set(prop.name.getText(), value?.getText() ?? 'true')
     }
+    // Only a field understands this prop, so the tag must lead to one:
+    if (!isField && !props.has('allowDictation')) return
     out.push({
       id: `${file} ${component} ${describeText(props)}`.trim(),
       component,
@@ -307,6 +347,34 @@ function findFields(file: string, source: string): FieldUse[] {
   }
   visit(root)
   return out
+}
+
+/**
+ * True if a component's name stands where it could reach the screen by some way
+ * other than its own tag, such as `big ? FilledTextInput : SimpleTextInput`.
+ */
+function isOtherUse(node: ts.Identifier): boolean {
+  const { parent } = node
+  if (
+    ts.isJsxOpeningElement(parent) ||
+    ts.isJsxSelfClosingElement(parent) ||
+    ts.isJsxClosingElement(parent) ||
+    ts.isJsxAttribute(parent)
+  ) {
+    return false
+  }
+  if (ts.isPropertyAccessExpression(parent)) {
+    // The `Fields.FilledTextInput` of a tag:
+    return parent.name !== node || isOtherUse(parent as any)
+  }
+  // The name of something, and not a use of it:
+  const { name, propertyName } = parent as {
+    name?: ts.Node
+    propertyName?: ts.Node
+  }
+  if (ts.isShorthandPropertyAssignment(parent)) return true
+  if (ts.isExportSpecifier(parent)) return propertyName === node
+  return name !== node && propertyName !== node
 }
 
 /** Picks the text that tells a field from its neighbours. */
@@ -340,6 +408,7 @@ function checkRule(group: Group, use: FieldUse): string | undefined {
   const secureTextEntry = props.get('secureTextEntry') ?? 'false'
   const isHidden = secureTextEntry !== 'false'
 
+  if (!FIELD_COMPONENTS.has(component)) return 'must be a known field'
   if (group === 'passThrough') {
     return props.has('allowDictation') && !DICTATION_FILES.includes(file)
       ? 'must not pass `allowDictation`'
@@ -536,6 +605,52 @@ describe('text field inventory checks', () => {
       'a function its own file declares',
       `function FilledTextInput() { return null }
       const a = <FilledTextInput />`
+    ],
+    [
+      'a default import under another name',
+      `import Field from './themed/FilledTextInput'
+      const a = <Field />`
+    ],
+    [
+      'a field chosen by a condition',
+      `import { FilledTextInput } from './fields'
+      const Field = big ? FilledTextInput : Other
+      const a = <Field />`
+    ],
+    [
+      'a plain alias',
+      `import { FilledTextInput } from './fields'
+      const Field = FilledTextInput
+      const a = <Field />`
+    ],
+    [
+      'an alias of a part of a module',
+      `import * as Fields from './fields'
+      const Field = Fields.FilledTextInput
+      const a = <Field />`
+    ],
+    [
+      'a wrapper made inside a component',
+      `import { FilledTextInput } from './fields'
+      const Scene = () => {
+        const Field = styled(FilledTextInput)(() => ({}))
+        return <Field />
+      }`
+    ],
+    [
+      'an element made without a tag',
+      `import { FilledTextInput } from './fields'
+      const a = React.createElement(FilledTextInput)`
+    ],
+    [
+      'a field put in an object',
+      `import { FilledTextInput } from './fields'
+      const fields = { FilledTextInput }`
+    ],
+    [
+      'a field exported under another name',
+      `import { FilledTextInput } from './fields'
+      export { FilledTextInput as Field }`
     ]
   ])('finds %s', (name, source) => {
     expect(findFields('a.tsx', source).map(use => use.component)).toEqual([
@@ -543,14 +658,31 @@ describe('text field inventory checks', () => {
     ])
   })
 
-  it('leaves other components alone', () => {
+  it('leaves other components, and a name that renders nothing, alone', () => {
     expect(
       findFields(
         'a.tsx',
         `import { EdgeText } from './text'
+        import { FilledTextInput } from './fields'
+        type Props = React.ComponentProps<typeof FilledTextInput>
+        interface Refs { field: FilledTextInput }
+        const names = { FilledTextInput: 1 }
+        export { FilledTextInput }
         const a = <EdgeText />`
       )
     ).toEqual([])
+  })
+
+  it('refuses dictation on a component it does not know', () => {
+    const uses = findFields('a.tsx', 'const a = <NotesField allowDictation />')
+    expect(checkInventory(uses, {})).toEqual([
+      `a.tsx NotesField: not listed. ${HELP}`
+    ])
+    for (const group of ['marked', 'passThrough'] as const) {
+      expect(checkInventory(uses, { [group]: [uses[0].id] })).toEqual([
+        expect.stringContaining('must be a known field')
+      ])
+    }
   })
 
   it.each<[Group, string]>([

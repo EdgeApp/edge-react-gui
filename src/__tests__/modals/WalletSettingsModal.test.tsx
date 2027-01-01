@@ -64,4 +64,30 @@ describe('WalletSettingsModal', () => {
     expect(resolve).toHaveBeenCalledWith(undefined)
     rendered.unmount()
   })
+
+  // One can be there from before, or from another app:
+  it('leaves a name that ends in a space alone when it is not edited', async () => {
+    const renameWallet = jest.fn(async () => {})
+    const wallet: any = {
+      name: 'Savings ',
+      renameWallet,
+      currencyConfig: { userSettings: {} }
+    }
+    const rendered = render(
+      <FakeProviders>
+        <WalletSettingsModal
+          bridge={fakeAirshipBridge}
+          initialName="Savings "
+          initialSettings={{}}
+          pluginId="bitcoin"
+          wallet={wallet}
+        />
+      </FakeProviders>
+    )
+    await act(async () => {
+      fireEvent.press(rendered.getByText('Done'))
+    })
+    expect(renameWallet).not.toHaveBeenCalled()
+    rendered.unmount()
+  })
 })
