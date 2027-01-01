@@ -110,35 +110,50 @@ export function useWalletConnect(): WalletConnect {
     return connections
   })
 
-  const initSession = useHandler(async (uri: string): Promise<any> => {
-    const client = await getClient()
+  const initSession = useHandler(
+    async (uri: string): Promise<Web3WalletTypes.SessionProposal> => {
+      const client = await getClient()
 
-    const parsedUri = parseUri(uri)
-    if (parsedUri.version !== 2) {
-      throw new Error(UNSUPPORTED_WC_VERSION)
+      const parsedUri = parseUri(uri)
+      if (parsedUri.version !== 2) {
+        throw new Error(UNSUPPORTED_WC_VERSION)
+      }
+
+      // The timeout rejects without telling the promise inside it, so the
+      // listener is removed out here:
+      let removeListener = (): void => {}
+      try {
+        return await runWithTimeout(
+          new Promise<Web3WalletTypes.SessionProposal>((resolve, reject) => {
+            const handleProposal = (
+              proposal: Web3WalletTypes.SessionProposal
+            ): void => {
+              // The client emits the proposals of every pairing, so wait for
+              // the one that arrived on this link's topic. The history holds
+              // that topic, and `pairingTopic` is only what the proposal says:
+              const record = client.core.history.records.get(proposal.id)
+              if (record?.topic === parsedUri.topic) {
+                resolve(proposal)
+              }
+            }
+            // `pair` can emit a stored proposal, so listen before calling it:
+            client.on('session_proposal', handleProposal)
+            removeListener = () => {
+              client.off('session_proposal', handleProposal)
+            }
+            client.core.pairing
+              .pair({ uri, activatePairing: true })
+              .catch((error: unknown) => {
+                reject(error)
+              })
+          }),
+          20000
+        )
+      } finally {
+        removeListener()
+      }
     }
-
-    return await runWithTimeout(
-      new Promise((resolve, reject) => {
-        client.once('session_proposal', proposal => {
-          const topic = proposal.params.pairingTopic
-          if (topic == null) {
-            console.log('walletConnect initSession no topic returned')
-            reject(Error('initSession no topic returned'))
-            return
-          }
-
-          resolve(proposal)
-        })
-        client.core.pairing
-          .pair({ uri, activatePairing: true })
-          .catch((e: unknown) => {
-            reject(e)
-          })
-      }),
-      20000
-    )
-  })
+  )
 
   const approveSession = useHandler(
     async (proposal: Web3WalletTypes.SessionProposal, walletId: string) => {
