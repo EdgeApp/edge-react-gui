@@ -1,33 +1,44 @@
-import type { EdgeCurrencyWallet } from 'edge-core-js'
+import type { EdgeAccount, EdgeCurrencyWallet } from 'edge-core-js'
 import * as React from 'react'
-import { type ListRenderItem, View } from 'react-native'
+import { Keyboard, View } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
-import { FlatList } from 'react-native-gesture-handler'
-import Animated from 'react-native-reanimated'
-import { useSafeAreaFrame } from 'react-native-safe-area-context'
+import { sprintf } from 'sprintf-js'
 
-import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
+import {
+  createWallet,
+  getUniqueWalletName
+} from '../../actions/CreateWalletActions'
 import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
-import { useSelector } from '../../types/reactRedux'
+import {
+  getCreateWalletList,
+  type MainWalletCreateItem,
+  splitCreateWalletItems
+} from '../../selectors/getCreateWalletList'
+import { useDispatch, useSelector } from '../../types/reactRedux'
 import type { WalletListAssetItem, WalletListItem } from '../../types/types'
+import { snooze } from '../../util/utils'
 import { ModalButtons } from '../buttons/ModalButtons'
-import { AnimatedHeight } from '../common/AnimatedHeight'
-import { FadeOnChange, type FadeProps } from '../common/FadeOnChange'
 import { SearchIconAnimated } from '../icons/ThemedIcons'
+import { ShareWalletList } from '../rows/ShareWalletList'
 import { WalletShareSelectRow } from '../rows/WalletShareSelectRow'
+import { showError } from '../services/AirshipInstance'
 import { searchWalletList } from '../services/SortedWalletList'
-import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { CLOSE_BUTTON_PADDING, SharePartyText } from '../text/SharePartyText'
+import { Paragraph } from '../themed/EdgeText'
 import { ModalTitle } from '../themed/ModalParts'
 import { SimpleTextInput } from '../themed/SimpleTextInput'
+import { fadeOutTime, showFullScreenSpinner } from './AirshipFullScreenSpinner'
 import { EdgeModal } from './EdgeModal'
 
 interface Props {
   /** Resolves to the chosen wallets in list order, or undefined on cancel. */
   bridge: AirshipBridge<EdgeCurrencyWallet[] | undefined>
+  account: EdgeAccount
   /** Who the wallets are going to, '' when they gave no name. */
   counterpartyName: string
+  /** Offer only this type of wallet, and a way to create one. */
+  walletType?: string
 }
 
 /**
@@ -35,57 +46,73 @@ interface Props {
  * rows are dropped and one row means one wallet.
  */
 export const WalletShareSelectModal: React.FC<Props> = props => {
-  const { bridge, counterpartyName } = props
-  const theme = useTheme()
-  const styles = getStyles(theme)
+  const { bridge, account, counterpartyName, walletType } = props
+  const dispatch = useDispatch()
 
+  const defaultIsoFiat = useSelector(state => state.ui.settings.defaultIsoFiat)
   const sortedWalletList = useSelector(state => state.sortedWalletList)
   const [searchText, setSearchText] = React.useState('')
-  const [selectedIds, setSelectedIds] = React.useState<Set<string>>(
+  const [selectedIds, setSelectedIds] = React.useState<ReadonlySet<string>>(
     () => new Set()
+  )
+
+  // What we offer stays the same while the sheet is open:
+  const [{ createItem, currencyName, isEmpty }] = React.useState(() =>
+    getTypeOptions(account, walletType)
+  )
+
+  // The wallets the user created here, which stay at the end of the list:
+  const [createdItems, setCreatedItems] = React.useState<WalletListAssetItem[]>(
+    []
+  )
+  const newCreatedItems = updateWallets(
+    createdItems,
+    sortedWalletList,
+    () => false
+  )
+  if (newCreatedItems !== createdItems) setCreatedItems(newCreatedItems)
+  const [isCreating, setIsCreating] = React.useState(false)
+  const createdIds = React.useMemo(
+    () => new Set(newCreatedItems.map(item => item.key)),
+    [newCreatedItems]
   )
 
   // Keep the wallets and the order we opened with, so no rate or balance
   // update can move a row under the user's finger. A wallet that finishes
-  // loading goes at the end:
-  const [walletItems, setWalletItems] = React.useState(() =>
-    updateWallets([], sortedWalletList)
+  // loading goes at the end. While we create one, no wallet is added, since the
+  // new one loads before it is time to show it:
+  const canAdd = (item: WalletListAssetItem): boolean =>
+    !isCreating &&
+    !createdIds.has(item.key) &&
+    (walletType == null || item.wallet.currencyInfo.walletType === walletType)
+  const [loadedItems, setLoadedItems] = React.useState(() =>
+    updateWallets([], sortedWalletList, canAdd)
   )
-  const newWalletItems = updateWallets(walletItems, sortedWalletList)
-  if (newWalletItems !== walletItems) setWalletItems(newWalletItems)
+  const newLoadedItems = updateWallets(loadedItems, sortedWalletList, canAdd)
+  if (newLoadedItems !== loadedItems) setLoadedItems(newLoadedItems)
 
-  const foundItems = React.useMemo<WalletListAssetItem[]>(
+  const walletItems = React.useMemo(
+    () => [...newLoadedItems, ...newCreatedItems],
+    [newCreatedItems, newLoadedItems]
+  )
+  const shownItems = React.useMemo(
     () =>
-      searchWalletList(newWalletItems, searchText).filter(
+      searchWalletList(walletItems, searchText).filter(
         (item): item is WalletListAssetItem => item.type === 'asset'
       ),
-    [newWalletItems, searchText]
+    [searchText, walletItems]
   )
 
-  // A typed letter that finds the same rows keeps the same list, so that
-  // nothing draws again:
-  const [lastItems, setLastItems] = React.useState(foundItems)
-  const shownItems = hasOtherRows(lastItems, foundItems)
-    ? foundItems
-    : lastItems
-  if (shownItems !== lastItems) setLastItems(shownItems)
-
-  // The list prefers the height of all its rows, even while a search shows
-  // fewer of them, so results do not move the sheet. The list reports a larger
-  // height after each batch of rows, and nobody can see it grow past the
-  // screen, so the height stops there:
-  const { height: screenHeight } = useSafeAreaFrame()
-  const [listHeight, setListHeight] = React.useState<number | undefined>(
-    newWalletItems.length === 0 ? 0 : undefined
-  )
-  const handleContentSizeChange = useHandler(
-    (width: number, height: number) => {
-      setListHeight(prev => Math.max(prev ?? 0, Math.min(height, screenHeight)))
-    }
-  )
+  // A logout also closes the sheet, even while it creates a wallet. The sheet
+  // still takes taps while it slides away, which must do nothing:
+  const isClosed = React.useRef(false)
+  const close = (wallets?: EdgeCurrencyWallet[]): void => {
+    isClosed.current = true
+    bridge.resolve(wallets)
+  }
 
   const handleCancel = useHandler(() => {
-    bridge.resolve(undefined)
+    close()
   })
   const handleSearchClear = useHandler(() => {
     setSearchText('')
@@ -101,35 +128,87 @@ export const WalletShareSelectModal: React.FC<Props> = props => {
   const handleNext = useHandler(() => {
     // Resolve in list order, ignoring the search filter, so the next step
     // sees every selection even if the user searched between taps:
-    const wallets: EdgeCurrencyWallet[] = []
-    for (const item of walletItems) {
-      if (selectedIds.has(item.wallet.id)) wallets.push(item.wallet)
-    }
-    bridge.resolve(wallets)
+    close(
+      walletItems
+        .filter(item => selectedIds.has(item.key))
+        .map(item => item.wallet)
+    )
   })
 
-  const renderRow: ListRenderItem<WalletListAssetItem> = useHandler(
-    ({ item }) => (
+  const handleCreate = useHandler(async () => {
+    if (createItem == null || isCreating || isClosed.current) return
+    const { keyOptions, pluginId, walletType } = createItem
+
+    // A search could hide the new row:
+    Keyboard.dismiss()
+    setSearchText('')
+    setIsCreating(true)
+    try {
+      const wallet = await showFullScreenSpinner(
+        lstrings.wallet_list_modal_creating_wallet,
+        dispatch(
+          createWallet(account, {
+            fiatCurrencyCode: defaultIsoFiat,
+            keyOptions,
+            name: getUniqueWalletName(account, pluginId),
+            walletType
+          })
+        )
+      )
+      // Nobody can see the row move in until the spinner is gone:
+      await snooze(fadeOutTime)
+      if (isClosed.current) return
+      setCreatedItems(prev => [
+        ...prev,
+        { type: 'asset', key: wallet.id, tokenId: null, wallet }
+      ])
+      setSelectedIds(prev => new Set([...prev, wallet.id]))
+    } catch (error: unknown) {
+      if (isClosed.current) return
+      showError(error)
+    }
+    setIsCreating(false)
+  })
+
+  const renderRow = useHandler(
+    (item: WalletListAssetItem, selected: boolean) => (
       <WalletShareSelectRow
         wallet={item.wallet}
-        selected={selectedIds.has(item.wallet.id)}
+        selected={selected}
         onPress={handleToggle}
       />
     )
   )
 
+  const title = (
+    <ModalTitle paddingRem={CLOSE_BUTTON_PADDING}>
+      <SharePartyText
+        template={lstrings.wallet_share_select_title_1s}
+        name={counterpartyName}
+        fallbackTemplate={lstrings.wallet_share_select_title}
+      />
+    </ModalTitle>
+  )
+
+  if (isEmpty) {
+    return (
+      <EdgeModal bridge={bridge} title={title} onCancel={handleCancel}>
+        <Paragraph>
+          {sprintf(lstrings.wallet_share_select_empty_1s, currencyName)}
+        </Paragraph>
+        <ModalButtons
+          primary={{ label: lstrings.string_ok, onPress: handleCancel }}
+        />
+      </EdgeModal>
+    )
+  }
+
   return (
     <EdgeModal
       bridge={bridge}
       title={
-        <View style={styles.header}>
-          <ModalTitle paddingRem={CLOSE_BUTTON_PADDING}>
-            <SharePartyText
-              template={lstrings.wallet_share_select_title_1s}
-              name={counterpartyName}
-              fallbackTemplate={lstrings.wallet_share_select_title}
-            />
-          </ModalTitle>
+        <View style={headerStyle}>
+          {title}
           <SimpleTextInput
             aroundRem={0.5}
             returnKeyType="search"
@@ -143,19 +222,19 @@ export const WalletShareSelectModal: React.FC<Props> = props => {
       }
       onCancel={handleCancel}
     >
-      <AnimatedHeight height={listHeight} style={styles.shrink}>
-        <FadeOnChange value={shownItems} shouldFade={hasOtherRows}>
-          {(shownItems, fadeProps) => (
-            <DrawnList
-              fadeProps={fadeProps}
-              items={shownItems}
-              renderItem={renderRow}
-              selectedIds={selectedIds}
-              onContentSizeChange={handleContentSizeChange}
-            />
-          )}
-        </FadeOnChange>
-      </AnimatedHeight>
+      <ShareWalletList
+        rows={shownItems}
+        createdKeys={createdIds}
+        selectedKeys={selectedIds}
+        searchText={searchText}
+        renderRow={renderRow}
+        createTitle={
+          createItem == null
+            ? undefined
+            : sprintf(lstrings.wallet_share_select_create_1s, currencyName)
+        }
+        onCreate={handleCreate}
+      />
       <ModalButtons
         primary={{
           label: lstrings.string_next_capitalized,
@@ -167,56 +246,55 @@ export const WalletShareSelectModal: React.FC<Props> = props => {
   )
 }
 
-interface DrawnListProps {
-  fadeProps: FadeProps
-  items: WalletListAssetItem[]
-  renderItem: ListRenderItem<WalletListAssetItem>
-  selectedIds: Set<string>
-  onContentSizeChange: (width: number, height: number) => void
+interface TypeOptions {
+  /** Missing if the app does not create this type of wallet in a sheet. */
+  createItem?: MainWalletCreateItem
+  currencyName: string
+  /** True if there is nothing to share, and no way to create it. */
+  isEmpty: boolean
 }
 
-// Typed letters and the steps of a fade only draw the rows again if one of
-// these changes:
-const DrawnList = React.memo(function DrawnList(props: DrawnListProps) {
-  const { fadeProps, items, renderItem, selectedIds, onContentSizeChange } =
-    props
-  const theme = useTheme()
-  const styles = getStyles(theme)
+function getTypeOptions(
+  account: EdgeAccount,
+  walletType: string | undefined
+): TypeOptions {
+  if (walletType == null) return { currencyName: '', isEmpty: false }
 
-  return (
-    <Animated.View
-      pointerEvents={fadeProps.pointerEvents}
-      style={[styles.shrink, fadeProps.style]}
-    >
-      <FlatList
-        data={items}
-        extraData={selectedIds}
-        keyboardDismissMode="on-drag"
-        keyboardShouldPersistTaps="handled"
-        keyExtractor={keyExtractor}
-        renderItem={renderItem}
-        scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
-        onContentSizeChange={onContentSizeChange}
-      />
-    </Animated.View>
+  const currencyInfo = Object.values(account.currencyConfig)
+    .map(config => config.currencyInfo)
+    .find(info => info.walletType === walletType)
+  const [createItem] =
+    currencyInfo == null
+      ? []
+      : splitCreateWalletItems(
+          getCreateWalletList(account, {
+            allowedAssets: [{ pluginId: currencyInfo.pluginId, tokenId: null }],
+            disableLegacy: true,
+            filterActivation: true
+          })
+        ).newWalletItems
+
+  // This counts the wallets that are still loading:
+  const activeIds = new Set(account.activeWalletIds)
+  const hasWallets = account.allKeys.some(
+    info => info.type === walletType && activeIds.has(info.id)
   )
-})
-
-const keyExtractor = (item: WalletListAssetItem): string => item.key
-
-const hasOtherRows = (
-  a: WalletListAssetItem[],
-  b: WalletListAssetItem[]
-): boolean =>
-  a.length !== b.length || a.some((item, i) => item.wallet !== b[i].wallet)
+  return {
+    createItem,
+    currencyName: currencyInfo?.displayName ?? walletType,
+    isEmpty: createItem == null && !hasWallets
+  }
+}
 
 /**
- * Adds the mainnet wallets the list does not have yet, and follows the wallets
- * whose object the core replaced. Returns the same list if there are none.
+ * Follows the wallets whose object the core replaced, and adds the mainnet
+ * wallets that the list does not have yet, if `canAdd` allows them. Returns the
+ * same list if nothing changes.
  */
 function updateWallets(
   items: WalletListAssetItem[],
-  sortedWalletList: WalletListItem[]
+  sortedWalletList: WalletListItem[],
+  canAdd: (item: WalletListAssetItem) => boolean
 ): WalletListAssetItem[] {
   const newItems = new Map<string, WalletListAssetItem>()
   for (const item of sortedWalletList) {
@@ -228,17 +306,10 @@ function updateWallets(
     newItems.delete(item.wallet.id)
     return newItem == null || newItem.wallet === item.wallet ? item : newItem
   })
-  out.push(...newItems.values())
-  return hasOtherRows(items, out) ? out : items
+  out.push(...[...newItems.values()].filter(canAdd))
+  const isSame =
+    out.length === items.length && out.every((item, i) => item === items[i])
+  return isSame ? items : out
 }
 
-const getStyles = cacheStyles((theme: Theme) => ({
-  header: {
-    flexGrow: 1,
-    flexShrink: 1
-  },
-  shrink: {
-    // The keyboard leaves the list less room than it prefers:
-    flexShrink: 1
-  }
-}))
+const headerStyle = { flexGrow: 1, flexShrink: 1 } as const

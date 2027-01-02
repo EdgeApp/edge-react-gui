@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { act, fireEvent, render } from '@testing-library/react-native'
-import type { EdgeCurrencyWallet } from 'edge-core-js'
+import type { EdgeAccount, EdgeCurrencyWallet } from 'edge-core-js'
+import type { InfoRollup } from 'edge-info-server'
 import * as React from 'react'
 import { Dimensions, FlatList, StyleSheet, Switch, Text } from 'react-native'
 import { ScrollView } from 'react-native-gesture-handler'
+import type { ReactTestInstance } from 'react-test-renderer'
 
 import { AnimatedHeight } from '../../components/common/AnimatedHeight'
 import { WalletSharedPill } from '../../components/common/WalletSharedPill'
+import { fadeOutTime } from '../../components/modals/AirshipFullScreenSpinner'
 import { EdgeModal } from '../../components/modals/EdgeModal'
 import { WalletShareChooserModal } from '../../components/modals/WalletShareChooserModal'
 import { WalletShareConfirmModal } from '../../components/modals/WalletShareConfirmModal'
@@ -22,18 +25,21 @@ import { SharePartyText } from '../../components/text/SharePartyText'
 import { SafeSlider } from '../../components/themed/SafeSlider'
 import { SimpleTextInput } from '../../components/themed/SimpleTextInput'
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
+import { SPECIAL_CURRENCY_INFO } from '../../constants/WalletAndCurrencyConstants'
 import { lstrings } from '../../locales/strings'
 import { useDispatch } from '../../types/reactRedux'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
 import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
 import { countFades, passTime } from '../../util/fake/fakeFades'
+import { getRowHeight, measureCreated } from '../../util/fake/fakeMeasure'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import {
   makeTestWallet,
   makeTestWalletListItem,
   testTetherToken
 } from '../../util/fake/fakeSearchTestData'
+import { infoServerData } from '../../util/network'
 
 const SCREEN_HEIGHT = Dimensions.get('window').height
 
@@ -91,6 +97,51 @@ const fakeState: FakeState = {
   ] as any
 }
 
+const ETH = 'wallet:ethereum'
+const ethCurrencyInfo = {
+  ...btcCurrencyInfo,
+  pluginId: 'ethereum',
+  currencyCode: 'ETH',
+  displayName: 'Ethereum',
+  walletType: ETH
+}
+const makeEthWallet = (id: string, name: string): EdgeCurrencyWallet =>
+  makeWallet(id, name, { currencyInfo: ethCurrencyInfo })
+
+const ethWallet = makeEthWallet('eth-a', 'My Ether')
+
+/** An account with these wallets, which may still be loading. */
+const makeFakeAccount = (
+  walletInfos: Array<{ id: string; type: string }> = [],
+  extra: Partial<EdgeAccount> = {}
+): EdgeAccount => {
+  const account: Partial<EdgeAccount> = {
+    username: 'bob',
+    activeWalletIds: walletInfos.map(info => info.id),
+    allKeys: walletInfos.map(info => ({
+      appIds: [],
+      archived: false,
+      deleted: false,
+      hidden: false,
+      keys: {},
+      sortIndex: 0,
+      ...info
+    })),
+    currencyConfig: {
+      bitcoin: makeFakeCurrencyConfig(btcCurrencyInfo),
+      ethereum: makeFakeCurrencyConfig(ethCurrencyInfo)
+    },
+    currencyWallets: {},
+    ...extra
+  }
+  return account as EdgeAccount
+}
+
+/** What the info server sends to turn off the creation of a currency. */
+const noEthereum: Partial<InfoRollup> = {
+  assetOverrides: { disable: { ethereum: true } }
+}
+
 describe('Wallet sharing modals', () => {
   it('chooser renders both directions', () => {
     const rendered = render(
@@ -135,6 +186,7 @@ describe('Wallet sharing modals', () => {
       <FakeProviders initialState={fakeState}>
         <WalletShareSelectModal
           bridge={fakeAirshipBridge}
+          account={makeFakeAccount()}
           counterpartyName="Bob"
         />
       </FakeProviders>
@@ -714,6 +766,16 @@ describe('Wallet sharing choices', () => {
 })
 
 describe('WalletShareSelectModal list', () => {
+  afterEach(() => {
+    jest.restoreAllMocks()
+    infoServerData.rollup = undefined
+  })
+
+  interface SelectOptions {
+    account?: EdgeAccount
+    walletType?: string
+  }
+
   const makeItems = (from: number, to: number): any[] =>
     Array.from({ length: to - from }, (_, i) =>
       makeTestWalletListItem(
@@ -722,7 +784,8 @@ describe('WalletShareSelectModal list', () => {
     )
 
   const renderSelect = (
-    items: any[]
+    items: any[],
+    { account = makeFakeAccount(), walletType }: SelectOptions = {}
   ): {
     rendered: Rendered
     resolve: jest.Mock
@@ -737,7 +800,9 @@ describe('WalletShareSelectModal list', () => {
         <DispatchHook />
         <WalletShareSelectModal
           bridge={{ ...fakeAirshipBridge, resolve }}
+          account={account}
           counterpartyName="Bob"
+          walletType={walletType}
         />
       </FakeProviders>
     )
@@ -747,7 +812,7 @@ describe('WalletShareSelectModal list', () => {
       getIds: () =>
         rendered
           .UNSAFE_getByType(FlatList)
-          .props.data.map((item: any) => item.wallet.id),
+          .props.data.map((item: { key: string }) => item.key),
       setItems: async items => {
         await act(async () => {
           dispatchHook({
@@ -922,6 +987,389 @@ describe('WalletShareSelectModal list', () => {
     await passTime(300)
     expect(getListHeight(rendered)).toBe(60)
     rendered.unmount()
+  })
+
+  it('lists every wallet, and creates none, without a type', () => {
+    const { rendered, getIds } = renderSelect([
+      makeTestWalletListItem(walletA),
+      makeTestWalletListItem(ethWallet)
+    ])
+    expect(getIds()).toEqual(['wallet-a', 'eth-a'])
+    expect(rendered.queryByText(/^Create a new/)).toBeNull()
+    rendered.unmount()
+  })
+
+  describe('for one currency', () => {
+    const CREATE = 'Create a new Ethereum wallet'
+    const EMPTY = 'You have no Ethereum wallets to share.'
+    const ethItem = makeTestWalletListItem(ethWallet)
+    const newWallet = makeEthWallet('eth-new', 'My Ether')
+    const newItem = makeTestWalletListItem(newWallet)
+    const lateItem = makeTestWalletListItem(makeEthWallet('eth-late', 'Late'))
+
+    /** An account whose new wallet is ready when the test says so. */
+    const makeCreator = (): {
+      account: EdgeAccount
+      createCurrencyWallet: jest.Mock<EdgeAccount['createCurrencyWallet']>
+      finish: (error?: Error) => Promise<void>
+    } => {
+      let settle = (_error?: Error): void => {}
+      const createCurrencyWallet = jest.fn<EdgeAccount['createCurrencyWallet']>(
+        async () =>
+          await new Promise((resolve, reject) => {
+            settle = error => {
+              if (error == null) resolve(newWallet)
+              else reject(error)
+            }
+          })
+      )
+      const account = makeFakeAccount([{ id: 'eth-a', type: ETH }], {
+        currencyWallets: { 'eth-a': makeEthWallet('eth-a', 'My Ether') },
+        createCurrencyWallet
+      })
+      return {
+        account,
+        createCurrencyWallet,
+        finish: async error => {
+          await act(async () => {
+            settle(error)
+          })
+        }
+      }
+    }
+
+    /** Keeps what the spinner covers, without drawing it. */
+    const mockSpinner = (): jest.SpiedFunction<typeof Airship.show> =>
+      jest.spyOn(Airship, 'show').mockImplementation(
+        async renderModal =>
+          await (
+            renderModal(fakeAirshipBridge) as React.ReactElement<{
+              activity: Promise<never>
+            }>
+          ).props.activity
+      )
+
+    const pressCreate = async (rendered: Rendered): Promise<void> => {
+      fireEvent.press(rendered.getByText(CREATE))
+      await passTime(40)
+    }
+    const pressNext = async (rendered: Rendered): Promise<void> => {
+      fireEvent.press(rendered.getByText(lstrings.string_next_capitalized))
+      await passTime(40)
+    }
+    const getList = (rendered: Rendered): ReactTestInstance =>
+      rendered.UNSAFE_getByType(FlatList)
+
+    it('lists only its wallets, and a row to create one', async () => {
+      const { rendered, getIds, setItems } = renderSelect(
+        [makeTestWalletListItem(walletA), ethItem],
+        { account: makeCreator().account, walletType: ETH }
+      )
+      expect(getIds()).toEqual(['eth-a', 'create'])
+      expect(rendered.queryByText(CREATE)).not.toBeNull()
+      expect(rendered.queryByText(EMPTY)).toBeNull()
+
+      // Nor does one that loads later:
+      await setItems([ethItem, makeTestWalletListItem(walletB)])
+      expect(await countFades(rendered, 400)).toBe(0)
+      expect(getIds()).toEqual(['eth-a', 'create'])
+      rendered.unmount()
+    })
+
+    it('keeps the row to create one during a search', async () => {
+      const { rendered, getIds, search } = renderSelect([ethItem, lateItem], {
+        account: makeCreator().account,
+        walletType: ETH
+      })
+      const before = getList(rendered).instance
+      search(' ')
+      expect(await countFades(rendered, 400)).toBe(0)
+      expect(getList(rendered).instance).toBe(before)
+
+      search('late')
+      expect(await countFades(rendered, 400)).toBe(1)
+      expect(getIds()).toEqual(['eth-late', 'create'])
+      expect(getList(rendered).instance).not.toBe(before)
+      rendered.unmount()
+    })
+
+    it('has no row to create what a sheet cannot create', () => {
+      const check = (walletType: string, pluginId: string): void => {
+        const currencyInfo = { ...ethCurrencyInfo, pluginId, walletType }
+        const account = makeFakeAccount([{ id: 'one', type: walletType }], {
+          currencyConfig: { [pluginId]: makeFakeCurrencyConfig(currencyInfo) }
+        })
+        const item = makeTestWalletListItem(
+          makeWallet('one', 'One', { currencyInfo })
+        )
+        const { rendered, getIds } = renderSelect([item], {
+          account,
+          walletType
+        })
+        expect(getIds()).toEqual(['one'])
+        rendered.unmount()
+      }
+      // This one has keys only:
+      check('wallet:bitcoinsv', 'bitcoinsv')
+
+      // The info server can turn one off:
+      infoServerData.rollup = noEthereum as InfoRollup
+      check(ETH, 'ethereum')
+      infoServerData.rollup = undefined
+
+      // This one needs an activation:
+      jest.replaceProperty(SPECIAL_CURRENCY_INFO, 'ethereum', {
+        ...SPECIAL_CURRENCY_INFO.ethereum,
+        isAccountActivationRequired: true
+      })
+      check(ETH, 'ethereum')
+    })
+
+    it('says so when there is nothing to share', async () => {
+      infoServerData.rollup = noEthereum as InfoRollup
+      const { rendered, resolve, setItems } = renderSelect(
+        [makeTestWalletListItem(walletA)],
+        {
+          // This one is archived:
+          account: makeFakeAccount([{ id: 'eth-a', type: ETH }], {
+            activeWalletIds: []
+          }),
+          walletType: ETH
+        }
+      )
+      const expectEmpty = (): void => {
+        expect(rendered.queryByText(EMPTY)).not.toBeNull()
+        expect(rendered.UNSAFE_queryByType(SimpleTextInput)).toBeNull()
+        expect(rendered.UNSAFE_queryByType(FlatList)).toBeNull()
+        expect(
+          rendered.queryByText(lstrings.string_next_capitalized)
+        ).toBeNull()
+      }
+      expectEmpty()
+      // It never changes while the sheet is open:
+      await setItems([ethItem])
+      expectEmpty()
+
+      fireEvent.press(rendered.getByText(lstrings.string_ok))
+      await passTime(40)
+      expect(resolve.mock.calls).toEqual([[undefined]])
+      rendered.unmount()
+    })
+
+    it('waits for a wallet that is still loading', async () => {
+      infoServerData.rollup = noEthereum as InfoRollup
+      const { rendered, getIds, setItems } = renderSelect([], {
+        account: makeFakeAccount([{ id: 'eth-a', type: ETH }]),
+        walletType: ETH
+      })
+      expect(rendered.queryByText(EMPTY)).toBeNull()
+      expect(rendered.UNSAFE_queryByType(SimpleTextInput)).not.toBeNull()
+      await setItems([ethItem])
+      await passTime(400)
+      expect(getIds()).toEqual(['eth-a'])
+      rendered.unmount()
+    })
+
+    it('adds a new wallet, chosen, once the spinner is gone', async () => {
+      const show = mockSpinner()
+      const { account, createCurrencyWallet, finish } = makeCreator()
+      const { rendered, resolve, getIds, search, setItems } = renderSelect(
+        [ethItem, lateItem],
+        { account, walletType: ETH }
+      )
+      search('late')
+      await passTime(400)
+      expect(getIds()).toEqual(['eth-late', 'create'])
+
+      await pressCreate(rendered)
+      // This clears the search, and a second tap does nothing:
+      expect(rendered.UNSAFE_getByType(SimpleTextInput).props.value).toBe('')
+      await passTime(400)
+      await pressCreate(rendered)
+      expect(getIds()).toEqual(['eth-a', 'eth-late', 'create'])
+      expect(show).toHaveBeenCalledTimes(1)
+      expect(createCurrencyWallet.mock.calls).toEqual([
+        [
+          ETH,
+          {
+            fiatCurrencyCode: 'iso:USD',
+            keyOptions: {},
+            name: 'My Ether 2',
+            walletType: ETH
+          }
+        ]
+      ])
+
+      // The app knows the wallet before the call returns:
+      const before = getList(rendered).instance
+      await setItems([newItem, ethItem, lateItem])
+      expect(await countFades(rendered, 200)).toBe(0)
+      await finish()
+      await passTime(fadeOutTime - 40)
+      expect(getIds()).toEqual(['eth-a', 'eth-late', 'create'])
+
+      expect(await countFades(rendered, 100)).toBe(0)
+      measureCreated(rendered)
+      expect(getIds()).toEqual(['eth-a', 'eth-late', 'eth-new', 'create'])
+      expect(getList(rendered).instance).toBe(before)
+      // Only the new row stretches in:
+      const names = rendered.getAllByText('My Ether')
+      expect(names.map(getRowHeight)).toEqual([undefined, 0])
+
+      await pressNext(rendered)
+      expect(resolve.mock.calls).toEqual([[[newWallet]]])
+      rendered.unmount()
+    })
+
+    it('puts a wallet that loaded meanwhile before the new one', async () => {
+      mockSpinner()
+      const { account, finish } = makeCreator()
+      const { rendered, getIds, setItems } = renderSelect([ethItem], {
+        account,
+        walletType: ETH
+      })
+      const list = getList(rendered)
+      const before = list.instance
+      const scroll = jest
+        .spyOn(list.instance, 'scrollToOffset')
+        .mockImplementation(() => {})
+      const measure = (contentHeight: number): void => {
+        act(() => {
+          const { onLayout } = getList(rendered).props
+          onLayout({ nativeEvent: { layout: { height: 120 } } })
+        })
+        reportContentHeight(rendered, contentHeight)
+      }
+      measure(300)
+
+      await pressCreate(rendered)
+      await setItems([newItem, ethItem, lateItem])
+      await finish()
+      expect(getIds()).toEqual(['eth-a', 'create'])
+      expect(await countFades(rendered, fadeOutTime + 400)).toBe(1)
+      expect(getIds()).toEqual(['eth-a', 'eth-late', 'eth-new', 'create'])
+      expect(getList(rendered).instance).toBe(before)
+      measure(420)
+      await passTime(120)
+      expect(scroll.mock.calls).toEqual([[{ offset: 300, animated: true }]])
+      rendered.unmount()
+    })
+
+    it('follows a wallet that the core replaced, new ones last', async () => {
+      mockSpinner()
+      const { account, finish } = makeCreator()
+      const { rendered, resolve, getIds, setItems } = renderSelect([ethItem], {
+        account,
+        walletType: ETH
+      })
+      const getWallets = (): unknown[] =>
+        getList(rendered).props.data.map(
+          (item: { wallet?: EdgeCurrencyWallet }) => item.wallet
+        )
+
+      // While the new one is being created:
+      await pressCreate(rendered)
+      const ethWallet2 = makeEthWallet('eth-a', 'My Ether')
+      const ethItem2 = makeTestWalletListItem(ethWallet2)
+      await setItems([newItem, ethItem2])
+      await passTime(400)
+      expect(getWallets()).toHaveLength(2)
+      expect(getWallets()[0]).toBe(ethWallet2)
+      await finish()
+      await passTime(fadeOutTime + 40)
+      measureCreated(rendered)
+      await passTime(400)
+      expect(getWallets()[1]).toBe(newWallet)
+
+      // Then the new one itself:
+      const newWallet2 = makeEthWallet('eth-new', 'My Ether')
+      const newItem2 = makeTestWalletListItem(newWallet2)
+      await setItems([newItem2, ethItem2, lateItem])
+      await passTime(400)
+      expect(getIds()).toEqual(['eth-a', 'eth-late', 'eth-new', 'create'])
+      expect(getWallets()[2]).toBe(newWallet2)
+
+      await pressNext(rendered)
+      expect(resolve.mock.calls[0][0]).toHaveLength(1)
+      expect((resolve.mock.calls[0][0] as unknown[])[0]).toBe(newWallet2)
+      rendered.unmount()
+    })
+
+    it('says and adds nothing once a logout has closed it', async () => {
+      const showError = jest
+        .spyOn(AirshipInstance, 'showError')
+        .mockReturnValue(undefined)
+      for (const error of [
+        undefined,
+        new Error('The account was logged out')
+      ]) {
+        mockSpinner()
+        const { account, finish } = makeCreator()
+        const { rendered, resolve, getIds } = renderSelect([ethItem], {
+          account,
+          walletType: ETH
+        })
+        await pressCreate(rendered)
+        // The sheet treats a logout as a cancel:
+        fireEvent.press(rendered.getByTestId('modal-close-button'))
+        await finish(error)
+        await passTime(fadeOutTime + 400)
+        expect(getIds()).toEqual(['eth-a', 'create'])
+        expect(resolve.mock.calls).toEqual([[undefined]])
+        rendered.unmount()
+      }
+      expect(showError).not.toHaveBeenCalled()
+    })
+
+    it('creates nothing once it has answered', async () => {
+      const show = mockSpinner()
+      for (const close of [
+        pressNext,
+        async (rendered: Rendered) => {
+          fireEvent.press(rendered.getByTestId('modal-close-button'))
+        }
+      ]) {
+        const { account, createCurrencyWallet } = makeCreator()
+        const { rendered, resolve } = renderSelect([ethItem], {
+          account,
+          walletType: ETH
+        })
+        fireEvent.press(rendered.getByText('My Ether'))
+        await passTime(40)
+        await close(rendered)
+        // The row is still there while the sheet slides away:
+        await pressCreate(rendered)
+        expect(resolve).toHaveBeenCalledTimes(1)
+        expect(createCurrencyWallet).not.toHaveBeenCalled()
+        rendered.unmount()
+      }
+      expect(show).not.toHaveBeenCalled()
+    })
+
+    it('chooses nothing if it cannot create a wallet', async () => {
+      mockSpinner()
+      const error = new Error('Offline')
+      const showError = jest
+        .spyOn(AirshipInstance, 'showError')
+        .mockReturnValue(undefined)
+      const { account, finish } = makeCreator()
+      const { rendered, resolve, getIds, setItems } = renderSelect([ethItem], {
+        account,
+        walletType: ETH
+      })
+      await pressCreate(rendered)
+      await setItems([ethItem, lateItem])
+      expect(getIds()).toEqual(['eth-a', 'create'])
+      await finish(error)
+      expect(showError.mock.calls).toEqual([[error]])
+      await pressNext(rendered)
+      expect(resolve).not.toHaveBeenCalled()
+
+      // It adds the wallets that load again:
+      await passTime(400)
+      expect(getIds()).toEqual(['eth-a', 'eth-late', 'create'])
+      rendered.unmount()
+    })
   })
 })
 

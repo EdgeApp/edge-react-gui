@@ -787,6 +787,9 @@ describe('wallet share actions', () => {
       expect(account.approveWalletShare.mock.calls).toEqual([
         ['second-lobby', [specs[0]], shareNames]
       ])
+      const { props } = opened[1]
+      expect(props.account).toBe(account)
+      expect(props.walletType).toBe('wallet:x')
     })
 
     it('opens and creates nothing after a logout', async () => {

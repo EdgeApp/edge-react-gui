@@ -2919,6 +2919,9 @@ const strings = {
   // %1$s is the app's name:
   wallet_share_connect_unsupported_1s:
     'This version of %1$s does not support this kind of wallet.',
+  // In these, %1$s is a currency, such as "Ethereum":
+  wallet_share_select_create_1s: 'Create a new %1$s wallet',
+  wallet_share_select_empty_1s: 'You have no %1$s wallets to share.',
 
   // Wallet sharing: storage wallets, which hold data instead of funds
   storage_type_secrets_vault_title: 'Secrets vault',
