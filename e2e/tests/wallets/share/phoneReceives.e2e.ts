@@ -90,12 +90,14 @@ async function receiveOffer(
   await closeWithOk(ctx, RECEIVED_TITLE, 'phone')
 }
 
+const EXPORT_ITEM = { id: 'walletListMenu.exportWalletTransactions' }
+
 /**
  * The wallet's menu, with or without the item that shows its private key. The
  * items on both sides of that one are there, so it is not merely out of view.
  */
 const menuWith = (hasKey: boolean): Expectation[] => [
-  { id: 'walletListMenu.exportWalletTransactions' },
+  EXPORT_ITEM,
   { id: 'walletListMenu.viewXPub' },
   hasKey
     ? { id: 'walletListMenu.getSeed' }
@@ -152,7 +154,7 @@ export default defineHarness({
 
       await openShareLink(ctx, offer, NICKNAME_TITLE, 'phone')
       await typeNickname(ctx, 'phone')
-      await closeSheet(ctx, ACCEPT_TITLE, 'phone')
+      await closeSheet(ctx, { text: ACCEPT_TITLE }, 'phone')
       await ctx.checkpoint('declined', {
         on: 'phone',
         expect: [{ id: 'shareButton' }, { ...ROW, absent: true }]
@@ -203,7 +205,7 @@ export default defineHarness({
           on: 'phone',
           expect: menuWith(false)
         })
-        await closeSheet(ctx, 'Master Private Key', 'phone')
+        await closeSheet(ctx, EXPORT_ITEM, 'phone')
       }
 
       await openAppLink(ctx, request, address, 'phone')
@@ -274,14 +276,15 @@ export default defineHarness({
       await openReceive(ctx, 'phone')
       const wanted = { match: REQUEST_LINK, role: 'phone' }
       const link = await readScreenQr(ctx, wanted)
-      await closeSheet(ctx, RECEIVE_TITLE, 'phone')
+      await closeSheet(ctx, { text: RECEIVE_TITLE }, 'phone')
 
-      // The phone tells the server that it closed the request, in the
-      // background. A request it makes after that shows that it has been heard:
+      // The phone tells the server in the background that it closed the
+      // request. Making another one gives that time to arrive, but does not
+      // prove that it has:
       await openShareChooser(ctx, 'phone')
       await openReceive(ctx, 'phone')
       await readScreenQr(ctx, { ...wanted, not: link })
-      await closeSheet(ctx, RECEIVE_TITLE, 'phone')
+      await closeSheet(ctx, { text: RECEIVE_TITLE }, 'phone')
 
       await cliApproveRefused(ctx, link, [{ walletId, mode: 'spend' }])
       const { sharedWith } = await cliSharedWallet(ctx, walletId)
