@@ -11,6 +11,7 @@ import {
   pollWalletShare,
   requestWalletShare
 } from '../../cli/engine/routes/walletShare'
+import helpDocs from '../../cli/generated/helpDocs.json'
 import { thrown } from '../../util/fake/thrownEngineError'
 
 /**
@@ -69,11 +70,16 @@ describe('wallet share routes', () => {
 
   it('requests, offers and accepts with the given names', async () => {
     const requested: any = await requestWalletShare.handler(
-      makeCtx({ displayName: 'Bob', timeout: 900 })
+      makeCtx({
+        displayName: 'Bob',
+        timeout: 900,
+        walletType: 'secrets-vault'
+      })
     )
     expect(account.requestWalletShare).toHaveBeenCalledWith({
       displayName: 'Bob',
-      timeout: 900
+      timeout: 900,
+      walletType: 'secrets-vault'
     })
     expect(requested).toMatchObject({
       kind: 'pendingWalletShare',
@@ -126,6 +132,13 @@ describe('wallet share routes', () => {
         expect(() => asBody?.({ ...body, timeout })).toThrow()
       }
     }
+  })
+
+  it('says which links it cannot approve', () => {
+    const help = helpDocs.commands['approve-wallet-share']
+    expect(JSON.stringify(help)).toContain(
+      'cannot answer a link with `details=1`'
+    )
   })
 
   it('approves a request, and refuses an empty share', async () => {

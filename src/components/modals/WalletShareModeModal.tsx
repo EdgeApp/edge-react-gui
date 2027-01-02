@@ -12,7 +12,7 @@ import { lstrings } from '../../locales/strings'
 import { ModalButtons } from '../buttons/ModalButtons'
 import { EdgeCard } from '../cards/EdgeCard'
 import { CryptoIcon } from '../icons/CryptoIcon'
-import type { WalletShareEntry } from '../rows/WalletShareSummaryRow'
+import type { CurrencyShareEntry } from '../rows/WalletShareSummaryRow'
 import { WalletShareTokenRows } from '../rows/WalletShareTokenRows'
 import { Airship, showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
@@ -22,7 +22,7 @@ import { EdgeModal } from './EdgeModal'
 
 interface Props {
   /** Resolves to one entry per wallet, in the given order, or undefined. */
-  bridge: AirshipBridge<WalletShareEntry[] | undefined>
+  bridge: AirshipBridge<CurrencyShareEntry[] | undefined>
   wallets: EdgeCurrencyWallet[]
 }
 

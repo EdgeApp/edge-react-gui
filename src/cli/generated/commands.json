@@ -1711,13 +1711,20 @@
       "command": "request-wallet-share",
       "method": "POST",
       "path": "/account/{sessionId}/request-wallet-share",
-      "usage": "request-wallet-share [--display-name=<displayName>] [--timeout=<timeout>]",
+      "usage": "request-wallet-share [--display-name=<displayName>] [--wallet-type=<walletType>] [--timeout=<timeout>]",
       "help": "Ask another account for wallets.",
       "needsSession": true,
       "args": [
         {
           "flag": "display-name",
           "field": "displayName",
+          "target": "body",
+          "kind": "string",
+          "required": false
+        },
+        {
+          "flag": "wallet-type",
+          "field": "walletType",
           "target": "body",
           "kind": "string",
           "required": false

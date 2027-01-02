@@ -6,6 +6,7 @@ import { WalletListScene } from '../../components/scenes/WalletListScene'
 import { Airship } from '../../components/services/AirshipInstance'
 import { WalletListHeader } from '../../components/themed/WalletListHeader'
 import { WalletListSortable } from '../../components/themed/WalletListSortable'
+import { lstrings } from '../../locales/strings'
 import { passTime } from '../../util/fake/fakeFades'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeWalletsTabSceneProps } from '../../util/fake/fakeSceneProps'
@@ -62,5 +63,27 @@ describe('WalletListScene', () => {
     await passTime(1000)
     expect(rendered.queryByTestId('sortButton')).toBeNull()
     rendered.unmount()
+  })
+
+  it('offers a restore only for currency wallets', () => {
+    for (const { type, count } of [
+      { type: 'secrets-vault', count: 0 },
+      { type: 'wallet:bitcoin', count: 1 }
+    ]) {
+      const allKeys = [{ id: 'one', type, archived: false, deleted: true }]
+      const rendered = render(
+        <FakeProviders
+          initialState={{ core: { account: { ...account, allKeys } } }}
+        >
+          <WalletListScene
+            {...fakeWalletsTabSceneProps('walletList', undefined)}
+          />
+        </FakeProviders>
+      )
+      expect(
+        rendered.queryAllByText(lstrings.restore_wallets_modal_title)
+      ).toHaveLength(count)
+      rendered.unmount()
+    }
   })
 })

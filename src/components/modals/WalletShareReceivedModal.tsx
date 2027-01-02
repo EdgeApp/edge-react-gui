@@ -9,6 +9,7 @@ import { lstrings } from '../../locales/strings'
 import { ModalButtons } from '../buttons/ModalButtons'
 import { AlertCardUi4 } from '../cards/AlertCard'
 import {
+  getShareEntryKey,
   type WalletShareEntry,
   WalletShareSummaryRow
 } from '../rows/WalletShareSummaryRow'
@@ -53,8 +54,7 @@ export const WalletShareReceivedModal: React.FC<Props> = props => {
   const renderRow: ListRenderItem<WalletShareEntry> = useHandler(
     ({ item, index }) => (
       <WalletShareSummaryRow
-        wallet={item.wallet}
-        mode={item.mode}
+        entry={item}
         isLast={index === entries.length - 1}
       />
     )
@@ -86,7 +86,7 @@ export const WalletShareReceivedModal: React.FC<Props> = props => {
         data={entries}
         // Enough to fill the sheet at once, so it does not grow later:
         initialNumToRender={20}
-        keyExtractor={keyExtractor}
+        keyExtractor={getShareEntryKey}
         renderItem={renderRow}
         scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
         style={styles.list}
@@ -104,8 +104,6 @@ export const WalletShareReceivedModal: React.FC<Props> = props => {
     </EdgeModal>
   )
 }
-
-const keyExtractor = (entry: WalletShareEntry): string => entry.wallet.id
 
 const getStyles = cacheStyles((theme: Theme) => ({
   list: {

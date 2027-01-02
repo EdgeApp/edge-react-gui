@@ -7,25 +7,39 @@ import type {
 import * as React from 'react'
 
 import { ButtonsModal } from '../components/modals/ButtonsModal'
+import { StorageShareSelectModal } from '../components/modals/StorageShareSelectModal'
 import {
   type WalletShareChoice,
   WalletShareChooserModal
 } from '../components/modals/WalletShareChooserModal'
 import { WalletShareConfirmModal } from '../components/modals/WalletShareConfirmModal'
+import {
+  WalletShareConnectModal,
+  type WalletShareTarget
+} from '../components/modals/WalletShareConnectModal'
 import { WalletShareModeModal } from '../components/modals/WalletShareModeModal'
 import { WalletShareReceivedModal } from '../components/modals/WalletShareReceivedModal'
 import { WalletShareReceiveModal } from '../components/modals/WalletShareReceiveModal'
 import { WalletShareSelectModal } from '../components/modals/WalletShareSelectModal'
-import type { WalletShareEntry } from '../components/rows/WalletShareSummaryRow'
+import type {
+  CurrencyShareEntry,
+  WalletShareEntry
+} from '../components/rows/WalletShareSummaryRow'
 import {
   Airship,
   showError,
   showToastSpinner
 } from '../components/services/AirshipInstance'
 import { lstrings } from '../locales/strings'
+import type { WalletShareRequestLink } from '../types/DeepLinkTypes'
 import type { Dispatch } from '../types/reduxTypes'
 import { parseDeepLink } from '../util/DeepLinkParser'
 import { raceTimeout, TIMED_OUT } from '../util/raceTimeout'
+import {
+  isStorageWalletType,
+  makeStorageWallet,
+  type StorageWallet
+} from '../util/storageWallets'
 import { isShareClosedError } from '../util/walletShareErrors'
 import { showScanModal } from './ScanActions'
 import {
@@ -112,7 +126,7 @@ async function scanForWalletShare(
     return
   }
   if (link.type === 'walletShareRequest') {
-    await shareWalletsToLobby(account, link.lobbyId, link.displayName, nickname)
+    await shareWalletsToLobby(account, dispatch, link, nickname)
   } else if (link.type === 'walletShareOffer') {
     await acceptOfferedWallets(
       account,
@@ -126,19 +140,60 @@ async function scanForWalletShare(
 }
 
 /**
- * Answer a `request-wallets` lobby: select → modes → confirm → approve.
- * Cancelling any step abandons the whole flow.
+ * Answer a `request-wallets` link. If the link has details, ask the other
+ * device what it wants first. Cancelling any step abandons the whole flow.
  */
 export async function shareWalletsToLobby(
   account: EdgeAccount,
-  lobbyId: string,
-  counterpartyName: string = '',
+  dispatch: Dispatch,
+  link: WalletShareRequestLink,
   ownNickname?: string
 ): Promise<void> {
+  const { displayName: counterpartyName = '', hasDetails, lobbyId } = link
+
   // A share link opened from outside the share flow still needs a name to
   // send, so ask here when the caller had no chance to:
   const nickname = ownNickname ?? (await ensureWalletShareNickname(account))
-  if (nickname == null) return
+  if (nickname == null || !isLoggedIn(account, dispatch)) return
+  const names = { displayName: nickname, counterpartyName }
+
+  if (!hasDetails) {
+    await shareCurrencyWalletsToLobby(account, dispatch, lobbyId, names)
+    return
+  }
+
+  const target = await Airship.show<WalletShareTarget | undefined>(bridge => (
+    <WalletShareConnectModal
+      bridge={bridge}
+      account={account}
+      lobbyId={lobbyId}
+      counterpartyName={counterpartyName}
+    />
+  ))
+  if (target == null || !isLoggedIn(account, dispatch)) return
+  if (target.kind === 'storage') {
+    await shareStorageWalletsToLobby(account, dispatch, target, names)
+  } else {
+    await shareCurrencyWalletsToLobby(account, dispatch, target.lobbyId, names)
+  }
+}
+
+/** What each side of a share calls the other. */
+interface ShareNames {
+  displayName: string
+  counterpartyName: string
+}
+
+/**
+ * Share currency wallets: select → modes → confirm → approve.
+ */
+async function shareCurrencyWalletsToLobby(
+  account: EdgeAccount,
+  dispatch: Dispatch,
+  lobbyId: string,
+  names: ShareNames
+): Promise<void> {
+  const { counterpartyName } = names
 
   const wallets = await Airship.show<EdgeCurrencyWallet[] | undefined>(
     bridge => (
@@ -150,27 +205,103 @@ export async function shareWalletsToLobby(
   )
   await releaseFocus()
   if (wallets == null || wallets.length === 0) return
+  if (!isLoggedIn(account, dispatch)) return
 
-  const entries = await Airship.show<WalletShareEntry[] | undefined>(bridge => (
-    <WalletShareModeModal bridge={bridge} wallets={wallets} />
+  const entries = await Airship.show<CurrencyShareEntry[] | undefined>(
+    bridge => <WalletShareModeModal bridge={bridge} wallets={wallets} />
+  )
+  if (entries == null || !isLoggedIn(account, dispatch)) return
+
+  await confirmWalletShare(
+    account,
+    dispatch,
+    entries,
+    counterpartyName,
+    async () => {
+      await account.approveWalletShare(
+        lobbyId,
+        entries.map(({ wallet, mode }) => ({ walletId: wallet.id, mode })),
+        names
+      )
+    }
+  )
+}
+
+/**
+ * Share storage wallets of one type: select or name new ones → confirm →
+ * create → approve. Nothing is created before the user confirms.
+ */
+async function shareStorageWalletsToLobby(
+  account: EdgeAccount,
+  dispatch: Dispatch,
+  target: WalletShareTarget,
+  names: ShareNames
+): Promise<void> {
+  const { lobbyId, walletType } = target
+  const { counterpartyName } = names
+
+  const wallets = account.allKeys
+    .filter(info => info.type === walletType && !info.archived && !info.deleted)
+    .map(makeStorageWallet)
+  const chosen = await Airship.show<StorageWallet[] | undefined>(bridge => (
+    <StorageShareSelectModal
+      bridge={bridge}
+      walletType={walletType}
+      wallets={wallets}
+      counterpartyName={counterpartyName}
+    />
   ))
-  if (entries == null) return
+  if (chosen == null || chosen.length === 0) return
+  if (!isLoggedIn(account, dispatch)) return
 
+  // If sending fails, the next try uses the wallets we have created:
+  let createdIds: string[] | undefined
+  const newWallets = chosen.filter(wallet => wallet.isNew)
+
+  await confirmWalletShare(
+    account,
+    dispatch,
+    chosen.map(storageWallet => ({ storageWallet })),
+    counterpartyName,
+    async () => {
+      if (createdIds == null && newWallets.length > 0) {
+        createdIds = await account.createWallets(
+          newWallets.map(({ name }) => ({ walletType, keys: { name } }))
+        )
+        if (!isLoggedIn(account, dispatch)) return
+      }
+      const walletIds = [
+        ...chosen.filter(wallet => !wallet.isNew).map(wallet => wallet.key),
+        ...(createdIds ?? [])
+      ]
+      await account.approveWalletShare(
+        lobbyId,
+        walletIds.map(walletId => ({ walletId, mode: 'spend' })),
+        names
+      )
+    }
+  )
+}
+
+/**
+ * The last steps of either kind of share: confirm, then show what was shared.
+ */
+async function confirmWalletShare(
+  account: EdgeAccount,
+  dispatch: Dispatch,
+  entries: WalletShareEntry[],
+  counterpartyName: string,
+  onConfirm: () => Promise<void>
+): Promise<void> {
   const confirmed = await Airship.show<true | undefined>(bridge => (
     <WalletShareConfirmModal
       bridge={bridge}
       entries={entries}
       counterpartyName={counterpartyName}
-      onConfirm={async () => {
-        await account.approveWalletShare(
-          lobbyId,
-          entries.map(({ wallet, mode }) => ({ walletId: wallet.id, mode })),
-          { displayName: nickname, counterpartyName }
-        )
-      }}
+      onConfirm={onConfirm}
     />
   ))
-  if (confirmed !== true) return
+  if (confirmed !== true || !isLoggedIn(account, dispatch)) return
 
   await Airship.show(bridge => (
     <WalletShareReceivedModal
@@ -296,13 +427,31 @@ async function awaitPendingShare(
   if (walletIds === 'editNickname') return 'editNickname'
   if (walletIds == null || walletIds.length === 0) return undefined
 
-  // The keys are attached, but the wallets take a moment to boot. Wait for
-  // them so the list can show real names rather than placeholders:
-  const wallets = await showToastSpinner(
-    lstrings.wallet_share_receive_waiting,
-    Promise.all(
-      walletIds.map(async walletId => await openWallet(account, walletId))
-    )
+  // Storage wallets never load, and their names come with their keys:
+  const receivedIds = new Set(walletIds)
+  const storageWallets = new Map<string, StorageWallet>()
+  for (const info of account.allKeys) {
+    if (receivedIds.has(info.id) && isStorageWalletType(info.type)) {
+      storageWallets.set(info.id, makeStorageWallet(info))
+    }
+  }
+
+  // The keys are attached, but currency wallets take a moment to boot. Wait
+  // for them so the list can show real names rather than placeholders:
+  const currencyIds = walletIds.filter(id => !storageWallets.has(id))
+  const openedWallets =
+    currencyIds.length === 0
+      ? []
+      : await showToastSpinner(
+          lstrings.wallet_share_receive_waiting,
+          Promise.all(
+            currencyIds.map(
+              async walletId => await openWallet(account, walletId)
+            )
+          )
+        )
+  const walletById = new Map(
+    openedWallets.map((wallet, index) => [currencyIds[index], wallet])
   )
   if (!isLoggedIn(account, dispatch)) return undefined
 
@@ -311,16 +460,22 @@ async function awaitPendingShare(
   )
   const entries: WalletShareEntry[] = []
   const unopenedNames: string[] = []
-  wallets.forEach((wallet, index) => {
+  for (const walletId of walletIds) {
+    const storageWallet = storageWallets.get(walletId)
+    if (storageWallet != null) {
+      entries.push({ storageWallet })
+      continue
+    }
+    const wallet = walletById.get(walletId)
     if (wallet == null) {
-      unopenedNames.push(getWalletTypeName(account, walletIds[index]))
-      return
+      unopenedNames.push(getWalletTypeName(account, walletId))
+      continue
     }
     entries.push({
       wallet,
-      mode: modeById.get(wallet.id) ?? (wallet.canSign ? 'spend' : 'viewOnly')
+      mode: modeById.get(walletId) ?? (wallet.canSign ? 'spend' : 'viewOnly')
     })
-  })
+  }
 
   await Airship.show(bridge => (
     <WalletShareReceivedModal

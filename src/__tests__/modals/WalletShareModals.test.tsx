@@ -627,6 +627,14 @@ describe('Wallet sharing choices', () => {
     expect(getText({ template: 'To %1$s', name: '' })).toContain(
       lstrings.wallet_share_unnamed_party
     )
+    // Text from the other device cannot pass for a placeholder:
+    expect(
+      getText({
+        template: 'Share %2$s with %1$s',
+        name: 'Bob %2$s',
+        item: '"a%1$s$&"'
+      })
+    ).toBe('Share "a%1$s$&" with |Bob %2$s')
   })
 
   it('token rows keep the tokens they opened with', async () => {

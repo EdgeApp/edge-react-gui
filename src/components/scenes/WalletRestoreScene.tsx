@@ -11,6 +11,7 @@ import type { EdgeAppSceneProps } from '../../types/routerTypes'
 import type { FlatListItem } from '../../types/types'
 import { findCurrencyInfo } from '../../util/CurrencyInfoHelpers'
 import { logActivity } from '../../util/logger'
+import { getRestorableWallets } from '../../util/restorableWallets'
 import { normalizeForSearch } from '../../util/utils'
 import { SCENE_BUTTONS_MARGIN_REM, SceneButtons } from '../buttons/SceneButtons'
 import { WalletRestoreCard } from '../cards/WalletRestoreCard'
@@ -33,13 +34,11 @@ export const WalletRestoreScene: React.FC<Props> = props => {
 
   const account = useSelector(state => state.core.account)
   const allKeys = useWatch(account, 'allKeys')
-  const restoreWalletInfos = allKeys
-    .filter(key => key.archived || key.deleted)
-    .sort((a, b) => {
-      const aDate = a.created?.valueOf() ?? 0
-      const bDate = b.created?.valueOf() ?? 0
-      return aDate - bDate
-    })
+  const restoreWalletInfos = getRestorableWallets(allKeys).sort((a, b) => {
+    const aDate = a.created?.valueOf() ?? 0
+    const bDate = b.created?.valueOf() ?? 0
+    return aDate - bDate
+  })
 
   const [searchText, setSearchText] = React.useState('')
   const [selectedWalletInfos, setSelectedWalletInfos] = React.useState<

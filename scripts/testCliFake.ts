@@ -1714,6 +1714,29 @@ function main(): void {
       JSON.stringify(upgraded.sharingState?.sharedFrom)
     )
 
+    // A request for one type of wallet marks its link, which does not name the
+    // type, since that travels encrypted.
+    const typed = ok(
+      'request-wallet-share (one type)',
+      asB,
+      'request-wallet-share',
+      '--display-name=Bob',
+      '--wallet-type=secrets-vault'
+    )
+    check(
+      'a typed request marks its link, without the type',
+      /^https:\/\/deep\.edge\.app\/request-wallets\/[^?]+\?name=Bob&details=1$/.test(
+        typed.json?.uri ?? ''
+      ) && typed.json?.state === 'pending',
+      String(typed.json?.uri)
+    )
+    ok(
+      'cancel-wallet-share (one type)',
+      asB,
+      'cancel-wallet-share',
+      typed.json?.shareId ?? ''
+    )
+
     // Cancelling closes a lobby that was published by mistake.
     const doomed = ok(
       'request-wallet-share (to cancel)',

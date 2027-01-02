@@ -22,6 +22,8 @@ interface Props {
   fallbackTemplate?: string
   /** Text inside text does not follow the line around it here. */
   allowFontScaling?: boolean
+  /** Replaces a `%2$s` in the template. */
+  item?: string
 }
 
 /**
@@ -36,7 +38,13 @@ interface Props {
  * a generic stand-in rather than leaving a hole in the sentence.
  */
 export const SharePartyText: React.FC<Props> = props => {
-  const { template, name, fallbackTemplate, allowFontScaling } = props
+  const {
+    template,
+    name,
+    fallbackTemplate,
+    allowFontScaling,
+    item = ''
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
 
@@ -45,7 +53,9 @@ export const SharePartyText: React.FC<Props> = props => {
   const shown = name === '' ? lstrings.wallet_share_unnamed_party : name
   // Split on the placeholder itself, so the surrounding words survive intact
   // however a translation orders them:
-  const [before = '', after = ''] = template.split('%1$s')
+  const [before = '', after = ''] = template
+    .split('%1$s')
+    .map(text => text.replace('%2$s', () => item))
 
   return (
     <>

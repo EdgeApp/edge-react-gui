@@ -7,7 +7,8 @@ import {
   jest
 } from '@jest/globals'
 import { makeMemoryDisklet } from 'disklet'
-import { WalletShareError } from 'edge-core-js'
+import { type EdgeWalletInfoFull, WalletShareError } from 'edge-core-js'
+import type * as React from 'react'
 import { AppState, Keyboard } from 'react-native'
 import * as RNPermissions from 'react-native-permissions'
 
@@ -21,20 +22,29 @@ import {
   shareWalletsToLobby,
   startWalletShare
 } from '../../actions/WalletShareActions'
+import type { WalletShareConfirmModal } from '../../components/modals/WalletShareConfirmModal'
 import * as AirshipInstance from '../../components/services/AirshipInstance'
 import * as PermissionsManager from '../../components/services/PermissionsManager'
 import { lstrings } from '../../locales/strings'
+import type { WalletShareRequestLink } from '../../types/DeepLinkTypes'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
+import type { StorageWallet } from '../../util/storageWallets'
 import { translateError } from '../../util/translateError'
 
 const { Airship } = AirshipInstance
 
 /** The modals a share can open, by component name. */
 type Answers = Record<string, unknown[]>
+type ConfirmProps = React.ComponentProps<typeof WalletShareConfirmModal>
 
 const LOBBY = '1234567890a'
 const walletA: any = { id: 'wallet-a', canSign: true }
 const walletB: any = { id: 'wallet-b', canSign: false }
+const plainLink: WalletShareRequestLink = {
+  type: 'walletShareRequest',
+  lobbyId: LOBBY,
+  hasDetails: false
+}
 const entries = [
   { wallet: walletA, mode: 'spend' },
   { wallet: walletB, mode: 'viewOnly' }
@@ -214,7 +224,7 @@ describe('wallet share actions', () => {
     for (const step of steps) {
       answers = step
       opened = []
-      await shareWalletsToLobby(account, LOBBY)
+      await shareWalletsToLobby(account, dispatch, plainLink)
       expect(openedNames()).toEqual(Object.keys(step))
     }
 
@@ -244,7 +254,7 @@ describe('wallet share actions', () => {
         await startWalletShare(account, dispatch)
       },
       async () => {
-        await shareWalletsToLobby(account, LOBBY)
+        await shareWalletsToLobby(account, dispatch, plainLink)
       },
       async () => {
         await receiveSharedWallets(account, dispatch)
@@ -584,5 +594,340 @@ describe('wallet share actions', () => {
       await startWalletShare(account, dispatch)
     }, ['WalletShareChooserModal', 'TextInputModal'])
     expect(account.requestWalletShare).toHaveBeenCalledTimes(2)
+  })
+
+  describe('storage wallets', () => {
+    const detailsLink = { ...plainLink, displayName: 'Ada', hasDetails: true }
+    const target = {
+      kind: 'storage',
+      lobbyId: 'second-lobby',
+      walletType: 'secrets-vault'
+    }
+    const created = new Date('2026-05-04T12:00:00.000Z')
+    const makeInfo = (
+      id: string,
+      extra: Partial<EdgeWalletInfoFull> = {}
+    ): EdgeWalletInfoFull => ({
+      id,
+      type: 'secrets-vault',
+      name: `Vault ${id}`,
+      created,
+      appIds: [],
+      archived: false,
+      deleted: false,
+      hidden: false,
+      keys: {},
+      sortIndex: 0,
+      ...extra
+    })
+    const makeVault = (key: string, isNew = false): StorageWallet => ({
+      key,
+      name: `Vault ${key}`,
+      walletType: 'secrets-vault',
+      isNew
+    })
+    const shareNames = { displayName: 'Bob', counterpartyName: 'Ada' }
+
+    beforeEach(() => {
+      account.allKeys = [
+        makeInfo('one'),
+        makeInfo('two', { name: undefined }),
+        makeInfo('archived', { archived: true }),
+        makeInfo('deleted', { deleted: true }),
+        makeInfo('other', { type: 'other-type' }),
+        makeInfo('coin', { type: 'wallet:bitcoin' })
+      ]
+      account.createWallets = jest.fn(async (wallets: unknown[]) =>
+        wallets.map((_, i) => `created-${i}`)
+      )
+    })
+
+    it('offers the wallets of the type, and shares whole ones', async () => {
+      const chosen = [makeVault('one'), makeVault('two')]
+      answers = {
+        WalletShareConnectModal: [target],
+        StorageShareSelectModal: [chosen],
+        WalletShareConfirmModal: [confirm(true)],
+        WalletShareReceivedModal: [undefined]
+      }
+      await shareWalletsToLobby(account, dispatch, detailsLink)
+
+      const [connect, select, confirmation, result] = opened
+      expect(connect.props.lobbyId).toBe(LOBBY)
+      expect(connect.props.counterpartyName).toBe('Ada')
+      expect(select.props.walletType).toBe('secrets-vault')
+      expect(select.props.wallets).toEqual([
+        {
+          key: 'one',
+          name: 'Vault one',
+          walletType: 'secrets-vault',
+          created,
+          isNew: false
+        },
+        {
+          key: 'two',
+          name: '',
+          walletType: 'secrets-vault',
+          created,
+          isNew: false
+        }
+      ])
+      const entries = chosen.map(storageWallet => ({ storageWallet }))
+      expect(confirmation.props.entries).toEqual(entries)
+      expect(result.props.entries).toEqual(entries)
+      expect(result.props.variant).toBe('shared')
+      expect(account.createWallets).not.toHaveBeenCalled()
+      expect(account.approveWalletShare.mock.calls).toEqual([
+        [
+          'second-lobby',
+          [
+            { walletId: 'one', mode: 'spend' },
+            { walletId: 'two', mode: 'spend' }
+          ],
+          shareNames
+        ]
+      ])
+    })
+
+    it('creates and sends nothing when the user stops at any step', async () => {
+      const steps: Answers[] = [
+        { WalletShareConnectModal: [undefined] },
+        {
+          WalletShareConnectModal: [target],
+          StorageShareSelectModal: [undefined]
+        },
+        { WalletShareConnectModal: [target], StorageShareSelectModal: [[]] },
+        {
+          WalletShareConnectModal: [target],
+          StorageShareSelectModal: [[makeVault('new', true)]],
+          WalletShareConfirmModal: [undefined]
+        }
+      ]
+      for (const step of steps) {
+        answers = step
+        opened = []
+        await shareWalletsToLobby(account, dispatch, detailsLink)
+        // No other sheet opens, so nothing asks for a password:
+        expect(openedNames()).toEqual(Object.keys(step))
+      }
+      expect(account.createWallets).not.toHaveBeenCalled()
+      expect(account.approveWalletShare).not.toHaveBeenCalled()
+    })
+
+    it('creates new wallets at once, and only once', async () => {
+      const error = new Error('Offline')
+      account.approveWalletShare.mockRejectedValueOnce(error)
+      answers = {
+        WalletShareConnectModal: [target],
+        StorageShareSelectModal: [
+          [
+            makeVault('one'),
+            makeVault('a', true),
+            makeVault('b', true),
+            makeVault('c', true)
+          ]
+        ],
+        WalletShareConfirmModal: [
+          async (props: ConfirmProps) => {
+            await expect(props.onConfirm()).rejects.toBe(error)
+            await confirm(true)(props)
+          }
+        ],
+        WalletShareReceivedModal: [undefined]
+      }
+      await shareWalletsToLobby(account, dispatch, detailsLink)
+
+      expect(account.createWallets.mock.calls).toEqual([
+        [
+          ['a', 'b', 'c'].map(key => ({
+            walletType: 'secrets-vault',
+            keys: { name: `Vault ${key}` }
+          }))
+        ]
+      ])
+      const specs = ['one', 'created-0', 'created-1', 'created-2'].map(
+        walletId => ({ walletId, mode: 'spend' })
+      )
+      expect(account.approveWalletShare.mock.calls).toEqual([
+        ['second-lobby', specs, shareNames],
+        ['second-lobby', specs, shareNames]
+      ])
+    })
+
+    it('tries to create again if that is what failed', async () => {
+      account.createWallets.mockRejectedValueOnce(new Error('Offline'))
+      answers = {
+        WalletShareConnectModal: [target],
+        StorageShareSelectModal: [[makeVault('a', true)]],
+        WalletShareConfirmModal: [
+          async (props: ConfirmProps) => {
+            await expect(props.onConfirm()).rejects.toThrow('Offline')
+            expect(account.approveWalletShare).not.toHaveBeenCalled()
+            await confirm(true)(props)
+          }
+        ],
+        WalletShareReceivedModal: [undefined]
+      }
+      await shareWalletsToLobby(account, dispatch, detailsLink)
+      expect(account.createWallets).toHaveBeenCalledTimes(2)
+      expect(account.approveWalletShare).toHaveBeenCalledTimes(1)
+    })
+
+    it('sends currency wallets to the lobby the details name', async () => {
+      answers = {
+        WalletShareConnectModal: [
+          { kind: 'currency', lobbyId: 'second-lobby', walletType: 'wallet:x' }
+        ],
+        WalletShareSelectModal: [[walletA]],
+        WalletShareModeModal: [[entries[0]]],
+        WalletShareConfirmModal: [confirm(true)],
+        WalletShareReceivedModal: [undefined]
+      }
+      await shareWalletsToLobby(account, dispatch, detailsLink)
+      expect(account.approveWalletShare.mock.calls).toEqual([
+        ['second-lobby', [specs[0]], shareNames]
+      ])
+    })
+
+    it('opens and creates nothing after a logout', async () => {
+      const logout = (): void => {
+        currentAccount = {}
+      }
+      /** Answers, as the user does just before a logout. */
+      const answerLast =
+        (answer: unknown) =>
+        (props: { bridge: { resolve: (value: unknown) => void } }): void => {
+          logout()
+          props.bridge.resolve(answer)
+        }
+      const currencyTarget = { ...target, kind: 'currency' }
+      const newVault = makeVault('a', true)
+      const steps: Answers[] = [
+        { WalletShareConnectModal: [answerLast(target)] },
+        { WalletShareConnectModal: [answerLast(currencyTarget)] },
+        {
+          WalletShareConnectModal: [target],
+          StorageShareSelectModal: [answerLast([newVault])]
+        },
+        {
+          WalletShareConnectModal: [currencyTarget],
+          WalletShareSelectModal: [answerLast([walletA])]
+        },
+        {
+          WalletShareConnectModal: [currencyTarget],
+          WalletShareSelectModal: [[walletA]],
+          WalletShareModeModal: [answerLast([entries[0]])]
+        }
+      ]
+      for (const step of steps) {
+        currentAccount = account
+        answers = step
+        opened = []
+        await shareWalletsToLobby(account, dispatch, detailsLink)
+        expect(openedNames()).toEqual(Object.keys(step))
+      }
+      expect(account.createWallets).not.toHaveBeenCalled()
+
+      // While the wallets are created, so they are not sent, and then while
+      // they are on their way, so there is no result to show:
+      for (const method of ['createWallets', 'approveWalletShare']) {
+        currentAccount = account
+        account[method].mockImplementationOnce(async () => {
+          logout()
+          return ['created']
+        })
+        answers = {
+          WalletShareConnectModal: [target],
+          StorageShareSelectModal: [[newVault]],
+          WalletShareConfirmModal: [confirm(true)]
+        }
+        opened = []
+        await shareWalletsToLobby(account, dispatch, detailsLink)
+        expect(openedNames()).toEqual(Object.keys(answers))
+        expect(account.approveWalletShare).toHaveBeenCalledTimes(
+          method === 'createWallets' ? 0 : 1
+        )
+      }
+
+      // Before the first sheet:
+      logout()
+      opened = []
+      await shareWalletsToLobby(account, dispatch, detailsLink)
+      expect(opened).toEqual([])
+      expect(shownErrors).toEqual([])
+    })
+
+    it('lists the ones that arrive when a rename comes too late', async () => {
+      account.requestWalletShare = async () =>
+        makePending({
+          cancelRequest: async () => {
+            throw new WalletShareError('closed')
+          }
+        })
+      answers = {
+        WalletShareReceiveModal: [
+          (props: { onEditNickname: () => void }) => {
+            props.onEditNickname()
+          },
+          ['one']
+        ],
+        TextInputModal: ['Robert'],
+        WalletShareReceivedModal: [undefined]
+      }
+      await receiveSharedWallets(account, dispatch)
+      expect(openedNames()).toEqual([
+        'WalletShareReceiveModal',
+        'TextInputModal',
+        'WalletShareReceiveModal',
+        'WalletShareReceivedModal'
+      ])
+      expect(opened[3].props.entries).toEqual([
+        {
+          storageWallet: {
+            key: 'one',
+            name: 'Vault one',
+            walletType: 'secrets-vault',
+            created,
+            isNew: false
+          }
+        }
+      ])
+    })
+
+    it('lists received ones without waiting', async () => {
+      account.waitForCurrencyWallet = jest.fn(async () => walletA)
+      const vaultEntry = {
+        storageWallet: {
+          key: 'one',
+          name: 'Vault one',
+          walletType: 'secrets-vault',
+          created,
+          isNew: false
+        }
+      }
+      answers = {
+        WalletShareReceiveModal: [['one']],
+        WalletShareReceivedModal: [undefined]
+      }
+      await receiveSharedWallets(account, dispatch)
+      expect(opened[1].props.entries).toEqual([vaultEntry])
+      expect(account.waitForCurrencyWallet).not.toHaveBeenCalled()
+      expect(spinners).toEqual([lstrings.loading])
+
+      // Together with a currency wallet, which does load, and one that cannot:
+      account.allKeys.push(makeInfo('newer', { type: 'wallet:newcoin' }))
+      opened = []
+      answers = {
+        WalletShareReceiveModal: [['newer', 'one', 'wallet-a']],
+        WalletShareReceivedModal: [undefined]
+      }
+      await receiveSharedWallets(account, dispatch)
+      expect(opened[1].props.entries).toEqual([
+        vaultEntry,
+        { wallet: walletA, mode: 'spend' }
+      ])
+      expect(opened[1].props.unopenedNames).toEqual(['newcoin'])
+      expect(account.waitForCurrencyWallet.mock.calls).toEqual([['wallet-a']])
+    })
   })
 })

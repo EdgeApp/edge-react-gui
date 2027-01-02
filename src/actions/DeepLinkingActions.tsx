@@ -399,7 +399,7 @@ async function handleLink(
     }
 
     case 'walletShareRequest':
-      await shareWalletsToLobby(account, link.lobbyId, link.displayName)
+      await shareWalletsToLobby(account, dispatch, link)
       break
 
     case 'walletShareOffer':

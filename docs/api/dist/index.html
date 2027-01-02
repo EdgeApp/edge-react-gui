@@ -3949,7 +3949,7 @@ h5.alt code {
 </div>
     <div class="panes"><div class="pane cli">
     <h4>Command line</h4>
-    <pre class="usage"><code>request-wallet-share [--display-name=&lt;displayName&gt;] [--timeout=&lt;timeout&gt;]</code></pre>
+    <pre class="usage"><code>request-wallet-share [--display-name=&lt;displayName&gt;] [--wallet-type=&lt;walletType&gt;] [--timeout=&lt;timeout&gt;]</code></pre>
     
     
     
@@ -3963,10 +3963,12 @@ h5.alt code {
     <div class="shape-h">Request body</div>
     <pre class="ts"><code>{
   displayName?: string
+  walletType?: string
   timeout?: number
 }</code></pre>
     <details><summary>Example</summary><pre class="json"><code>{
   &quot;displayName&quot;: &quot;string&quot;,
+  &quot;walletType&quot;: &quot;string&quot;,
   &quot;timeout&quot;: 0
 }</code></pre></details>
     <table class="fields"><tbody><tr>
@@ -3975,6 +3977,11 @@ h5.alt code {
   <td class="doc">A human-readable identity for this account, shown to the other party so they know who they are dealing with. Arbitrary - it need not be a real name. It rides in the <code>name</code> parameter of the link this call publishes, so it reaches the person scanning the QR and never the login server.
 
 Supply it on every call. It is never filled in from <code>local-settings</code>, whose <code>nickname</code> is a stored value this command does not read.</td>
+</tr>
+<tr>
+  <td class="k"><code>walletType</code></td>
+  <td class="ty"><span class="t">string</span> <span class="flag opt">optional</span></td>
+  <td class="doc">Ask for wallets of this type only, such as <code>wallet:ethereum</code>. A type no currency uses, such as <code>secrets-vault</code>, asks for storage wallets, which the account keeps the keys of without opening them. The link only says that the request has details (<code>details=1</code>), and the other device gets the type encrypted.</td>
 </tr>
 <tr>
   <td class="k"><code>timeout</code></td>
@@ -3986,7 +3993,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
     <pre class="ex"><code>curl --unix-socket &quot;$SOCK&quot; \
   -X POST \
   -H 'Content-Type: application/json' \
-  -d '{&quot;displayName&quot;:&quot;string&quot;,&quot;timeout&quot;:0}' \
+  -d '{&quot;displayName&quot;:&quot;string&quot;,&quot;walletType&quot;:&quot;string&quot;,&quot;timeout&quot;:0}' \
   'http://localhost/account/$SESS/request-wallet-share'</code></pre>
   </div></div>
     <div class="pane resp">
@@ -4321,7 +4328,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
   </div>
     <h5>Errors</h5><p class="errs"><a href="#err-BAD_REQUEST" class="err" title="Malformed JSON, or a missing / wrongly typed field."><span class="st">400</span>BAD_REQUEST</a> <a href="#err-WALLET_SHARE_CLOSED" class="err" title="The wallet share has already been answered, or has ended."><span class="st">409</span>WALLET_SHARE_CLOSED</a> <a href="#err-WALLET_SHARE_NOT_FOUND" class="err" title="The lobby behind the share link is gone. Ask for a new link."><span class="st">404</span>WALLET_SHARE_NOT_FOUND</a> <a href="#err-WALLET_SHARE_TOO_LARGE" class="err" title="Too many wallets for one share. Send them in several."><span class="st">422</span>WALLET_SHARE_TOO_LARGE</a> <a href="#err-NETWORK_ERROR" class="err" title="Could not reach an Edge server."><span class="st">503</span>NETWORK_ERROR</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
   </div>
-    <div class="pane notes"><h4>Notes</h4><ul><li>View-only is refused for currencies that need a private key to sync (Monero, Zcash, Zano, Pirate Chain, FIO).</li></ul></div>
+    <div class="pane notes"><h4>Notes</h4><ul><li>This cannot answer a link with <code>details=1</code>, which asks for one type of wallet. Its lobby takes no wallets, so answer it with the Edge app.</li><li>View-only is refused for currencies that need a private key to sync (Monero, Zcash, Zano, Pirate Chain, FIO).</li></ul></div>
   </section><section class="endpoint" id="acceptWalletShare">
     <header>
       <h3><a href="#acceptWalletShare">Take wallets from an account that offered them.</a></h3>

@@ -175,7 +175,8 @@ describe('parseDeepLink', function () {
     makeLinkTests({
       'https://deep.edge.app/request-wallets/1234567890a': {
         type: 'walletShareRequest',
-        lobbyId: '1234567890a'
+        lobbyId: '1234567890a',
+        hasDetails: false
       },
       'https://deep.edge.app/share-wallets/1234567890a': {
         type: 'walletShareOffer',
@@ -183,7 +184,8 @@ describe('parseDeepLink', function () {
       },
       'edge://request-wallets/1234567890a': {
         type: 'walletShareRequest',
-        lobbyId: '1234567890a'
+        lobbyId: '1234567890a',
+        hasDetails: false
       },
       'edge://share-wallets/1234567890a': {
         type: 'walletShareOffer',
@@ -193,7 +195,25 @@ describe('parseDeepLink', function () {
       'https://deep.edge.app/request-wallets/1234567890a?name=Ada%20Lovelace': {
         type: 'walletShareRequest',
         lobbyId: '1234567890a',
-        displayName: 'Ada Lovelace'
+        displayName: 'Ada Lovelace',
+        hasDetails: false
+      },
+      // This request is for one type of wallet, which the link does not name:
+      'https://deep.edge.app/request-wallets/1234567890a?name=Bob&details=1': {
+        type: 'walletShareRequest',
+        lobbyId: '1234567890a',
+        displayName: 'Bob',
+        hasDetails: true
+      },
+      'edge://request-wallets/1234567890a?details=1': {
+        type: 'walletShareRequest',
+        lobbyId: '1234567890a',
+        hasDetails: true
+      },
+      'https://deep.edge.app/request-wallets/1234567890a?details=0': {
+        type: 'walletShareRequest',
+        lobbyId: '1234567890a',
+        hasDetails: false
       },
       'edge://share-wallets/1234567890a?name=Bob': {
         type: 'walletShareOffer',
@@ -1128,7 +1148,18 @@ describe('launchDeepLink wallet shares', function () {
       }
 
       await open('https://deep.edge.app/request-wallets/1234567890a?name=Bob')
-      expect(share.mock.calls).toEqual([[account, '1234567890a', 'Bob']])
+      expect(share.mock.calls).toEqual([
+        [
+          account,
+          dispatch,
+          {
+            type: 'walletShareRequest',
+            lobbyId: '1234567890a',
+            displayName: 'Bob',
+            hasDetails: false
+          }
+        ]
+      ])
       expect(accept).not.toHaveBeenCalled()
 
       await open('edge://share-wallets/1234567890b?name=Alice')
@@ -1332,7 +1363,10 @@ describe('getDeepLinkReadiness', function () {
     ],
     [{ type: 'swap', promoId: 'bob' }, 'account'],
     [{ type: 'walletShareOffer', lobbyId: 'lobby' }, 'wallets'],
-    [{ type: 'walletShareRequest', lobbyId: 'lobby' }, 'wallets']
+    [
+      { type: 'walletShareRequest', lobbyId: 'lobby', hasDetails: false },
+      'wallets'
+    ]
   ]
 
   for (const [link, expected] of cases) {

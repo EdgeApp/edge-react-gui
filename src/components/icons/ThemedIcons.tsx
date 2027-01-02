@@ -174,6 +174,7 @@ export const BellIcon = makeFontIcon(FontAwesome, 'bell-o')
 
 export const CopyIcon = makeFontIcon(FontAwesome, 'copy')
 
+export const AddIcon = makeFontIcon(AntDesignIcon, 'plus')
 export const CheckIcon = makeFontIcon(AntDesignIcon, 'check')
 
 export const ArrowRightIcon = makeFontIcon(AntDesignIcon, 'arrowright')

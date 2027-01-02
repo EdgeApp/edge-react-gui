@@ -251,14 +251,16 @@ function parseEdgeProtocol(url: URL<string>): DeepLink {
       if (lobbyId == null || lobbyId === '') {
         throw new SyntaxError('No wallet share lobby id')
       }
-      const { name } = parseQuery(url.query)
+      const { details, name } = parseQuery(url.query)
+      const displayName = name ?? undefined
+      if (url.host === 'share-wallets') {
+        return { type: 'walletShareOffer', lobbyId, displayName }
+      }
       return {
-        type:
-          url.host === 'request-wallets'
-            ? 'walletShareRequest'
-            : 'walletShareOffer',
+        type: 'walletShareRequest',
         lobbyId,
-        displayName: name ?? undefined
+        displayName,
+        hasDetails: details === '1'
       }
     }
 

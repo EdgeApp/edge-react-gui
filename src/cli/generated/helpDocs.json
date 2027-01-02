@@ -555,6 +555,7 @@
         "ok": "boolean — Always true; a failure arrives as an error envelope."
       },
       "notes": [
+        "This cannot answer a link with `details=1`, which asks for one type of wallet. Its lobby takes no wallets, so answer it with the Edge app.",
         "View-only is refused for currencies that need a private key to sync (Monero, Zcash, Zano, Pirate Chain, FIO)."
       ],
       "errors": [
@@ -3005,13 +3006,18 @@
       "summary": "Ask another account for wallets.",
       "method": "POST",
       "path": "/account/{sessionId}/request-wallet-share",
-      "usage": "request-wallet-share [--display-name=<displayName>] [--timeout=<timeout>]",
+      "usage": "request-wallet-share [--display-name=<displayName>] [--wallet-type=<walletType>] [--timeout=<timeout>]",
       "description": "Publishes a lobby and returns the link to show as a QR code. The other device scans it and picks which of its wallets to send, so this side chooses nothing — poll the handle until `state` is `done` to see what arrived.",
       "core": "account.requestWalletShare",
       "params": {
         "displayName": {
           "pass": "[--display-name=<displayName>]",
           "doc": "A human-readable identity for this account, shown to the other party so they know who they are dealing with. Arbitrary - it need not be a real name. It rides in the `name` parameter of the link this call publishes, so it reaches the person scanning the QR and never the login server.\n\nSupply it on every call. It is never filled in from `local-settings`, whose `nickname` is a stored value this command does not read.",
+          "optional": true
+        },
+        "walletType": {
+          "pass": "[--wallet-type=<walletType>]",
+          "doc": "Ask for wallets of this type only, such as `wallet:ethereum`. A type no currency uses, such as `secrets-vault`, asks for storage wallets, which the account keeps the keys of without opening them. The link only says that the request has details (`details=1`), and the other device gets the type encrypted.",
           "optional": true
         },
         "timeout": {

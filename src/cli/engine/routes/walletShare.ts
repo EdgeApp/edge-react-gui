@@ -47,6 +47,13 @@ const DISPLAY_NAME_DOC =
   'Supply it on every call. It is never filled in from `local-settings`, ' +
   'whose `nickname` is a stored value this command does not read.'
 
+const WALLET_TYPE_DOC =
+  'Ask for wallets of this type only, such as `wallet:ethereum`. A type no ' +
+  'currency uses, such as `secrets-vault`, asks for storage wallets, which ' +
+  'the account keeps the keys of without opening them. The link only says ' +
+  'that the request has details (`details=1`), and the other device gets the ' +
+  'type encrypted.'
+
 const SENT_NAME_DOC =
   'A human-readable identity for this account, sent to the other party ' +
   'encrypted.'
@@ -154,16 +161,18 @@ export const requestWalletShare = route({
   cli: { command: 'request-wallet-share' },
   body: asObject({
     displayName: asOptional(doc(asString, DISPLAY_NAME_DOC)),
+    walletType: asOptional(doc(asString, WALLET_TYPE_DOC)),
     timeout: asOptional(doc(asMinSeconds(1), TIMEOUT_DOC))
   }).withRest,
   returns: asPendingWalletShare,
   errors: ['NETWORK_ERROR'],
 
   async handler(ctx) {
-    const { displayName, timeout } = ctx.body
+    const { displayName, timeout, walletType } = ctx.body
     const pending = await getAccount(ctx).requestWalletShare({
       displayName,
-      timeout
+      timeout,
+      walletType
     })
     return trackPending(ctx, pending, timeout)
   }
@@ -213,6 +222,8 @@ export const offerWalletShare = route({
  * which wallets go and what the recipient may do with each one, so it is the
  * point where spend authority is granted. It cannot be taken back.
  *
+ * @note This cannot answer a link with `details=1`, which asks for one type of
+ *   wallet. Its lobby takes no wallets, so answer it with the Edge app.
  * @note View-only is refused for currencies that need a private key to sync
  *   (Monero, Zcash, Zano, Pirate Chain, FIO).
  */

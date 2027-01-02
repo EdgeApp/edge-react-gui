@@ -37,6 +37,7 @@ import {
 } from '../util/CurrencyInfoHelpers'
 import { logActivity } from '../util/logger'
 import { clearReverseLookupCache } from '../util/nameServices'
+import { isStorageWalletType } from '../util/storageWallets'
 import { logEvent, trackError } from '../util/tracking'
 import { runWithTimeout } from '../util/utils'
 import { resetZnsClient } from '../util/zns'
@@ -213,8 +214,13 @@ export function initializeAccount(
       console.error(error)
     })
 
-    const walletInfos = account.allKeys
-    const filteredWalletInfos = walletInfos.map(({ keys, id, ...info }) => info)
+    // Leave out storage wallets, whose names and types are private:
+    const walletInfos = account.allKeys.filter(
+      info => !isStorageWalletType(info.type)
+    )
+    const filteredWalletInfos = walletInfos.map(
+      ({ keys, id, name, ...info }) => info
+    )
     console.log('Wallet Infos:', filteredWalletInfos)
 
     // Run one-time migration to clean up denomination settings in background
