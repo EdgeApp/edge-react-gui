@@ -317,6 +317,24 @@ export const errorCodes: ErrorCode[] = [
     details: '`swapPluginId`, `reason`: `mustMatch` \\| `mustBeActivated`'
   },
   {
+    code: 'WALLET_SHARE_CLOSED',
+    status: 409,
+    origin: 'core',
+    doc: 'The wallet share has already been answered, or has ended.'
+  },
+  {
+    code: 'WALLET_SHARE_NOT_FOUND',
+    status: 404,
+    origin: 'core',
+    doc: 'The lobby behind the share link is gone. Ask for a new link.'
+  },
+  {
+    code: 'WALLET_SHARE_TOO_LARGE',
+    status: 422,
+    origin: 'core',
+    doc: 'Too many wallets for one share. Send them in several.'
+  },
+  {
     code: 'OBSOLETE_API',
     status: 426,
     origin: 'core',

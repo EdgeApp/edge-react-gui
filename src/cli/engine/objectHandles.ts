@@ -8,9 +8,9 @@
  * handle. Reads do not refresh the TTL; `update` does, and `consume` and
  * `hold` push it out across their call.
  *
- * Holds the four kinds in `ObjectHandleKind`: a staged `transaction` from
- * makeSpend, a `pendingLogin` from requestEdgeLogin, a `swap` quote, and a
- * `lobby` — anything core returns that you later call methods on, and so
+ * Holds the five kinds in `ObjectHandleKind`: a staged `transaction` from
+ * makeSpend, a `pendingLogin` from requestEdgeLogin, a `pendingWalletShare`, a
+ * `swap` quote, and a `lobby` — anything core returns that you later call methods on, and so
  * cannot cross JSON.
  */
 import crypto from 'crypto'
@@ -127,8 +127,8 @@ export class ObjectHandleStore {
   /**
    * Handles that nothing else is holding the engine open for.
    *
-   * `transaction` and `swap` handles carry a `sessionId`, and a session
-   * already holds the engine. Two kinds do not: `pendingLogin`, because
+   * `transaction`, `swap` and `pendingWalletShare` handles carry a
+   * `sessionId`, and a session already holds the engine. Two kinds do not: `pendingLogin`, because
    * `/request-edge-login` is not account-scoped, and `lobby`, because
    * `/admin/make-lobby` is not either. Both have a TTL equal to the default
    * idle timeout and both are created to be polled for their whole life, so
@@ -178,7 +178,8 @@ export class ObjectHandleStore {
    * Release every handle a session owned.
    *
    * Called on logout: a `swap_` handle holds a live `EdgeSwapQuote` whose
-   * `onExpire` closes the order, and a staged `tx_` handle holds a signed
+   * `onExpire` closes the order, a `share_` handle holds a wallet share whose
+   * `onExpire` cancels it, and a staged `tx_` handle holds a signed
    * transaction, so left behind they outlive their account for the rest of
    * the TTL with nothing able to release them earlier.
    */

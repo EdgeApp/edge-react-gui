@@ -1594,21 +1594,12 @@ function main(): void {
     )
     const requestLobby: string = request.json?.lobbyId ?? ''
     const requestShareId: string = request.json?.shareId ?? ''
-    if (
-      !/^https:\/\/deep\.edge\.app\/request-wallets\/[^?]+\?name=Bob$/.test(
+    check(
+      'request-wallet-share uri names the asker',
+      /^https:\/\/deep\.edge\.app\/request-wallets\/[^?]+\?name=Bob$/.test(
         request.json?.uri ?? ''
       )
-    ) {
-      failures++
-      console.error(
-        `FAIL request-wallet-share uri — expected a deep.edge.app link naming Bob, got ${String(
-          request.json?.uri
-        )}`
-      )
-    } else {
-      passes++
-      console.log('OK   request-wallet-share uri names the asker')
-    }
+    )
 
     ok(
       'approve-wallet-share',
@@ -1629,17 +1620,11 @@ function main(): void {
       spawnSync('sleep', ['1'])
       polled = cli(asB, 'poll-wallet-share', requestShareId)
     }
-    if (polled.json?.state === 'done') {
-      passes++
-      console.log('OK   poll-wallet-share reached done')
-    } else {
-      failures++
-      console.error(
-        `FAIL poll-wallet-share — expected state done, got ${String(
-          polled.json?.state
-        )}`
-      )
-    }
+    check(
+      'poll-wallet-share reached done',
+      polled.json?.state === 'done',
+      String(polled.json?.state)
+    )
 
     // The recipient learns who sent the wallets, and the wallet arrives
     // view-only with the exchange recorded against it:

@@ -5,7 +5,11 @@
  * Not validation: the `query` and `body` cleaners on each `route()` are the
  * only validation layer.
  */
-import type { EdgeAccount, EdgeCurrencyWallet } from 'edge-core-js'
+import type {
+  EdgeAccount,
+  EdgeCurrencyWallet,
+  EdgeWalletInfoFull
+} from 'edge-core-js'
 
 import {
   readSyncedSettingsOrThrow,
@@ -106,12 +110,15 @@ export function requireOwnedHandle<T>(
  * the wallet object. The engine can hold several logged-in accounts, and a
  * wallet id shared between two of them is one wallet object with a different
  * answer per account.
+ *
+ * `keyInfo` is the wallet's entry in that list. A caller with many wallets
+ * looks them up in a `keyInfosById` map.
  */
 export function summarizeWallet(
   wallet: EdgeCurrencyWallet,
-  account?: EdgeAccount
+  keyInfo: EdgeWalletInfoFull | undefined
 ): WalletSummary {
-  const keyInfo = account?.allKeys.find(info => info.id === wallet.id)
+  const viewOnly = keyInfo?.viewOnly ?? !wallet.canSign
   return {
     walletId: wallet.id,
     id: wallet.id,
@@ -128,14 +135,30 @@ export function summarizeWallet(
         : undefined,
     paused: wallet.paused,
     imported: wallet.imported,
-    canSign: keyInfo?.viewOnly != null ? !keyInfo.viewOnly : wallet.canSign,
-    viewOnly: keyInfo?.viewOnly ?? wallet.viewOnly,
-    sharingState: keyInfo?.sharing ?? wallet.sharingState ?? null,
+    canSign: !viewOnly,
+    viewOnly,
+    sharingState:
+      (keyInfo == null ? wallet.sharingState : keyInfo.sharing) ?? null,
     created: wallet.created?.toISOString() ?? null,
     enabledTokenIds: wallet.enabledTokenIds,
     detectedTokenIds: wallet.detectedTokenIds,
     unactivatedTokenIds: wallet.unactivatedTokenIds
   }
+}
+
+/** One wallet's entry in the account's key list. */
+export function findKeyInfo(
+  account: EdgeAccount,
+  walletId: string
+): EdgeWalletInfoFull | undefined {
+  return account.allKeys.find(info => info.id === walletId)
+}
+
+/** The account's keys by wallet id, for summarizing many wallets. */
+export function keyInfosById(
+  account: EdgeAccount
+): Map<string, EdgeWalletInfoFull> {
+  return new Map(account.allKeys.map(info => [info.id, info]))
 }
 
 /**
@@ -150,12 +173,17 @@ export function summarizeWalletResults(
   results: Array<
     { ok: true; result: EdgeCurrencyWallet } | { ok: false; error: unknown }
   >,
-  account?: EdgeAccount
+  account: EdgeAccount
 ): { results: Array<Record<string, unknown>> } {
+  const keyInfos = keyInfosById(account)
   return {
     results: results.map(result => {
       if (result.ok) {
-        return { ok: true, wallet: summarizeWallet(result.result, account) }
+        const wallet = result.result
+        return {
+          ok: true,
+          wallet: summarizeWallet(wallet, keyInfos.get(wallet.id))
+        }
       }
       // The same envelope every other failure in this engine carries, built
       // by the same function. A bare message would drop the code, the status

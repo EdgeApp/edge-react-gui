@@ -7,27 +7,32 @@
  * with full spend authority.
  */
 import { asArray, asObject, asOptional, asString } from 'cleaners'
-import type { EdgeAccount, EdgeWalletShareSpec } from 'edge-core-js'
+import type { EdgePendingWalletShare } from 'edge-core-js'
 
 import { doc } from '../doc'
-import { engineError } from '../errors'
+import { EngineError, engineError, errorMessage } from '../errors'
+import type { HandleRecord, ObjectHandleInfo } from '../objectHandles'
 import { route } from '../route'
+import type { RouteContext } from '../router'
 import {
-  asBodyNumber,
+  asMinSeconds,
   asOk,
   asPendingWalletShare,
-  asWalletShareSpec
+  asWalletShareSpec,
+  type PendingWalletShare
 } from '../schemas'
-import { getAccount } from './helpers'
+import { getAccount, requireOwnedHandle } from './helpers'
 
 const LOBBY_ID_DOC =
   'From the QR code, or the last path segment of a ' +
   '`https://deep.edge.app/request-wallets/<lobbyId>` link.'
 
 const TIMEOUT_DOC =
-  'How long the login server is asked to keep the lobby open, in seconds. ' +
-  'Defaults to 10 minutes. The server keeps every lobby for at least a day, ' +
-  'so end one sooner with `cancel-wallet-share`.'
+  'How long to wait for the other account, in seconds. The engine then stops ' +
+  'waiting and cancels the share. Defaults to 10 minutes, and a shorter ' +
+  'timeout is raised to that, so end a share sooner with ' +
+  '`cancel-wallet-share`. The login server is asked to keep the lobby for ' +
+  'the same time, though it keeps every lobby for at least a day.'
 
 const WALLETS_DOC =
   'The wallets to share, each with its own mode, as JSON: ' +
@@ -43,7 +48,7 @@ const DISPLAY_NAME_DOC =
 
 const SENT_NAME_DOC =
   'A human-readable identity for this account, sent to the other party ' +
-  'encrypted alongside the wallets.'
+  'encrypted.'
 
 const COUNTERPARTY_NAME_DOC =
   "The other party's name, as read from the `name` parameter of the link " +
@@ -53,109 +58,81 @@ const COUNTERPARTY_NAME_DOC =
 /** Match the core lobby default (10 minutes). */
 const DEFAULT_SHARE_TTL_MS = 10 * 60 * 1000
 
-type PendingWalletShare = Awaited<ReturnType<EdgeAccount['requestWalletShare']>>
-
-export interface ShareRecord {
-  shareId: string
-  sessionId: string
-  pending: PendingWalletShare
-  createdAt: number
-  unwatchState?: () => void
-}
-
-const shareById = new Map<string, ShareRecord>()
-
-/** Whatever the share threw, reduced to something a JSON client can read. */
-function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message
-  if (typeof error === 'string') return error
-  return JSON.stringify(error) ?? 'Unknown error'
-}
-
 /** A pending share as JSON: the live core object reduced to scalars. */
 export function shareSummary(
-  record: ShareRecord,
-  expiresAt?: string
-): Record<string, unknown> {
-  const { pending } = record
+  handle: ObjectHandleInfo,
+  pending: EdgePendingWalletShare
+): PendingWalletShare {
   const { error } = pending
   return {
-    objectId: record.shareId,
-    shareId: record.shareId,
+    objectId: handle.objectId,
+    shareId: handle.objectId,
     kind: 'pendingWalletShare',
-    expiresAt: expiresAt ?? null,
+    expiresAt: handle.expiresAt,
     lobbyId: pending.id,
     uri: pending.uri,
     state: pending.state,
     counterpartyName: pending.counterpartyName ?? null,
     sharedWallets: pending.sharedWallets ?? null,
     receivedWalletIds: pending.receivedWalletIds ?? null,
-    error: error == null ? null : errorText(error)
+    error: error == null ? null : errorMessage(error)
   }
-}
-
-function getShare(shareId: string, sessionId: string): ShareRecord {
-  const record = shareById.get(shareId)
-  if (record == null) {
-    throw engineError(
-      'PENDING_SHARE_NOT_FOUND',
-      `No pending wallet share: ${shareId}`,
-      404
-    )
-  }
-  if (record.sessionId !== sessionId) {
-    throw engineError(
-      'OBJECT_SESSION_MISMATCH',
-      'Pending wallet share belongs to a different session',
-      403
-    )
-  }
-  return record
 }
 
 /**
- * Holds a pending share so later calls can find it by handle, and cancels the
- * lobby if nobody claims it before the handle expires.
+ * The handle that holds a pending share of this session.
+ *
+ * An id the engine does not hold is `PENDING_SHARE_NOT_FOUND`, the code the
+ * poll and the cancel both publish for it. Every other refusal keeps its own
+ * code, like `getPending` in `login.ts` has it.
+ */
+function getShare(ctx: RouteContext): HandleRecord<EdgePendingWalletShare> {
+  const { shareId } = ctx.params
+  try {
+    return requireOwnedHandle(ctx, shareId, 'pendingWalletShare')
+  } catch (error: unknown) {
+    if (error instanceof EngineError && error.code === 'OBJECT_NOT_FOUND') {
+      throw engineError(
+        'PENDING_SHARE_NOT_FOUND',
+        `No pending wallet share: ${shareId}`,
+        404
+      )
+    }
+    throw error
+  }
+}
+
+/**
+ * Holds a pending share so later calls can find it by handle, and cancels it
+ * once the handle expires or is released.
  */
 function trackPending(
-  ctx: { params: Record<string, string>; state: any },
-  pending: PendingWalletShare,
-  ttlMs: number = DEFAULT_SHARE_TTL_MS
-): { record: ShareRecord; expiresAt: string } {
-  const record: ShareRecord = {
-    shareId: '',
-    sessionId: ctx.params.sessionId,
-    pending,
-    createdAt: Date.now()
-  }
+  ctx: RouteContext,
+  pending: EdgePendingWalletShare,
+  timeout: number | undefined
+): PendingWalletShare {
   const handle = ctx.state.objects.create({
     kind: 'pendingWalletShare',
     prefix: 'share_',
-    value: record,
+    value: pending,
     sessionId: ctx.params.sessionId,
-    ttlMs,
-    onExpire: async (value: ShareRecord) => {
+    ttlMs: ttlFor(timeout),
+    onExpire: async () => {
       try {
-        value.unwatchState?.()
-      } catch {
-        // best effort
-      }
-      shareById.delete(value.shareId)
-      try {
-        await value.pending.cancelRequest()
+        await pending.cancelRequest()
       } catch {
         // best effort
       }
     }
   })
-  record.shareId = handle.objectId
-  shareById.set(handle.objectId, record)
-  record.unwatchState = pending.watch('state', () => {
-    // State is read on poll; nothing to cache here.
-  })
-  return { record, expiresAt: handle.expiresAt }
+  return shareSummary(handle, pending)
 }
 
+/**
+ * How long the engine waits for an answer. The other person has to open the
+ * link and choose first, so a timeout that is too short for that is raised to
+ * the default.
+ */
 function ttlFor(timeout: number | undefined): number {
   return timeout == null
     ? DEFAULT_SHARE_TTL_MS
@@ -176,7 +153,7 @@ export const requestWalletShare = route({
   cli: { command: 'request-wallet-share' },
   body: asObject({
     displayName: asOptional(doc(asString, DISPLAY_NAME_DOC)),
-    timeout: asOptional(doc(asBodyNumber, TIMEOUT_DOC))
+    timeout: asOptional(doc(asMinSeconds(1), TIMEOUT_DOC))
   }).withRest,
   returns: asPendingWalletShare,
   errors: ['NETWORK_ERROR'],
@@ -187,8 +164,7 @@ export const requestWalletShare = route({
       displayName,
       timeout
     })
-    const { record, expiresAt } = trackPending(ctx, pending, ttlFor(timeout))
-    return shareSummary(record, expiresAt)
+    return trackPending(ctx, pending, timeout)
   }
 })
 
@@ -211,22 +187,21 @@ export const offerWalletShare = route({
   body: asObject({
     wallets: doc(asArray(asWalletShareSpec), WALLETS_DOC),
     displayName: asOptional(doc(asString, DISPLAY_NAME_DOC)),
-    timeout: asOptional(doc(asBodyNumber, TIMEOUT_DOC))
+    timeout: asOptional(doc(asMinSeconds(1), TIMEOUT_DOC))
   }).withRest,
   returns: asPendingWalletShare,
-  errors: ['BAD_REQUEST', 'NETWORK_ERROR'],
+  errors: ['BAD_REQUEST', 'WALLET_SHARE_TOO_LARGE', 'NETWORK_ERROR'],
 
   async handler(ctx) {
     const { wallets, displayName, timeout } = ctx.body
     if (wallets.length === 0) {
       throw engineError('BAD_REQUEST', 'Must share at least one wallet', 400)
     }
-    const pending = await getAccount(ctx).offerWalletShare(
-      wallets as EdgeWalletShareSpec[],
-      { displayName, timeout }
-    )
-    const { record, expiresAt } = trackPending(ctx, pending, ttlFor(timeout))
-    return shareSummary(record, expiresAt)
+    const pending = await getAccount(ctx).offerWalletShare(wallets, {
+      displayName,
+      timeout
+    })
+    return trackPending(ctx, pending, timeout)
   }
 })
 
@@ -252,18 +227,23 @@ export const approveWalletShare = route({
     counterpartyName: asOptional(doc(asString, COUNTERPARTY_NAME_DOC))
   }).withRest,
   returns: asOk,
-  errors: ['BAD_REQUEST', 'NETWORK_ERROR'],
+  errors: [
+    'BAD_REQUEST',
+    'WALLET_SHARE_CLOSED',
+    'WALLET_SHARE_NOT_FOUND',
+    'WALLET_SHARE_TOO_LARGE',
+    'NETWORK_ERROR'
+  ],
 
   async handler(ctx) {
     const { lobbyId, wallets, displayName, counterpartyName } = ctx.body
     if (wallets.length === 0) {
       throw engineError('BAD_REQUEST', 'Must share at least one wallet', 400)
     }
-    await getAccount(ctx).approveWalletShare(
-      lobbyId,
-      wallets as EdgeWalletShareSpec[],
-      { displayName, counterpartyName }
-    )
+    await getAccount(ctx).approveWalletShare(lobbyId, wallets, {
+      displayName,
+      counterpartyName
+    })
     return { ok: true }
   }
 })
@@ -288,10 +268,15 @@ export const acceptWalletShare = route({
     ),
     displayName: asOptional(doc(asString, SENT_NAME_DOC)),
     counterpartyName: asOptional(doc(asString, COUNTERPARTY_NAME_DOC)),
-    timeout: asOptional(doc(asBodyNumber, TIMEOUT_DOC))
+    timeout: asOptional(doc(asMinSeconds(1), TIMEOUT_DOC))
   }).withRest,
   returns: asPendingWalletShare,
-  errors: ['BAD_REQUEST', 'NETWORK_ERROR'],
+  errors: [
+    'BAD_REQUEST',
+    'WALLET_SHARE_CLOSED',
+    'WALLET_SHARE_NOT_FOUND',
+    'NETWORK_ERROR'
+  ],
 
   async handler(ctx) {
     const { lobbyId, displayName, counterpartyName, timeout } = ctx.body
@@ -300,8 +285,7 @@ export const acceptWalletShare = route({
       counterpartyName,
       timeout
     })
-    const { record, expiresAt } = trackPending(ctx, pending, ttlFor(timeout))
-    return shareSummary(record, expiresAt)
+    return trackPending(ctx, pending, timeout)
   }
 })
 
@@ -319,39 +303,14 @@ export const pollWalletShare = route({
   returns: asPendingWalletShare,
   errors: [
     'PENDING_SHARE_NOT_FOUND',
-    'OBJECT_SESSION_MISMATCH',
-    'OBJECT_EXPIRED'
+    'OBJECT_EXPIRED',
+    'OBJECT_KIND_MISMATCH',
+    'OBJECT_SESSION_MISMATCH'
   ],
 
   handler(ctx) {
-    const { shareId, sessionId } = ctx.params
-    let expiresAt: string | undefined
-    try {
-      const handle = ctx.state.objects.get<ShareRecord>(
-        shareId,
-        'pendingWalletShare'
-      )
-      if (handle.sessionId != null && handle.sessionId !== sessionId) {
-        throw engineError(
-          'OBJECT_SESSION_MISMATCH',
-          'Pending wallet share belongs to a different session',
-          403
-        )
-      }
-      expiresAt = ctx.state.objects.toInfo(handle).expiresAt
-    } catch (error: unknown) {
-      const code =
-        error instanceof Error && 'code' in error
-          ? (error as { code: string }).code
-          : ''
-      if (code === 'OBJECT_EXPIRED') {
-        shareById.delete(shareId)
-        throw error
-      }
-      if (code === 'OBJECT_SESSION_MISMATCH') throw error
-      // Otherwise fall through; getShare reports PENDING_SHARE_NOT_FOUND.
-    }
-    return shareSummary(getShare(shareId, sessionId), expiresAt)
+    const handle = getShare(ctx)
+    return shareSummary(ctx.state.objects.toInfo(handle), handle.value)
   }
 })
 
@@ -371,22 +330,24 @@ export const cancelWalletShare = route({
   returns: asOk,
   errors: [
     'PENDING_SHARE_NOT_FOUND',
+    'OBJECT_EXPIRED',
+    'OBJECT_KIND_MISMATCH',
     'OBJECT_SESSION_MISMATCH',
     'NETWORK_ERROR'
   ],
 
   async handler(ctx) {
-    const record = getShare(ctx.params.shareId, ctx.params.sessionId)
-    const { state } = record.pending
+    const { objectId, value: pending } = getShare(ctx)
+    const { state } = pending
     try {
       // Core refuses to cancel a share that has already ended:
       if (state !== 'done' && state !== 'error' && state !== 'closed') {
-        await record.pending.cancelRequest()
+        await pending.cancelRequest()
       }
     } finally {
       // Dropping the handle cancels once more. The share has ended by now, so
       // core refuses that, and `onExpire` ignores it:
-      await ctx.state.objects.delete(record.shareId)
+      await ctx.state.objects.delete(objectId)
     }
     return { ok: true }
   }

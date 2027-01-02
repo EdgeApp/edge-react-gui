@@ -19,6 +19,7 @@ import {
   asWalletId
 } from '../schemas'
 import {
+  findKeyInfo,
   getAccount,
   pluginIdsByWalletType,
   readAccountSyncedSettings,
@@ -48,7 +49,7 @@ export const walletInfo = route({
     const account = getAccount(ctx)
     const wallet = findWallet(account, ctx.query.valid.walletId)
     return {
-      ...summarizeWallet(wallet, account),
+      ...summarizeWallet(wallet, findKeyInfo(account, wallet.id)),
       denominations: wallet.currencyInfo.denominations,
       walletSettings: wallet.walletSettings
     }

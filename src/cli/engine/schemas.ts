@@ -397,13 +397,22 @@ export const asSessionListing = asObject({
   )
 })
 
+/**
+ * What a share hands over. Its type is written out, since `doc` widens bare
+ * values to `string`, and the reference prints a named type by its name only.
+ */
+const asWalletShareMode: Cleaner<'viewOnly' | 'spend'> = asValue(
+  'viewOnly',
+  'spend'
+)
+
 /** One party's side of a single share, for a wallet's audit trail. */
 export const asWalletShareRecord = asObject({
   name: doc(
     asString,
     "The other party's chosen identity, empty if they gave none."
   ),
-  shareType: doc(asValue('viewOnly', 'spend'), 'What that share handed over.'),
+  shareType: doc(asWalletShareMode, 'What that share handed over.'),
   sharingDate: doc(asString, 'When the share happened, as an ISO date.')
 })
 
@@ -457,17 +466,17 @@ export const asWalletSummary = asObject({
     'True when the keys came from an import rather than being generated here.'
   ),
   canSign: doc(
-    asOptional(asBoolean),
+    asBoolean,
     'False when the wallet holds no private key, so it can watch and sync ' +
       'but not spend. A wallet shared `viewOnly` arrives this way.'
   ),
   viewOnly: doc(
-    asOptional(asBoolean),
+    asBoolean,
     'True when the wallet holds only viewing keys. Read from the key ' +
       'structure itself, never from the sharing records.'
   ),
   sharingState: doc(
-    asOptional(asEither(asWalletSharingState, asValue(null))),
+    asEither(asWalletSharingState, asValue(null)),
     'Who this wallet was shared with and who shared it here, null when it ' +
       'has no sharing history.'
   ),
@@ -544,13 +553,14 @@ const OBJECT_HANDLE_SHAPE = {
  * cleaned value, so the field is sent at runtime either way.
  *
  * `asUnknown` because the shape depends on `kind`: a whole `EdgeTransaction`,
- * a five-field summary of a swap quote, or null.
+ * a five-field summary of a swap quote, what `poll-wallet-share` answers for
+ * a wallet share, or null.
  */
 export const asInspectedHandle = asObject({
   ...OBJECT_HANDLE_SHAPE,
   value: doc(
     asUnknown,
-    'A JSON-safe view of the object, whose shape depends on `kind`: a staged transaction whole, a swap quote summarised, and null for a kind with no scalar projection.'
+    'A JSON-safe view of the object, whose shape depends on `kind`: a staged transaction whole, a swap quote or a pending wallet share summarised, and null for a kind with no scalar projection.'
   )
 })
 
@@ -698,7 +708,7 @@ export const asEnabledTokens = asObject({
 export const asWalletShareSpec = asObject({
   walletId: doc(asString, 'The wallet to share. A full wallet id.'),
   mode: doc(
-    asValue('viewOnly', 'spend'),
+    asWalletShareMode,
     'What the recipient may do with this wallet. `viewOnly` sends the ' +
       'storage and public keys, so the wallet syncs and shows balances but ' +
       'cannot sign. `spend` sends the private keys as well. Chosen per ' +
@@ -727,7 +737,8 @@ export const asPendingWalletShare = asObject({
   ),
   expiresAt: doc(
     asEither(asString, asValue(null)),
-    'When the lobby closes and the QR code stops working.'
+    'When the engine stops waiting and cancels the share, never sooner than ' +
+      '10 minutes after the start.'
   ),
   lobbyId: doc(asString, 'Lobby the other device connects to.'),
   counterpartyName: doc(
@@ -755,7 +766,10 @@ export const asPendingWalletShare = asObject({
   ),
   error: doc(
     asEither(asString, asValue(null)),
-    'Why the share failed, set only when `state` is `error`.'
+    'Why the share failed, when `state` is `error`. While `state` is ' +
+      '`pending`, this can hold the last connection problem: the share is ' +
+      'still open and can still be answered. Only `state` tells whether it ' +
+      'has ended.'
   )
 })
 
@@ -1393,6 +1407,7 @@ export const asWalletKeys = asObject(asUnknown)
 export type Session = ReturnType<typeof asSession>
 export type WalletSummary = ReturnType<typeof asWalletSummary>
 export type SwapQuote = ReturnType<typeof asSwapQuote>
+export type PendingWalletShare = ReturnType<typeof asPendingWalletShare>
 export type PendingEdgeLogin = ReturnType<typeof asPendingEdgeLogin>
 
 /**

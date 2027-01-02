@@ -30,7 +30,9 @@ import {
   asMaybeSwapBelowLimitError,
   asMaybeSwapCurrencyError,
   asMaybeSwapPermissionError,
-  asMaybeUsernameError
+  asMaybeUsernameError,
+  asMaybeWalletShareError,
+  type WalletShareError
 } from 'edge-core-js'
 
 /**
@@ -204,6 +206,16 @@ interface CoreErrorArm<T> {
   message?: (error: T) => string
 }
 
+/** Core has one class for a refused wallet share, and a code for each reason. */
+function matchShareError(
+  reason: WalletShareError['reason']
+): (error: unknown) => WalletShareError | undefined {
+  return error => {
+    const shareError = asMaybeWalletShareError(error)
+    return shareError?.reason === reason ? shareError : undefined
+  }
+}
+
 /**
  * Checked in order, so a more specific arm can precede a general one.
  *
@@ -370,6 +382,24 @@ const CORE_ERROR_ARMS: Array<CoreErrorArm<any>> = [
     code: 'SAME_CURRENCY',
     status: 400,
     fallback: 'Cannot exchange a currency for itself'
+  },
+  {
+    match: matchShareError('closed'),
+    code: 'WALLET_SHARE_CLOSED',
+    status: 409,
+    fallback: 'This request is no longer open'
+  },
+  {
+    match: matchShareError('notFound'),
+    code: 'WALLET_SHARE_NOT_FOUND',
+    status: 404,
+    fallback: 'This share link has expired'
+  },
+  {
+    match: matchShareError('tooLarge'),
+    code: 'WALLET_SHARE_TOO_LARGE',
+    status: 422,
+    fallback: 'Too many wallets to share at once'
   }
 ]
 
