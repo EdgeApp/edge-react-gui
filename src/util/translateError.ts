@@ -1,5 +1,9 @@
 import { asEither, asObject, asString } from 'cleaners'
-import { asMaybeWalletShareError, type WalletShareError } from 'edge-core-js'
+import {
+  asMaybeReadOnlyWalletError,
+  asMaybeWalletShareError,
+  type WalletShareError
+} from 'edge-core-js'
 
 import { CONFIG } from '../config'
 import { lstrings } from '../locales/strings'
@@ -70,6 +74,8 @@ export function translateError(error: unknown): string {
   const walletShareError = asMaybeWalletShareError(error)
   if (walletShareError != null)
     return translateWalletShareError(walletShareError)
+  if (asMaybeReadOnlyWalletError(error) != null)
+    return lstrings.view_only_wallet_error
 
   return asErrorMessage(error)
 }

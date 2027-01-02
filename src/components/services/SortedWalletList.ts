@@ -1,4 +1,4 @@
-import type { EdgeAccount } from 'edge-core-js'
+import type { EdgeAccount, EdgeCurrencyWallet } from 'edge-core-js'
 import * as React from 'react'
 
 import type { GuiExchangeRates } from '../../actions/ExchangeRateActions'
@@ -251,15 +251,21 @@ function getFiat(
 
 /**
  * Returns true if two wallet lists match.
- * We use the item key as a shortcut.
+ * We use the item key as a shortcut. The core can also replace a wallet object
+ * without changing its id, such as when new keys start the wallet over.
  */
 function matchWalletList(a: WalletListItem[], b: WalletListItem[]): boolean {
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; ++i) {
-    if (a[i].key !== b[i].key) return false
+    if (a[i].key !== b[i].key || getWallet(a[i]) !== getWallet(b[i])) {
+      return false
+    }
   }
   return true
 }
+
+const getWallet = (item: WalletListItem): EdgeCurrencyWallet | undefined =>
+  item.type === 'asset' ? item.wallet : undefined
 
 /**
  * Filters a wallet list using a search string.

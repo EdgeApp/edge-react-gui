@@ -196,6 +196,7 @@ import {
 } from '../tiles/AddressTile2'
 import { CountdownTile } from '../tiles/CountdownTile'
 import { EditableAmountTile } from '../tiles/EditableAmountTile'
+import { LoadingScene } from './LoadingScene'
 
 // TODO: Check contentPadding
 
@@ -532,7 +533,12 @@ const SendComponent: React.FC<Props> = props => {
   ratesRef.current = { rates: exchangeRates, isoFiat: defaultIsoFiat }
 
   const currencyWallets = useWatch(account, 'currencyWallets')
-  const coreWallet = currencyWallets[walletId]
+  // The core can start a wallet over, such as when a view-only wallet gains
+  // other public keys. The scene then waits behind a spinner for the new wallet
+  // object, and keeps what the user has entered:
+  const coreWallet =
+    currencyWallets[walletId] ??
+    React.use(account.waitForCurrencyWallet(walletId))
   const { pluginId, memoOptions = [] } = coreWallet.currencyInfo
 
   // A wallet that was shared as view-only turns true if its owner shares it
@@ -4123,7 +4129,7 @@ const SendComponent: React.FC<Props> = props => {
     [
       spendInfo,
       maxSpendSetter,
-      walletId,
+      coreWallet,
       pinSpendingLimitsEnabled,
       pinValue,
       swapSendActive
@@ -4402,7 +4408,7 @@ const SendComponent: React.FC<Props> = props => {
       // The order is created against THIS wallet's refund address, so a switch
       // to another wallet on the same asset must re-quote rather than keep the
       // previous wallet's order armed.
-      coreWallet.id,
+      coreWallet,
       spendInfo.spendTargets[0].publicAddress,
       guaranteedSide,
       guaranteedSide === 'send'
@@ -4664,7 +4670,13 @@ const SendComponent: React.FC<Props> = props => {
   )
 }
 
-export const SendScene2 = React.memo(SendComponent)
+const MemoSendComponent = React.memo(SendComponent)
+
+export const SendScene2: React.FC<Props> = props => (
+  <React.Suspense fallback={<LoadingScene />}>
+    <MemoSendComponent {...props} />
+  </React.Suspense>
+)
 
 const getStyles = cacheStyles((theme: Theme) => ({
   keyboardAwareScrollView: {

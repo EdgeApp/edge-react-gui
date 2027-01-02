@@ -15,6 +15,8 @@ type WithoutWallet<Props> = Omit<Props, 'wallet'>
 /**
  * Looks up a wallet for a scene.
  * If the wallet is missing, replaces the scene with a spinner instead.
+ * The scene then goes back, unless the core is only starting the wallet over,
+ * as it does when a view-only wallet gains other public keys.
  */
 export function withWallet<Props extends { wallet: EdgeCurrencyWallet }>(
   Component: React.ComponentType<Props>
@@ -24,6 +26,7 @@ export function withWallet<Props extends { wallet: EdgeCurrencyWallet }>(
 
     const account = useSelector(state => state.core.account)
     const currencyWallets = useWatch(account, 'currencyWallets')
+    const allKeys = useWatch(account, 'allKeys')
     const wallet = currencyWallets[route.params.walletId]
 
     // Opening a wallet-scoped scene is the "the user wants this wallet"
@@ -36,9 +39,17 @@ export function withWallet<Props extends { wallet: EdgeCurrencyWallet }>(
       account.waitForCurrencyWallet(walletId).catch(() => {})
     }, [account, walletId])
 
+    const shownWalletId = React.useRef<string | undefined>(undefined)
+    const isRestarting =
+      wallet == null &&
+      shownWalletId.current === walletId &&
+      allKeys.some(
+        ({ archived, deleted, id }) => id === walletId && !archived && !deleted
+      )
     React.useEffect(() => {
-      if (wallet == null) navigation.goBack()
-    }, [navigation, wallet])
+      if (wallet != null) shownWalletId.current = walletId
+      else if (!isRestarting) navigation.goBack()
+    }, [isRestarting, navigation, wallet, walletId])
 
     if (wallet == null) return <LoadingScene />
     return <Component {...(props as any)} wallet={wallet} />

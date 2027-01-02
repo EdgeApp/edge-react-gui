@@ -1330,13 +1330,21 @@ describe('SendScene2 recipient network', () => {
         quoteCount += quotes.length
         return quotes
       }
-      const sceneAccount = replace(fullAccount, {
+      const watchers = new Set<() => void>()
+      const parts = {
         currencyWallets: {
           ...fullAccount.currencyWallets,
           [fullWallet.id]: viewOnlyWallet
         },
-        fetchSwapQuotes
-      })
+        fetchSwapQuotes,
+        watch: (name: any, callback: any) => {
+          if (name !== 'currencyWallets')
+            return fullAccount.watch(name, callback)
+          watchers.add(callback)
+          return () => watchers.delete(callback)
+        }
+      }
+      const sceneAccount = replace(fullAccount, parts as Partial<EdgeAccount>)
 
       fakeHoudiniQuotes.enabled = true
       const scene = renderSend(viewOnlyWallet, null, { sceneAccount })
@@ -1351,6 +1359,16 @@ describe('SendScene2 recipient network', () => {
       expect(scene.sliderLive()).toBe(false)
       expect(scene.sliderText()).toBe(lstrings.wallet_share_mode_view_only)
       expect(scene.shows(lstrings.send_view_only_warning)).toBe(true)
+
+      // Another wallet object with the same id needs a quote of its own:
+      const oldCount = quoteCount
+      await act(async () => {
+        parts.currencyWallets = { ...fullAccount.currencyWallets }
+        for (const callback of watchers) callback()
+      })
+      await settleInAct(() => quoteCount > oldCount && scene.sliderLive())
+      expect(quoteCount).toBeGreaterThan(oldCount)
+      expect(scene.sliderLive()).toBe(true)
       scene.unmount()
     })
 
