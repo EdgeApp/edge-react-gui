@@ -2907,6 +2907,378 @@
       "minutes": 9,
       "spec": "wallets/share/phoneShares",
       "file": "e2e/tests/wallets/share/phoneShares.e2e.ts"
+    },
+    {
+      "id": "wallets/share/typedRequest#cancelled",
+      "title": "The phone answers requests that name one type of wallet",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletShareActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/util/storageWallets.ts",
+        "src/cli/engine/routes/walletShare.ts",
+        "src/components/common/AnimatedHeight.tsx",
+        "src/components/modals/AirshipFullScreenSpinner.tsx",
+        "src/components/modals/StorageShareSelectModal.tsx",
+        "src/components/modals/WalletShareConfirmModal.tsx",
+        "src/components/modals/WalletShareConnectModal.tsx",
+        "src/components/modals/WalletShareReceivedModal.tsx",
+        "src/components/modals/WalletShareSelectModal.tsx",
+        "src/components/rows/ShareWalletList.tsx",
+        "src/components/rows/WalletShareSelectRow.tsx",
+        "src/components/rows/WalletShareSummaryRow.tsx",
+        "e2e/rigs/walletShare.ts",
+        "e2e/rigs/walletShareTyped.ts",
+        "e2e/runner/walletRequester.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "wallets/share/typedRequest",
+      "file": "e2e/tests/wallets/share/typedRequest.e2e.ts"
+    },
+    {
+      "id": "wallets/share/typedRequest#create",
+      "title": "The phone answers requests that name one type of wallet",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletShareActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/util/storageWallets.ts",
+        "src/cli/engine/routes/walletShare.ts",
+        "src/components/common/AnimatedHeight.tsx",
+        "src/components/modals/AirshipFullScreenSpinner.tsx",
+        "src/components/modals/StorageShareSelectModal.tsx",
+        "src/components/modals/WalletShareConfirmModal.tsx",
+        "src/components/modals/WalletShareConnectModal.tsx",
+        "src/components/modals/WalletShareReceivedModal.tsx",
+        "src/components/modals/WalletShareSelectModal.tsx",
+        "src/components/rows/ShareWalletList.tsx",
+        "src/components/rows/WalletShareSelectRow.tsx",
+        "src/components/rows/WalletShareSummaryRow.tsx",
+        "e2e/rigs/walletShare.ts",
+        "e2e/rigs/walletShareTyped.ts",
+        "e2e/runner/walletRequester.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "spec": "wallets/share/typedRequest",
+      "file": "e2e/tests/wallets/share/typedRequest.e2e.ts"
+    },
+    {
+      "id": "wallets/share/typedRequest#currency",
+      "title": "The phone answers requests that name one type of wallet",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletShareActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/util/storageWallets.ts",
+        "src/cli/engine/routes/walletShare.ts",
+        "src/components/common/AnimatedHeight.tsx",
+        "src/components/modals/AirshipFullScreenSpinner.tsx",
+        "src/components/modals/StorageShareSelectModal.tsx",
+        "src/components/modals/WalletShareConfirmModal.tsx",
+        "src/components/modals/WalletShareConnectModal.tsx",
+        "src/components/modals/WalletShareReceivedModal.tsx",
+        "src/components/modals/WalletShareSelectModal.tsx",
+        "src/components/rows/ShareWalletList.tsx",
+        "src/components/rows/WalletShareSelectRow.tsx",
+        "src/components/rows/WalletShareSummaryRow.tsx",
+        "e2e/rigs/walletShare.ts",
+        "e2e/rigs/walletShareTyped.ts",
+        "e2e/runner/walletRequester.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "wallets/share/typedRequest",
+      "file": "e2e/tests/wallets/share/typedRequest.e2e.ts"
+    },
+    {
+      "id": "wallets/share/typedRequest#noAnswer",
+      "title": "The phone answers requests that name one type of wallet",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletShareActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/util/storageWallets.ts",
+        "src/cli/engine/routes/walletShare.ts",
+        "src/components/common/AnimatedHeight.tsx",
+        "src/components/modals/AirshipFullScreenSpinner.tsx",
+        "src/components/modals/StorageShareSelectModal.tsx",
+        "src/components/modals/WalletShareConfirmModal.tsx",
+        "src/components/modals/WalletShareConnectModal.tsx",
+        "src/components/modals/WalletShareReceivedModal.tsx",
+        "src/components/modals/WalletShareSelectModal.tsx",
+        "src/components/rows/ShareWalletList.tsx",
+        "src/components/rows/WalletShareSelectRow.tsx",
+        "src/components/rows/WalletShareSummaryRow.tsx",
+        "e2e/rigs/walletShare.ts",
+        "e2e/rigs/walletShareTyped.ts",
+        "e2e/runner/walletRequester.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "spec": "wallets/share/typedRequest",
+      "file": "e2e/tests/wallets/share/typedRequest.e2e.ts"
+    },
+    {
+      "id": "wallets/share/typedRequest#secondApp",
+      "title": "The phone answers requests that name one type of wallet",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletShareActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/util/storageWallets.ts",
+        "src/cli/engine/routes/walletShare.ts",
+        "src/components/common/AnimatedHeight.tsx",
+        "src/components/modals/AirshipFullScreenSpinner.tsx",
+        "src/components/modals/StorageShareSelectModal.tsx",
+        "src/components/modals/WalletShareConfirmModal.tsx",
+        "src/components/modals/WalletShareConnectModal.tsx",
+        "src/components/modals/WalletShareReceivedModal.tsx",
+        "src/components/modals/WalletShareSelectModal.tsx",
+        "src/components/rows/ShareWalletList.tsx",
+        "src/components/rows/WalletShareSelectRow.tsx",
+        "src/components/rows/WalletShareSummaryRow.tsx",
+        "e2e/rigs/walletShare.ts",
+        "e2e/rigs/walletShareTyped.ts",
+        "e2e/runner/walletRequester.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "wallets/share/typedRequest",
+      "file": "e2e/tests/wallets/share/typedRequest.e2e.ts"
+    },
+    {
+      "id": "wallets/share/typedRequest#unknownType",
+      "title": "The phone answers requests that name one type of wallet",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletShareActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/util/storageWallets.ts",
+        "src/cli/engine/routes/walletShare.ts",
+        "src/components/common/AnimatedHeight.tsx",
+        "src/components/modals/AirshipFullScreenSpinner.tsx",
+        "src/components/modals/StorageShareSelectModal.tsx",
+        "src/components/modals/WalletShareConfirmModal.tsx",
+        "src/components/modals/WalletShareConnectModal.tsx",
+        "src/components/modals/WalletShareReceivedModal.tsx",
+        "src/components/modals/WalletShareSelectModal.tsx",
+        "src/components/rows/ShareWalletList.tsx",
+        "src/components/rows/WalletShareSelectRow.tsx",
+        "src/components/rows/WalletShareSummaryRow.tsx",
+        "e2e/rigs/walletShare.ts",
+        "e2e/rigs/walletShareTyped.ts",
+        "e2e/runner/walletRequester.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "wallets/share/typedRequest",
+      "file": "e2e/tests/wallets/share/typedRequest.e2e.ts"
     }
   ]
 }

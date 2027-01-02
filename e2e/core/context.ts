@@ -158,6 +158,43 @@ export type StandingKeys = (walletType: string) => Promise<StandingWallet>
 /** The name a standing wallet is given, as the app lists it. */
 export const STANDING_WALLET = 'Standing keys'
 
+export interface WalletRequesterOptions {
+  /** The type to ask for, such as `secrets-vault`. */
+  walletType: string
+  /** Who asks, as the phone names it. */
+  displayName: string
+  /** Leaves the phone without an answer until `answer` is called. */
+  holdAnswers?: boolean
+}
+
+/** A storage wallet that a phone shared with a requester: never its keys. */
+export interface ReceivedWallet {
+  type: string
+  name: string
+  /** Writes a file in the wallet, and syncs it to the sync server. */
+  writeFile: (path: string, text: string) => Promise<void>
+  /** Syncs the wallet, and reads a file in it. */
+  readFile: (path: string) => Promise<string>
+}
+
+/** An app without an account, which asks for wallets of one type, once. */
+export interface WalletRequester {
+  /** The link that asks. It is no key, and may be logged. */
+  uri: string
+  /** Sends the answers held back, and holds back no more. */
+  answer: () => void
+  /**
+   * The wallets, once a phone has shared some. Throws once a phone has sent
+   * anything else.
+   */
+  received: () => ReceivedWallet[] | undefined
+}
+
+/** The runner's side of `ctx.walletRequester`. */
+export type MakeWalletRequester = (
+  opts: WalletRequesterOptions
+) => Promise<WalletRequester>
+
 /** An image a scenario put in a phone's photo library. */
 export interface LibraryImage {
   /** The scenario's name for it. */
@@ -245,6 +282,15 @@ export interface EdgeE2eContext {
    */
   standingKeys: StandingKeys
   /**
+   * Opens a request for one type of storage wallet, as an app without an Edge
+   * account does, and answers its link and what arrives. Each call is another
+   * app, with a disk of its own. The spec declares `cli: true`, which has the
+   * runner take the stack's keys. The runner hides the keys it receives and
+   * never hands them on; the wallets' names are not hidden. It stops asking
+   * when the scenario ends.
+   */
+  walletRequester: MakeWalletRequester
+  /**
    * Puts images in a phone's photo library. Each shows the QR code of its text,
    * or none for null. The spec declares `photos: true`. The runner removes
    * them, and only them, however the scenario ends, and the run is a harness
@@ -325,6 +371,8 @@ export interface ContextParts {
   oneRunPrivateKey?: OneRunPrivateKey
   /** The runner's importer of standing keys. */
   standingKeys?: StandingKeys
+  /** The runner's maker of wallet requesters. */
+  walletRequester?: MakeWalletRequester
   /** The spec declares `photos: true`. */
   photos?: boolean
   /** The spec declares `showsKeys: true`. */
@@ -448,6 +496,15 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       }
       standing = true
       return await parts.standingKeys(walletType)
+    },
+    async walletRequester(opts) {
+      if (parts.cli == null) {
+        throw new HarnessError("ctx.walletRequester needs the spec's cli: true")
+      }
+      if (parts.walletRequester == null) {
+        throw new HarnessError('The runner gave no wallet requesters')
+      }
+      return await parts.walletRequester(opts)
     },
     photoLibrary: {
       add: async (name, text, role) =>

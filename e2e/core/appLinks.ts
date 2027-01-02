@@ -99,6 +99,19 @@ export function appSchemeLinkOf(uri: string): string {
   return uri.replace(/^https:\/\/deep\.edge\.app\//, 'edge://')
 }
 
+/**
+ * The link that asks for wallets of one type, as core makes it: it carries who
+ * asks, and that the phone must ask the lobby for the rest.
+ */
+export function walletRequestLinkOf(
+  lobbyId: string,
+  displayName: string
+): string {
+  return `https://deep.edge.app/request-wallets/${lobbyId}?name=${encodeURIComponent(
+    displayName
+  )}&details=1`
+}
+
 /** A Bitcoin payment link, `bitcoin:<address>`, which opens the Send scene. */
 export function bitcoinLinkOf(address: string): string {
   return `bitcoin:${address}`

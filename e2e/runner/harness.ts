@@ -128,6 +128,7 @@ export interface HarnessModule {
       oneRunSeed?: unknown
       oneRunPrivateKey?: unknown
       standingKeys?: unknown
+      walletRequester?: unknown
       photoLibrary?: PhotoLibraryMaker
       /** Secret world → its accounts. */
       worlds?: Record<string, WorldAccount[]>
