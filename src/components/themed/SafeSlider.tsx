@@ -62,7 +62,13 @@ export const SafeSlider: React.FC<Props> = props => {
 
   const theme = useTheme()
   const styles = getStyles(theme)
-  const { confirmationSliderThumbWidth } = theme
+  const {
+    confirmationSlider,
+    confirmationSliderCompleted,
+    confirmationSliderThumb,
+    confirmationSliderThumbWidth,
+    confirmationThumbDeactivated
+  } = theme
   const [completed, setCompleted] = React.useState(false)
   const developerModeOn = useSelector(
     state => state.ui.settings.developerModeOn
@@ -154,7 +160,7 @@ export const SafeSlider: React.FC<Props> = props => {
     backgroundColor: interpolateColor(
       disabledLevel.value,
       [0, 1],
-      [theme.confirmationSliderCompleted, theme.confirmationSlider]
+      [confirmationSliderCompleted, confirmationSlider]
     )
   }))
 
@@ -162,7 +168,7 @@ export const SafeSlider: React.FC<Props> = props => {
     backgroundColor: interpolateColor(
       disabledLevel.value,
       [0, 1],
-      [theme.confirmationSliderThumb, theme.confirmationThumbDeactivated]
+      [confirmationSliderThumb, confirmationThumbDeactivated]
     )
   }))
 

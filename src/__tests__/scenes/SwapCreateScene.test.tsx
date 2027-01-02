@@ -572,6 +572,8 @@ describe('SwapCreateScene Stealth Swap bans', () => {
     ({
       balanceMap: new Map([[null, '100000000']]),
       balances: { [currencyConfig.currencyInfo.currencyCode]: '100000000' },
+      // The Litecoin wallet is view-only:
+      canSign: id !== 'ltc',
       currencyConfig,
       currencyInfo: currencyConfig.currencyInfo,
       enabledTokenIds: [],
@@ -582,11 +584,17 @@ describe('SwapCreateScene Stealth Swap bans', () => {
       watch: () => () => {}
     } as unknown as EdgeCurrencyWallet)
 
+  interface PickerLimits {
+    /** The assets it offers, or `undefined` for every asset. */
+    allowedAssets?: EdgeAsset[]
+    excludeWalletIds?: string[]
+  }
+
   interface RenderedSwap {
     navigate: ReturnType<typeof jest.spyOn>
     pickPair: (fromWalletId: string, toWalletId: string) => void
-    /** The assets a wallet picker offers, or `undefined` for every asset. */
-    pickerAssets: (side: 'from' | 'to') => Promise<EdgeAsset[] | undefined>
+    /** What a wallet picker may list. */
+    pickerLimits: (side: 'from' | 'to') => Promise<PickerLimits>
     pressMax: () => void
     reasonShown: (currencyCode: string) => boolean
     stealthArmed: () => boolean
@@ -658,16 +666,16 @@ describe('SwapCreateScene Stealth Swap bans', () => {
       pickPair: (fromWalletId, toWalletId) => {
         rendered.rerender(sceneElement(fromWalletId, toWalletId))
       },
-      pickerAssets: async side => {
-        let allowedAssets: EdgeAsset[] | undefined
+      pickerLimits: async side => {
+        let limits: PickerLimits = {}
         const show = jest
           .spyOn(Airship, 'show')
           .mockImplementationOnce(
             async (renderModal: (bridge: never) => React.ReactNode) => {
               const modal = renderModal(
                 undefined as never
-              ) as React.ReactElement<{ allowedAssets?: EdgeAsset[] }>
-              allowedAssets = modal.props.allowedAssets
+              ) as React.ReactElement<PickerLimits>
+              limits = modal.props
               return undefined
             }
           )
@@ -683,7 +691,7 @@ describe('SwapCreateScene Stealth Swap bans', () => {
           await input.props.onSelectWallet()
         })
         show.mockRestore()
-        return allowedAssets
+        return limits
       },
       pressMax: () => {
         fireEvent.press(rendered.getByText(lstrings.string_max_cap))
@@ -793,6 +801,13 @@ describe('SwapCreateScene Stealth Swap bans', () => {
     scene.unmount()
   })
 
+  it('offers a view-only wallet to receive a swap, and not to send one', async () => {
+    const scene = renderScene({})
+    expect((await scene.pickerLimits('from')).excludeWalletIds).toEqual(['ltc'])
+    expect((await scene.pickerLimits('to')).excludeWalletIds).toBeUndefined()
+    scene.unmount()
+  })
+
   it('leaves out of each Stealth picker what Houdini is banned for there', async () => {
     const scene = renderScene({
       houdiniBans: { source: [{ pluginId: 'ethereum' }], destination: [] },
@@ -802,8 +817,8 @@ describe('SwapCreateScene Stealth Swap bans', () => {
 
     // ETH may still be received, but picking it to send would only turn
     // Stealth off, so the sending picker does not offer it:
-    const fromAssets = await scene.pickerAssets('from')
-    const toAssets = await scene.pickerAssets('to')
+    const { allowedAssets: fromAssets } = await scene.pickerLimits('from')
+    const { allowedAssets: toAssets } = await scene.pickerLimits('to')
     expect(fromAssets).toContainEqual({ pluginId: 'bitcoin', tokenId: null })
     expect(fromAssets).not.toContainEqual({
       pluginId: 'ethereum',

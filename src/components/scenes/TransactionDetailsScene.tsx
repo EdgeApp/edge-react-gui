@@ -259,7 +259,7 @@ export const TransactionDetailsComponent: React.FC<Props> = props => {
 
   React.useEffect(() => {
     // Try accelerating transaction to check if transaction can be accelerated
-    if (typeof wallet.accelerate === 'function') {
+    if (wallet.canSign && typeof wallet.accelerate === 'function') {
       wallet
         .accelerate(transaction)
         .then(acceleratedTx => {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import {
+  act,
   fireEvent,
   render,
   type RenderResult
@@ -99,6 +100,57 @@ describe('TransactionDetailsScene', () => {
 
     expect(rendered.toJSON()).toMatchSnapshot()
     rendered.unmount()
+  })
+
+  it('offers to speed up a transaction only if the wallet can sign', async () => {
+    const edgeTransaction: EdgeTransaction = {
+      blockHeight: 0,
+      currencyCode: 'BTC',
+      date: 1535752780.947,
+      isSend: true,
+      memos: [],
+      metadata: {},
+      nativeAmount: '-12300000',
+      networkFee: '1',
+      networkFees: [],
+      ourReceiveAddresses: [],
+      signedTx: 'this is a signed tx',
+      tokenId: null,
+      txid: 'this is the txid',
+      walletId: fakeCoreWallet.id
+    }
+    for (const canSign of [true, false]) {
+      const accelerate = jest.fn(async () => ({
+        ...edgeTransaction,
+        networkFee: '2'
+      }))
+      const wallet = { ...fakeCoreWallet, accelerate, canSign }
+      const rendered = render(
+        <FakeProviders
+          initialState={{
+            ...fakeState,
+            core: {
+              account: {
+                ...fakeState.core?.account,
+                currencyWallets: { '123': wallet }
+              }
+            }
+          }}
+        >
+          <TransactionDetailsScene
+            {...fakeEdgeAppSceneProps('transactionDetails', {
+              edgeTransaction,
+              walletId: fakeCoreWallet.id
+            })}
+          />
+        </FakeProviders>
+      )
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(accelerate).toHaveBeenCalledTimes(canSign ? 1 : 0)
+      rendered.unmount()
+    }
   })
 
   it('should render with negative nativeAmount and fiatAmount', () => {

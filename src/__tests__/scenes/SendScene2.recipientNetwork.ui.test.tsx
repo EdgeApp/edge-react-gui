@@ -492,6 +492,8 @@ describe('SendScene2 recipient network', () => {
     shows: (text: string) => boolean
     /** Whether the slider is shown and ready to slide. */
     sliderLive: () => boolean
+    /** What the slider shows while it is disabled. */
+    sliderText: () => string | undefined
     /** Completes a slide on the live slider. */
     slide: () => Promise<void>
     /** The notes under the Stealth Send toggle, top to bottom. */
@@ -757,6 +759,8 @@ describe('SendScene2 recipient network', () => {
         rendered
           .UNSAFE_queryAllByType(SafeSlider)
           .some(slider => slider.props.disabled !== true),
+      sliderText: () =>
+        rendered.UNSAFE_getByType(SafeSlider).props.disabledText,
       slide: async () => {
         const slider = rendered
           .UNSAFE_queryAllByType(SafeSlider)
@@ -1294,6 +1298,61 @@ describe('SendScene2 recipient network', () => {
       expect(scene.shows(lstrings.exchange_generic_error_title)).toBe(false)
       return scene
     }
+
+    it('keeps the slider off for a view-only wallet, quote or not', async () => {
+      if (account == null || btcWallet == null) throw new Error('No wallet')
+      const fullAccount = account
+      const fullWallet = btcWallet
+      // Core's objects are frozen, so these forward all but what they replace:
+      const replace = <T extends object>(object: T, parts: Partial<T>): T =>
+        new Proxy<T>({} as unknown as T, {
+          get: (target, key) =>
+            Reflect.get(
+              Object.hasOwn(parts, key)
+                ? parts
+                : Object.hasOwn(target, key)
+                ? target
+                : object,
+              key
+            )
+        })
+      const viewOnlyWallet = replace(fullWallet, { canSign: false })
+      // The quote comes from the wallet that core knows:
+      let quoteCount = 0
+      const fetchSwapQuotes: EdgeAccount['fetchSwapQuotes'] = async (
+        request,
+        opts
+      ) => {
+        const quotes = await fullAccount.fetchSwapQuotes(
+          { ...request, fromWallet: fullWallet },
+          opts
+        )
+        quoteCount += quotes.length
+        return quotes
+      }
+      const sceneAccount = replace(fullAccount, {
+        currencyWallets: {
+          ...fullAccount.currencyWallets,
+          [fullWallet.id]: viewOnlyWallet
+        },
+        fetchSwapQuotes
+      })
+
+      fakeHoudiniQuotes.enabled = true
+      const scene = renderSend(viewOnlyWallet, null, { sceneAccount })
+      await scene.pickRecipientAsset('Ethereum')
+      expect(await scene.enterCrossChainAddress(EVM_ADDRESS)).toBe(true)
+      await scene.enterSendAmount(ONE_BTC)
+      await settleInAct(() => quoteCount > 0)
+      await settleInAct(() => scene.sliderText() != null)
+      expect(quoteCount).toBeGreaterThan(0)
+      expect(scene.shows(lstrings.exchange_generic_error_title)).toBe(false)
+
+      expect(scene.sliderLive()).toBe(false)
+      expect(scene.sliderText()).toBe(lstrings.wallet_share_mode_view_only)
+      expect(scene.shows(lstrings.send_view_only_warning)).toBe(true)
+      scene.unmount()
+    })
 
     it('warns before the slide that a Stealth u1 send pays a t1', async () => {
       const scene = await renderQuotedPaste(ZCASH_UNIFIED_ADDRESS, true)
