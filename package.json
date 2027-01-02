@@ -148,7 +148,7 @@
     "edge-currency-plugins": "^3.18.0",
     "edge-exchange-plugins": "^2.65.2",
     "edge-info-server": "^3.16.1",
-    "edge-login-ui-rn": "^4.2.0",
+    "edge-login-ui-rn": "https://balls.edge.app/edge-login-ui-rn-4.2.1-bfeb716f.tgz",
     "ethers": "^5.7.2",
     "expo": "^57.0.7",
     "expo-blur": "~57.0.2",
