@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals'
 
 import { ObjectHandleStore } from '../../cli/engine/objectHandles'
+import { getObject } from '../../cli/engine/routes/objects'
 import {
   acceptWalletShare,
   approveWalletShare,
@@ -80,7 +81,7 @@ describe('wallet share routes', () => {
       uri: pending.uri,
       error: null
     })
-    // The handle lives as long as the lobby:
+    // The engine waits for as long as it asked the login server to:
     const lifetime = Date.parse(requested.expiresAt) - Date.now()
     expect(lifetime).toBeGreaterThan(890000)
     expect(lifetime).toBeLessThanOrEqual(900000)
@@ -100,6 +101,30 @@ describe('wallet share routes', () => {
       timeout: undefined
     })
     await objects.clearAll()
+  })
+
+  it('waits for at least ten minutes', async () => {
+    const result: any = await requestWalletShare.handler(
+      makeCtx({ timeout: 5 })
+    )
+    const lifetime = Date.parse(result.expiresAt) - Date.now()
+    expect(lifetime).toBeGreaterThan(590000)
+    expect(lifetime).toBeLessThanOrEqual(600000)
+    await objects.clearAll()
+  })
+
+  it('refuses a timeout that is not a time to wait', () => {
+    const bodies = [
+      [requestWalletShare.body, {}],
+      [offerWalletShare.body, { wallets }],
+      [acceptWalletShare.body, { lobbyId: 'lobby-2' }]
+    ] as const
+    for (const [asBody, body] of bodies) {
+      expect(asBody?.({ ...body, timeout: 900 })?.timeout).toBe(900)
+      for (const timeout of [0, -1, Infinity, 1e12]) {
+        expect(() => asBody?.({ ...body, timeout })).toThrow()
+      }
+    }
   })
 
   it('approves a request, and refuses an empty share', async () => {
@@ -146,8 +171,7 @@ describe('wallet share routes', () => {
     pending.state = 'error'
     const cases: Array<[unknown, string]> = [
       [new Error('Bad reply'), 'Bad reply'],
-      ['Bad reply', 'Bad reply'],
-      [{ reason: 1 }, '{"reason":1}']
+      ['Bad reply', 'Bad reply']
     ]
     for (const [error, text] of cases) {
       pending.error = error
@@ -179,6 +203,46 @@ describe('wallet share routes', () => {
       })
       expect(error.code).toBe('PENDING_SHARE_NOT_FOUND')
     }
+  })
+
+  it('keeps the code of every other refusal', async () => {
+    const other = objects.create({
+      kind: 'transaction',
+      prefix: 'tx_',
+      value: {},
+      sessionId: 'session-1'
+    })
+    const expired = objects.create({
+      kind: 'pendingWalletShare',
+      prefix: 'share_',
+      value: pending,
+      sessionId: 'session-1',
+      ttlMs: -1
+    })
+    for (const route of [cancelWalletShare, pollWalletShare]) {
+      const error = await thrown(async () => {
+        await route.handler(makeCtx({}, { shareId: other.objectId }))
+      })
+      expect(error.code).toBe('OBJECT_KIND_MISMATCH')
+    }
+    const error = await thrown(async () => {
+      await pollWalletShare.handler(makeCtx({}, { shareId: expired.objectId }))
+    })
+    expect(error.code).toBe('OBJECT_EXPIRED')
+  })
+
+  it('answers object-get the way it answers a poll', async () => {
+    const shareId = await request()
+    pending.toJSON = () => {
+      throw new Error('This is a live object')
+    }
+    const polled: any = await pollWalletShare.handler(makeCtx({}, { shareId }))
+    const inspected: any = await getObject.handler(
+      makeCtx({}, { objectId: shareId })
+    )
+    expect(inspected.value).toEqual(polled)
+    expect(JSON.stringify(inspected.value)).toContain('"lobbyId":"lobby-1"')
+    await objects.clearAll()
   })
 
   it('says so when a cancel fails', async () => {

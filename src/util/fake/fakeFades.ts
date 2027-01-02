@@ -37,11 +37,12 @@ export async function passTime(
 
 /**
  * Counts the times the content starts to fade out while `ms` milliseconds
- * pass.
+ * pass. Changing the content from `onStep` keeps it all in one count.
  */
 export async function countFades(
   rendered: Rendered,
-  ms: number
+  ms: number,
+  onStep: () => void = () => {}
 ): Promise<number> {
   let count = 0
   let wasLeaving = false
@@ -51,6 +52,7 @@ export async function countFades(
     if (opacity < last && !wasLeaving) ++count
     if (opacity !== last) wasLeaving = opacity < last
     last = opacity
+    onStep()
   })
   return count
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals'
 import { act, render } from '@testing-library/react-native'
-import type { EdgeTransaction } from 'edge-core-js'
+import type { EdgeTokenId, EdgeTransaction } from 'edge-core-js'
 import * as React from 'react'
 import { ScrollView } from 'react-native'
 
@@ -106,25 +106,34 @@ interface RenderedScene {
     wallet: string
   }
   openWallet: (walletId: string) => void
+  /** Changes the account's wallet list, which the content watches itself. */
+  redrawContent: () => void
   /** Changes the search text, or ends the search. */
   search: (text: string | undefined) => void
 }
 
-function renderScene(wallets: any[]): RenderedScene {
+function renderScene(
+  wallets: any[],
+  tokenId: EdgeTokenId = null
+): RenderedScene {
   const currencyWallets = Object.fromEntries(
     wallets.map(wallet => [wallet.id, wallet])
   )
+  const watchers = new Set<(value: unknown) => void>()
   const account: any = {
     currencyConfig: { bitcoin: wallets[0].currencyConfig },
     currencyWallets,
-    watch: () => () => {}
+    watch: (name: string, callback: (value: unknown) => void) => {
+      if (name === 'currencyWallets') watchers.add(callback)
+      return () => watchers.delete(callback)
+    }
   }
   const state: FakeState = { core: { account } }
   const makeElement = (walletId: string): React.ReactElement => (
     <FakeProviders initialState={state}>
       <WalletDetails
         {...fakeWalletsTabSceneProps('walletDetails', {
-          tokenId: null,
+          tokenId,
           walletId
         })}
       />
@@ -151,6 +160,12 @@ function renderScene(wallets: any[]): RenderedScene {
     },
     openWallet: walletId => {
       rendered.rerender(makeElement(walletId))
+    },
+    redrawContent: () => {
+      act(() => {
+        account.currencyWallets = { ...account.currencyWallets }
+        for (const callback of watchers) callback(account.currencyWallets)
+      })
     },
     search: text => {
       const { onCancel, onChangeText, onFocus } =
@@ -337,6 +352,41 @@ describe('WalletDetailsScene', () => {
     // The late rows replace it behind another fade:
     expect(await countFades(rendered, 1200)).toBe(1)
     expect(drawn().txids).toEqual(['bb'])
+    rendered.unmount()
+  })
+
+  it('fades out a token that the user deletes', async () => {
+    const wallet = makeWallet('one', ['aa'], 20)
+    wallet.enabledTokenIds = ['token']
+    wallet.balanceMap.set('token', '1')
+    wallet.currencyConfig = {
+      ...wallet.currencyConfig,
+      allTokens: {
+        token: {
+          currencyCode: 'TKN',
+          denominations: [{ multiplier: '100', name: 'TKN' }],
+          displayName: 'Token',
+          networkLocation: undefined
+        }
+      }
+    }
+    const { rendered, drawn, openWallet, redrawContent } = renderScene(
+      [wallet],
+      'token'
+    )
+    await passTime(600)
+    const { tokenId } = rendered.UNSAFE_getByType(TransactionListTop).props
+    expect(tokenId).toBe('token')
+
+    // The content is still fading out when its token is gone:
+    wallet.currencyConfig = { ...wallet.currencyConfig, allTokens: {} }
+    openWallet('one')
+    redrawContent()
+    expect(await countFades(rendered, 800)).toBe(1)
+    expect(
+      rendered.UNSAFE_getByType(TransactionListTop).props.tokenId
+    ).toBeNull()
+    expect(drawn().wallet).toBe('one')
     rendered.unmount()
   })
 

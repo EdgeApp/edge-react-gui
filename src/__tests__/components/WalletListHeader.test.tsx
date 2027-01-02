@@ -64,6 +64,32 @@ describe('WalletListHeader', () => {
     rendered.unmount()
   })
 
+  it('starts one share for a double press', async () => {
+    let finish: () => void = () => {}
+    const start = jest
+      .spyOn(WalletShareActions, 'startWalletShare')
+      .mockImplementation(async () => {
+        await new Promise<void>(resolve => {
+          finish = resolve
+        })
+      })
+    const rendered = render(makeHeader({ current: false }, false))
+    fireEvent.press(rendered.getByTestId('shareButton'))
+    await passTime(1000)
+    fireEvent.press(rendered.getByTestId('shareButton'))
+    await passTime(100)
+    expect(start).toHaveBeenCalledTimes(1)
+
+    finish()
+    await passTime(1000)
+    fireEvent.press(rendered.getByTestId('shareButton'))
+    await passTime(100)
+    expect(start).toHaveBeenCalledTimes(2)
+    finish()
+    await passTime(100)
+    rendered.unmount()
+  })
+
   it('leaves for a search, and returns without sliding in', () => {
     const hasOpened = { current: false }
     const rendered = render(makeHeader(hasOpened, false))

@@ -23,6 +23,7 @@ import {
 import * as AirshipInstance from '../../components/services/AirshipInstance'
 import * as PermissionsManager from '../../components/services/PermissionsManager'
 import { lstrings } from '../../locales/strings'
+import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
 
 const { Airship } = AirshipInstance
 
@@ -32,6 +33,11 @@ type Answers = Record<string, unknown[]>
 const LOBBY = '1234567890a'
 const walletA: any = { id: 'wallet-a', canSign: true }
 const walletB: any = { id: 'wallet-b', canSign: false }
+const entries = [
+  { wallet: walletA, mode: 'spend' },
+  { wallet: walletB, mode: 'viewOnly' }
+]
+/** The same entries, as core takes them. */
 const specs = [
   { walletId: 'wallet-a', mode: 'spend' },
   { walletId: 'wallet-b', mode: 'viewOnly' }
@@ -72,6 +78,12 @@ describe('wallet share actions', () => {
     pendings = []
     account = {
       localDisklet: makeMemoryDisklet(),
+      allKeys: [
+        { id: 'wallet-a', type: 'wallet:bitcoin' },
+        { id: 'wallet-b', type: 'wallet:bitcoin' },
+        { id: 'wallet-new', type: 'wallet:newcoin' }
+      ],
+      currencyConfig: { bitcoin: { currencyInfo: btcCurrencyInfo } },
       approveWalletShare: jest.fn(async () => {}),
       requestWalletShare: jest.fn(async () => makePending()),
       acceptWalletShare: jest.fn(async () => makePending()),
@@ -132,7 +144,7 @@ describe('wallet share actions', () => {
       ScanScamWarningModal: [true],
       ScanModal: [`https://deep.edge.app/request-wallets/${LOBBY}?name=Alice`],
       WalletShareSelectModal: [[walletA, walletB]],
-      WalletShareModeModal: [specs],
+      WalletShareModeModal: [entries],
       WalletShareConfirmModal: [confirm(true)],
       WalletShareReceivedModal: [undefined]
     }
@@ -150,12 +162,10 @@ describe('wallet share actions', () => {
     expect(account.approveWalletShare.mock.calls).toEqual([
       [LOBBY, specs, { displayName: 'Bob', counterpartyName: 'Alice' }]
     ])
-    const { props } = opened[opened.length - 1]
-    expect(props.variant).toBe('shared')
-    expect(props.entries).toEqual([
-      { wallet: walletA, mode: 'spend' },
-      { wallet: walletB, mode: 'viewOnly' }
-    ])
+    const [confirmed, shared] = opened.slice(-2)
+    expect(confirmed.props.entries).toEqual(entries)
+    expect(shared.props.variant).toBe('shared')
+    expect(shared.props.entries).toEqual(entries)
     expect(shownErrors).toEqual([])
   })
 
@@ -192,7 +202,7 @@ describe('wallet share actions', () => {
       },
       {
         WalletShareSelectModal: [[walletA]],
-        WalletShareModeModal: [specs],
+        WalletShareModeModal: [entries],
         WalletShareConfirmModal: [undefined]
       }
     ]
@@ -308,6 +318,44 @@ describe('wallet share actions', () => {
       { wallet: walletA, mode: 'spend' },
       { wallet: walletB, mode: 'viewOnly' }
     ])
+  })
+
+  it('shows the wallets that open when one does not', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const receive = async (): Promise<any> => {
+      answers = {
+        WalletShareReceiveModal: [['wallet-a', 'wallet-b', 'wallet-new']],
+        WalletShareReceivedModal: [undefined]
+      }
+      const done = receiveSharedWallets(account)
+      await jest.advanceTimersByTimeAsync(30000)
+      await done
+      return opened[opened.length - 1].props
+    }
+    const waitedFor: string[] = []
+    const answerB: Array<() => Promise<unknown>> = [
+      // It fails:
+      async () => {
+        throw new Error('No engine')
+      },
+      // It never answers:
+      async () => await new Promise(() => {})
+    ]
+    for (const answer of answerB) {
+      account.waitForCurrencyWallet = async (walletId: string) => {
+        waitedFor.push(walletId)
+        return walletId === walletA.id ? walletA : await answer()
+      }
+      const props = await receive()
+      expect(props.entries).toEqual([{ wallet: walletA, mode: 'spend' }])
+      expect(props.unopenedNames).toEqual([
+        btcCurrencyInfo.displayName,
+        'newcoin'
+      ])
+    }
+    // Nothing here can open the last one, so there is no wait for it:
+    expect(waitedFor).not.toContain('wallet-new')
+    expect(shownErrors).toEqual([])
   })
 
   it('reads the mode off the wallet when the share does not say', async () => {

@@ -19,7 +19,7 @@ import type {
   WalletsTabSceneProps
 } from '../../types/routerTypes'
 import type { FlatListItem, WalletListItem } from '../../types/types'
-import { FadeOnChange } from '../common/FadeOnChange'
+import { FadeOnChange, type FadeProps } from '../common/FadeOnChange'
 import type { InsetStyle } from '../common/SceneWrapper'
 import type { SortOption } from '../modals/WalletListSortModal'
 import { searchWalletList } from '../services/SortedWalletList'
@@ -234,24 +234,46 @@ const WalletListSwipeableComponent: React.FC<Props> = props => {
 
   return (
     <FadeOnChange value={content} shouldFade={shouldFadeContent}>
-      {({ footer, header, rows }, fadeProps) => (
-        <AnimatedFlatList
-          {...fadeProps}
+      {(content, fadeProps) => (
+        <DrawnList
+          content={content}
           contentContainerStyle={contentContainerStyle}
-          data={rows}
-          keyboardDismissMode="on-drag"
-          keyboardShouldPersistTaps="handled"
-          ListFooterComponent={footer}
-          ListHeaderComponent={header}
+          fadeProps={fadeProps}
           refreshControl={refreshControl}
           renderItem={renderRow}
           onScroll={handleScroll}
-          scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
         />
       )}
     </FadeOnChange>
   )
 }
+
+interface DrawnListProps
+  extends Pick<
+    React.ComponentProps<typeof AnimatedFlatList>,
+    'contentContainerStyle' | 'onScroll' | 'refreshControl' | 'renderItem'
+  > {
+  content: ListContent
+  fadeProps: FadeProps
+}
+
+// An animated list draws all its cells again each time it renders, so the
+// start of a fade, which changes none of them, must not reach it:
+const DrawnList = React.memo(function DrawnList(props: DrawnListProps) {
+  const { content, fadeProps, ...rest } = props
+  return (
+    <AnimatedFlatList
+      {...rest}
+      {...fadeProps}
+      data={content.rows}
+      keyboardDismissMode="on-drag"
+      keyboardShouldPersistTaps="handled"
+      ListFooterComponent={content.footer}
+      ListHeaderComponent={content.header}
+      scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
+    />
+  )
+})
 
 /** Everything in the list that a fade has to change in one step. */
 interface ListContent {
@@ -266,9 +288,13 @@ interface ListContent {
 }
 
 /**
- * Only what the user does goes behind a fade. Syncing also changes the list,
- * by reordering it, loading its wallets as it opens and finding tokens, and
- * must not make it fade by itself.
+ * These go behind a fade: a search, a new sort order, a wallet that comes or
+ * goes, a token that goes, and a wallet that loads after the list has opened.
+ * It does not matter who made the change, so a wallet added on another device
+ * fades the list as well.
+ *
+ * These never do, since syncing causes them all the time: rows that change
+ * places, tokens that arrive, and wallets that load as the list opens.
  */
 function shouldFadeContent(drawn: ListContent, next: ListContent): boolean {
   if (drawn.searching !== next.searching) return true

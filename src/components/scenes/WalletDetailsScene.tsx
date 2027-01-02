@@ -334,7 +334,9 @@ const WalletDetailsContentComponent: React.FC<ContentProps> = props => {
     undoInsetStyle,
     onPressSeeAll
   } = props
-  const { atEnd, isSearching, tokenId, transactions, wallet } = content
+  const { atEnd, isSearching, transactions, wallet } = content
+  // The token can go while this still draws it, or between the scene's renders:
+  const tokenId = checkToken(content.tokenId, wallet.currencyConfig.allTokens)
   const theme = useTheme()
   const styles = getStyles(theme)
 
