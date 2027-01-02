@@ -6,6 +6,8 @@ import type { AirshipBridge } from 'react-native-airship'
 import { useHandler } from '../../hooks/useHandler'
 import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
+import { useSelector } from '../../types/reactRedux'
+import { isShareClosedError } from '../../util/walletShareErrors'
 import { AnimatedHeight } from '../common/AnimatedHeight'
 import { CrossFade } from '../common/CrossFade'
 import {
@@ -48,6 +50,7 @@ export const WalletShareReceiveModal: React.FC<Props> = props => {
   const theme = useTheme()
   const styles = getStyles(theme)
 
+  const isLoggedIn = useSelector(state => state.core.account.loggedIn)
   const state = useWatch(pending, 'state')
   const receivedWalletIds = useWatch(pending, 'receivedWalletIds')
 
@@ -57,7 +60,8 @@ export const WalletShareReceiveModal: React.FC<Props> = props => {
         bridge.resolve(receivedWalletIds ?? [])
         break
       case 'error':
-        showError(pending.error)
+        // A logout ends the share too, but the login screen is no place for it:
+        if (isLoggedIn) showError(pending.error)
         bridge.resolve(undefined)
         break
       case 'closed':
@@ -68,12 +72,30 @@ export const WalletShareReceiveModal: React.FC<Props> = props => {
       case 'started':
         break
     }
-  }, [bridge, pending, receivedWalletIds, state])
+  }, [bridge, isLoggedIn, pending, receivedWalletIds, state])
+
+  // A logout takes every sheet away, whatever the share is doing:
+  React.useEffect(
+    () =>
+      bridge.on('clear', () => {
+        bridge.resolve(undefined)
+      }),
+    [bridge]
+  )
 
   const handleCancel = useHandler(() => {
-    // The share is over on this side, whether or not the server hears it:
-    pending.cancelRequest().catch(() => {})
-    bridge.resolve(undefined)
+    // Core closes the share at once, and the effect above closes the sheet.
+    // If the keys are already being saved it refuses instead, so the sheet
+    // stays to show how the share ends. Any other failure is the server's, and
+    // the share is over on this side whether or not that hears it:
+    pending.cancelRequest().then(
+      () => {
+        bridge.resolve(undefined)
+      },
+      (error: unknown) => {
+        if (!isShareClosedError(error)) bridge.resolve(undefined)
+      }
+    )
   })
 
   const waiting = state !== 'pending' || !showQr
