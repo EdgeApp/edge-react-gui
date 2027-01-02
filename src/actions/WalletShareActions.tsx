@@ -136,7 +136,7 @@ export async function shareWalletsToLobby(
   const names = { displayName: nickname, counterpartyName }
 
   if (!hasDetails) {
-    await shareCurrencyWalletsToLobby(account, lobbyId, names)
+    await shareCurrencyWalletsToLobby(account, { lobbyId }, names)
     return
   }
 
@@ -152,7 +152,7 @@ export async function shareWalletsToLobby(
   if (target.kind === 'storage') {
     await shareStorageWalletsToLobby(account, target, names)
   } else {
-    await shareCurrencyWalletsToLobby(account, target.lobbyId, names)
+    await shareCurrencyWalletsToLobby(account, target, names)
   }
 }
 
@@ -163,20 +163,24 @@ interface ShareNames {
 }
 
 /**
- * Share currency wallets: select → modes → confirm → approve.
+ * Share currency wallets: select → modes → confirm → approve. A request
+ * without a type can have any of them.
  */
 async function shareCurrencyWalletsToLobby(
   account: EdgeAccount,
-  lobbyId: string,
+  target: { lobbyId: string; walletType?: string },
   names: ShareNames
 ): Promise<void> {
+  const { lobbyId, walletType } = target
   const { counterpartyName } = names
 
   const wallets = await Airship.show<EdgeCurrencyWallet[] | undefined>(
     bridge => (
       <WalletShareSelectModal
         bridge={bridge}
+        account={account}
         counterpartyName={counterpartyName}
+        walletType={walletType}
       />
     )
   )

@@ -25,7 +25,7 @@ export async function showFullScreenSpinner<T>(
 }
 
 const fadeInTime = 300
-const fadeOutTime = 1000
+export const fadeOutTime = 1000
 const visibleTime = 3000
 
 interface Props<T> {

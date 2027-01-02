@@ -2234,6 +2234,8 @@
   "wallet_share_connect_no_answer": "The other device is not answering.",
   "wallet_share_connect_retry": "Try again",
   "wallet_share_connect_unsupported_1s": "This version of %1$s does not support this kind of wallet.",
+  "wallet_share_select_create_1s": "Create a new %1$s wallet",
+  "wallet_share_select_empty_1s": "You have no %1$s wallets to share.",
   "storage_type_secrets_vault_title": "Secrets vault",
   "storage_type_secrets_vault_one": "secrets vault",
   "storage_type_secrets_vault_many": "secrets vaults",
