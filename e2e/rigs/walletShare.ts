@@ -1,8 +1,6 @@
 import {
   asArray,
   asBoolean,
-  asEither,
-  asNull,
   asObject,
   asOptional,
   asString,
@@ -42,8 +40,8 @@ import { literal } from './walletMenu'
  * The link that requests wallets is not a key and may be logged: the keys are
  * encrypted to the account that asked. The link that offers wallets is a
  * secret while the offer is open, since the first account to answer it gets
- * the keys. So no call here lets a failure quote what the CLI answered, and no
- * log line or failure names a link.
+ * the keys. So no call whose answer can hold a link lets a failure quote that
+ * answer, and no log line or failure names a link.
  */
 
 /** The name each side gives the other. */
@@ -93,26 +91,21 @@ const asShare = asObject({
   lobbyId: asString,
   uri: asString,
   state: asString,
-  error: asOptional(asEither(asString, asNull), null),
-  receivedWalletIds: asOptional(asEither(asArray(asString), asNull), null)
+  receivedWalletIds: asOptional(asArray(asString), null)
 })
 export type PendingShare = ReturnType<typeof asShare>
 
 const asShareRecords = asArray(
   asObject({
     name: asString,
-    shareType: asValue('spend', 'viewOnly'),
-    sharingDate: asString
+    shareType: asValue('spend', 'viewOnly')
   })
 )
 const asSharedWallet = asObject({
   canSign: asBoolean,
   viewOnly: asBoolean,
   sharingState: asOptional(
-    asEither(
-      asObject({ sharedFrom: asShareRecords, sharedWith: asShareRecords }),
-      asNull
-    ),
+    asObject({ sharedFrom: asShareRecords, sharedWith: asShareRecords }),
     null
   )
 })
@@ -398,14 +391,17 @@ export async function openShareChooser(
   await tapFirm(ctx.device(role), { id: 'shareButton' })
 }
 
-/** Closes the sheet in front with its close button. */
+/**
+ * Closes the sheet in front with its close button, and waits for `shown`, which
+ * has to be something the open sheet shows, to go.
+ */
 export async function closeSheet(
   ctx: EdgeE2eContext,
-  title: string,
+  shown: Parameters<typeof waitGone>[1],
   role?: string
 ): Promise<void> {
   await tapFirm(ctx.device(role), { id: 'modal-close-button' })
-  await waitGone(ctx, { text: title }, role)
+  await waitGone(ctx, shown, role)
 }
 
 /** On the chooser, has the phone ask for wallets, with a QR code. */

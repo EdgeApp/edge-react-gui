@@ -371,7 +371,7 @@ describe("the phone's side of a share", () => {
     const sheet = makeFakeDevice({ screen: ['modal-close-button'] })
     expect(
       await stepsOf(sheet, async ctx => {
-        await closeSheet(ctx, ACCEPT_TITLE)
+        await closeSheet(ctx, { text: ACCEPT_TITLE })
       })
     ).toContain('tapOn modal-close-button')
   })
