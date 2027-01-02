@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals'
+import { WalletShareError } from 'edge-core-js'
 
 import { ObjectHandleStore } from '../../cli/engine/objectHandles'
 import { getObject } from '../../cli/engine/routes/objects'
@@ -257,6 +258,31 @@ describe('wallet share routes', () => {
       await pollWalletShare.handler(makeCtx({}, { shareId }))
     })
     expect(error.code).toBe('PENDING_SHARE_NOT_FOUND')
+  })
+
+  it('follows a share to its end when a cancel comes too late', async () => {
+    const shareId = await request()
+    pending.state = 'started'
+    pending.cancelRequest = jest.fn(async () => {
+      throw new WalletShareError('closed')
+    })
+    const cancel = async (): Promise<unknown> =>
+      await cancelWalletShare.handler(makeCtx({}, { shareId }))
+    const poll = async (): Promise<unknown> =>
+      await pollWalletShare.handler(makeCtx({}, { shareId }))
+
+    expect(await cancel()).toEqual({ ok: true })
+    expect(pending.cancelRequest).toHaveBeenCalledTimes(1)
+    expect(await poll()).toMatchObject({ state: 'started' })
+
+    // Another cancel does not hide what arrived either:
+    Object.assign(pending, { state: 'done', receivedWalletIds: ['wallet-1'] })
+    expect(await cancel()).toEqual({ ok: true })
+    expect(await poll()).toMatchObject({
+      state: 'done',
+      receivedWalletIds: ['wallet-1']
+    })
+    await objects.clearAll()
   })
 
   it('has nothing to cancel once a share has ended', async () => {

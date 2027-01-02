@@ -49,9 +49,9 @@ export const WalletShareSelectModal: React.FC<Props> = props => {
   // update can move a row under the user's finger. A wallet that finishes
   // loading goes at the end:
   const [walletItems, setWalletItems] = React.useState(() =>
-    addNewWallets([], sortedWalletList)
+    updateWallets([], sortedWalletList)
   )
-  const newWalletItems = addNewWallets(walletItems, sortedWalletList)
+  const newWalletItems = updateWallets(walletItems, sortedWalletList)
   if (newWalletItems !== walletItems) setWalletItems(newWalletItems)
 
   const foundItems = React.useMemo<WalletListAssetItem[]>(
@@ -208,24 +208,28 @@ const hasOtherRows = (
   a: WalletListAssetItem[],
   b: WalletListAssetItem[]
 ): boolean =>
-  a.length !== b.length || a.some((item, i) => item.key !== b[i].key)
+  a.length !== b.length || a.some((item, i) => item.wallet !== b[i].wallet)
 
 /**
- * Adds the mainnet wallets the list does not have yet. Returns the same list
- * if there are none.
+ * Adds the mainnet wallets the list does not have yet, and follows the wallets
+ * whose object the core replaced. Returns the same list if there are none.
  */
-function addNewWallets(
+function updateWallets(
   items: WalletListAssetItem[],
   sortedWalletList: WalletListItem[]
 ): WalletListAssetItem[] {
-  const walletIds = new Set(items.map(item => item.wallet.id))
-  const added = sortedWalletList.filter(
-    (item): item is WalletListAssetItem =>
-      item.type === 'asset' &&
-      item.tokenId == null &&
-      !walletIds.has(item.wallet.id)
-  )
-  return added.length === 0 ? items : [...items, ...added]
+  const newItems = new Map<string, WalletListAssetItem>()
+  for (const item of sortedWalletList) {
+    if (item.type !== 'asset' || item.tokenId != null) continue
+    newItems.set(item.wallet.id, item)
+  }
+  const out = items.map(item => {
+    const newItem = newItems.get(item.wallet.id)
+    newItems.delete(item.wallet.id)
+    return newItem == null || newItem.wallet === item.wallet ? item : newItem
+  })
+  out.push(...newItems.values())
+  return hasOtherRows(items, out) ? out : items
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({

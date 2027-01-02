@@ -1120,10 +1120,11 @@ describe('launchDeepLink wallet shares', function () {
         core: { account, context: { clientId: '1111111111111111' } },
         ui: { settings: { defaultIsoFiat: 'iso:USD' } }
       }
+      const dispatch: any = jest.fn()
       const open = async (uri: string): Promise<void> => {
         const navigation: any = { navigate: jest.fn(), push: jest.fn() }
         const launch = launchDeepLink(navigation, parseDeepLink(uri))
-        expect(await launch(jest.fn() as any, () => state)).toBe(true)
+        expect(await launch(dispatch, () => state)).toBe(true)
       }
 
       await open('https://deep.edge.app/request-wallets/1234567890a?name=Bob')
@@ -1131,7 +1132,9 @@ describe('launchDeepLink wallet shares', function () {
       expect(accept).not.toHaveBeenCalled()
 
       await open('edge://share-wallets/1234567890b?name=Alice')
-      expect(accept.mock.calls).toEqual([[account, '1234567890b', 'Alice']])
+      expect(accept.mock.calls).toEqual([
+        [account, dispatch, '1234567890b', 'Alice']
+      ])
       expect(share).toHaveBeenCalledTimes(1)
     } finally {
       share.mockRestore()
