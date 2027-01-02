@@ -1,4 +1,3 @@
-import type { EdgeCurrencyWallet, EdgeWalletShareSpec } from 'edge-core-js'
 import * as React from 'react'
 import { type ListRenderItem, View } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
@@ -9,7 +8,10 @@ import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { ModalButtons } from '../buttons/ModalButtons'
 import { AlertCardUi4 } from '../cards/AlertCard'
-import { WalletShareSummaryRow } from '../rows/WalletShareSummaryRow'
+import {
+  type WalletShareEntry,
+  WalletShareSummaryRow
+} from '../rows/WalletShareSummaryRow'
 import { showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { CLOSE_BUTTON_PADDING, SharePartyText } from '../text/SharePartyText'
@@ -20,8 +22,7 @@ import { EdgeModal } from './EdgeModal'
 interface Props {
   /** Resolves true once `onConfirm` succeeds, or undefined on cancel. */
   bridge: AirshipBridge<true | undefined>
-  wallets: EdgeCurrencyWallet[]
-  specs: EdgeWalletShareSpec[]
+  entries: WalletShareEntry[]
   /** Who the wallets are going to, '' when they gave no name. */
   counterpartyName: string
   /**
@@ -36,16 +37,11 @@ interface Props {
  * nothing here can be mistaken for a control other than the slider.
  */
 export const WalletShareConfirmModal: React.FC<Props> = props => {
-  const { bridge, wallets, specs, counterpartyName, onConfirm } = props
+  const { bridge, entries, counterpartyName, onConfirm } = props
   const theme = useTheme()
   const styles = getStyles(theme)
 
-  const modeById = React.useMemo(() => {
-    const map = new Map<string, EdgeWalletShareSpec['mode']>()
-    for (const spec of specs) map.set(spec.walletId, spec.mode)
-    return map
-  }, [specs])
-  const grantsSpend = specs.some(spec => spec.mode === 'spend')
+  const grantsSpend = entries.some(entry => entry.mode === 'spend')
 
   const [isSharing, setIsSharing] = React.useState(false)
   const handleCancel = useHandler(() => {
@@ -73,12 +69,12 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
     }
   })
 
-  const renderRow: ListRenderItem<EdgeCurrencyWallet> = useHandler(
+  const renderRow: ListRenderItem<WalletShareEntry> = useHandler(
     ({ item, index }) => (
       <WalletShareSummaryRow
-        wallet={item}
-        mode={modeById.get(item.id) ?? 'viewOnly'}
-        isLast={index === wallets.length - 1}
+        wallet={item.wallet}
+        mode={item.mode}
+        isLast={index === entries.length - 1}
       />
     )
   )
@@ -98,7 +94,7 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
       onCancel={handleCancel}
     >
       <FlatList
-        data={wallets}
+        data={entries}
         // Enough to fill the sheet at once, so it does not grow later:
         initialNumToRender={20}
         keyExtractor={keyExtractor}
@@ -134,7 +130,7 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
   )
 }
 
-const keyExtractor = (wallet: EdgeCurrencyWallet): string => wallet.id
+const keyExtractor = (entry: WalletShareEntry): string => entry.wallet.id
 
 const getStyles = cacheStyles((theme: Theme) => ({
   list: {

@@ -1,8 +1,8 @@
 import type {
   EdgeAccount,
+  EdgeCurrencyInfo,
   EdgeCurrencyWallet,
-  EdgePendingWalletShare,
-  EdgeWalletShareSpec
+  EdgePendingWalletShare
 } from 'edge-core-js'
 import * as React from 'react'
 
@@ -13,12 +13,10 @@ import {
 } from '../components/modals/WalletShareChooserModal'
 import { WalletShareConfirmModal } from '../components/modals/WalletShareConfirmModal'
 import { WalletShareModeModal } from '../components/modals/WalletShareModeModal'
-import {
-  type ReceivedWalletEntry,
-  WalletShareReceivedModal
-} from '../components/modals/WalletShareReceivedModal'
+import { WalletShareReceivedModal } from '../components/modals/WalletShareReceivedModal'
 import { WalletShareReceiveModal } from '../components/modals/WalletShareReceiveModal'
 import { WalletShareSelectModal } from '../components/modals/WalletShareSelectModal'
+import type { WalletShareEntry } from '../components/rows/WalletShareSummaryRow'
 import {
   Airship,
   showError,
@@ -27,12 +25,16 @@ import {
 import { lstrings } from '../locales/strings'
 import type { Dispatch } from '../types/reduxTypes'
 import { parseDeepLink } from '../util/DeepLinkParser'
+import { raceTimeout, TIMED_OUT } from '../util/raceTimeout'
 import { showScanModal } from './ScanActions'
 import {
   editWalletShareNickname,
   ensureWalletShareNickname,
   releaseFocus
 } from './WalletShareNickname'
+
+/** How long received wallets get to open before the summary goes without them. */
+const WALLET_OPEN_MS = 20000
 
 /**
  * Entry point from the wallet list header: name this device, pick a side,
@@ -135,36 +137,32 @@ export async function shareWalletsToLobby(
   await releaseFocus()
   if (wallets == null || wallets.length === 0) return
 
-  const specs = await Airship.show<EdgeWalletShareSpec[] | undefined>(
-    bridge => <WalletShareModeModal bridge={bridge} wallets={wallets} />
-  )
-  if (specs == null) return
+  const entries = await Airship.show<WalletShareEntry[] | undefined>(bridge => (
+    <WalletShareModeModal bridge={bridge} wallets={wallets} />
+  ))
+  if (entries == null) return
 
   const confirmed = await Airship.show<true | undefined>(bridge => (
     <WalletShareConfirmModal
       bridge={bridge}
-      wallets={wallets}
-      specs={specs}
+      entries={entries}
       counterpartyName={counterpartyName}
       onConfirm={async () => {
-        await account.approveWalletShare(lobbyId, specs, {
-          displayName: nickname,
-          counterpartyName
-        })
+        await account.approveWalletShare(
+          lobbyId,
+          entries.map(({ wallet, mode }) => ({ walletId: wallet.id, mode })),
+          { displayName: nickname, counterpartyName }
+        )
       }}
     />
   ))
   if (confirmed !== true) return
 
-  const modeById = new Map(specs.map(spec => [spec.walletId, spec.mode]))
   await Airship.show(bridge => (
     <WalletShareReceivedModal
       bridge={bridge}
       variant="shared"
-      entries={wallets.map(wallet => ({
-        wallet,
-        mode: modeById.get(wallet.id) ?? 'viewOnly'
-      }))}
+      entries={entries}
       counterpartyName={counterpartyName}
     />
   ))
@@ -266,30 +264,83 @@ async function awaitPendingShare(
 
   // The keys are attached, but the wallets take a moment to boot. Wait for
   // them so the list can show real names rather than placeholders:
-  const modeById = new Map<string, EdgeWalletShareSpec['mode']>()
-  for (const spec of pending.sharedWallets ?? []) {
-    modeById.set(spec.walletId, spec.mode)
-  }
-  const entries = await showToastSpinner(
+  const wallets = await showToastSpinner(
     lstrings.wallet_share_receive_waiting,
     Promise.all(
-      walletIds.map(async (walletId): Promise<ReceivedWalletEntry> => {
-        const wallet = await account.waitForCurrencyWallet(walletId)
-        return {
-          wallet,
-          mode:
-            modeById.get(walletId) ?? (wallet.canSign ? 'spend' : 'viewOnly')
-        }
-      })
+      walletIds.map(async walletId => await openWallet(account, walletId))
     )
   )
+
+  const modeById = new Map(
+    pending.sharedWallets?.map(spec => [spec.walletId, spec.mode])
+  )
+  const entries: WalletShareEntry[] = []
+  const unopenedNames: string[] = []
+  wallets.forEach((wallet, index) => {
+    if (wallet == null) {
+      unopenedNames.push(getWalletTypeName(account, walletIds[index]))
+      return
+    }
+    entries.push({
+      wallet,
+      mode: modeById.get(wallet.id) ?? (wallet.canSign ? 'spend' : 'viewOnly')
+    })
+  })
 
   await Airship.show(bridge => (
     <WalletShareReceivedModal
       bridge={bridge}
       entries={entries}
+      unopenedNames={unopenedNames}
       counterpartyName={pending.counterpartyName ?? ''}
     />
   ))
   return undefined
 }
+
+/**
+ * Waits for a received wallet to open. Answers undefined if it fails to, or
+ * takes too long, so that one wallet cannot hold up the others.
+ */
+async function openWallet(
+  account: EdgeAccount,
+  walletId: string
+): Promise<EdgeCurrencyWallet | undefined> {
+  // Core never opens a wallet whose type has no plugin here:
+  const type = getWalletType(account, walletId)
+  if (type != null && findCurrencyInfo(account, type) == null) return
+
+  try {
+    const wallet = await raceTimeout(
+      account.waitForCurrencyWallet(walletId),
+      WALLET_OPEN_MS
+    )
+    if (wallet !== TIMED_OUT) return wallet
+  } catch (error: unknown) {
+    // The summary names this wallet, and the log says what happened to it:
+    console.warn('A received wallet failed to open:', error)
+  }
+}
+
+/** The currency of a wallet that has no wallet object to ask. */
+function getWalletTypeName(account: EdgeAccount, walletId: string): string {
+  const type = getWalletType(account, walletId)
+  if (type == null) return walletId
+  return (
+    findCurrencyInfo(account, type)?.displayName ?? type.replace(/^wallet:/, '')
+  )
+}
+
+const getWalletType = (
+  account: EdgeAccount,
+  walletId: string
+): string | undefined =>
+  account.allKeys.find(info => info.id === walletId)?.type
+
+const findCurrencyInfo = (
+  account: EdgeAccount,
+  walletType: string
+): EdgeCurrencyInfo | undefined =>
+  Object.values(account.currencyConfig).find(
+    ({ currencyInfo }) => currencyInfo.walletType === walletType
+  )?.currencyInfo

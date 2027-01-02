@@ -13,7 +13,6 @@ import { type Anim, EdgeAnim, fadeInUp40, fadeInUp60 } from '../common/EdgeAnim'
 import { EdgeTouchableOpacity } from '../common/EdgeTouchableOpacity'
 import { SectionHeader } from '../common/SectionHeader'
 import { ShareIcon } from '../icons/ThemedIcons'
-import { showError } from '../services/AirshipInstance'
 import {
   cacheStyles,
   type Theme,
@@ -112,16 +111,15 @@ const OpeningAnim: React.FC<{
  * Opens the wallet-sharing chooser. Its own component so the class above
  * stays hook-free.
  */
-const ShareButton: React.FC = (): React.ReactElement => {
+const ShareButton: React.FC = props => {
   const theme = useTheme()
   const styles = getStyles(theme)
   const account = useSelector(state => state.core.account)
   const dispatch = useDispatch()
 
-  const handlePress = useHandler(() => {
-    startWalletShare(account, dispatch).catch((error: unknown) => {
-      showError(error)
-    })
+  // The button ignores taps, and then shows any error, while this runs:
+  const handlePress = useHandler(async () => {
+    await startWalletShare(account, dispatch)
   })
 
   return (
