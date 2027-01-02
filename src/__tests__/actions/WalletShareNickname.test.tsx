@@ -21,6 +21,8 @@ import { Airship } from '../../components/services/AirshipInstance'
 
 describe('wallet share nickname', () => {
   let account: EdgeAccount
+  const dispatch: any = (action: any) =>
+    action(dispatch, () => ({ core: { account } }))
   /** What the user enters each time, where undefined closes the prompt. */
   let entries: Array<string | undefined>
   let initialValues: string[]
@@ -43,8 +45,8 @@ describe('wallet share nickname', () => {
 
   it('is asked for once, and then remembered', async () => {
     entries = [' Alice ']
-    expect(await ensureWalletShareNickname(account)).toBe('Alice')
-    expect(await ensureWalletShareNickname(account)).toBe('Alice')
+    expect(await ensureWalletShareNickname(account, dispatch)).toBe('Alice')
+    expect(await ensureWalletShareNickname(account, dispatch)).toBe('Alice')
     expect(await getWalletShareNickname(account)).toBe('Alice')
     expect(initialValues).toEqual([''])
   })
@@ -52,9 +54,9 @@ describe('wallet share nickname', () => {
   it('lets go of the text field once the prompt has answered', async () => {
     const dismiss = jest.spyOn(Keyboard, 'dismiss')
     entries = ['Alice', undefined]
-    await ensureWalletShareNickname(account)
+    await ensureWalletShareNickname(account, dispatch)
     expect(dismiss).toHaveBeenCalledTimes(1)
-    await editWalletShareNickname(account, 'Alice')
+    await editWalletShareNickname(account, dispatch, 'Alice')
     expect(dismiss).toHaveBeenCalledTimes(2)
   })
 
@@ -97,20 +99,26 @@ describe('wallet share nickname', () => {
 
   it('can be edited', async () => {
     entries = ['Alice', 'Alicia']
-    await ensureWalletShareNickname(account)
-    expect(await editWalletShareNickname(account, 'Alice')).toBe('Alicia')
-    expect(await ensureWalletShareNickname(account)).toBe('Alicia')
+    await ensureWalletShareNickname(account, dispatch)
+    expect(await editWalletShareNickname(account, dispatch, 'Alice')).toBe(
+      'Alicia'
+    )
+    expect(await ensureWalletShareNickname(account, dispatch)).toBe('Alicia')
     expect(initialValues).toEqual(['', 'Alice'])
   })
 
   it('stays as it was when the user backs out', async () => {
     entries = [undefined, 'Alice', undefined, '  ']
-    expect(await ensureWalletShareNickname(account)).toBeUndefined()
+    expect(await ensureWalletShareNickname(account, dispatch)).toBeUndefined()
     expect(await getWalletShareNickname(account)).toBe('')
 
-    await ensureWalletShareNickname(account)
-    expect(await editWalletShareNickname(account, 'Alice')).toBeUndefined()
-    expect(await editWalletShareNickname(account, 'Alice')).toBeUndefined()
+    await ensureWalletShareNickname(account, dispatch)
+    expect(
+      await editWalletShareNickname(account, dispatch, 'Alice')
+    ).toBeUndefined()
+    expect(
+      await editWalletShareNickname(account, dispatch, 'Alice')
+    ).toBeUndefined()
     expect(await getWalletShareNickname(account)).toBe('Alice')
   })
 })
