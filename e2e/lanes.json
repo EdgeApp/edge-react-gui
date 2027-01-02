@@ -299,6 +299,21 @@
         "wallets/share/phoneReceives#byQr",
         "wallets/share/phoneReceives#cancelled"
       ]
+    },
+    {
+      "id": "LANE53",
+      "name": "phone-answers-typed-requests",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/share/typedRequest#create",
+        "wallets/share/typedRequest#secondApp",
+        "wallets/share/typedRequest#cancelled",
+        "wallets/share/typedRequest#unknownType",
+        "wallets/share/typedRequest#currency",
+        "wallets/share/typedRequest#noAnswer"
+      ]
     }
   ]
 }

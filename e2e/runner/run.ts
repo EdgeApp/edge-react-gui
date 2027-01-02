@@ -60,7 +60,7 @@ import { NPM_PIN } from '../core/composition'
 import type { EdgeE2eSpec } from '../core/e2eSpec'
 import { lintSecretSpends, lintStandingSpends } from '../core/lint'
 import type { GoldenRecord } from '../core/result'
-import { isSecretWorld } from '../core/worlds'
+import { isSecretWorld, type OpenContext } from '../core/worlds'
 import type { WorldFiles } from '../stack/world'
 import {
   type AppPhase,
@@ -146,6 +146,7 @@ import { stackSuffix, stampOf } from './stacks/names'
 import { noStackKeys, type StackApiKeys, type UpOptions } from './stacks/pool'
 import { type ControlClient, restoreWorlds } from './stacks/restore'
 import { makeStandingKeys } from './standingKeys'
+import { makeWalletRequesters, type WalletRequesters } from './walletRequester'
 
 export type SetupPhase =
   | 'cli'
@@ -293,6 +294,8 @@ export interface RunDeps {
   download: (buildId: number, path: string) => Promise<void>
   /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
   edgeCli: (checkout: string) => Promise<EdgeCli>
+  /** Opens edge-core-js in this process (edgeNode.ts), for a wallet requester. */
+  openContext: OpenContext
   containment?: Containment
   /** Where the run listens for signals (`process`, by default). */
   signals?: RunSignals
@@ -1243,6 +1246,7 @@ export async function runTest(
     // failure, reported where it happened.
     let cliSession: CliSession | undefined
     let oneRunKeys: OneRunKeys | undefined
+    let walletRequesters: WalletRequesters | undefined
     if (edgeCli != null) {
       setPhase('cli')
       // Each session signs with the stack's own cli pair:
@@ -1255,6 +1259,13 @@ export async function runTest(
         open: () => open({ ...session, answers: false }),
         runId,
         now: deps.clock
+      })
+      walletRequesters = makeWalletRequesters({
+        hosts: stack.hosts,
+        key: stackKeys.harness,
+        log: say,
+        openContext: deps.openContext,
+        runDir
       })
       phase = undefined
     }
@@ -1324,7 +1335,8 @@ export async function runTest(
                     cli: cliSession,
                     store: deps.testingStore,
                     laneAccount: options.laneAccount
-                  })
+                  }),
+                  walletRequester: walletRequesters?.walletRequester
                 }),
             accounts: makeFreshAccounts({
               cli: cliSession,
@@ -1368,7 +1380,8 @@ export async function runTest(
       await photoLibrary?.end()
       // Before the containment goes: closing waits for the scenario's call
       // in flight, which resumes the scenario, so a stray error it throws
-      // then is still contained.
+      // then is still contained. So is one of edge-core-js's:
+      await walletRequesters?.close()
       await Promise.all(
         [cliSession, oneRunKeys].map(
           async session =>

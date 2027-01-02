@@ -797,6 +797,7 @@ export function runDepsOf(
     nonces: terms => nonceClient({ servers: config.evmRpcServers, ...terms }),
     edgeCli: async checkout =>
       await buildEdgeCli(checkout, { exec: execFile, say: print }),
+    openContext: openNodeContext,
     containment: new Containment({ say: print }),
     ...deps.run
   }

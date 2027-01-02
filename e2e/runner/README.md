@@ -823,6 +823,13 @@ it; a test file of another checkout blocks. In order:
    key with `create-wallet --keys=@env`, the JSON in `EDGE_CLI_WALLET_KEYS`.
    A missing or malformed key blocks; a failed command is a harness error
    naming it, never its answer (`e2e/README.md`, Standing keys).
+   `ctx.walletRequester` (`walletRequester.ts`) is edge-core-js in this
+   process, opened on the stack with the `harness` pair, as the worlds are
+   built. It makes two lobbies with core's internal calls: one in the link,
+   for handshakes, and one for the wallets. What arrives goes to `redact.ts`
+   first, as base64 and, for the sync key, in the hexadecimal of the sync
+   server's path. It closes before the CLI's sessions do, and then its disk in
+   the run directory is removed (`e2e/README.md`, Wallet requesters).
    For a spec with `showsKeys: true`, the phone is attached with
    `artifacts: 'none'` and `discardReports: true` (`NO_CAPTURES` in
    `devices.ts`), so Mason keeps nothing of a step that fails with a key on

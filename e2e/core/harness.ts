@@ -9,6 +9,7 @@ import type { CliRunner } from './cliCalls'
 import {
   type AccountMaker,
   makeContext,
+  type MakeWalletRequester,
   type OneRunPrivateKey,
   type OneRunSeed,
   type PhotoLibraryMaker,
@@ -85,6 +86,8 @@ export interface Live {
   oneRunPrivateKey?: OneRunPrivateKey
   /** What imports the scenario's standing keys; given with `cli`. */
   standingKeys?: StandingKeys
+  /** What asks for wallets without an account; given with `cli`. */
+  walletRequester?: MakeWalletRequester
   /** What puts images in the phones' libraries; given when the spec declares `photos: true`. */
   photoLibrary?: PhotoLibraryMaker
   /**
@@ -465,6 +468,7 @@ export async function runScenario(
       oneRunSeed: live.oneRunSeed,
       oneRunPrivateKey: live.oneRunPrivateKey,
       standingKeys: live.standingKeys,
+      walletRequester: live.walletRequester,
       photos: spec.photos === true,
       showsKeys: spec.showsKeys === true,
       photoLibrary:

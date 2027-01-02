@@ -13,7 +13,8 @@ import {
   recoveryLinkOf,
   ROUTING_LINKS,
   routingLinkOf,
-  shownAddressOf
+  shownAddressOf,
+  walletRequestLinkOf
 } from './appLinks'
 
 describe('edgeLoginLinkOf', () => {
@@ -26,6 +27,18 @@ describe('edgeLoginLinkOf', () => {
     })
     // One path part:
     expect(new URL(edgeLoginLinkOf('a/b')).pathname).toBe('/a%2Fb')
+  })
+})
+
+describe('walletRequestLinkOf', () => {
+  it('makes a link that says to ask for details', () => {
+    const link = walletRequestLinkOf('7pVvZ3Ksd2Nq', 'Bob & Peer')
+    expect(parseDeepLink(link)).toEqual({
+      type: 'walletShareRequest',
+      lobbyId: '7pVvZ3Ksd2Nq',
+      displayName: 'Bob & Peer',
+      hasDetails: true
+    })
   })
 })
 

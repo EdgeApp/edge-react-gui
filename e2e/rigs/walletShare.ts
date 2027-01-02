@@ -155,13 +155,18 @@ export async function cliMakeWallet(
   return { ...wallet, walletId }
 }
 
-/** The CLI asks for wallets. Its link is for the phone to open or scan. */
+/**
+ * The CLI asks for wallets, of one type if it is given. Its link is for the
+ * phone to open or scan.
+ */
 export async function cliRequestShare(
-  ctx: EdgeE2eContext
+  ctx: EdgeE2eContext,
+  walletType?: string
 ): Promise<PendingShare> {
   return await shareCall(ctx, [
     'request-wallet-share',
-    `--display-name=${CLI_NAME}`
+    `--display-name=${CLI_NAME}`,
+    ...(walletType == null ? [] : [`--wallet-type=${walletType}`])
   ])
 }
 
@@ -360,7 +365,7 @@ export function requireShared(
 /** Opens a share's link on the phone, up to `landing`. */
 export async function openShareLink(
   ctx: EdgeE2eContext,
-  share: PendingShare,
+  share: Pick<PendingShare, 'uri'>,
   landing: string,
   role?: string
 ): Promise<void> {

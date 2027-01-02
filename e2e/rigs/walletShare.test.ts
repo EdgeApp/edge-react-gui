@@ -108,6 +108,18 @@ describe("the CLI's side of a share", () => {
     ])
   })
 
+  it('asks for one type of wallet', async () => {
+    const { ctx, calls } = makeCliContext(() => answered(share()))
+    await cliRequestShare(ctx, 'wallet:ethereum')
+    expect(calls).toEqual([
+      [
+        'request-wallet-share',
+        `--display-name=${CLI_NAME}`,
+        '--wallet-type=wallet:ethereum'
+      ]
+    ])
+  })
+
   it('never quotes what a failed share call answered', async () => {
     const { ctx } = makeCliContext(() => refused(`no lobby ${LOBBY}`))
     const error = await settle(

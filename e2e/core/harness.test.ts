@@ -926,6 +926,38 @@ describe('runScenario checks the handoff first', () => {
       })
     })
 
+    describe('ctx.walletRequester', () => {
+      const options = { displayName: 'Bob', walletType: 'secrets-vault' }
+      const made = { uri: 'u', answer: () => {}, received: () => undefined }
+      const asks = async (ctx: EdgeE2eContext): Promise<void> => {
+        expect(await ctx.walletRequester(options)).toBe(made)
+      }
+
+      it('answers what the runner made for these options', async () => {
+        const walletRequester = jest.fn(async () => made)
+        const result = await runWith(asks, { walletRequester })
+        expect(result.reason).toBeUndefined()
+        expect(walletRequester.mock.calls).toEqual([[options]])
+      })
+
+      it('needs cli: true, and a runner that makes them', async () => {
+        const walletRequester = jest.fn(async () => made)
+        expect(await runWith(asks, { walletRequester }, false)).toMatchObject({
+          status: 'harness-error',
+          reason: expect.stringContaining(
+            "ctx.walletRequester needs the spec's cli: true"
+          )
+        })
+        expect(walletRequester).not.toHaveBeenCalled()
+        expect(await runWith(asks, {})).toMatchObject({
+          status: 'harness-error',
+          reason: expect.stringContaining(
+            'The runner gave no wallet requesters'
+          )
+        })
+      })
+    })
+
     describe('ctx.photoLibrary', () => {
       const add = jest.fn(
         async (_role: string, _device: unknown, texts: object) =>
