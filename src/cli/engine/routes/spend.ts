@@ -39,7 +39,7 @@ import {
   SPEND_SHORTHAND_CORE_EXTRA,
   withoutUndefined
 } from '../schemas'
-import { getAccount, requireOwnedHandle } from './helpers'
+import { assertCanSign, getAccount, requireOwnedHandle } from './helpers'
 
 /**
  * A caller's metadata over whatever the URI carried.
@@ -760,7 +760,8 @@ export const spend = route({
       }
     }
 
-    const wallet = findWallet(getAccount(ctx), ctx.body.walletId)
+    const account = getAccount(ctx)
+    const wallet = findWallet(account, ctx.body.walletId)
     const spendInfo = await buildSpendInfo(wallet, ctx.body, {
       requireAmount: !useMax,
       useMax
@@ -786,6 +787,7 @@ export const spend = route({
       })
     }
 
+    assertCanSign(account, wallet.id)
     const signedTx = await wallet.signTx(unsignedTx)
 
     let finalTx: EdgeTransaction = signedTx
@@ -962,6 +964,7 @@ export const signTx = route({
       transaction: unsigned,
       record
     } = stagedTx(ctx, ctx.body.objectId)
+    assertCanSign(getAccount(ctx), wallet.id)
     return await ctx.state.objects.hold(record, async () => {
       const transaction = await wallet.signTx(unsigned)
       return txHandleResponse(ctx, record, transaction)
@@ -1348,7 +1351,8 @@ export const signBytes = route({
   errors: ['READ_ONLY_WALLET', 'BAD_REQUEST', ...WALLET_ERRORS],
 
   async handler(ctx) {
-    const wallet = findWallet(getAccount(ctx), ctx.body.walletId)
+    const account = getAccount(ctx)
+    const wallet = findWallet(account, ctx.body.walletId)
     // `Buffer.from(.., 'base64')` scrubs anything it cannot decode and hands
     // back short or empty bytes, so a typo would produce a valid signature
     // over the wrong payload. `base64.parse` rejects instead.
@@ -1362,6 +1366,7 @@ export const signBytes = route({
         400
       )
     }
+    assertCanSign(account, wallet.id)
     const signature = await wallet.signBytes(bytes, {
       otherParams: ctx.body.otherParams
     })

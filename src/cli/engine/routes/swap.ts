@@ -45,7 +45,7 @@ import {
   asSwapQuote,
   type SwapQuote
 } from '../schemas'
-import { getAccount, requireOwnedHandle } from './helpers'
+import { assertCanSign, getAccount, requireOwnedHandle } from './helpers'
 
 function summarizeQuote(
   objectId: string,
@@ -380,6 +380,7 @@ export const approveSwapQuote = route({
     'OBJECT_SESSION_MISMATCH',
     'OBJECT_IN_USE',
     'QUOTE_EXPIRED',
+    'READ_ONLY_WALLET',
     'INSUFFICIENT_FUNDS',
     'SWAP_OUTCOME_UNKNOWN'
   ],
@@ -390,6 +391,9 @@ export const approveSwapQuote = route({
       ctx.params.objectId,
       'swap'
     )
+    // The exchange signs through the wallet object, so this comes first. The
+    // quote stays, in case the wallet gains spending:
+    assertCanSign(getAccount(ctx), record.value.request.fromWallet.id)
     const { expirationDate } = record.value
     if (expirationDate != null && expirationDate.valueOf() <= Date.now()) {
       // Released, since nothing can approve it now and `close()` frees what

@@ -5,10 +5,11 @@
  * Not validation: the `query` and `body` cleaners on each `route()` are the
  * only validation layer.
  */
-import type {
-  EdgeAccount,
-  EdgeCurrencyWallet,
-  EdgeWalletInfoFull
+import {
+  type EdgeAccount,
+  type EdgeCurrencyWallet,
+  type EdgeWalletInfoFull,
+  ReadOnlyWalletError
 } from 'edge-core-js'
 
 import {
@@ -152,6 +153,19 @@ export function findKeyInfo(
   walletId: string
 ): EdgeWalletInfoFull | undefined {
   return account.allKeys.find(info => info.id === walletId)
+}
+
+/**
+ * Refuses a wallet that this account may only view.
+ *
+ * Core refuses one too, but by the keys of the wallet object, which every
+ * logged-in account with that wallet shares. It can sign as soon as one of
+ * them can, and no session may sign with another account's keys.
+ */
+export function assertCanSign(account: EdgeAccount, walletId: string): void {
+  if (findKeyInfo(account, walletId)?.viewOnly === true) {
+    throw new ReadOnlyWalletError()
+  }
 }
 
 /** The account's keys by wallet id, for summarizing many wallets. */
