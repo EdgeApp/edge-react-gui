@@ -2,6 +2,7 @@ import * as React from 'react'
 import { type LayoutChangeEvent, View, type ViewStyle } from 'react-native'
 import Animated, {
   Easing,
+  type ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
   withTiming
@@ -21,6 +22,9 @@ interface Props {
    */
   height?: number
 
+  /** What to do under the system's Reduce Motion, which drops it by default. */
+  reduceMotion?: ReduceMotion
+
   style?: ViewStyle
 }
 
@@ -29,7 +33,7 @@ interface Props {
  * content grows or shrinks. The height it opens with does not animate.
  */
 export const AnimatedHeight: React.FC<Props> = props => {
-  const { children, height: givenHeight, style } = props
+  const { children, height: givenHeight, reduceMotion, style } = props
 
   // The height can be given but not known yet:
   const isMeasuring = !('height' in props)
@@ -53,7 +57,8 @@ export const AnimatedHeight: React.FC<Props> = props => {
     } else {
       height.value = withTiming(newHeight, {
         duration: DEFAULT_ANIMATION_DURATION_MS,
-        easing: Easing.inOut(Easing.quad)
+        easing: Easing.inOut(Easing.quad),
+        reduceMotion
       })
     }
     lastHeight.current = newHeight

@@ -1,4 +1,3 @@
-import type { EdgeCurrencyWallet, EdgeWalletShareMode } from 'edge-core-js'
 import * as React from 'react'
 import type { ListRenderItem } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
@@ -8,20 +7,19 @@ import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { ModalButtons } from '../buttons/ModalButtons'
-import { WalletShareSummaryRow } from '../rows/WalletShareSummaryRow'
+import {
+  getShareEntryKey,
+  type WalletShareEntry,
+  WalletShareSummaryRow
+} from '../rows/WalletShareSummaryRow'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { CLOSE_BUTTON_PADDING, SharePartyText } from '../text/SharePartyText'
 import { ModalTitle } from '../themed/ModalParts'
 import { EdgeModal } from './EdgeModal'
 
-export interface ReceivedWalletEntry {
-  wallet: EdgeCurrencyWallet
-  mode: EdgeWalletShareMode
-}
-
 interface Props {
   bridge: AirshipBridge<void>
-  entries: ReceivedWalletEntry[]
+  entries: WalletShareEntry[]
   /** The other party, '' when they gave no name. */
   counterpartyName: string
   /** Which side of the exchange is looking at the list. */
@@ -44,11 +42,10 @@ export const WalletShareReceivedModal: React.FC<Props> = props => {
     bridge.resolve()
   })
 
-  const renderRow: ListRenderItem<ReceivedWalletEntry> = useHandler(
+  const renderRow: ListRenderItem<WalletShareEntry> = useHandler(
     ({ item, index }) => (
       <WalletShareSummaryRow
-        wallet={item.wallet}
-        mode={item.mode}
+        entry={item}
         isLast={index === entries.length - 1}
       />
     )
@@ -80,7 +77,7 @@ export const WalletShareReceivedModal: React.FC<Props> = props => {
         data={entries}
         // Enough to fill the sheet at once, so it does not grow later:
         initialNumToRender={20}
-        keyExtractor={keyExtractor}
+        keyExtractor={getShareEntryKey}
         renderItem={renderRow}
         scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
         style={styles.list}
@@ -91,8 +88,6 @@ export const WalletShareReceivedModal: React.FC<Props> = props => {
     </EdgeModal>
   )
 }
-
-const keyExtractor = (entry: ReceivedWalletEntry): string => entry.wallet.id
 
 const getStyles = cacheStyles((theme: Theme) => ({
   list: {

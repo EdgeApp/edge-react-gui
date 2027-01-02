@@ -2899,7 +2899,44 @@ const strings = {
   wallet_share_history_shared_with: 'Shared with',
   wallet_share_history_shared_by: 'Shared by',
   wallet_share_history_empty: 'This wallet has no sharing history',
-  wallet_share_history_anonymous: 'Someone'
+  wallet_share_history_anonymous: 'Someone',
+
+  // Wallet sharing: a request for one type of wallet
+  // %1$s is the other party's nickname:
+  wallet_share_connect_title_1s: 'Connecting to %1$s',
+  wallet_share_connect_title: 'Connecting',
+  wallet_share_connect_waiting: 'Asking what to share…',
+  wallet_share_connect_no_answer: 'The other device is not answering.',
+  wallet_share_connect_retry: 'Try again',
+  // %1$s is the app's name:
+  wallet_share_connect_unsupported_1s:
+    'This version of %1$s does not support this kind of wallet.',
+
+  // Wallet sharing: storage wallets, which hold data instead of funds
+  storage_type_secrets_vault_title: 'Secrets vault',
+  // These go in the middle of a sentence:
+  storage_type_secrets_vault_one: 'secrets vault',
+  storage_type_secrets_vault_many: 'secrets vaults',
+  // A type this app has no name for, in quotes:
+  storage_type_unknown_1s: '"%1$s"',
+  // In these, %1$s is the other party's nickname, and %2$s is the type of
+  // wallet, such as "secrets vaults":
+  storage_share_select_title_2s: 'Share %2$s with %1$s',
+  // In these, %1$s is the type of wallet:
+  storage_share_select_title_1s: 'Share %1$s',
+  storage_share_create_1s: 'Create a new %1$s',
+  storage_share_create_button: 'Create',
+  storage_share_name_hint: 'Name',
+  storage_share_name_empty: 'Enter a name',
+  storage_share_name_used: 'This name is already in the list',
+  storage_share_new: 'New',
+  storage_share_new_date: 'Created when you share',
+  storage_share_full_access: 'Full access',
+  // %1$s is the other party's nickname:
+  storage_share_warning_1s:
+    '%1$s will be able to read and change everything in these.',
+  storage_share_warning:
+    'The other device will be able to read and change everything in these.'
 } as const
 
 export default strings

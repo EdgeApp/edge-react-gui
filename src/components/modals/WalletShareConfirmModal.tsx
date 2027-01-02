@@ -1,15 +1,19 @@
-import type { EdgeCurrencyWallet, EdgeWalletShareSpec } from 'edge-core-js'
 import * as React from 'react'
 import { type ListRenderItem, View } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 import { FlatList } from 'react-native-gesture-handler'
+import { sprintf } from 'sprintf-js'
 
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { ModalButtons } from '../buttons/ModalButtons'
 import { AlertCardUi4 } from '../cards/AlertCard'
-import { WalletShareSummaryRow } from '../rows/WalletShareSummaryRow'
+import {
+  getShareEntryKey,
+  type WalletShareEntry,
+  WalletShareSummaryRow
+} from '../rows/WalletShareSummaryRow'
 import { showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { CLOSE_BUTTON_PADDING, SharePartyText } from '../text/SharePartyText'
@@ -20,8 +24,8 @@ import { EdgeModal } from './EdgeModal'
 interface Props {
   /** Resolves true once `onConfirm` succeeds, or undefined on cancel. */
   bridge: AirshipBridge<true | undefined>
-  wallets: EdgeCurrencyWallet[]
-  specs: EdgeWalletShareSpec[]
+  /** Currency wallets with their modes, or storage wallets. */
+  entries: WalletShareEntry[]
   /** Who the wallets are going to, '' when they gave no name. */
   counterpartyName: string
   /**
@@ -36,16 +40,9 @@ interface Props {
  * nothing here can be mistaken for a control other than the slider.
  */
 export const WalletShareConfirmModal: React.FC<Props> = props => {
-  const { bridge, wallets, specs, counterpartyName, onConfirm } = props
+  const { bridge, entries, counterpartyName, onConfirm } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-
-  const modeById = React.useMemo(() => {
-    const map = new Map<string, EdgeWalletShareSpec['mode']>()
-    for (const spec of specs) map.set(spec.walletId, spec.mode)
-    return map
-  }, [specs])
-  const grantsSpend = specs.some(spec => spec.mode === 'spend')
 
   const [isSharing, setIsSharing] = React.useState(false)
   const handleCancel = useHandler(() => {
@@ -73,12 +70,11 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
     }
   })
 
-  const renderRow: ListRenderItem<EdgeCurrencyWallet> = useHandler(
+  const renderRow: ListRenderItem<WalletShareEntry> = useHandler(
     ({ item, index }) => (
       <WalletShareSummaryRow
-        wallet={item}
-        mode={modeById.get(item.id) ?? 'viewOnly'}
-        isLast={index === wallets.length - 1}
+        entry={item}
+        isLast={index === entries.length - 1}
       />
     )
   )
@@ -98,10 +94,10 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
       onCancel={handleCancel}
     >
       <FlatList
-        data={wallets}
+        data={entries}
         // Enough to fill the sheet at once, so it does not grow later:
         initialNumToRender={20}
-        keyExtractor={keyExtractor}
+        keyExtractor={getShareEntryKey}
         renderItem={renderRow}
         scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
         style={styles.list}
@@ -110,11 +106,7 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
         <AlertCardUi4
           type="warning"
           title={lstrings.wallet_share_confirm_warning_title}
-          body={
-            grantsSpend
-              ? lstrings.wallet_share_confirm_warning_body
-              : lstrings.wallet_share_confirm_warning_body_view_only
-          }
+          body={getWarning(entries, counterpartyName)}
         />
         <SafeSlider
           disabled={false}
@@ -134,7 +126,19 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
   )
 }
 
-const keyExtractor = (wallet: EdgeCurrencyWallet): string => wallet.id
+function getWarning(
+  entries: WalletShareEntry[],
+  counterpartyName: string
+): string {
+  if (entries.some(entry => 'storageWallet' in entry)) {
+    return counterpartyName === ''
+      ? lstrings.storage_share_warning
+      : sprintf(lstrings.storage_share_warning_1s, counterpartyName)
+  }
+  return entries.some(entry => 'mode' in entry && entry.mode === 'spend')
+    ? lstrings.wallet_share_confirm_warning_body
+    : lstrings.wallet_share_confirm_warning_body_view_only
+}
 
 const getStyles = cacheStyles((theme: Theme) => ({
   list: {

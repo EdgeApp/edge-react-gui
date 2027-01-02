@@ -124,6 +124,7 @@ interface Props {
   children?: ViewProps['children']
   style?: ViewProps['style']
   accessible?: ViewProps['accessible']
+  onLayout?: ViewProps['onLayout']
 }
 
 const builderMap: Record<AnimType, AnimBuilder> = {

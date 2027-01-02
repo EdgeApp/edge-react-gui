@@ -45,6 +45,7 @@ import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
 import type { ThemeMode } from '../../types/types'
 import { secondsToDisplay } from '../../util/displayTime'
 import { getMigrateWalletItemList } from '../../util/getMigrateWalletItemList'
+import { getRestorableWallets } from '../../util/restorableWallets'
 import { getDisplayUsername, removeIsoPrefix } from '../../util/utils'
 import { ButtonsView } from '../buttons/ButtonsView'
 import { EdgeCard } from '../cards/EdgeCard'
@@ -120,8 +121,7 @@ export const SettingsScene: React.FC<Props> = props => {
   const username = useWatch(account, 'username')
   const allKeys = useWatch(account, 'allKeys')
   const hasRestoreWallets =
-    allKeys != null &&
-    allKeys.filter(key => key.archived || key.deleted).length > 0
+    allKeys != null && getRestorableWallets(allKeys).length > 0
 
   const currencyWallets = useWatch(account, 'currencyWallets')
   const hasMigrateWallets = React.useMemo(

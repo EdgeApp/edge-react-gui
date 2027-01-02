@@ -2,10 +2,22 @@ import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { act, fireEvent, render } from '@testing-library/react-native'
 import * as React from 'react'
 import { StyleSheet, Text, View } from 'react-native'
+import * as Reanimated from 'react-native-reanimated'
 
 import * as DeviceSettingsActions from '../../actions/DeviceSettingsActions'
 import { AnimatedHeight } from '../../components/common/AnimatedHeight'
 import { asDeviceSettings } from '../../types/types'
+
+jest.mock('react-native-reanimated', () => {
+  const actual = jest.requireActual<typeof Reanimated>(
+    'react-native-reanimated'
+  )
+  return {
+    __esModule: true,
+    ...actual,
+    withTiming: jest.fn(actual.withTiming)
+  }
+})
 
 type Rendered = ReturnType<typeof render>
 
@@ -102,6 +114,25 @@ describe('AnimatedHeight', () => {
     wait(300)
     expect(getHeight(rendered)).toBe(200)
     rendered.unmount()
+  })
+
+  it('passes on what to do under Reduce Motion', () => {
+    const withTiming = jest.mocked(Reanimated.withTiming)
+    for (const reduceMotion of [undefined, Reanimated.ReduceMotion.Never]) {
+      withTiming.mockClear()
+      const rendered = render(
+        <AnimatedHeight reduceMotion={reduceMotion}>
+          <Text>Content</Text>
+        </AnimatedHeight>
+      )
+      layOut(rendered, 100)
+      layOut(rendered, 200)
+      expect(withTiming).toHaveBeenCalledWith(
+        200,
+        expect.objectContaining({ duration: 300, reduceMotion })
+      )
+      rendered.unmount()
+    }
   })
 
   it('changes at once when animations are off', () => {
