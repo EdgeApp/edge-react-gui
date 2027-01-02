@@ -2838,12 +2838,11 @@ const strings = {
   send_view_only_warning:
     'This wallet was shared as view only, so it cannot send funds.',
   wallet_share_button_hint: 'Share Wallets',
-  wallet_share_chooser_title: 'Share wallets as',
-  wallet_share_chooser_share_title: 'Share your wallets',
-  wallet_share_chooser_share_subtitle: 'Share your wallets with another device',
-  wallet_share_chooser_receive_title: 'Receive shared wallets',
-  wallet_share_chooser_receive_subtitle:
-    'Receive shared wallets from another device',
+  wallet_share_as_title: 'Share wallets as',
+  wallet_share_send_title: 'Share your wallets',
+  wallet_share_send_subtitle: 'Share your wallets with another device',
+  wallet_share_get_title: 'Receive shared wallets',
+  wallet_share_get_subtitle: 'Receive shared wallets from another device',
   wallet_share_scan_title: 'Scan QR code of recipient account',
   wallet_share_scan_text_title: 'Enter share link',
   wallet_share_scan_text_hint: 'Share link',
@@ -2876,6 +2875,11 @@ const strings = {
   wallet_share_received_title:
     'You have received access to the following wallets',
   wallet_share_shared_title: 'You have shared access to the following wallets',
+  // The names of currencies follow this title:
+  wallet_share_not_opened_title: 'These wallets could not be opened',
+  wallet_share_error_closed: 'This request is no longer open',
+  wallet_share_error_not_found: 'This share link has expired',
+  wallet_share_error_too_large: 'Too many wallets to share at once',
   wallet_share_accept_title: 'Accept shared wallets',
   wallet_share_accept_body:
     'Another account is offering to share wallets with you. The wallets will be added to this account.',
@@ -2884,22 +2888,24 @@ const strings = {
   // Wallet sharing: nickname
   wallet_share_nickname_title: 'Choose a nickname to use when sharing wallets',
   wallet_share_nickname_hint: 'Nickname',
-  // %1$s is the other party's nickname:
+  // %1$s is this user's own nickname:
+  wallet_share_receive_title_1s: 'Receive wallets as %1$s',
+  // %1$s is the other party's nickname, here and in the texts below:
   wallet_share_select_title_1s: 'Select wallets to share with %1$s',
   wallet_share_confirm_title_1s: 'Confirm wallet sharing with %1$s',
-  wallet_share_receive_title_1s: 'Receive wallets as %1$s',
   wallet_share_received_title_1s:
     'You have received access to the following wallets from %1$s',
   wallet_share_shared_title_1s:
     'You have shared access to the following wallets with %1$s',
 
   // Wallet sharing: history
-  wallet_share_pill: 'Shared',
+  wallet_share_status_shared: 'Shared',
   wallet_share_history_title: 'Wallet sharing history',
-  wallet_share_history_shared_with: 'Shared with',
-  wallet_share_history_shared_by: 'Shared by',
-  wallet_share_history_empty: 'This wallet has no sharing history',
-  wallet_share_history_anonymous: 'Someone'
+  // %1$s is the other party's nickname:
+  wallet_share_history_shared_with_1s: 'Shared with %1$s',
+  wallet_share_history_shared_by_1s: 'Shared by %1$s',
+  // Takes the place of the nickname of a party that gave none:
+  wallet_share_unnamed_party: 'Someone'
 } as const
 
 export default strings
