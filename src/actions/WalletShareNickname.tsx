@@ -3,9 +3,10 @@ import * as React from 'react'
 import { Keyboard } from 'react-native'
 
 import { TextInputModal } from '../components/modals/TextInputModal'
-import { Airship } from '../components/services/AirshipInstance'
 import { lstrings } from '../locales/strings'
+import type { Dispatch } from '../types/reduxTypes'
 import { getLocalAccountSettings, writeNickname } from './LocalSettingsActions'
+import { isLoggedIn, showShareSheet } from './WalletShareSheets'
 
 /** Longer than any keyboard takes to close. */
 const KEYBOARD_HIDE_MS = 1000
@@ -53,16 +54,17 @@ export async function releaseFocus(): Promise<void> {
 
 /**
  * Asks for a nickname and saves it. Resolves to the saved name, or undefined
- * if the user backed out.
+ * if the user backed out or logged out.
  *
  * Blank input is not saved, so dismissing the keyboard on an empty field
  * leaves any previous name alone rather than clearing it.
  */
 export async function editWalletShareNickname(
   account: EdgeAccount,
+  dispatch: Dispatch,
   initialValue: string
 ): Promise<string | undefined> {
-  const entered = await Airship.show<string | undefined>(bridge => (
+  const entered = await showShareSheet<string>(account, dispatch, bridge => (
     <TextInputModal
       bridge={bridge}
       title={lstrings.wallet_share_nickname_title}
@@ -80,18 +82,27 @@ export async function editWalletShareNickname(
 
   const nickname = entered.trim()
   if (nickname === '') return undefined
-  await writeNickname(account, nickname)
-  return nickname
+  // A logout empties the settings in memory, and this would fill them again:
+  if (!isLoggedIn(account, dispatch)) return undefined
+  try {
+    await writeNickname(account, nickname)
+  } catch (error: unknown) {
+    if (isLoggedIn(account, dispatch)) throw error
+  }
+  return isLoggedIn(account, dispatch) ? nickname : undefined
 }
 
 /**
  * The nickname, asking for one first if this device has none.
- * Undefined means the user declined, which abandons whatever needed it.
+ * Undefined means the user declined or logged out, which abandons whatever
+ * needed it.
  */
 export async function ensureWalletShareNickname(
-  account: EdgeAccount
+  account: EdgeAccount,
+  dispatch: Dispatch
 ): Promise<string | undefined> {
   const nickname = await getWalletShareNickname(account)
+  if (!isLoggedIn(account, dispatch)) return undefined
   if (nickname !== '') return nickname
-  return await editWalletShareNickname(account, '')
+  return await editWalletShareNickname(account, dispatch, '')
 }
