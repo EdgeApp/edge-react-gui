@@ -1,6 +1,8 @@
 import { asEither, asObject, asString } from 'cleaners'
+import { asMaybeWalletShareError, type WalletShareError } from 'edge-core-js'
 
 import { CONFIG } from '../config'
+import { lstrings } from '../locales/strings'
 import {
   PaymentProtoError,
   translatePaymentProtoError
@@ -64,5 +66,21 @@ export function translateError(error: unknown): string {
   }
   if (error instanceof RampLoginError) return translateRampLoginError(error)
 
+  // Core error types:
+  const walletShareError = asMaybeWalletShareError(error)
+  if (walletShareError != null)
+    return translateWalletShareError(walletShareError)
+
   return asErrorMessage(error)
+}
+
+function translateWalletShareError(error: WalletShareError): string {
+  switch (error.reason) {
+    case 'closed':
+      return lstrings.wallet_share_error_closed
+    case 'notFound':
+      return lstrings.wallet_share_error_not_found
+    case 'tooLarge':
+      return lstrings.wallet_share_error_too_large
+  }
 }

@@ -9,9 +9,13 @@ import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { EdgeText } from '../themed/EdgeText'
 import { WalletShareTokenRows } from './WalletShareTokenRows'
 
-interface Props {
+/** One wallet in a share, and what the recipient may do with it. */
+export interface WalletShareEntry {
   wallet: EdgeCurrencyWallet
   mode: EdgeWalletShareMode
+}
+
+interface Props extends WalletShareEntry {
   /** Suppress the divider under the last row. */
   isLast?: boolean
 }
@@ -19,8 +23,8 @@ interface Props {
 /**
  * A flat, non-interactive wallet row with its share mode on the right, and
  * the wallet's tokens indented beneath it. "Spend" is called out in the
- * warning color because it is the irreversible grant; "View only" stays
- * quiet.
+ * warning color because it lets the recipient move the funds; "View only"
+ * stays quiet.
  */
 const WalletShareSummaryRowComponent: React.FC<Props> = props => {
   const { wallet, mode, isLast = false } = props

@@ -1,16 +1,18 @@
-import type { EdgeCurrencyWallet, EdgeWalletShareSpec } from 'edge-core-js'
+import type { EdgeCurrencyWallet } from 'edge-core-js'
 import * as React from 'react'
 import { type ListRenderItem, Switch, View } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 import { FlatList } from 'react-native-gesture-handler'
 import { sprintf } from 'sprintf-js'
 
+import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useHandler } from '../../hooks/useHandler'
 import { useWalletName } from '../../hooks/useWalletName'
 import { lstrings } from '../../locales/strings'
 import { ModalButtons } from '../buttons/ModalButtons'
 import { EdgeCard } from '../cards/EdgeCard'
 import { CryptoIcon } from '../icons/CryptoIcon'
+import type { WalletShareEntry } from '../rows/WalletShareSummaryRow'
 import { WalletShareTokenRows } from '../rows/WalletShareTokenRows'
 import { Airship, showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
@@ -19,8 +21,8 @@ import { ButtonsModal } from './ButtonsModal'
 import { EdgeModal } from './EdgeModal'
 
 interface Props {
-  /** Resolves to one spec per wallet, in the given order, or undefined. */
-  bridge: AirshipBridge<EdgeWalletShareSpec[] | undefined>
+  /** Resolves to one entry per wallet, in the given order, or undefined. */
+  bridge: AirshipBridge<WalletShareEntry[] | undefined>
   wallets: EdgeCurrencyWallet[]
 }
 
@@ -41,8 +43,9 @@ function pinFor(wallet: EdgeCurrencyWallet): Pin {
 }
 
 /**
- * Per-wallet spend toggle. Everything starts off (view-only), because spend
- * access is the irreversible grant and should be a deliberate flip.
+ * Per-wallet spend toggle. Spending starts off, except where the currency
+ * cannot be shared without it, because it lets the recipient move the funds
+ * and should be a deliberate flip.
  */
 export const WalletShareModeModal: React.FC<Props> = props => {
   const { bridge, wallets } = props
@@ -69,7 +72,7 @@ export const WalletShareModeModal: React.FC<Props> = props => {
   const handleNext = useHandler(() => {
     bridge.resolve(
       wallets.map(wallet => ({
-        walletId: wallet.id,
+        wallet,
         mode: spendIds.has(wallet.id) ? 'spend' : 'viewOnly'
       }))
     )
@@ -95,8 +98,11 @@ export const WalletShareModeModal: React.FC<Props> = props => {
       <FlatList
         data={wallets}
         extraData={spendIds}
+        // Enough to fill the sheet at once, so it does not grow later:
+        initialNumToRender={20}
         keyExtractor={keyExtractor}
         renderItem={renderRow}
+        scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
       />
       <ModalButtons
         primary={{

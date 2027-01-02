@@ -1,4 +1,3 @@
-import type { EdgeCurrencyWallet, EdgeWalletShareMode } from 'edge-core-js'
 import * as React from 'react'
 import type { ListRenderItem } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
@@ -8,20 +7,21 @@ import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { ModalButtons } from '../buttons/ModalButtons'
-import { WalletShareSummaryRow } from '../rows/WalletShareSummaryRow'
+import { AlertCardUi4 } from '../cards/AlertCard'
+import {
+  type WalletShareEntry,
+  WalletShareSummaryRow
+} from '../rows/WalletShareSummaryRow'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { CLOSE_BUTTON_PADDING, SharePartyText } from '../text/SharePartyText'
 import { ModalTitle } from '../themed/ModalParts'
 import { EdgeModal } from './EdgeModal'
 
-export interface ReceivedWalletEntry {
-  wallet: EdgeCurrencyWallet
-  mode: EdgeWalletShareMode
-}
-
 interface Props {
   bridge: AirshipBridge<void>
-  entries: ReceivedWalletEntry[]
+  entries: WalletShareEntry[]
+  /** The currencies of wallets that arrived, but could not be opened. */
+  unopenedNames?: string[]
   /** The other party, '' when they gave no name. */
   counterpartyName: string
   /** Which side of the exchange is looking at the list. */
@@ -35,7 +35,13 @@ interface Props {
  * as "empty" rather than "loading".
  */
 export const WalletShareReceivedModal: React.FC<Props> = props => {
-  const { bridge, entries, counterpartyName, variant = 'received' } = props
+  const {
+    bridge,
+    entries,
+    unopenedNames = [],
+    counterpartyName,
+    variant = 'received'
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const shared = variant === 'shared'
@@ -44,7 +50,7 @@ export const WalletShareReceivedModal: React.FC<Props> = props => {
     bridge.resolve()
   })
 
-  const renderRow: ListRenderItem<ReceivedWalletEntry> = useHandler(
+  const renderRow: ListRenderItem<WalletShareEntry> = useHandler(
     ({ item, index }) => (
       <WalletShareSummaryRow
         wallet={item.wallet}
@@ -85,6 +91,13 @@ export const WalletShareReceivedModal: React.FC<Props> = props => {
         scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
         style={styles.list}
       />
+      {unopenedNames.length === 0 ? null : (
+        <AlertCardUi4
+          type="warning"
+          title={lstrings.wallet_share_not_opened_title}
+          body={unopenedNames.join(', ')}
+        />
+      )}
       <ModalButtons
         primary={{ label: lstrings.string_ok, onPress: handleClose }}
       />
@@ -92,7 +105,7 @@ export const WalletShareReceivedModal: React.FC<Props> = props => {
   )
 }
 
-const keyExtractor = (entry: ReceivedWalletEntry): string => entry.wallet.id
+const keyExtractor = (entry: WalletShareEntry): string => entry.wallet.id
 
 const getStyles = cacheStyles((theme: Theme) => ({
   list: {
