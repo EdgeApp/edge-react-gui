@@ -6,12 +6,14 @@ import type {
   EdgeTransaction
 } from 'edge-core-js'
 
+import { toErrorBody } from '../../cli/engine/errors'
 import { ObjectHandleStore } from '../../cli/engine/objectHandles'
 import {
   accelerate,
   broadcastTx,
   makeSpend,
   saveTx,
+  signBytes,
   signTx,
   spend
 } from '../../cli/engine/routes/spend'
@@ -43,6 +45,7 @@ interface Calls {
   broadcastTx: EdgeTransaction[]
   saveTx: EdgeTransaction[]
   accelerate: EdgeTransaction[]
+  signBytes: number
 }
 
 function makeWallet(
@@ -61,7 +64,8 @@ function makeWallet(
     signTx: [],
     broadcastTx: [],
     saveTx: [],
-    accelerate: []
+    accelerate: [],
+    signBytes: 0
   }
   const wallet = {
     id: opts.id ?? 'wallet-1',
@@ -125,6 +129,10 @@ function makeWallet(
     async saveTxMetadata() {
       if (opts.saveMetadataFails === true) throw new Error('repo is locked')
     },
+    async signBytes() {
+      ++calls.signBytes
+      return 'signature'
+    },
     async accelerate(tx: EdgeTransaction) {
       calls.accelerate.push(tx)
       if (opts.accelerateAnswers === undefined) {
@@ -154,10 +162,19 @@ function makeCtx(opts: {
   wallets: EdgeCurrencyWallet[]
   body?: Record<string, unknown>
   warnings?: Warning[]
+  /** The wallets that the account holds without private keys. */
+  viewOnlyIds?: string[]
 }): any {
   const currencyWallets: Record<string, EdgeCurrencyWallet> = {}
   for (const wallet of opts.wallets) currencyWallets[wallet.id] = wallet
-  const account = { currencyWallets } as unknown as EdgeAccount
+  const { viewOnlyIds = [] } = opts
+  const account = {
+    allKeys: opts.wallets.map(({ id }) => ({
+      id,
+      viewOnly: viewOnlyIds.includes(id)
+    })),
+    currencyWallets
+  } as unknown as EdgeAccount
   return {
     params: { sessionId: 'session-1', objectId: '' },
     body: opts.body ?? {},
@@ -506,6 +523,45 @@ describe('spend', () => {
     const error = await thrown(async () => await spend.handler(ctx))
     expect(error.code).toBe('BAD_REQUEST')
     expect(error.message).toMatch(/A destination is required/)
+  })
+})
+
+describe('a wallet this account may only view', () => {
+  // The wallet object can sign, since another session's account can:
+  it('signs nothing, and still builds a transaction', async () => {
+    const { wallet, calls } = makeWallet()
+    const objects = new ObjectHandleStore()
+    const run = (body: Record<string, unknown>, viewOnlyIds: string[]): any =>
+      makeCtx({ objects, wallets: [wallet], body, viewOnlyIds })
+    const viewOnly = ['wallet-1']
+
+    const expectRefusal = async (
+      call: () => Promise<unknown>
+    ): Promise<void> => {
+      const error = await call().catch((error: unknown) => error)
+      expect(toErrorBody(error).body.error.code).toBe('READ_ONLY_WALLET')
+    }
+
+    await expectRefusal(async () => await spend.handler(run(body(), viewOnly)))
+    await spend.handler(run(body({ dryRun: true }), viewOnly))
+
+    const { objectId }: any = await makeSpend.handler(run(body(), viewOnly))
+    await expectRefusal(
+      async () => await signTx.handler(run({ objectId }, viewOnly))
+    )
+    await expectRefusal(
+      async () =>
+        await signBytes.handler(run({ walletId: 'wallet-1' }, viewOnly))
+    )
+    expect(calls.signTx).toEqual([])
+    expect(calls.signBytes).toBe(0)
+    expect(calls.broadcastTx).toEqual([])
+
+    // The account that can sign still does, with the same wallet object:
+    await signBytes.handler(run({ walletId: 'wallet-1' }, []))
+    await signTx.handler(run({ objectId }, []))
+    expect(calls.signBytes).toBe(1)
+    expect(calls.signTx.length).toBe(1)
   })
 })
 

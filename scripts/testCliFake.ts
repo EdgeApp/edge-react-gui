@@ -1642,6 +1642,16 @@ function main(): void {
         sharedWallet.canSign
       )}`
     )
+    // Both accounts are in this one engine, where they have one wallet object,
+    // and it can sign with the sharer's keys:
+    refuses(
+      'sign-bytes with a view-only wallet',
+      'READ_ONLY_WALLET',
+      asB,
+      'sign-bytes',
+      `--wallet-id=${walletId}`,
+      '--bytes=aGVsbG8='
+    )
     const sharedFrom = sharedWallet.sharingState?.sharedFrom ?? []
     check(
       'recipient recorded who shared it',

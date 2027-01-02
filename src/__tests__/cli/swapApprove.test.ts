@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals'
 import type { EdgeAccount, EdgeSwapQuote } from 'edge-core-js'
 import { InsufficientFundsError, ReadOnlyWalletError } from 'edge-core-js'
 
+import { toErrorBody } from '../../cli/engine/errors'
 import { ObjectHandleStore } from '../../cli/engine/objectHandles'
 import { approveSwapQuote, closeSwapQuote } from '../../cli/engine/routes/swap'
 
@@ -22,7 +23,10 @@ interface Quote {
   expirationDate?: Date
 }
 
-function makeCtx(quote: Quote): {
+function makeCtx(
+  quote: Quote,
+  keys: Array<{ id: string; viewOnly: boolean }> = []
+): {
   ctx: any
   objects: ObjectHandleStore
   objectId: string
@@ -30,7 +34,7 @@ function makeCtx(quote: Quote): {
 } {
   const closed: string[] = []
   const objects = new ObjectHandleStore()
-  const account = {} as unknown as EdgeAccount
+  const account = { allKeys: keys } as unknown as EdgeAccount
   const handle = objects.create<EdgeSwapQuote>({
     kind: 'swap',
     prefix: 'swap_',
@@ -150,6 +154,27 @@ describe('approve-swap-quote', () => {
     await expect(approveSwapQuote.handler(ctx)).rejects.toMatchObject({
       name: 'InsufficientFundsError'
     })
+  })
+
+  it('sends nothing from a wallet this account may only view', async () => {
+    // The wallet object can sign, since another session's account can:
+    let approvals = 0
+    const { ctx, objectId, objects } = makeCtx(
+      {
+        approve: async () => {
+          ++approvals
+          return {}
+        },
+        close: async () => {}
+      },
+      [{ id: 'wallet-1', viewOnly: true }]
+    )
+    const approve = async (): Promise<unknown> =>
+      await approveSwapQuote.handler(ctx)
+    const error = await approve().catch((error: unknown) => error)
+    expect(toErrorBody(error).body.error.code).toBe('READ_ONLY_WALLET')
+    expect(approvals).toBe(0)
+    expect(objects.get(objectId, 'swap')).toBeDefined()
   })
 
   it('releases the handle on failure too', async () => {
