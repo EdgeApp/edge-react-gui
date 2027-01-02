@@ -168,6 +168,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
     toWalletId == null ? undefined : currencyWallets[toWalletId]
   const fromWallet: EdgeCurrencyWallet | undefined =
     fromWalletId == null ? undefined : currencyWallets[fromWalletId]
+  const isFromViewOnly = fromWallet != null && !fromWallet.canSign
   const fromDisplayDenom = useSelector(state =>
     fromWallet == null
       ? undefined
@@ -226,12 +227,16 @@ export const SwapCreateScene: React.FC<Props> = props => {
     toWallet == null ? lstrings.select_recv_wallet : toWalletName
   // Determines if a coin can have Exchange Max option
   const hasMaxSpend =
-    fromWallet != null && fromWalletSpecialCurrencyInfo.noMaxSpend !== true
+    fromWallet != null &&
+    !isFromViewOnly &&
+    fromWalletSpecialCurrencyInfo.noMaxSpend !== true
 
   const isNextHidden =
     // Don't show next button if the wallets haven't been selected:
     fromWallet == null ||
     toWallet == null ||
+    // Don't show next button if the source wallet cannot send:
+    isFromViewOnly ||
     // Don't show next button if the amount is zero:
     zeroString(inputNativeAmount) ||
     // Don't show next button if the amount exceeds the balance:
@@ -246,6 +251,17 @@ export const SwapCreateScene: React.FC<Props> = props => {
       dispatch(checkEnabledExchanges())
     })
   }, [dispatch, navigation])
+
+  // A view-only source wallet can send once its owner shares it again with
+  // spending:
+  const [, rerender] = useState([])
+  React.useEffect(
+    () =>
+      fromWallet?.watch('canSign', () => {
+        rerender([])
+      }),
+    [fromWallet]
+  )
 
   // This tab stays mounted, so a caller can navigate here with `stealth` long
   // after the first render. The param is consumed rather than kept: the other
@@ -532,6 +548,11 @@ export const SwapCreateScene: React.FC<Props> = props => {
   //
 
   const handleFlipWalletPress = useHandler(() => {
+    if (toWallet != null && !toWallet.canSign) {
+      showToast(lstrings.send_view_only_warning)
+      return
+    }
+
     // Flip params:
     navigation.setParams({
       fromWalletId: toWalletId,
@@ -639,7 +660,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
       toWallet
     }
 
-    if (checkAmountExceedsBalance()) return
+    if (isFromViewOnly || checkAmountExceedsBalance()) return
 
     getQuote(request)
   })
@@ -711,6 +732,17 @@ export const SwapCreateScene: React.FC<Props> = props => {
   const renderAlert = (): React.ReactElement | null => {
     const { minimumPopupModals } = fromWalletSpecialCurrencyInfo
     const primaryNativeBalance = fromWalletBalanceMap.get(fromTokenId) ?? '0'
+
+    // Nothing else the user changes makes this wallet able to send:
+    if (isFromViewOnly) {
+      return (
+        <AlertCardUi4
+          title={lstrings.wallet_share_mode_view_only}
+          body={lstrings.send_view_only_warning}
+          type="warning"
+        />
+      )
+    }
 
     if (
       minimumPopupModals != null &&

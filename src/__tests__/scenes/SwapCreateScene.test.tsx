@@ -31,6 +31,7 @@ import { SwapCreateScene } from '../../components/scenes/SwapCreateScene'
 import type { SwapProcessingParams } from '../../components/scenes/SwapProcessingScene'
 import { Airship, showToast } from '../../components/services/AirshipInstance'
 import { SwapInput } from '../../components/themed/SwapInput'
+import { ButtonBox } from '../../components/themed/ThemedButtons'
 import { lstrings } from '../../locales/strings'
 import type { EdgeAsset } from '../../types/types'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
@@ -565,6 +566,8 @@ describe('SwapCreateScene Stealth Swap bans', () => {
     pluginId: 'litecoin',
     walletType: 'wallet:litecoin'
   })
+  const viewOnlyWatchers = new Set<() => void>()
+  let canLtcSign = false
   const makeWallet = (
     id: string,
     currencyConfig: typeof btcConfig
@@ -573,7 +576,9 @@ describe('SwapCreateScene Stealth Swap bans', () => {
       balanceMap: new Map([[null, '100000000']]),
       balances: { [currencyConfig.currencyInfo.currencyCode]: '100000000' },
       // The Litecoin wallet is view-only:
-      canSign: id !== 'ltc',
+      get canSign() {
+        return id !== 'ltc' || canLtcSign
+      },
       currencyConfig,
       currencyInfo: currencyConfig.currencyInfo,
       enabledTokenIds: [],
@@ -581,7 +586,10 @@ describe('SwapCreateScene Stealth Swap bans', () => {
       id,
       name: id,
       type: currencyConfig.currencyInfo.walletType,
-      watch: () => () => {}
+      watch: (name: string, callback: () => void) => {
+        if (id === 'ltc' && name === 'canSign') viewOnlyWatchers.add(callback)
+        return () => viewOnlyWatchers.delete(callback)
+      }
     } as unknown as EdgeCurrencyWallet)
 
   interface PickerLimits {
@@ -595,6 +603,12 @@ describe('SwapCreateScene Stealth Swap bans', () => {
     pickPair: (fromWalletId: string, toWalletId: string) => void
     /** What a wallet picker may list. */
     pickerLimits: (side: 'from' | 'to') => Promise<PickerLimits>
+    pressFlip: () => void
+    /** The owner of the view-only wallet shares it again with spending. */
+    shareSpending: () => void
+    enterAmount: () => void
+    pressNext: () => void
+    shows: (text: string) => boolean
     pressMax: () => void
     reasonShown: (currencyCode: string) => boolean
     stealthArmed: () => boolean
@@ -608,11 +622,13 @@ describe('SwapCreateScene Stealth Swap bans', () => {
       source: Array<{ pluginId: string }>
       destination: Array<{ pluginId: string }>
     }
+    fromWalletId?: string
     stealthSwapEnabled?: boolean
     toWalletId?: string
   }): RenderedSwap => {
     const {
       houdiniBans = { source: [], destination: [] },
+      fromWalletId = 'btc',
       stealthSwapEnabled = false,
       toWalletId = 'eth'
     } = opts
@@ -658,7 +674,7 @@ describe('SwapCreateScene Stealth Swap bans', () => {
       </FakeProviders>
     )
     const navigate = jest.spyOn(fakeNavigation, 'navigate')
-    const rendered = render(sceneElement('btc', toWalletId))
+    const rendered = render(sceneElement(fromWalletId, toWalletId))
     const toggleProps = (): { disabled?: boolean } =>
       rendered.UNSAFE_getByProps({ label: lstrings.stealth_swap_toggle }).props
     return {
@@ -693,6 +709,36 @@ describe('SwapCreateScene Stealth Swap bans', () => {
         show.mockRestore()
         return limits
       },
+      pressFlip: () => {
+        act(() => {
+          // The others flip the currencies inside each input:
+          const [, flip] = rendered.UNSAFE_getAllByType(ButtonBox)
+          flip.props.onPress()
+        })
+      },
+      shareSpending: () => {
+        act(() => {
+          canLtcSign = true
+          for (const callback of viewOnlyWatchers) callback()
+        })
+      },
+      enterAmount: () => {
+        act(() => {
+          rendered.UNSAFE_getAllByType(SwapInput)[0].props.onAmountChanged({
+            exchangeAmount: '0.1',
+            fiatAmount: '100',
+            nativeAmount: '10000000',
+            fieldChanged: 'crypto'
+          })
+        })
+      },
+      pressNext: () => {
+        // The button on the keyboard, which is there without the other one:
+        act(() => {
+          rendered.UNSAFE_getAllByType(SwapInput)[0].props.onNext()
+        })
+      },
+      shows: text => rendered.queryByText(text) != null,
       pressMax: () => {
         fireEvent.press(rendered.getByText(lstrings.string_max_cap))
       },
@@ -716,6 +762,7 @@ describe('SwapCreateScene Stealth Swap bans', () => {
   beforeEach(() => {
     jest.mocked(showToast).mockClear()
     mockSetStealthSwapEnabled.mockReset()
+    canLtcSign = false
   })
 
   it('quotes a Houdini-banned source when Stealth Swap is off', () => {
@@ -805,6 +852,45 @@ describe('SwapCreateScene Stealth Swap bans', () => {
     const scene = renderScene({})
     expect((await scene.pickerLimits('from')).excludeWalletIds).toEqual(['ltc'])
     expect((await scene.pickerLimits('to')).excludeWalletIds).toBeUndefined()
+    scene.unmount()
+  })
+
+  it('does not flip a view-only wallet into the source', () => {
+    const setParams = jest.spyOn(fakeNavigation, 'setParams')
+    const scene = renderScene({ toWalletId: 'ltc' })
+    scene.pressFlip()
+    expect(showToast).toHaveBeenCalledWith(lstrings.send_view_only_warning)
+    expect(setParams).not.toHaveBeenCalled()
+
+    scene.pickPair('ltc', 'btc')
+    scene.pressFlip()
+    expect(showToast).toHaveBeenCalledTimes(1)
+    expect(setParams).toHaveBeenCalledWith(
+      expect.objectContaining({ fromWalletId: 'btc', toWalletId: 'ltc' })
+    )
+    scene.unmount()
+    setParams.mockRestore()
+  })
+
+  it('does not swap from a view-only wallet it was opened with', () => {
+    const scene = renderScene({ fromWalletId: 'ltc', toWalletId: 'btc' })
+    scene.enterAmount()
+    expect(scene.shows(lstrings.send_view_only_warning)).toBe(true)
+    expect(scene.shows(lstrings.string_max_cap)).toBe(false)
+    expect(scene.shows(lstrings.string_next_capitalized)).toBe(false)
+    scene.pressNext()
+    expect(scene.navigate).not.toHaveBeenCalled()
+
+    // The owner shares it again, now with spending:
+    scene.shareSpending()
+    expect(scene.shows(lstrings.send_view_only_warning)).toBe(false)
+    expect(scene.shows(lstrings.string_max_cap)).toBe(true)
+    expect(scene.shows(lstrings.string_next_capitalized)).toBe(true)
+    scene.pressNext()
+    expect(scene.navigate).toHaveBeenCalledWith(
+      'swapProcessing',
+      expect.anything()
+    )
     scene.unmount()
   })
 

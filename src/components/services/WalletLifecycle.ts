@@ -21,7 +21,7 @@ type Props = StateProps
 interface WalletBoot {
   close: () => void
   complete: boolean
-  walletId: string
+  wallet: EdgeCurrencyWallet
 }
 
 const BOOT_LIMIT = Platform.OS === 'ios' ? 8 : 3
@@ -101,13 +101,13 @@ export class WalletLifecycleComponent extends React.Component<Props> {
     // The next steps only apply if we are active:
     if (paused || userPausedWalletsSet == null) return
 
-    // Check for boots that have completed, and for deleted wallets:
+    // Check for boots that have completed, and for deleted or
+    // replaced wallets:
     this.booting = this.booting.filter(boot => {
-      const { complete, walletId } = boot
+      const { complete, wallet } = boot
       if (complete) return false
 
-      const wallet = currencyWallets[walletId]
-      if (wallet == null) {
+      if (currencyWallets[wallet.id] !== wallet) {
         boot.close()
         return false
       }
@@ -126,7 +126,9 @@ export class WalletLifecycleComponent extends React.Component<Props> {
       if (token != null || tokenId != null) continue
       if (isKeysOnlyPlugin(wallet.currencyInfo.pluginId)) continue
       if (!wallet.paused) continue
-      if (this.booting.find(boot => boot.walletId === wallet.id) != null)
+      // The list can be a moment behind the account:
+      if (currencyWallets[wallet.id] !== wallet) continue
+      if (this.booting.find(boot => boot.wallet.id === wallet.id) != null)
         continue
       if (userPausedWalletsSet.has(wallet.id)) continue
 
@@ -172,7 +174,7 @@ function bootWallet(
       out.complete = true
     },
     complete: false,
-    walletId: wallet.id
+    wallet
   }
 
   // Start the wallet, then wait for it to sync or time out:
@@ -200,7 +202,8 @@ function bootWallet(
       }, 5000)
     })
     .catch((error: unknown) => {
-      showError(error)
+      // A wallet that has gone away cannot start, and need not:
+      if (!out.complete) showError(error)
     })
 
   return out

@@ -2837,6 +2837,8 @@ const strings = {
   // Wallet sharing
   send_view_only_warning:
     'This wallet was shared as view only, so it cannot send funds.',
+  view_only_wallet_error:
+    'This wallet was shared as view only, so it cannot do this.',
   wallet_share_button_hint: 'Share Wallets',
   wallet_share_as_title: 'Share wallets as',
   wallet_share_send_title: 'Share your wallets',

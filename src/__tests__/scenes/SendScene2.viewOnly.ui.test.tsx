@@ -5,6 +5,7 @@ import {
   type EdgeAccount,
   type EdgeContext,
   type EdgeCurrencyWallet,
+  type EdgeSpendInfo,
   lockEdgeCorePlugins,
   makeFakeEdgeWorld
 } from 'edge-core-js'
@@ -13,6 +14,7 @@ import * as React from 'react'
 import { EdgeAnim } from '../../components/common/EdgeAnim'
 import { SendScene2 } from '../../components/scenes/SendScene2'
 import { SafeSlider } from '../../components/themed/SafeSlider'
+import { AddressTile2 } from '../../components/tiles/AddressTile2'
 import { lstrings } from '../../locales/strings'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
 import { makeFakePlugin } from '../../util/fake/fakeCurrencyPlugin'
@@ -90,8 +92,26 @@ interface RenderedSend {
   slider: () => React.ComponentProps<typeof SafeSlider>
   /** The animations of the warning. */
   warningAnims: () => unknown[]
+  enterAddress: (address: string) => Promise<void>
+  shows: (text: string) => boolean
   unmount: () => void
 }
+
+/**
+ * Forwards all but the given parts to one of core's objects, which are frozen.
+ */
+const replace = <T extends object>(object: T, parts: object): T =>
+  new Proxy<T>({} as unknown as T, {
+    get: (target, key) =>
+      Reflect.get(
+        Object.hasOwn(parts, key)
+          ? parts
+          : Object.hasOwn(target, key)
+          ? target
+          : object,
+        key
+      )
+  })
 
 function renderSend(account: EdgeAccount): RenderedSend {
   const state: FakeState = { ...fakeRootState, core: { account } }
@@ -132,6 +152,15 @@ function renderSend(account: EdgeAccount): RenderedSend {
         )
       return [card?.enter, card?.exit]
     },
+    enterAddress: async address => {
+      await act(async () => {
+        await rendered.UNSAFE_getByType(AddressTile2).props.onChangeAddress({
+          parsedUri: { publicAddress: address, nativeAmount: '1234' },
+          addressEntryMethod: 'other'
+        })
+      })
+    },
+    shows: text => rendered.queryByText(text, { exact: false }) != null,
     unmount: () => {
       rendered.unmount()
     }
@@ -178,6 +207,55 @@ describe('SendScene2 with a view-only wallet', () => {
     })
     await settleInAct(() => !scene.showsWarning() && !scene.slider().disabled)
     expect(scene.slider().disabledText).toBeUndefined()
+    scene.unmount()
+  })
+
+  it('keeps what was entered while the wallet starts over', async () => {
+    const watchers = new Set<(wallets: object) => void>()
+    const waiting: Array<(wallet: EdgeCurrencyWallet) => void> = []
+    const parts: any = {
+      currencyWallets: {
+        [fullWallet.id]: replace(fullWallet, { canSign: false })
+      },
+      waitForCurrencyWallet: async () =>
+        await new Promise<EdgeCurrencyWallet>(resolve => {
+          waiting.push(resolve)
+        }),
+      watch: (name: any, callback: any) => {
+        if (name !== 'currencyWallets') return sharer.watch(name, callback)
+        watchers.add(callback)
+        return () => watchers.delete(callback)
+      }
+    }
+    const setWallets = async (wallets: object): Promise<void> => {
+      await act(async () => {
+        parts.currencyWallets = wallets
+        for (const callback of watchers) callback(wallets)
+      })
+    }
+
+    const scene = renderSend(replace(sharer, parts))
+    await scene.enterAddress('elsewhere')
+    expect(scene.showsWarning()).toBe(true)
+    expect(scene.shows('elsewhere')).toBe(true)
+
+    // The wallet goes away, and comes back as another object:
+    await setWallets({})
+    expect(waiting.length).toBeGreaterThan(0)
+    const makeSpend = jest.fn(
+      async (spendInfo: EdgeSpendInfo) => await fullWallet.makeSpend(spendInfo)
+    )
+    const newWallet = replace(fullWallet, { makeSpend })
+    await setWallets({ [fullWallet.id]: newWallet })
+    await act(async () => {
+      for (const resolve of waiting) resolve(newWallet)
+    })
+
+    await settleInAct(() => !scene.slider().disabled)
+    expect(scene.showsWarning()).toBe(false)
+    expect(scene.shows('elsewhere')).toBe(true)
+    // The transaction comes from the new object:
+    expect(makeSpend).toHaveBeenCalled()
     scene.unmount()
   })
 })
