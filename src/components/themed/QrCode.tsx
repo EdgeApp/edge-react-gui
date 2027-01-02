@@ -47,13 +47,8 @@ export const QrCode: React.FC<Props> = props => {
   const handleLayout = (event: LayoutChangeEvent): void => {
     setSize(event.nativeEvent.layout.height)
   }
-  // Generate an SVG path:
-  const cellsPadding = 1
-  const code = qrcodeGenerator(0, 'H')
-  code.addData(data ?? '')
-  code.make()
-  const svg = code.createSvgTag(1, cellsPadding)
-  const path = svg.replace(/.*d="([^"]*)".*/, '$1')
+  // This takes long enough to drop frames, so do it once for each text:
+  const { path, viewBox } = React.useMemo(() => makeQrPath(data ?? ''), [data])
 
   // Handle animation:
   const opacity = useSharedValue(0)
@@ -65,10 +60,6 @@ export const QrCode: React.FC<Props> = props => {
   const fadeStyle = useAnimatedStyle(() => ({
     opacity: opacity.value
   }))
-
-  // Create a drawing transform to scale QR cells to device pixels:
-  const sizeInCells = code.getModuleCount() + 2 * cellsPadding
-  const viewBox = `0 0 ${sizeInCells} ${sizeInCells}`
 
   // Calculate crypto icon size and its parent background container
   const iconContainerSize = size * 0.2
@@ -120,6 +111,23 @@ export const QrCode: React.FC<Props> = props => {
       </View>
     </EdgeTouchableWithoutFeedback>
   )
+}
+
+/**
+ * Generates an SVG path, and the drawing transform that scales its QR cells to
+ * device pixels.
+ */
+function makeQrPath(text: string): { path: string; viewBox: string } {
+  const cellsPadding = 1
+  const code = qrcodeGenerator(0, 'H')
+  code.addData(text)
+  code.make()
+  const svg = code.createSvgTag(1, cellsPadding)
+  const sizeInCells = code.getModuleCount() + 2 * cellsPadding
+  return {
+    path: svg.replace(/.*d="([^"]*)".*/, '$1'),
+    viewBox: `0 0 ${sizeInCells} ${sizeInCells}`
+  }
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
