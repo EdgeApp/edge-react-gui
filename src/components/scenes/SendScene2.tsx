@@ -147,7 +147,12 @@ import { AlertCardUi4 } from '../cards/AlertCard'
 import { EdgeCard } from '../cards/EdgeCard'
 import { ErrorCard, I18nError } from '../cards/ErrorCard'
 import type { AccentColors } from '../common/DotsBackground'
-import { EdgeAnim } from '../common/EdgeAnim'
+import {
+  EdgeAnim,
+  fadeInDown80,
+  fadeInUp60,
+  fadeOutDown
+} from '../common/EdgeAnim'
 import { SceneWrapper } from '../common/SceneWrapper'
 import { CryptoIcon } from '../icons/CryptoIcon'
 import { ButtonsModal } from '../modals/ButtonsModal'
@@ -2816,10 +2821,7 @@ const SendComponent: React.FC<Props> = props => {
   const renderError = (): React.ReactElement | null => {
     if (!showErrorCard) return null
     return (
-      <EdgeAnim
-        enter={{ type: 'fadeInUp', distance: 60 }}
-        exit={{ type: 'fadeOutDown' }}
-      >
+      <EdgeAnim enter={fadeInUp60} exit={fadeOutDown}>
         <ErrorCard error={error} />
       </EdgeAnim>
     )
@@ -3186,10 +3188,7 @@ const SendComponent: React.FC<Props> = props => {
       return null
     }
     return (
-      <EdgeAnim
-        enter={{ type: 'fadeInDown', distance: 80 }}
-        exit={{ type: 'fadeOutDown' }}
-      >
+      <EdgeAnim enter={fadeInDown80} exit={fadeOutDown}>
         <View style={styles.sendReminders}>
           {sendReminders.map(reminder => (
             <EdgeText
@@ -3216,10 +3215,7 @@ const SendComponent: React.FC<Props> = props => {
     if (canSign) return null
 
     return (
-      <EdgeAnim
-        enter={{ type: 'fadeInUp', distance: 60 }}
-        exit={{ type: 'fadeOutDown' }}
-      >
+      <EdgeAnim enter={fadeInUp60} exit={fadeOutDown}>
         <AlertCardUi4
           type="warning"
           title={lstrings.wallet_share_mode_view_only}
@@ -3234,10 +3230,7 @@ const SendComponent: React.FC<Props> = props => {
     if (!hasPendingTx) return null
 
     return (
-      <EdgeAnim
-        enter={{ type: 'fadeInUp', distance: 60 }}
-        exit={{ type: 'fadeOutDown' }}
-      >
+      <EdgeAnim enter={fadeInUp60} exit={fadeOutDown}>
         <AlertCardUi4
           type="warning"
           title={lstrings.pending_transaction_modal_title}
@@ -3271,10 +3264,7 @@ const SendComponent: React.FC<Props> = props => {
   const renderSwapSendWarning = (): React.ReactElement | null => {
     if (!swapSendActive || showErrorCard) return null
     return (
-      <EdgeAnim
-        enter={{ type: 'fadeInUp', distance: 60 }}
-        exit={{ type: 'fadeOutDown' }}
-      >
+      <EdgeAnim enter={fadeInUp60} exit={fadeOutDown}>
         <AlertCardUi4
           type="warning"
           title={
@@ -3309,10 +3299,7 @@ const SendComponent: React.FC<Props> = props => {
       return null
     }
     return (
-      <EdgeAnim
-        enter={{ type: 'fadeInUp', distance: 60 }}
-        exit={{ type: 'fadeOutDown' }}
-      >
+      <EdgeAnim enter={fadeInUp60} exit={fadeOutDown}>
         <AlertCardUi4
           type="warning"
           title={lstrings.stealth_zcash_transparent_payout_title}
@@ -3327,10 +3314,7 @@ const SendComponent: React.FC<Props> = props => {
     if (!isNymActive || !processingAmountChanged) return null
 
     return (
-      <EdgeAnim
-        enter={{ type: 'fadeInUp', distance: 60 }}
-        exit={{ type: 'fadeOutDown' }}
-      >
+      <EdgeAnim enter={fadeInUp60} exit={fadeOutDown}>
         <AlertCardUi4
           type="warning"
           title={lstrings.settings_nym_mixnet_warning_title}

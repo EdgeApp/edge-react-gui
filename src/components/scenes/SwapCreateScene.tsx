@@ -498,6 +498,13 @@ export const SwapCreateScene: React.FC<Props> = props => {
           houdiniChains
         })
       : undefined
+    // A view-only wallet can receive a swap, but not send one:
+    const excludeWalletIds =
+      whichWallet === 'from'
+        ? Object.values(account.currencyWallets)
+            .filter(wallet => !wallet.canSign)
+            .map(wallet => wallet.id)
+        : undefined
     const result = await Airship.show<WalletListResult>(bridge => (
       <WalletListModal
         bridge={bridge}
@@ -510,6 +517,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
         showCreateWallet={whichWallet === 'to'}
         allowKeysOnlyMode={whichWallet === 'from'}
         allowedAssets={allowedAssets}
+        excludeWalletIds={excludeWalletIds}
         filterActivation
       />
     ))

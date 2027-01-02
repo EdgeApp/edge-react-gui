@@ -182,15 +182,17 @@ describe('WalletListMenuModal options', () => {
     }
   }
 
-  it('hides the master private key of a view-only wallet', async () => {
+  it('hides what a view-only wallet has no key for', async () => {
     const account = makeAccount('bitcoin', EXPLORER)
     const full = renderMenu(account)
     expect(getValues(full)).toContain('getSeed')
+    expect(getValues(full)).toContain('signMessage')
     full.unmount()
 
     account.currencyWallets[WALLET_ID].canSign = false
     const viewOnly = renderMenu(account)
     expect(getValues(viewOnly)).not.toContain('getSeed')
+    expect(getValues(viewOnly)).not.toContain('signMessage')
     expect(getValues(viewOnly)).toContain('viewXPub')
     viewOnly.unmount()
   })

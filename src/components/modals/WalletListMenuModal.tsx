@@ -496,8 +496,9 @@ function getMenuOptions(inputs: MenuOptionInputs): Option[] {
     )
       continue
 
-    // A view-only wallet has no private key to show:
-    if (value === 'getSeed' && !wallet.canSign) continue
+    // A view-only wallet has no private key to show or to sign with:
+    if ((value === 'getSeed' || value === 'signMessage') && !wallet.canSign)
+      continue
 
     // Hide `getRawKeys` behind Developer Mode. Wallets that fail to load
     // still expose raw keys via the `wallet == null` branch above, so a

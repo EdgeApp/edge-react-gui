@@ -62,6 +62,7 @@ export const fadeInLeft: Anim = { type: 'fadeInLeft' }
 export const fadeInRight: Anim = { type: 'fadeInRight' }
 
 export const fadeOut: Anim = { type: 'fadeOut' }
+export const fadeOutDown: Anim = { type: 'fadeOutDown' }
 
 // reanimated 4.5 made ComplexAnimationBuilder generic and each preset extends
 // it with its own value type, so the class sides no longer share a common

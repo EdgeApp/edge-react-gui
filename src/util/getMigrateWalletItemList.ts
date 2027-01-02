@@ -11,8 +11,8 @@ export interface MigrateWalletItem extends WalletCreateItem {
 }
 
 /**
- * Assets the user can migrate: non-zero balances on wallets that support the
- * migrate flow (same rules as MigrateWalletSelectCryptoScene).
+ * Assets the user can migrate: non-zero balances on wallets that can sign and
+ * support the migrate flow (same rules as MigrateWalletSelectCryptoScene).
  */
 export function getMigrateWalletItemList(
   currencyWallets: Readonly<Record<string, EdgeCurrencyWallet>> | undefined
@@ -27,6 +27,7 @@ export function getMigrateWalletItemList(
       enabledTokenIds
     } = wallet
 
+    if (!wallet.canSign) continue
     if (isKeysOnlyPlugin(pluginId)) continue
     if (SPECIAL_CURRENCY_INFO[pluginId]?.isAccountActivationRequired === true)
       continue

@@ -10,6 +10,7 @@ import {
 } from 'edge-core-js'
 import * as React from 'react'
 
+import { EdgeAnim } from '../../components/common/EdgeAnim'
 import { SendScene2 } from '../../components/scenes/SendScene2'
 import { SafeSlider } from '../../components/themed/SafeSlider'
 import { lstrings } from '../../locales/strings'
@@ -87,6 +88,8 @@ interface RenderedSend {
   warnsFirst: () => boolean
   showsWarning: () => boolean
   slider: () => React.ComponentProps<typeof SafeSlider>
+  /** The animations of the warning. */
+  warningAnims: () => unknown[]
   unmount: () => void
 }
 
@@ -119,6 +122,16 @@ function renderSend(account: EdgeAccount): RenderedSend {
       rendered.UNSAFE_getByType(SafeSlider).props as React.ComponentProps<
         typeof SafeSlider
       >,
+    warningAnims: () => {
+      const card = rendered
+        .UNSAFE_getAllByType(EdgeAnim)
+        .map(anim => anim.props)
+        .find(
+          ({ children }) =>
+            children?.props?.body === lstrings.send_view_only_warning
+        )
+      return [card?.enter, card?.exit]
+    },
     unmount: () => {
       rendered.unmount()
     }
@@ -143,6 +156,7 @@ describe('SendScene2 with a view-only wallet', () => {
     const scene = renderSend(receiver)
     expect(scene.showsWarning()).toBe(true)
     expect(scene.warnsFirst()).toBe(true)
+    const anims = scene.warningAnims()
 
     // The same transaction leaves the other account's slider enabled:
     await act(async () => {
@@ -150,6 +164,10 @@ describe('SendScene2 with a view-only wallet', () => {
     })
     expect(scene.showsWarning()).toBe(true)
     expect(scene.slider().disabled).toBe(true)
+    // Another object here would build a new animation for each render:
+    scene.warningAnims().forEach((anim, i) => {
+      expect(anim).toBe(anims[i])
+    })
     expect(scene.slider().disabledText).toBe(
       lstrings.wallet_share_mode_view_only
     )
