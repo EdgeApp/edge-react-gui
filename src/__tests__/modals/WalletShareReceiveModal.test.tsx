@@ -7,6 +7,7 @@ import {
   jest
 } from '@jest/globals'
 import { act, fireEvent, render } from '@testing-library/react-native'
+import { WalletShareError } from 'edge-core-js'
 import * as React from 'react'
 import { ActivityIndicator } from 'react-native'
 
@@ -15,7 +16,7 @@ import * as AirshipInstance from '../../components/services/AirshipInstance'
 import { QrCode } from '../../components/themed/QrCode'
 import { lstrings } from '../../locales/strings'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
-import { FakeProviders } from '../../util/fake/FakeProviders'
+import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 
 type Rendered = ReturnType<typeof render>
 
@@ -28,6 +29,7 @@ const wait = async (ms: number): Promise<void> => {
 describe('WalletShareReceiveModal', () => {
   let pending: any
   let resolve: jest.Mock
+  let clears: Array<() => void>
   let showError: any
   let showToast: any
   let onEditNickname: jest.Mock<() => void>
@@ -52,6 +54,7 @@ describe('WalletShareReceiveModal', () => {
       }
     }
     resolve = jest.fn()
+    clears = []
     onEditNickname = jest.fn()
     showError = jest
       .spyOn(AirshipInstance, 'showError')
@@ -65,11 +68,21 @@ describe('WalletShareReceiveModal', () => {
     jest.restoreAllMocks()
   })
 
-  const renderModal = (showQr?: boolean): Rendered =>
+  const renderModal = (
+    showQr?: boolean,
+    state: FakeState = { core: { account: { loggedIn: true } } }
+  ): Rendered =>
     render(
-      <FakeProviders>
+      <FakeProviders initialState={state}>
         <WalletShareReceiveModal
-          bridge={{ ...fakeAirshipBridge, resolve }}
+          bridge={{
+            ...fakeAirshipBridge,
+            resolve,
+            on: (name: string, callback: any) => {
+              if (name === 'clear') clears.push(callback)
+              return () => {}
+            }
+          }}
           nickname="Bob"
           pending={pending}
           showQr={showQr}
@@ -132,6 +145,45 @@ describe('WalletShareReceiveModal', () => {
     await wait(100)
     expect(pending.cancelRequest).toHaveBeenCalledTimes(1)
     expect(showToast).not.toHaveBeenCalled()
+    expect(showError).not.toHaveBeenCalled()
+    rendered.unmount()
+  })
+
+  it('stays to show what arrives when a cancel comes too late', async () => {
+    pending.cancelRequest = jest.fn(async () => {
+      throw new WalletShareError('closed')
+    })
+    const rendered = renderModal()
+    await pending.update({ state: 'started' })
+    fireEvent.press(rendered.getByTestId('modal-close-button'))
+    await wait(100)
+    expect(pending.cancelRequest).toHaveBeenCalledTimes(1)
+    expect(resolve).not.toHaveBeenCalled()
+
+    await pending.update({ state: 'done', receivedWalletIds: ['wallet-a'] })
+    expect(resolve.mock.calls).toEqual([[['wallet-a']]])
+    expect(showError).not.toHaveBeenCalled()
+    rendered.unmount()
+  })
+
+  it('goes away at once when a logout clears the screen', async () => {
+    pending.cancelRequest = async () => {
+      throw new WalletShareError('closed')
+    }
+    const rendered = renderModal()
+    act(() => {
+      for (const clear of clears) clear()
+    })
+    expect(resolve).toHaveBeenCalledWith(undefined)
+    rendered.unmount()
+  })
+
+  it('says nothing about a share that a logout ended', async () => {
+    // The state after a logout has no account:
+    const rendered = renderModal(true, {})
+    const error = new Error('The account was logged out')
+    await pending.update({ error, state: 'error' })
+    expect(resolve).toHaveBeenCalledWith(undefined)
     expect(showError).not.toHaveBeenCalled()
     rendered.unmount()
   })

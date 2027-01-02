@@ -517,15 +517,7 @@ describe('Wallet sharing choices', () => {
 
   it('confirm modal cannot be cancelled while the share runs', async () => {
     jest.spyOn(AirshipInstance, 'showError').mockReturnValue(undefined)
-    const clears: Array<() => void> = []
-    const bridge: any = {
-      ...fakeAirshipBridge,
-      resolve: jest.fn(),
-      on: (name: string, callback: () => void) => {
-        if (name === 'clear') clears.push(callback)
-        return () => {}
-      }
-    }
+    const bridge: any = { ...fakeAirshipBridge, resolve: jest.fn() }
     let fail = (_error: Error): void => {}
     const rendered = render(
       <FakeProviders initialState={fakeState}>
@@ -558,14 +550,6 @@ describe('Wallet sharing choices', () => {
     cancel()
     expect(bridge.resolve).not.toHaveBeenCalled()
 
-    // A logout still takes it away:
-    act(() => {
-      for (const clear of clears) clear()
-    })
-    expect(bridge.resolve).toHaveBeenCalledTimes(1)
-    expect(bridge.resolve).toHaveBeenCalledWith(undefined)
-    bridge.resolve.mockClear()
-
     // It works again once the share has failed:
     await act(async () => {
       fail(new Error('Offline'))
@@ -574,6 +558,43 @@ describe('Wallet sharing choices', () => {
     fireEvent.press(rendered.getByText(lstrings.string_cancel_cap))
     expect(bridge.resolve).toHaveBeenCalledTimes(1)
     expect(bridge.resolve).toHaveBeenCalledWith(undefined)
+    rendered.unmount()
+  })
+
+  it('confirm modal says nothing once a logout took it away', async () => {
+    const showError = jest
+      .spyOn(AirshipInstance, 'showError')
+      .mockReturnValue(undefined)
+    const clears: Array<() => void> = []
+    const bridge: any = {
+      ...fakeAirshipBridge,
+      resolve: jest.fn(),
+      on: (name: string, callback: () => void) => {
+        if (name === 'clear') clears.push(callback)
+        return () => {}
+      }
+    }
+    const rendered = render(
+      <FakeProviders initialState={fakeState}>
+        <WalletShareConfirmModal
+          bridge={bridge}
+          entries={[{ wallet: walletA, mode: 'spend' }]}
+          counterpartyName="Bob"
+          onConfirm={async () => {
+            for (const clear of clears) clear()
+            throw new Error('The account was logged out')
+          }}
+        />
+      </FakeProviders>
+    )
+    await act(async () => {
+      await rendered
+        .UNSAFE_getByType(SafeSlider)
+        .props.onSlidingComplete(() => {})
+    })
+    expect(bridge.resolve).toHaveBeenCalledWith(undefined)
+    expect(bridge.resolve).not.toHaveBeenCalledWith(true)
+    expect(showError).not.toHaveBeenCalled()
     rendered.unmount()
   })
 
@@ -857,6 +878,25 @@ describe('WalletShareSelectModal list', () => {
     expect(getListHeight(rendered)).toBeLessThan(180)
     await passTime(300)
     expect(getListHeight(rendered)).toBe(180)
+    rendered.unmount()
+  })
+
+  it('follows a wallet that the core replaced', async () => {
+    const [first, second] = makeItems(0, 2)
+    const { rendered, getIds, resolve, setItems } = renderSelect([
+      first,
+      second
+    ])
+    const [replaced] = makeItems(0, 1)
+    await setItems([second, replaced])
+    await passTime(500)
+    expect(getIds()).toEqual(['wallet-0', 'wallet-1'])
+    const row = rendered.UNSAFE_getByType(FlatList).props.data[0]
+    expect(row.wallet).toBe(replaced.wallet)
+
+    fireEvent.press(rendered.getByText('Wallet number 0'))
+    fireEvent.press(rendered.getByText(lstrings.string_next_capitalized))
+    expect(resolve.mock.calls[0]).toEqual([[replaced.wallet]])
     rendered.unmount()
   })
 

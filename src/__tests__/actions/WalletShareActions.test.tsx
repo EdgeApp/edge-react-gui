@@ -7,6 +7,7 @@ import {
   jest
 } from '@jest/globals'
 import { makeMemoryDisklet } from 'disklet'
+import { WalletShareError } from 'edge-core-js'
 import { AppState, Keyboard } from 'react-native'
 import * as RNPermissions from 'react-native-permissions'
 
@@ -24,6 +25,7 @@ import * as AirshipInstance from '../../components/services/AirshipInstance'
 import * as PermissionsManager from '../../components/services/PermissionsManager'
 import { lstrings } from '../../locales/strings'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
+import { translateError } from '../../util/translateError'
 
 const { Airship } = AirshipInstance
 
@@ -51,10 +53,12 @@ describe('wallet share actions', () => {
   let spinners: string[]
   let account: any
   let pendings: any[]
+  /** What redux holds, which a logout empties before core hears of it. */
+  let currentAccount: any
 
   const openedNames = (): string[] => opened.map(({ name }) => name)
-  const dispatch: any = async (action: any) =>
-    await action(dispatch, () => ({ core: { account } }))
+  const dispatch: any = (action: any) =>
+    action(dispatch, () => ({ core: { account: currentAccount } }))
 
   const makePending = (extra: object = {}): any => {
     const pending = {
@@ -90,6 +94,7 @@ describe('wallet share actions', () => {
       waitForCurrencyWallet: async (walletId: string) =>
         walletId === walletA.id ? walletA : walletB
     }
+    currentAccount = account
     await writeNickname(account, 'Bob')
 
     // The scanner waits for the app to be in front:
@@ -242,10 +247,10 @@ describe('wallet share actions', () => {
         await shareWalletsToLobby(account, LOBBY)
       },
       async () => {
-        await receiveSharedWallets(account)
+        await receiveSharedWallets(account, dispatch)
       },
       async () => {
-        await acceptOfferedWallets(account, LOBBY)
+        await acceptOfferedWallets(account, dispatch, LOBBY)
       }
     ]
     for (const flow of flows) {
@@ -327,7 +332,7 @@ describe('wallet share actions', () => {
         WalletShareReceiveModal: [['wallet-a', 'wallet-b', 'wallet-new']],
         WalletShareReceivedModal: [undefined]
       }
-      const done = receiveSharedWallets(account)
+      const done = receiveSharedWallets(account, dispatch)
       await jest.advanceTimersByTimeAsync(30000)
       await done
       return opened[opened.length - 1].props
@@ -365,7 +370,7 @@ describe('wallet share actions', () => {
       WalletShareReceiveModal: [['wallet-a', 'wallet-b']],
       WalletShareReceivedModal: [undefined]
     }
-    await receiveSharedWallets(account)
+    await receiveSharedWallets(account, dispatch)
     const { props } = opened[opened.length - 1]
     expect(props.counterpartyName).toBe('')
     expect(props.entries.map((entry: any) => entry.mode)).toEqual([
@@ -392,7 +397,7 @@ describe('wallet share actions', () => {
       ],
       TextInputModal: ['Robert']
     }
-    await receiveSharedWallets(account)
+    await receiveSharedWallets(account, dispatch)
     expect(openedNames()).toEqual([
       'WalletShareReceiveModal',
       'TextInputModal',
@@ -422,7 +427,7 @@ describe('wallet share actions', () => {
       ],
       TextInputModal: [undefined]
     }
-    await receiveSharedWallets(account)
+    await receiveSharedWallets(account, dispatch)
     expect(shownErrors).toEqual([])
     expect(opened[2].props.nickname).toBe('Bob')
   })
@@ -432,7 +437,7 @@ describe('wallet share actions', () => {
     account.requestWalletShare = async () => {
       throw error
     }
-    await receiveSharedWallets(account)
+    await receiveSharedWallets(account, dispatch)
     expect(shownErrors).toEqual([error])
     expect(opened).toEqual([])
     expect(spinners).toEqual([lstrings.loading])
@@ -466,13 +471,118 @@ describe('wallet share actions', () => {
   })
 
   it('shows an error when an offer is gone', async () => {
-    const error = new Error('Gone')
+    // Core refuses an offer that somebody else has taken:
     account.acceptWalletShare = async () => {
-      throw error
+      throw new WalletShareError('closed')
     }
     answers = { ButtonsModal: ['accept'] }
-    await acceptOfferedWallets(account, LOBBY)
-    expect(shownErrors).toEqual([error])
+    await acceptOfferedWallets(account, dispatch, LOBBY)
+    expect(shownErrors.map(translateError)).toEqual([
+      lstrings.wallet_share_error_closed
+    ])
     expect(spinners).toEqual([lstrings.loading])
+    expect(openedNames()).toEqual(['ButtonsModal'])
+  })
+
+  it('shows what arrived when a rename comes too late', async () => {
+    account.requestWalletShare = jest.fn(async () =>
+      makePending({
+        cancelRequest: async () => {
+          throw new WalletShareError('closed')
+        }
+      })
+    )
+    answers = {
+      WalletShareReceiveModal: [
+        (props: any) => {
+          props.onEditNickname()
+        },
+        ['wallet-a']
+      ],
+      TextInputModal: ['Robert'],
+      WalletShareReceivedModal: [undefined]
+    }
+    await receiveSharedWallets(account, dispatch)
+    expect(openedNames()).toEqual([
+      'WalletShareReceiveModal',
+      'TextInputModal',
+      'WalletShareReceiveModal',
+      'WalletShareReceivedModal'
+    ])
+    // The same share, and no second one:
+    expect(opened[2].props.pending).toBe(pendings[0])
+    expect(opened[2].props.showQr).toBe(false)
+    expect(account.requestWalletShare).toHaveBeenCalledTimes(1)
+    expect(shownErrors).toEqual([])
+  })
+
+  it('shows nothing after a logout, whatever it interrupts', async () => {
+    const logout = (): void => {
+      currentAccount = {}
+    }
+    const fail = async (): Promise<never> => {
+      logout()
+      throw new Error('The account was logged out')
+    }
+    const open = async (): Promise<any> => {
+      logout()
+      return makePending()
+    }
+    const run = async (
+      start: () => Promise<void>,
+      expected: string[]
+    ): Promise<void> => {
+      currentAccount = account
+      opened = []
+      await start()
+      expect(openedNames()).toEqual(expected)
+      expect(shownErrors).toEqual([])
+    }
+    const receive = async (): Promise<void> => {
+      await receiveSharedWallets(account, dispatch)
+    }
+    const accept = async (): Promise<void> => {
+      answers = { ButtonsModal: ['accept'] }
+      await acceptOfferedWallets(account, dispatch, LOBBY)
+    }
+
+    // The request or the offer is on its way:
+    for (const answer of [fail, open]) {
+      account.requestWalletShare = answer
+      account.acceptWalletShare = answer
+      await run(receive, [])
+      await run(accept, ['ButtonsModal'])
+    }
+
+    // The received wallets are opening:
+    account.requestWalletShare = jest.fn(async () => makePending())
+    account.waitForCurrencyWallet = async () => {
+      logout()
+      return walletA
+    }
+    answers = { WalletShareReceiveModal: [['wallet-a']] }
+    await run(receive, ['WalletShareReceiveModal'])
+
+    // The user is changing the name, in either place:
+    const rename = (props: any): void => {
+      props.onEditNickname()
+    }
+    const clearEditor = (props: any): void => {
+      logout()
+      props.bridge.resolve(undefined)
+    }
+    answers = {
+      WalletShareReceiveModal: [rename],
+      TextInputModal: [clearEditor]
+    }
+    await run(receive, ['WalletShareReceiveModal', 'TextInputModal'])
+    answers = {
+      WalletShareChooserModal: [rename],
+      TextInputModal: [clearEditor]
+    }
+    await run(async () => {
+      await startWalletShare(account, dispatch)
+    }, ['WalletShareChooserModal', 'TextInputModal'])
+    expect(account.requestWalletShare).toHaveBeenCalledTimes(2)
   })
 })
