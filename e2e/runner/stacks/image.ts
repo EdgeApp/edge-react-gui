@@ -2,10 +2,10 @@
 // Redis 7, RabbitMQ (the push server's broker, on loopback), Caddy, nvm with
 // each Node a server needs, and each server at its servers.json pin,
 // installed and built. Its name is
-// `edge-e2e-stack-<12 hex>-<place>`: a hash of servers.json and the install
-// script, so a change to either names a new image, and the place
-// (`<region>-<account>`) of the pool's address pairs, so a pool that moves
-// gets its own image.
+// `edge-e2e-stack-<12 hex>-<place>`: a hash of servers.json, the install
+// script, the cleanup and the disk its builder asks for, so a change to any
+// of them names a new image, and the place (`<region>-<account>`) of the
+// pool's address pairs, so a pool that moves gets its own image.
 //
 // Mason snapshots have no owner: any work key makes a machine from any
 // available one, so one developer's image serves every developer's stacks.
@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto'
 
 import { Blocked, sentenceOf, wireStatusOf } from '../errors'
 import { type ExecResult, mustSucceed, type Remote, shellQuote } from '../exec'
-import type { AddressPair, Machine, Machines } from '../machines'
+import type { AddressPair, Machine, Machines, Snapshot } from '../machines'
 import { IMAGE_LABEL, poolNameOfPair } from './names'
 import { initScriptOf } from './settings/droplet'
 import {
@@ -52,6 +52,31 @@ export const BUILDER_PLATFORM = {
 export const UPLOAD_DIR = '/root/e2e-src'
 /** A builder lives two hours at most; reap takes one older than that. */
 export const BUILDER_TTL_MINUTES = 120
+/** The least cores and memory a builder asks for. */
+export const BUILDER_CORES = 4
+export const BUILDER_MEMORY_GB = 8
+/**
+ * The least disk a builder asks for: what the sizes in Mason's tester pools,
+ * the only ones it makes test machines in, have. A machine made from a
+ * snapshot needs a disk at least as large as its builder's, so with more here
+ * Mason refuses the builder. It is part of the image's name: another value is
+ * another image to build.
+ */
+export const BUILDER_DISK_GB = 50
+/**
+ * The CPU class a builder asks for. A least disk does not keep a larger one
+ * away: Mason takes the cheapest size that fits in a tester pool with room.
+ * The cheapest it knows with 4 cores and 8 GB is a regular one with 160 GB.
+ * No tester pool offers that now; the class keeps it from winning if one does.
+ */
+export const BUILDER_CPU_CLASS = 'cpu-optimized'
+/**
+ * The most disk a builder may get. Up to here the image is kept, and
+ * `sayDisk` tells what its stacks need. Past it the build stops: every stack
+ * would depend, for as long as the image is used, on a tester pool still
+ * offering a disk that large.
+ */
+export const BUILDER_MAX_DISK_GB = 100
 /** A snapshot lives a week after its last use. */
 export const SNAPSHOT_TTL_HOURS = 168
 
@@ -189,7 +214,10 @@ export function placeOf(pairs: AddressPair[]): {
   return { place, region }
 }
 
-/** The image's name: a hash of servers.json, the install script and the cleanup, and the place. */
+/**
+ * The image's name: a hash of servers.json, the install script, the cleanup
+ * and the disk its builder asks for, and the place.
+ */
 export function imageNameOf(
   serversJsonText: string,
   script: string,
@@ -201,6 +229,8 @@ export function imageNameOf(
     .update(script)
     .update('\0')
     .update(BUILDER_CLEANUP)
+    .update('\0')
+    .update(`${BUILDER_DISK_GB} GB`)
     .digest('hex')
   return `${IMAGE_PREFIX}${hash.slice(0, 12)}-${place}`
 }
@@ -219,11 +249,24 @@ export interface ImageContext {
   host: string
 }
 
+/**
+ * Tells when a stack made from the image needs a larger disk than a builder
+ * asks for, since Mason refuses every stack made from it when no tester pool
+ * has a disk that large.
+ */
+function sayDisk(ctx: ImageContext, { minDiskGb }: Snapshot): void {
+  if (minDiskGb == null || minDiskGb <= BUILDER_DISK_GB) return
+  ctx.say(
+    `A stack made from it needs ${minDiskGb} GB of disk, not ${BUILDER_DISK_GB}: that is the disk its builder got (e2e/runner/README.md, Machine sizes).`
+  )
+}
+
 /** Waits for a snapshot another build is making, answering its name. */
 async function waitFor(ctx: ImageContext, name: string): Promise<string> {
   ctx.say(`Waiting for the stack image ${name}, which another build is making.`)
-  await ctx.machines.waitSnapshot(name)
+  const snapshot = await ctx.machines.waitSnapshot(name)
   ctx.say(`Using the stack image ${name}.`)
+  sayDisk(ctx, snapshot)
   return name
 }
 
@@ -244,6 +287,7 @@ export async function ensureImage(
   const existing = await ctx.machines.snapshot(options.name)
   if (existing?.state === 'available') {
     ctx.say(`Using the stack image ${options.name}.`)
+    sayDisk(ctx, existing)
     return options.name
   }
   if (existing?.state === 'creating') return await waitFor(ctx, options.name)
@@ -253,8 +297,10 @@ export async function ensureImage(
     builder = await ctx.machines.make(
       {
         platform: BUILDER_PLATFORM,
-        minCores: 4,
-        minMemoryGb: 8,
+        minCores: BUILDER_CORES,
+        minMemoryGb: BUILDER_MEMORY_GB,
+        minDiskGb: BUILDER_DISK_GB,
+        cpuClass: BUILDER_CPU_CLASS,
         ttlMinutes: BUILDER_TTL_MINUTES,
         purpose:
           `edge-e2e image builder for ${options.name}, from ${ctx.host}`.slice(
@@ -271,6 +317,12 @@ export async function ensureImage(
         onCreated: made => {
           builder = made
           ctx.say(`Image builder ${made.id} is starting.`)
+          // Known from the first answer, so a wrong builder is not waited for:
+          if (made.diskGb > BUILDER_MAX_DISK_GB) {
+            throw new Blocked(
+              `the image builder got ${made.diskGb} GB of disk, over the ${BUILDER_MAX_DISK_GB} GB limit: every stack made from its image would need as much. Mason gives the cheapest ${BUILDER_CPU_CLASS} size with at least ${BUILDER_CORES} cores and ${BUILDER_MEMORY_GB} GB in a tester pool with room. If one with ${BUILDER_DISK_GB} to ${BUILDER_MAX_DISK_GB} GB in ${options.region} was only full, try again later; if not, an admin has to offer one and make it the cheapest (e2e/runner/README.md, Machine sizes)`
+            )
+          }
         }
       }
     )
@@ -322,8 +374,9 @@ export async function ensureImage(
       }
       throw error
     }
-    await ctx.machines.waitSnapshot(options.name)
+    const snapshot = await ctx.machines.waitSnapshot(options.name)
     ctx.say(`Built the stack image ${options.name}.`)
+    sayDisk(ctx, snapshot)
     return options.name
   } finally {
     if (builder != null) await destroyBuilder(ctx, builder)

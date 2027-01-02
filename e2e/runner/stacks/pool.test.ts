@@ -952,6 +952,16 @@ describe('stack up', () => {
     assert.equal(deploy.includes('adminsdk'), false)
   })
 
+  it('is refused, leaving no machine, when its image needs a larger disk than the tester pools have', async () => {
+    const w = world()
+    w.mason.snapshots[0].minDiskGb = 160
+    await assert.rejects(
+      up(w.ctx, w.options),
+      /No size has 160 GB of disk for ubuntu 24\.04 in the tester pools/
+    )
+    assert.deepEqual(w.mason.machines, [])
+  })
+
   it('builds the image when it is missing, and destroys the builder', async () => {
     const w = world()
     w.mason.snapshots.length = 0

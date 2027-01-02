@@ -179,6 +179,11 @@ export interface FakeMason {
   snapshots: FakeSnapshot[]
   /** The states each new snapshot passes through, one per GET of it. */
   snapshotSteps: string[]
+  /**
+   * The disk of the one size the fake's tester pools offer, which each new
+   * machine gets; a request that needs more is refused.
+   */
+  machineDiskGb: number
   /** Where a build download redirects (a `serveSpace` URL), else it answers 200 itself. */
   downloadRedirect?: string
   /** A build's bytes, by id. */
@@ -206,6 +211,7 @@ export interface FakeMachine {
   owner: string
   state: string
   reason?: string
+  diskGb: number
   region: string
   purpose: string
   labels: string[]
@@ -239,6 +245,7 @@ export interface FakeSnapshot {
   state: string
   mode: string
   ttlHours?: number
+  minDiskGb?: number
   steps: string[]
 }
 
@@ -1404,6 +1411,7 @@ function answerMachines(
             error: `Address pair ${pair.name} is ${pair.state}`
           })
       }
+      let neededDiskGb = Number(body.minDiskGb ?? 0)
       if (body.fromSnapshot != null) {
         const from = fake.snapshots.find(
           item =>
@@ -1415,7 +1423,12 @@ function answerMachines(
           return json(422, {
             error: `No available snapshot ${String(body.fromSnapshot)}`
           })
+        neededDiskGb = Math.max(neededDiskGb, from.minDiskGb ?? 0)
       }
+      if (neededDiskGb > fake.machineDiskGb)
+        return json(422, {
+          error: `No size has ${neededDiskGb} GB of disk for ubuntu 24.04 in the tester pools`
+        })
       const machine = fake.addMachine(bearer, {
         state: 'creating',
         steps: [...fake.machineSteps],
@@ -1510,6 +1523,11 @@ function answerMachines(
       fake.snapshots.find(item => item.name === ref && item.state !== 'deleted')
     if (found == null) return json(404, { error: `No snapshot ${ref}` })
     step(found)
+    // Mason gives a snapshot's least disk only once it is available:
+    if (found.state === 'available' && found.minDiskGb == null)
+      found.minDiskGb = fake.machines.find(
+        item => item.id === found.machine
+      )?.diskGb
     const { steps, ...rest } = found
     return json(200, rest)
   }
@@ -1788,11 +1806,13 @@ export function fakeMason(): FakeMason {
     pairs: [],
     snapshots: [],
     snapshotSteps: ['available'],
+    machineDiskGb: 50,
     addMachine: (owner, machine = {}) => {
       const made: FakeMachine = {
         id: fakeMachineId(),
         owner,
         state: 'ready',
+        diskGb: fake.machineDiskGb,
         region: 'fixture-1',
         purpose: 'a fake machine',
         labels: [],
