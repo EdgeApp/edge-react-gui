@@ -43,30 +43,37 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
 
   const grantsSpend = entries.some(entry => entry.mode === 'spend')
 
+  // The slider still works while the closed sheet slides away, and must not
+  // share then:
+  const isClosed = React.useRef(false)
+  const close = useHandler((result: true | undefined) => {
+    isClosed.current = true
+    bridge.resolve(result)
+  })
+
   const [isSharing, setIsSharing] = React.useState(false)
   const handleCancel = useHandler(() => {
     // Closing would look like a cancel, but the keys are on their way:
-    if (!isSharing) bridge.resolve(undefined)
+    if (!isSharing) close(undefined)
   })
-  // A logout takes every sheet away, even this one while it shares. The share
-  // then fails, but the login screen is no place to say so:
-  const isCleared = React.useRef(false)
+  // A logout takes every sheet away, even this one while it shares:
   React.useEffect(
     () =>
       bridge.on('clear', () => {
-        isCleared.current = true
-        bridge.resolve(undefined)
+        close(undefined)
       }),
-    [bridge]
+    [bridge, close]
   )
 
   const handleSlidingComplete = useHandler(async (reset: () => void) => {
+    if (isClosed.current) return
     setIsSharing(true)
     try {
       await onConfirm()
-      bridge.resolve(true)
+      close(true)
     } catch (error: unknown) {
-      if (isCleared.current) return
+      // The logout made it fail, but the login screen is no place to say so:
+      if (isClosed.current) return
       setIsSharing(false)
       showError(error)
       reset()

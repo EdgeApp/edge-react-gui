@@ -470,6 +470,10 @@ describe('Wallet sharing choices', () => {
       ],
       [undefined]
     ])
+
+    // It slides away now, and explains nothing over what comes next:
+    toggle(2, false)
+    expect(show).toHaveBeenCalledTimes(1)
     rendered.unmount()
   })
 
@@ -558,6 +562,69 @@ describe('Wallet sharing choices', () => {
     fireEvent.press(rendered.getByText(lstrings.string_cancel_cap))
     expect(bridge.resolve).toHaveBeenCalledTimes(1)
     expect(bridge.resolve).toHaveBeenCalledWith(undefined)
+    rendered.unmount()
+  })
+
+  it('confirm modal shares nothing once it has closed', async () => {
+    for (const close of ['cancel', 'logout']) {
+      const clears: Array<() => void> = []
+      const bridge: any = {
+        ...fakeAirshipBridge,
+        resolve: jest.fn(),
+        on: (name: string, callback: () => void) => {
+          if (name === 'clear') clears.push(callback)
+          return () => {}
+        }
+      }
+      const onConfirm = jest.fn(async () => {})
+      const rendered = render(
+        <FakeProviders initialState={fakeState}>
+          <WalletShareConfirmModal
+            bridge={bridge}
+            entries={[{ wallet: walletA, mode: 'spend' }]}
+            counterpartyName="Bob"
+            onConfirm={onConfirm}
+          />
+        </FakeProviders>
+      )
+      act(() => {
+        if (close === 'logout') for (const clear of clears) clear()
+        else rendered.UNSAFE_getByType(EdgeModal).props.onCancel()
+      })
+      // The sheet slides away, and the finger finishes the slide meanwhile:
+      await act(async () => {
+        await rendered
+          .UNSAFE_getByType(SafeSlider)
+          .props.onSlidingComplete(() => {})
+      })
+      expect(onConfirm).not.toHaveBeenCalled()
+      expect(bridge.resolve).toHaveBeenCalledWith(undefined)
+      expect(bridge.resolve).not.toHaveBeenCalledWith(true)
+      rendered.unmount()
+    }
+  })
+
+  it('confirm modal shares once, even if slid again as it leaves', async () => {
+    const bridge: any = { ...fakeAirshipBridge, resolve: jest.fn() }
+    const onConfirm = jest.fn(async () => {})
+    const rendered = render(
+      <FakeProviders initialState={fakeState}>
+        <WalletShareConfirmModal
+          bridge={bridge}
+          entries={[{ wallet: walletA, mode: 'spend' }]}
+          counterpartyName="Bob"
+          onConfirm={onConfirm}
+        />
+      </FakeProviders>
+    )
+    for (let i = 0; i < 2; ++i) {
+      await act(async () => {
+        await rendered
+          .UNSAFE_getByType(SafeSlider)
+          .props.onSlidingComplete(() => {})
+      })
+    }
+    expect(onConfirm).toHaveBeenCalledTimes(1)
     rendered.unmount()
   })
 
