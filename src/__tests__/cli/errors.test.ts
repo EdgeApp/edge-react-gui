@@ -10,6 +10,7 @@ import {
   PasswordError,
   PendingFundsError,
   PinDisabledError,
+  ReadOnlyWalletError,
   SameCurrencyError,
   SpendToSelfError,
   SwapAboveLimitError,
@@ -130,6 +131,7 @@ const cases: Array<{
   { code: 'DUST_SPEND', status: 422, error: new DustSpendError() },
   { code: 'PENDING_FUNDS', status: 422, error: new PendingFundsError() },
   { code: 'SPEND_TO_SELF', status: 422, error: new SpendToSelfError() },
+  { code: 'READ_ONLY_WALLET', status: 422, error: new ReadOnlyWalletError() },
   {
     code: 'NO_AMOUNT_SPECIFIED',
     status: 400,

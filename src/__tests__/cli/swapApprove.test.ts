@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 import type { EdgeAccount, EdgeSwapQuote } from 'edge-core-js'
-import { InsufficientFundsError } from 'edge-core-js'
+import { InsufficientFundsError, ReadOnlyWalletError } from 'edge-core-js'
 
 import { ObjectHandleStore } from '../../cli/engine/objectHandles'
 import { approveSwapQuote, closeSwapQuote } from '../../cli/engine/routes/swap'
@@ -131,6 +131,16 @@ describe('approve-swap-quote', () => {
   })
 
   it('keeps the code of a failure core places before the send', async () => {
+    const view = makeCtx({
+      approve: async () => {
+        throw new ReadOnlyWalletError()
+      },
+      close: async () => {}
+    })
+    await expect(approveSwapQuote.handler(view.ctx)).rejects.toMatchObject({
+      name: 'ReadOnlyWalletError'
+    })
+
     const { ctx } = makeCtx({
       approve: async () => {
         throw new InsufficientFundsError({ tokenId: null })

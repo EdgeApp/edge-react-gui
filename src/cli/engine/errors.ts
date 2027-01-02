@@ -23,6 +23,7 @@ import {
   asMaybePasswordError,
   asMaybePendingFundsError,
   asMaybePinDisabledError,
+  asMaybeReadOnlyWalletError,
   asMaybeSameCurrencyError,
   asMaybeSpendToSelfError,
   asMaybeSwapAboveLimitError,
@@ -308,6 +309,12 @@ const CORE_ERROR_ARMS: Array<CoreErrorArm<any>> = [
     code: 'SPEND_TO_SELF',
     status: 422,
     fallback: 'Cannot send to the sending wallet'
+  },
+  {
+    match: asMaybeReadOnlyWalletError,
+    code: 'READ_ONLY_WALLET',
+    status: 422,
+    fallback: 'Cannot spend or sign with a view-only wallet'
   },
   {
     match: asMaybeNoAmountSpecifiedError,

@@ -221,7 +221,7 @@ export const splitWallet = route({
   returns: asObject({
     results: doc(asArray(asCoreValue), 'Per-entry outcomes, like batch create.')
   }),
-  errors: ['BAD_REQUEST', ...WALLET_ERRORS],
+  errors: ['READ_ONLY_WALLET', 'BAD_REQUEST', ...WALLET_ERRORS],
 
   async handler(ctx) {
     const account = getAccount(ctx)
