@@ -1128,7 +1128,9 @@ describe('launchDeepLink wallet shares', function () {
       }
 
       await open('https://deep.edge.app/request-wallets/1234567890a?name=Bob')
-      expect(share.mock.calls).toEqual([[account, '1234567890a', 'Bob']])
+      expect(share.mock.calls).toEqual([
+        [account, expect.any(Function), '1234567890a', 'Bob']
+      ])
       expect(accept).not.toHaveBeenCalled()
 
       await open('edge://share-wallets/1234567890b?name=Alice')

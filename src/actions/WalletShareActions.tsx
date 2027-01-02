@@ -18,7 +18,6 @@ import { WalletShareReceiveModal } from '../components/modals/WalletShareReceive
 import { WalletShareSelectModal } from '../components/modals/WalletShareSelectModal'
 import type { WalletShareEntry } from '../components/rows/WalletShareSummaryRow'
 import {
-  Airship,
   showError,
   showToastSpinner
 } from '../components/services/AirshipInstance'
@@ -33,16 +32,10 @@ import {
   ensureWalletShareNickname,
   releaseFocus
 } from './WalletShareNickname'
+import { isLoggedIn, showShareSheet } from './WalletShareSheets'
 
 /** How long received wallets get to open before the summary goes without them. */
 const WALLET_OPEN_MS = 20000
-
-/**
- * False once the user logs out. A logout closes every sheet, and nothing may
- * open over the login screen after that.
- */
-const isLoggedIn = (account: EdgeAccount, dispatch: Dispatch): boolean =>
-  dispatch((_, getState) => getState().core.account === account)
 
 /**
  * Entry point from the wallet list header: name this device, pick a side,
@@ -55,27 +48,32 @@ export async function startWalletShare(
   account: EdgeAccount,
   dispatch: Dispatch
 ): Promise<void> {
-  let nickname: string | undefined = await ensureWalletShareNickname(account)
+  let nickname: string | undefined = await ensureWalletShareNickname(
+    account,
+    dispatch
+  )
   if (nickname == null) return
 
   // The chooser doubles as the place to correct the name, so it loops until
   // the user picks a direction or backs out:
   while (true) {
     const name: string = nickname
-    const choice = await Airship.show<
-      WalletShareChoice | 'editNickname' | undefined
-    >(bridge => (
-      <WalletShareChooserModal
-        bridge={bridge}
-        nickname={name}
-        onEditNickname={() => {
-          bridge.resolve('editNickname')
-        }}
-      />
-    ))
+    const choice = await showShareSheet<WalletShareChoice | 'editNickname'>(
+      account,
+      dispatch,
+      bridge => (
+        <WalletShareChooserModal
+          bridge={bridge}
+          nickname={name}
+          onEditNickname={() => {
+            bridge.resolve('editNickname')
+          }}
+        />
+      )
+    )
     if (choice === 'editNickname') {
-      nickname = (await editWalletShareNickname(account, name)) ?? name
-      if (!isLoggedIn(account, dispatch)) return
+      nickname =
+        (await editWalletShareNickname(account, dispatch, name)) ?? name
       continue
     }
     if (choice === 'share') await scanForWalletShare(account, dispatch, name)
@@ -102,7 +100,7 @@ async function scanForWalletShare(
     })
   )
   await releaseFocus()
-  if (result == null) return
+  if (result == null || !isLoggedIn(account, dispatch)) return
 
   let link
   try {
@@ -112,7 +110,13 @@ async function scanForWalletShare(
     return
   }
   if (link.type === 'walletShareRequest') {
-    await shareWalletsToLobby(account, link.lobbyId, link.displayName, nickname)
+    await shareWalletsToLobby(
+      account,
+      dispatch,
+      link.lobbyId,
+      link.displayName,
+      nickname
+    )
   } else if (link.type === 'walletShareOffer') {
     await acceptOfferedWallets(
       account,
@@ -131,16 +135,20 @@ async function scanForWalletShare(
  */
 export async function shareWalletsToLobby(
   account: EdgeAccount,
+  dispatch: Dispatch,
   lobbyId: string,
   counterpartyName: string = '',
   ownNickname?: string
 ): Promise<void> {
   // A share link opened from outside the share flow still needs a name to
   // send, so ask here when the caller had no chance to:
-  const nickname = ownNickname ?? (await ensureWalletShareNickname(account))
+  const nickname =
+    ownNickname ?? (await ensureWalletShareNickname(account, dispatch))
   if (nickname == null) return
 
-  const wallets = await Airship.show<EdgeCurrencyWallet[] | undefined>(
+  const wallets = await showShareSheet<EdgeCurrencyWallet[]>(
+    account,
+    dispatch,
     bridge => (
       <WalletShareSelectModal
         bridge={bridge}
@@ -151,12 +159,14 @@ export async function shareWalletsToLobby(
   await releaseFocus()
   if (wallets == null || wallets.length === 0) return
 
-  const entries = await Airship.show<WalletShareEntry[] | undefined>(bridge => (
-    <WalletShareModeModal bridge={bridge} wallets={wallets} />
-  ))
+  const entries = await showShareSheet<WalletShareEntry[]>(
+    account,
+    dispatch,
+    bridge => <WalletShareModeModal bridge={bridge} wallets={wallets} />
+  )
   if (entries == null) return
 
-  const confirmed = await Airship.show<true | undefined>(bridge => (
+  const confirmed = await showShareSheet<true>(account, dispatch, bridge => (
     <WalletShareConfirmModal
       bridge={bridge}
       entries={entries}
@@ -172,7 +182,7 @@ export async function shareWalletsToLobby(
   ))
   if (confirmed !== true) return
 
-  await Airship.show(bridge => (
+  await showShareSheet(account, dispatch, bridge => (
     <WalletShareReceivedModal
       bridge={bridge}
       variant="shared"
@@ -189,7 +199,7 @@ export async function receiveSharedWallets(
   account: EdgeAccount,
   dispatch: Dispatch
 ): Promise<void> {
-  let nickname = await ensureWalletShareNickname(account)
+  let nickname = await ensureWalletShareNickname(account, dispatch)
   if (nickname == null) return
 
   // The name is baked into the QR, so renaming means a fresh lobby:
@@ -219,7 +229,8 @@ export async function receiveSharedWallets(
     pending.cancelRequest().catch((error: unknown) => {
       tooLate = isShareClosedError(error)
     })
-    nickname = (await editWalletShareNickname(account, nickname)) ?? nickname
+    nickname =
+      (await editWalletShareNickname(account, dispatch, nickname)) ?? nickname
 
     // Somebody answered first, so their wallets arrive after all:
     if (tooLate) {
@@ -240,10 +251,10 @@ export async function acceptOfferedWallets(
   lobbyId: string,
   counterpartyName: string = ''
 ): Promise<void> {
-  const nickname = await ensureWalletShareNickname(account)
+  const nickname = await ensureWalletShareNickname(account, dispatch)
   if (nickname == null) return
 
-  const answer = await Airship.show<'accept' | undefined>(bridge => (
+  const answer = await showShareSheet<'accept'>(account, dispatch, bridge => (
     <ButtonsModal
       bridge={bridge}
       title={lstrings.wallet_share_accept_title}
@@ -279,8 +290,9 @@ async function awaitPendingShare(
   showQr: boolean,
   nickname: string
 ): Promise<'editNickname' | undefined> {
-  if (!isLoggedIn(account, dispatch)) return undefined
-  const walletIds = await Airship.show<string[] | 'editNickname' | undefined>(
+  const walletIds = await showShareSheet<string[] | 'editNickname'>(
+    account,
+    dispatch,
     bridge => (
       <WalletShareReceiveModal
         bridge={bridge}
@@ -322,7 +334,7 @@ async function awaitPendingShare(
     })
   })
 
-  await Airship.show(bridge => (
+  await showShareSheet(account, dispatch, bridge => (
     <WalletShareReceivedModal
       bridge={bridge}
       entries={entries}

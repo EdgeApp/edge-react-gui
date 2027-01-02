@@ -58,7 +58,12 @@ export const WalletShareModeModal: React.FC<Props> = props => {
     return ids
   })
 
+  // The switches still take taps while the closed sheet slides away, and must
+  // not open another one then:
+  const isClosed = React.useRef(false)
+
   const handleCancel = useHandler(() => {
+    isClosed.current = true
     bridge.resolve(undefined)
   })
   const handleToggle = useHandler((walletId: string, value: boolean) => {
@@ -69,7 +74,23 @@ export const WalletShareModeModal: React.FC<Props> = props => {
       return next
     })
   })
+  // A spend-only wallet's toggle stays on, but answering the tap explains the
+  // constraint instead of leaving a control that does nothing:
+  const handleSpendOnly = useHandler(() => {
+    if (isClosed.current) return
+    Airship.show<'ok' | undefined>(bridge => (
+      <ButtonsModal
+        bridge={bridge}
+        title={lstrings.wallet_share_mode_spend_only_title}
+        message={lstrings.wallet_share_mode_spend_only_message}
+        buttons={{ ok: { label: lstrings.string_ok } }}
+      />
+    )).catch((error: unknown) => {
+      showError(error)
+    })
+  })
   const handleNext = useHandler(() => {
+    isClosed.current = true
     bridge.resolve(
       wallets.map(wallet => ({
         wallet,
@@ -83,6 +104,7 @@ export const WalletShareModeModal: React.FC<Props> = props => {
       <ModeRow
         wallet={item}
         spend={spendIds.has(item.id)}
+        onSpendOnly={handleSpendOnly}
         onToggle={handleToggle}
       />
     )
@@ -119,11 +141,13 @@ const keyExtractor = (wallet: EdgeCurrencyWallet): string => wallet.id
 interface ModeRowProps {
   wallet: EdgeCurrencyWallet
   spend: boolean
+  /** Called instead of `onToggle` if the wallet needs spending. */
+  onSpendOnly: () => void
   onToggle: (walletId: string, value: boolean) => void
 }
 
 const ModeRowComponent: React.FC<ModeRowProps> = props => {
-  const { wallet, spend, onToggle } = props
+  const { wallet, spend, onSpendOnly, onToggle } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const walletName = useWalletName(wallet)
@@ -131,22 +155,8 @@ const ModeRowComponent: React.FC<ModeRowProps> = props => {
   const pin = pinFor(wallet)
 
   const handleValueChange = useHandler((value: boolean) => {
-    // A spend-only wallet's toggle stays on, but answering the tap explains
-    // the constraint instead of leaving a control that does nothing:
-    if (pin === 'spendOnly') {
-      Airship.show<'ok' | undefined>(bridge => (
-        <ButtonsModal
-          bridge={bridge}
-          title={lstrings.wallet_share_mode_spend_only_title}
-          message={lstrings.wallet_share_mode_spend_only_message}
-          buttons={{ ok: { label: lstrings.string_ok } }}
-        />
-      )).catch((error: unknown) => {
-        showError(error)
-      })
-      return
-    }
-    onToggle(wallet.id, value)
+    if (pin === 'spendOnly') onSpendOnly()
+    else onToggle(wallet.id, value)
   })
 
   const footnote =

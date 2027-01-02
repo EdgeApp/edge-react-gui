@@ -629,12 +629,17 @@ const waitForForeground = async (): Promise<void> => {
 export const showScanModal =
   (props: ScanModalProps): ThunkAction<Promise<string | undefined>> =>
   async (dispatch, getState) => {
+    const { account } = getState().core
+    // Each step can wait, and nothing may open over the login screen:
+    const isLoggedOut = (): boolean => getState().core.account !== account
+
     const status = await dispatch(checkAndRequestPermission('camera'))
 
     // Answering the prompt returns the app to the foreground. Wait for that
     // before presenting anything of our own, on either branch -- the recovery
     // modal is just as capable of flashing past as the warning is:
     await waitForForeground()
+    if (isLoggedOut()) return undefined
 
     if (
       status !== RNPermissions.RESULTS.GRANTED &&
@@ -646,8 +651,8 @@ export const showScanModal =
       return undefined
     }
 
-    const account = getState().core.account
     const { cameraScamWarningShown } = await getLocalAccountSettings(account)
+    if (isLoggedOut()) return undefined
     if (!cameraScamWarningShown) {
       const acknowledged = await Airship.show<boolean>(bridge => (
         <ScanScamWarningModal bridge={bridge} />
@@ -658,6 +663,7 @@ export const showScanModal =
       // Best-effort: a logout between the acknowledgement and the write would
       // reject, and re-showing the warning next time beats an error banner:
       await writeCameraScamWarningShown(account).catch(() => {})
+      if (isLoggedOut()) return undefined
     }
 
     return await Airship.show<string | undefined>(bridge => (

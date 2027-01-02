@@ -21,6 +21,7 @@ import {
   shareWalletsToLobby,
   startWalletShare
 } from '../../actions/WalletShareActions'
+import { getWalletShareNickname } from '../../actions/WalletShareNickname'
 import * as AirshipInstance from '../../components/services/AirshipInstance'
 import * as PermissionsManager from '../../components/services/PermissionsManager'
 import { lstrings } from '../../locales/strings'
@@ -214,7 +215,7 @@ describe('wallet share actions', () => {
     for (const step of steps) {
       answers = step
       opened = []
-      await shareWalletsToLobby(account, LOBBY)
+      await shareWalletsToLobby(account, dispatch, LOBBY)
       expect(openedNames()).toEqual(Object.keys(step))
     }
 
@@ -244,7 +245,7 @@ describe('wallet share actions', () => {
         await startWalletShare(account, dispatch)
       },
       async () => {
-        await shareWalletsToLobby(account, LOBBY)
+        await shareWalletsToLobby(account, dispatch, LOBBY)
       },
       async () => {
         await receiveSharedWallets(account, dispatch)
@@ -584,5 +585,185 @@ describe('wallet share actions', () => {
       await startWalletShare(account, dispatch)
     }, ['WalletShareChooserModal', 'TextInputModal'])
     expect(account.requestWalletShare).toHaveBeenCalledTimes(2)
+  })
+
+  describe('after a logout during a wait', () => {
+    const REQUEST = `https://deep.edge.app/request-wallets/${LOBBY}?name=Alice`
+    const OFFER = `https://deep.edge.app/share-wallets/${LOBBY}?name=Alice`
+
+    const logout = (): void => {
+      currentAccount = {}
+    }
+    /** Logs out while the keyboard closes for the nth time. */
+    const logoutOnRelease = (n: number): void => {
+      let releases = 0
+      jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => {
+        if (++releases === n) logout()
+      })
+    }
+    /** Logs out while the device's settings load. */
+    const logoutOnRead = (): void => {
+      resetLocalAccountSettingsCache()
+      const { localDisklet } = account
+      account.localDisklet = {
+        ...localDisklet,
+        getText: async (path: string) => {
+          logout()
+          return await localDisklet.getText(path)
+        }
+      }
+    }
+    const forgetNickname = (): void => {
+      resetLocalAccountSettingsCache()
+      account.localDisklet = makeMemoryDisklet()
+    }
+    const start = async (): Promise<void> => {
+      await startWalletShare(account, dispatch)
+    }
+    const receive = async (): Promise<void> => {
+      await receiveSharedWallets(account, dispatch)
+    }
+    const accept = async (): Promise<void> => {
+      await acceptOfferedWallets(account, dispatch, LOBBY)
+    }
+    const share = async (): Promise<void> => {
+      await shareWalletsToLobby(account, dispatch, LOBBY)
+    }
+    const flows = { start, share, receive, accept }
+
+    /** Every sheet that opens has an answer here, so any other one throws. */
+    const expectOnly = async (
+      flow: () => Promise<void>,
+      steps: Answers
+    ): Promise<void> => {
+      answers = steps
+      const names = Object.keys(steps)
+      await flow()
+      expect(openedNames()).toEqual(names)
+      expect(shownErrors).toEqual([])
+      expect(spinners).toEqual([])
+      expect(account.approveWalletShare).not.toHaveBeenCalled()
+    }
+
+    for (const [name, flow] of Object.entries(flows)) {
+      it(`${name} opens nothing if the name was loading`, async () => {
+        logoutOnRead()
+        await expectOnly(flow, {})
+      })
+
+      it(`${name} opens no name prompt if the settings were loading`, async () => {
+        forgetNickname()
+        logoutOnRead()
+        await expectOnly(flow, {})
+      })
+
+      it(`${name} opens nothing, and saves nothing, after the name prompt`, async () => {
+        forgetNickname()
+        logoutOnRelease(1)
+        await expectOnly(flow, { TextInputModal: ['Carol'] })
+        resetLocalAccountSettingsCache()
+        expect(await getWalletShareNickname(account)).toBe('')
+      })
+    }
+
+    it('opens nothing while the name is being saved', async () => {
+      forgetNickname()
+      const { localDisklet } = account
+      account.localDisklet = {
+        ...localDisklet,
+        setText: async () => {
+          logout()
+          throw new Error('The account was logged out')
+        }
+      }
+      await expectOnly(start, { TextInputModal: ['Carol'] })
+    })
+
+    it('opens no scanner once the camera is allowed or refused', async () => {
+      for (const status of [
+        RNPermissions.RESULTS.GRANTED,
+        RNPermissions.RESULTS.BLOCKED
+      ]) {
+        currentAccount = account
+        opened = []
+        jest
+          .spyOn(PermissionsManager, 'checkAndRequestPermission')
+          .mockReturnValue(async () => {
+            logout()
+            return status
+          })
+        await expectOnly(start, { WalletShareChooserModal: ['share'] })
+      }
+    })
+
+    it('opens no scanner while the settings load', async () => {
+      jest
+        .spyOn(PermissionsManager, 'checkAndRequestPermission')
+        .mockReturnValue(async () => {
+          logoutOnRead()
+          return RNPermissions.RESULTS.GRANTED
+        })
+      await expectOnly(start, { WalletShareChooserModal: ['share'] })
+    })
+
+    it('opens no scanner after the scam warning', async () => {
+      const { localDisklet } = account
+      account.localDisklet = {
+        ...localDisklet,
+        setText: async () => {
+          logout()
+          throw new Error('The account was logged out')
+        }
+      }
+      await expectOnly(start, {
+        WalletShareChooserModal: ['share'],
+        ScanScamWarningModal: [true]
+      })
+    })
+
+    it('opens nothing, and shows no error, after the scanner', async () => {
+      for (const text of [REQUEST, OFFER, 'bitcoin:1Boat']) {
+        currentAccount = account
+        opened = []
+        resetLocalAccountSettingsCache()
+        account.localDisklet = makeMemoryDisklet()
+        await writeNickname(account, 'Bob')
+        logoutOnRelease(1)
+        await expectOnly(start, {
+          WalletShareChooserModal: ['share'],
+          ScanScamWarningModal: [true],
+          ScanModal: [text]
+        })
+      }
+    })
+
+    it('opens nothing after the wallet picker', async () => {
+      logoutOnRelease(1)
+      await expectOnly(share, { WalletShareSelectModal: [[walletA]] })
+    })
+
+    it('sends nothing, and opens nothing, as the last sheets change', async () => {
+      const thenLogout =
+        (answer: unknown) =>
+        (props: any): void => {
+          props.bridge.resolve(answer)
+          logout()
+        }
+      await expectOnly(share, {
+        WalletShareSelectModal: [[walletA]],
+        WalletShareModeModal: [thenLogout(entries)]
+      })
+      currentAccount = account
+      opened = []
+      await expectOnly(share, {
+        WalletShareSelectModal: [[walletA]],
+        WalletShareModeModal: [entries],
+        WalletShareConfirmModal: [thenLogout(true)]
+      })
+      currentAccount = account
+      opened = []
+      await expectOnly(accept, { ButtonsModal: [thenLogout('accept')] })
+      expect(account.acceptWalletShare).not.toHaveBeenCalled()
+    })
   })
 })
