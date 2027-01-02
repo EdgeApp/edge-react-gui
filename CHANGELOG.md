@@ -3,7 +3,7 @@
 ## Unreleased (develop)
 
 - added: Every secret the CLI takes also reads from its own environment variable — `EDGE_CLI_PASSWORD`, `EDGE_CLI_PIN`, `EDGE_CLI_LOGIN_KEY`, `EDGE_CLI_DATA_KEY` and the rest — because `ps` shows a command line to every user on the host. `check-password-rules`, `admin-repo-list` and `admin-repo-get` take their secret in a POST body rather than a query string.
-- added: Edge CLI (`edge-cli`) and its engine daemon: a long-lived process owning an `EdgeContext`, a JSON REST API over a Unix socket with an optional loopback TCP listener, and a thin client that spawns the engine on demand. 118 routes, generated command table, help text and OpenAPI reference.
+- added: Edge CLI (`edge-cli`) and its engine daemon: a long-lived process owning an `EdgeContext`, a JSON REST API over a Unix socket with an optional loopback TCP listener, and a thin client that spawns the engine on demand. 124 routes, generated command table, help text and OpenAPI reference.
 - added: Share wallets between accounts with a QR code or link, view-only or with spending ability, from the wallet list. The CLI has the same commands.
 - added: The send scene warns that a view-only wallet cannot send funds, and the wallet menu leaves out its master private key.
 - changed: Searching, sorting and archiving in the wallet list, and searching or switching wallets in a wallet's own scene, change the content behind a short fade.

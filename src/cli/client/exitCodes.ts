@@ -55,6 +55,7 @@ export const EXIT_CODE_BY_ERROR: Record<string, number> = {
   TOKEN_NOT_FOUND: EXIT.NOT_FOUND,
   USER_NOT_FOUND: EXIT.NOT_FOUND,
   WALLET_NOT_FOUND: EXIT.NOT_FOUND,
+  WALLET_SHARE_NOT_FOUND: EXIT.NOT_FOUND,
 
   BAD_REQUEST: EXIT.VALIDATION,
   INSUFFICIENT_FUNDS: EXIT.VALIDATION,
@@ -64,6 +65,8 @@ export const EXIT_CODE_BY_ERROR: Record<string, number> = {
   NO_AMOUNT_SPECIFIED: EXIT.VALIDATION,
   AMBIGUOUS_WALLET_ID: EXIT.VALIDATION,
   USERNAME_ERROR: EXIT.VALIDATION,
+  WALLET_SHARE_CLOSED: EXIT.VALIDATION,
+  WALLET_SHARE_TOO_LARGE: EXIT.VALIDATION,
   // A 403 that is not about credentials: a geo restriction, missing
   // verification or an asset that needs activating. By its status it would
   // be AUTH, and a script that logs in again on AUTH would loop on it.

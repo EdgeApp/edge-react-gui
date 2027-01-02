@@ -25,8 +25,10 @@ import {
   asWalletSummary
 } from '../schemas'
 import {
+  findKeyInfo,
   getAccount,
   getSession,
+  keyInfosById,
   pluginIdsByWalletType,
   summarizeWallet,
   summarizeWalletResults,
@@ -335,6 +337,7 @@ export const currencyWallets = route({
 
   async handler(ctx) {
     const account = getAccount(ctx)
+    const keyInfos = keyInfosById(account)
     const currencyWallets = account.activeWalletIds
       .map(id => account.currencyWallets[id])
       // A wallet whose api has not finished building yet, which is the race
@@ -342,7 +345,7 @@ export const currencyWallets = route({
       // are reported in `unloadedWallets` instead, so an account with an
       // unloadable asset does not look like a shorter account.
       .filter((wallet): wallet is EdgeCurrencyWallet => wallet != null)
-      .map(wallet => summarizeWallet(wallet, account))
+      .map(wallet => summarizeWallet(wallet, keyInfos.get(wallet.id)))
     return { currencyWallets, unloadedWallets: unloadedWallets(account) }
   }
 })
@@ -381,7 +384,7 @@ export const createCurrencyWallet = route({
       importText
     })
     const wallet = await account.createCurrencyWallet(walletType, create)
-    return summarizeWallet(wallet, account)
+    return summarizeWallet(wallet, findKeyInfo(account, wallet.id))
   }
 })
 

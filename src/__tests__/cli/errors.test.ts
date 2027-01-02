@@ -17,7 +17,8 @@ import {
   SwapBelowLimitError,
   SwapCurrencyError,
   SwapPermissionError,
-  UsernameError
+  UsernameError,
+  WalletShareError
 } from 'edge-core-js'
 
 import { errorCodes } from '../../../docs/api/shared'
@@ -165,7 +166,22 @@ const cases: Array<{
     status: 422,
     error: new SwapAddressError(swapInfo, { reason: 'mustMatch' })
   },
-  { code: 'SAME_CURRENCY', status: 400, error: new SameCurrencyError() }
+  { code: 'SAME_CURRENCY', status: 400, error: new SameCurrencyError() },
+  {
+    code: 'WALLET_SHARE_CLOSED',
+    status: 409,
+    error: new WalletShareError('closed')
+  },
+  {
+    code: 'WALLET_SHARE_NOT_FOUND',
+    status: 404,
+    error: new WalletShareError('notFound')
+  },
+  {
+    code: 'WALLET_SHARE_TOO_LARGE',
+    status: 422,
+    error: new WalletShareError('tooLarge')
+  }
 ]
 
 describe('toErrorBody', () => {

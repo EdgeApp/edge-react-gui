@@ -15,14 +15,18 @@
  * `OBJECT_SESSION_MISMATCH` here and are read and released through their own
  * routes instead.
  */
-import type { EdgeSwapQuote, EdgeTransaction } from 'edge-core-js'
+import type {
+  EdgePendingWalletShare,
+  EdgeSwapQuote,
+  EdgeTransaction
+} from 'edge-core-js'
 
 import { doc } from '../doc'
-import type { ObjectHandleKind } from '../objectHandles'
+import type { ObjectHandleInfo } from '../objectHandles'
 import { route } from '../route'
 import { asInspectedHandle, asOkObject } from '../schemas'
 import { requireOwnedHandle } from './helpers'
-import { type ShareRecord, shareSummary } from './walletShare'
+import { shareSummary } from './walletShare'
 
 /**
  * A JSON-safe view of whatever a handle is holding.
@@ -36,8 +40,8 @@ import { type ShareRecord, shareSummary } from './walletShare'
  * their whole `allTokens` map the same way. So each kind is projected to
  * scalars rather than handed to `JSON.stringify`.
  */
-function projectHandleValue(kind: ObjectHandleKind, value: unknown): unknown {
-  switch (kind) {
+function projectHandleValue(info: ObjectHandleInfo, value: unknown): unknown {
+  switch (info.kind) {
     case 'transaction':
       return value as EdgeTransaction
 
@@ -55,7 +59,7 @@ function projectHandleValue(kind: ObjectHandleKind, value: unknown): unknown {
     case 'pendingWalletShare':
       // A live `EdgePendingWalletShare` sits behind this handle, so it gets
       // the same scalar view `poll-wallet-share` answers with.
-      return shareSummary(value as ShareRecord)
+      return shareSummary(info, value as EdgePendingWalletShare)
 
     case 'pendingLogin':
     case 'lobby':
@@ -100,18 +104,16 @@ export const getObject = route({
 
   handler(ctx) {
     const record = requireOwnedHandle(ctx, ctx.params.objectId)
-    return {
-      ...ctx.state.objects.toInfo(record),
-      value: projectHandleValue(record.kind, record.value)
-    }
+    const info = ctx.state.objects.toInfo(record)
+    return { ...info, value: projectHandleValue(info, record.value) }
   }
 })
 
 /**
  * Release an object handle.
  *
- * Runs the handle's cleanup — closing a swap quote, discarding a staged
- * transaction — instead of waiting out the TTL.
+ * Runs the handle's cleanup — closing a swap quote, cancelling a pending wallet
+ * share, discarding a staged transaction — instead of waiting out the TTL.
  *
  * @coreNote Engine handle store.
  */

@@ -1,11 +1,14 @@
 import { describe, expect, it } from '@jest/globals'
-import type { EdgeAccount } from 'edge-core-js'
+import type { EdgeAccount, EdgeWalletSharingState } from 'edge-core-js'
 
 import {
   currencyWallets,
   waitForAllWallets
 } from '../../cli/engine/routes/account'
-import { unloadedWallets } from '../../cli/engine/routes/helpers'
+import {
+  summarizeWallet,
+  unloadedWallets
+} from '../../cli/engine/routes/helpers'
 import { BTC_DENOM } from '../../util/fake/fakeDisklet'
 
 /**
@@ -90,6 +93,41 @@ function ctxFor(
     }
   }
 }
+
+describe('summarizeWallet', () => {
+  it('takes the share history of the account that asks', () => {
+    const { currencyWallets } = makeAccount({ loaded: ['a'], active: ['a'] })
+    const history = (name: string): EdgeWalletSharingState => ({
+      sharedFrom: [],
+      sharedWith: [{ name, shareType: 'spend', sharingDate: '2026' }]
+    })
+    const wallet = { ...currencyWallets.a, sharingState: history('Carol') }
+    const entry = (sharing?: EdgeWalletSharingState): any => ({
+      id: 'a',
+      sharing
+    })
+    const alice = history('Alice')
+    expect(summarizeWallet(wallet, entry(alice)).sharingState).toEqual(alice)
+    // An account whose own entry has none says so:
+    expect(summarizeWallet(wallet, entry()).sharingState).toBeNull()
+  })
+
+  it('reads the key list once for a whole listing', async () => {
+    const ids = Array.from({ length: 50 }, (_, i) => `wallet-${i}`)
+    const account = makeAccount({ loaded: ids, active: ids })
+    const { allKeys } = account
+    let reads = 0
+    Object.defineProperty(account, 'allKeys', {
+      get: () => {
+        ++reads
+        return allKeys
+      }
+    })
+    await currencyWallets.handler(ctxFor(account, []))
+    // Once for the summaries, and once for the wallets that did not load:
+    expect(reads).toBeLessThanOrEqual(2)
+  })
+})
 
 describe('unloadedWallets', () => {
   it('is empty when every active wallet loaded', () => {

@@ -30,7 +30,7 @@
         "transaction": "unknown — `EdgeTransaction` as it stands after this step. Unsigned after `make-spend`, signed after `sign-tx`, and carrying a txid once broadcast.",
         "objectId": "string — Handle for the value the engine is holding. Pass it to the calls that consume it.",
         "createdAt": "string — When the engine took the handle.",
-        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes.",
+        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.",
         "sessionId?": "string — Session that created the handle; only that session may use it.",
         "walletId?": "string — Wallet the handle is bound to, when it belongs to one."
       },
@@ -66,7 +66,7 @@
         },
         "displayName": {
           "pass": "[--display-name=<displayName>]",
-          "doc": "A human-readable identity for this account, sent to the other party encrypted alongside the wallets.",
+          "doc": "A human-readable identity for this account, sent to the other party encrypted.",
           "optional": true
         },
         "counterpartyName": {
@@ -76,7 +76,7 @@
         },
         "timeout": {
           "pass": "[--timeout=<timeout>]",
-          "doc": "How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with `cancel-wallet-share`.",
+          "doc": "How long to wait for the other account, in seconds. The engine then stops waiting and cancels the share. Defaults to 10 minutes, and a shorter timeout is raised to that, so end a share sooner with `cancel-wallet-share`. The login server is asked to keep the lobby for the same time, though it keeps every lobby for at least a day.",
           "optional": true
         }
       },
@@ -84,17 +84,19 @@
         "objectId": "string — Handle for the value the engine is holding. Pass it to the calls that consume it.",
         "shareId": "string — Same value as `objectId`, under the name the poll command takes.",
         "kind": "string — What the handle refers to, which decides the calls that accept it.",
-        "expiresAt": "string | null — When the lobby closes and the QR code stops working.",
+        "expiresAt": "string | null — When the engine stops waiting and cancels the share, never sooner than 10 minutes after the start.",
         "lobbyId": "string — Lobby the other device connects to.",
         "counterpartyName": "string | null — The other party's chosen identity, null until they identify themselves.",
         "uri": "string — The `https://deep.edge.app` link to render as a QR code for the other device to scan.",
         "state": "string — How far the share has got: `pending` before the other device connects, `started` once it has, and `done` when the keys have moved.",
-        "sharedWallets": "{ walletId: string; mode: string; }[] | null — Each wallet in the share with the mode it was shared at, known once the payload has been exchanged.",
+        "sharedWallets": "{ walletId: string; mode: \"viewOnly\" | \"spend\"; }[] | null — Each wallet in the share with the mode it was shared at, known once the payload has been exchanged.",
         "receivedWalletIds": "string[] | null — Wallet ids now in this account, null until `state` is `done`.",
-        "error": "string | null — Why the share failed, set only when `state` is `error`."
+        "error": "string | null — Why the share failed, when `state` is `error`. While `state` is `pending`, this can hold the last connection problem: the share is still open and can still be answered. Only `state` tells whether it has ended."
       },
       "errors": [
         "BAD_REQUEST",
+        "WALLET_SHARE_CLOSED",
+        "WALLET_SHARE_NOT_FOUND",
         "NETWORK_ERROR",
         "INVALID_SESSION",
         "SESSION_EXPIRED"
@@ -540,7 +542,7 @@
         },
         "displayName": {
           "pass": "[--display-name=<displayName>]",
-          "doc": "A human-readable identity for this account, sent to the other party encrypted alongside the wallets.",
+          "doc": "A human-readable identity for this account, sent to the other party encrypted.",
           "optional": true
         },
         "counterpartyName": {
@@ -557,6 +559,9 @@
       ],
       "errors": [
         "BAD_REQUEST",
+        "WALLET_SHARE_CLOSED",
+        "WALLET_SHARE_NOT_FOUND",
+        "WALLET_SHARE_TOO_LARGE",
         "NETWORK_ERROR",
         "INVALID_SESSION",
         "SESSION_EXPIRED"
@@ -614,7 +619,7 @@
         "transaction": "unknown — `EdgeTransaction` as it stands after this step. Unsigned after `make-spend`, signed after `sign-tx`, and carrying a txid once broadcast.",
         "objectId": "string — Handle for the value the engine is holding. Pass it to the calls that consume it.",
         "createdAt": "string — When the engine took the handle.",
-        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes.",
+        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.",
         "sessionId?": "string — Session that created the handle; only that session may use it.",
         "walletId?": "string — Wallet the handle is bound to, when it belongs to one."
       },
@@ -674,6 +679,8 @@
       },
       "errors": [
         "PENDING_SHARE_NOT_FOUND",
+        "OBJECT_EXPIRED",
+        "OBJECT_KIND_MISMATCH",
         "OBJECT_SESSION_MISMATCH",
         "NETWORK_ERROR",
         "INVALID_SESSION",
@@ -1096,9 +1103,9 @@
         "syncRatio?": "string — Sync progress as a percentage, for display.",
         "paused": "boolean — True while the engine is not syncing this wallet.",
         "imported?": "boolean — True when the keys came from an import rather than being generated here.",
-        "canSign?": "boolean — False when the wallet holds no private key, so it can watch and sync but not spend. A wallet shared `viewOnly` arrives this way.",
-        "viewOnly?": "boolean — True when the wallet holds only viewing keys. Read from the key structure itself, never from the sharing records.",
-        "sharingState?": "{ sharedWith: { name: string; shareType: string; sharingDate: string; }[]; sharedFrom: { name: string; shareType: string; sharingDate: string; }[]; } | null — Who this wallet was shared with and who shared it here, null when it has no sharing history.",
+        "canSign": "boolean — False when the wallet holds no private key, so it can watch and sync but not spend. A wallet shared `viewOnly` arrives this way.",
+        "viewOnly": "boolean — True when the wallet holds only viewing keys. Read from the key structure itself, never from the sharing records.",
+        "sharingState": "{ sharedWith: { name: string; shareType: \"viewOnly\" | \"spend\"; sharingDate: string; }[]; sharedFrom: { name: string; shareType: \"viewOnly\" | \"spend\"; sharingDate: string; }[]; } | null — Who this wallet was shared with and who shared it here, null when it has no sharing history.",
         "created": "string | null — When the wallet was created, null for wallets predating the field.",
         "enabledTokenIds": "string[] — Tokens the user turned on.",
         "detectedTokenIds": "string[] — Tokens found on-chain that are not enabled yet.",
@@ -1188,7 +1195,7 @@
       "description": "Every wallet core has built an API for, which is the account's active set: `activeWalletIds` is `ids.filter(id => !archived)`, so an archived or deleted wallet is not here. Paused wallets are.\n\nA wallet core has not loaded has no `name`, `currencyCode`, `blockHeight`, `syncStatus` or `paused` to report. `all-keys` returns everything knowable about one: `EdgeWalletInfoFull[]`, with id, type, `archived`, `deleted`, `hidden` and `sortIndex`.",
       "core": "account.currencyWallets",
       "returns": {
-        "currencyWallets": "{ walletId: string; id: string; type: string; name: string | null; pluginId: string; currencyCode: string; fiatCurrencyCode: string; blockHeight: number; syncStatus: unknown; syncRatio: string | undefined; paused: boolean; imported: boolean | undefined; canSign: boolean | undefined; viewOnly: boolean | undefined; sharingState: { sharedWith: { name: string; shareType: string; sharingDate: string; }[]; sharedFrom: { name: string; shareType: string; sharingDate: string; }[]; } | null | undefined; created: string | null; enabledTokenIds: string[]; detectedTokenIds: string[]; unactivatedTokenIds: string[]; }[] — Every wallet core has loaded for this account, including paused and hidden ones. Archived and deleted wallets are not loaded; `all-keys` lists those.",
+        "currencyWallets": "{ walletId: string; id: string; type: string; name: string | null; pluginId: string; currencyCode: string; fiatCurrencyCode: string; blockHeight: number; syncStatus: unknown; syncRatio: string | undefined; paused: boolean; imported: boolean | undefined; canSign: boolean; viewOnly: boolean; sharingState: { sharedWith: { name: string; shareType: \"viewOnly\" | \"spend\"; sharingDate: string; }[]; sharedFrom: { name: string; shareType: \"viewOnly\" | \"spend\"; sharingDate: string; }[]; } | null; created: string | null; enabledTokenIds: string[]; detectedTokenIds: string[]; unactivatedTokenIds: string[]; }[] — Every wallet core has loaded for this account, including paused and hidden ones. Archived and deleted wallets are not loaded; `all-keys` lists those.",
         "unloadedWallets": "unknown[] — The active wallets that are *not* in the list above, each with its `walletId`, `walletType`, `pluginId`, `pluginRegistered` and `pluginHasLoadedWallet`. Before `wait-for-all-wallets` an entry here may simply still be building; after it, it has failed. Listed here, with what the engine knows of why, so a caller need not work out the difference from `all-keys`. See `wait-for-all-wallets` for what the two plugin fields do and do not claim."
       },
       "notes": [
@@ -2541,7 +2548,7 @@
         "transaction": "unknown — `EdgeTransaction` as it stands after this step. Unsigned after `make-spend`, signed after `sign-tx`, and carrying a txid once broadcast.",
         "objectId": "string — Handle for the value the engine is holding. Pass it to the calls that consume it.",
         "createdAt": "string — When the engine took the handle.",
-        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes.",
+        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.",
         "sessionId?": "string — Session that created the handle; only that session may use it.",
         "walletId?": "string — Wallet the handle is bound to, when it belongs to one."
       },
@@ -2562,7 +2569,7 @@
       "method": "POST",
       "path": "/account/{sessionId}/object/delete/{objectId}",
       "usage": "object-delete <objectId>",
-      "description": "Runs the handle's cleanup — closing a swap quote, discarding a staged transaction — instead of waiting out the TTL.",
+      "description": "Runs the handle's cleanup — closing a swap quote, cancelling a pending wallet share, discarding a staged transaction — instead of waiting out the TTL.",
       "returns": {
         "ok": "boolean — Always true; a failure arrives as an error envelope.",
         "objectId": "string — The handle this call consumed. It is now expired."
@@ -2583,11 +2590,11 @@
       "usage": "object-get <objectId>",
       "description": "For the session-scoped kinds: a staged transaction, a swap quote or a pending wallet share.",
       "returns": {
-        "value": "unknown — A JSON-safe view of the object, whose shape depends on `kind`: a staged transaction whole, a swap quote summarised, and null for a kind with no scalar projection.",
+        "value": "unknown — A JSON-safe view of the object, whose shape depends on `kind`: a staged transaction whole, a swap quote or a pending wallet share summarised, and null for a kind with no scalar projection.",
         "objectId": "string — Handle for the value the engine is holding. Pass it to the calls that consume it.",
         "kind": "\"lobby\" | \"pendingLogin\" | \"pendingWalletShare\" | \"swap\" | \"transaction\" — What the handle refers to, which decides the calls that accept it.",
         "createdAt": "string — When the engine took the handle.",
-        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes.",
+        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.",
         "sessionId?": "string — Session that created the handle; only that session may use it.",
         "walletId?": "string — Wallet the handle is bound to, when it belongs to one."
       },
@@ -2624,7 +2631,7 @@
         },
         "timeout": {
           "pass": "[--timeout=<timeout>]",
-          "doc": "How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with `cancel-wallet-share`.",
+          "doc": "How long to wait for the other account, in seconds. The engine then stops waiting and cancels the share. Defaults to 10 minutes, and a shorter timeout is raised to that, so end a share sooner with `cancel-wallet-share`. The login server is asked to keep the lobby for the same time, though it keeps every lobby for at least a day.",
           "optional": true
         }
       },
@@ -2632,20 +2639,21 @@
         "objectId": "string — Handle for the value the engine is holding. Pass it to the calls that consume it.",
         "shareId": "string — Same value as `objectId`, under the name the poll command takes.",
         "kind": "string — What the handle refers to, which decides the calls that accept it.",
-        "expiresAt": "string | null — When the lobby closes and the QR code stops working.",
+        "expiresAt": "string | null — When the engine stops waiting and cancels the share, never sooner than 10 minutes after the start.",
         "lobbyId": "string — Lobby the other device connects to.",
         "counterpartyName": "string | null — The other party's chosen identity, null until they identify themselves.",
         "uri": "string — The `https://deep.edge.app` link to render as a QR code for the other device to scan.",
         "state": "string — How far the share has got: `pending` before the other device connects, `started` once it has, and `done` when the keys have moved.",
-        "sharedWallets": "{ walletId: string; mode: string; }[] | null — Each wallet in the share with the mode it was shared at, known once the payload has been exchanged.",
+        "sharedWallets": "{ walletId: string; mode: \"viewOnly\" | \"spend\"; }[] | null — Each wallet in the share with the mode it was shared at, known once the payload has been exchanged.",
         "receivedWalletIds": "string[] | null — Wallet ids now in this account, null until `state` is `done`.",
-        "error": "string | null — Why the share failed, set only when `state` is `error`."
+        "error": "string | null — Why the share failed, when `state` is `error`. While `state` is `pending`, this can hold the last connection problem: the share is still open and can still be answered. Only `state` tells whether it has ended."
       },
       "notes": [
         "View-only is refused for currencies that need a private key to sync (Monero, Zcash, Zano, Pirate Chain, FIO). Share those with `spend` or not at all."
       ],
       "errors": [
         "BAD_REQUEST",
+        "WALLET_SHARE_TOO_LARGE",
         "NETWORK_ERROR",
         "INVALID_SESSION",
         "SESSION_EXPIRED"
@@ -2754,19 +2762,20 @@
         "objectId": "string — Handle for the value the engine is holding. Pass it to the calls that consume it.",
         "shareId": "string — Same value as `objectId`, under the name the poll command takes.",
         "kind": "string — What the handle refers to, which decides the calls that accept it.",
-        "expiresAt": "string | null — When the lobby closes and the QR code stops working.",
+        "expiresAt": "string | null — When the engine stops waiting and cancels the share, never sooner than 10 minutes after the start.",
         "lobbyId": "string — Lobby the other device connects to.",
         "counterpartyName": "string | null — The other party's chosen identity, null until they identify themselves.",
         "uri": "string — The `https://deep.edge.app` link to render as a QR code for the other device to scan.",
         "state": "string — How far the share has got: `pending` before the other device connects, `started` once it has, and `done` when the keys have moved.",
-        "sharedWallets": "{ walletId: string; mode: string; }[] | null — Each wallet in the share with the mode it was shared at, known once the payload has been exchanged.",
+        "sharedWallets": "{ walletId: string; mode: \"viewOnly\" | \"spend\"; }[] | null — Each wallet in the share with the mode it was shared at, known once the payload has been exchanged.",
         "receivedWalletIds": "string[] | null — Wallet ids now in this account, null until `state` is `done`.",
-        "error": "string | null — Why the share failed, set only when `state` is `error`."
+        "error": "string | null — Why the share failed, when `state` is `error`. While `state` is `pending`, this can hold the last connection problem: the share is still open and can still be answered. Only `state` tells whether it has ended."
       },
       "errors": [
         "PENDING_SHARE_NOT_FOUND",
-        "OBJECT_SESSION_MISMATCH",
         "OBJECT_EXPIRED",
+        "OBJECT_KIND_MISMATCH",
+        "OBJECT_SESSION_MISMATCH",
         "INVALID_SESSION",
         "SESSION_EXPIRED"
       ]
@@ -3006,7 +3015,7 @@
         },
         "timeout": {
           "pass": "[--timeout=<timeout>]",
-          "doc": "How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with `cancel-wallet-share`.",
+          "doc": "How long to wait for the other account, in seconds. The engine then stops waiting and cancels the share. Defaults to 10 minutes, and a shorter timeout is raised to that, so end a share sooner with `cancel-wallet-share`. The login server is asked to keep the lobby for the same time, though it keeps every lobby for at least a day.",
           "optional": true
         }
       },
@@ -3014,14 +3023,14 @@
         "objectId": "string — Handle for the value the engine is holding. Pass it to the calls that consume it.",
         "shareId": "string — Same value as `objectId`, under the name the poll command takes.",
         "kind": "string — What the handle refers to, which decides the calls that accept it.",
-        "expiresAt": "string | null — When the lobby closes and the QR code stops working.",
+        "expiresAt": "string | null — When the engine stops waiting and cancels the share, never sooner than 10 minutes after the start.",
         "lobbyId": "string — Lobby the other device connects to.",
         "counterpartyName": "string | null — The other party's chosen identity, null until they identify themselves.",
         "uri": "string — The `https://deep.edge.app` link to render as a QR code for the other device to scan.",
         "state": "string — How far the share has got: `pending` before the other device connects, `started` once it has, and `done` when the keys have moved.",
-        "sharedWallets": "{ walletId: string; mode: string; }[] | null — Each wallet in the share with the mode it was shared at, known once the payload has been exchanged.",
+        "sharedWallets": "{ walletId: string; mode: \"viewOnly\" | \"spend\"; }[] | null — Each wallet in the share with the mode it was shared at, known once the payload has been exchanged.",
         "receivedWalletIds": "string[] | null — Wallet ids now in this account, null until `state` is `done`.",
-        "error": "string | null — Why the share failed, set only when `state` is `error`."
+        "error": "string | null — Why the share failed, when `state` is `error`. While `state` is `pending`, this can hold the last connection problem: the share is still open and can still be answered. Only `state` tells whether it has ended."
       },
       "errors": [
         "NETWORK_ERROR",
@@ -3292,7 +3301,7 @@
         "transaction": "unknown — `EdgeTransaction` as it stands after this step. Unsigned after `make-spend`, signed after `sign-tx`, and carrying a txid once broadcast.",
         "objectId": "string — Handle for the value the engine is holding. Pass it to the calls that consume it.",
         "createdAt": "string — When the engine took the handle.",
-        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes.",
+        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.",
         "sessionId?": "string — Session that created the handle; only that session may use it.",
         "walletId?": "string — Wallet the handle is bound to, when it belongs to one."
       },
@@ -3557,7 +3566,7 @@
       "returns": {
         "objectId": "string — Handle for the value the engine is holding. Pass it to the calls that consume it.",
         "kind": "string — What the handle refers to, which decides the calls that accept it.",
-        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes.",
+        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.",
         "pluginId": "string — Swap provider that produced this quote.",
         "isEstimate": "boolean — True when the provider may settle at a different rate than quoted.",
         "canBePartial": "boolean | null — True when the provider may fill only part of the order. Null when it does not say.",
@@ -3607,7 +3616,7 @@
         "transaction": "unknown — `EdgeTransaction` as it stands after this step. Unsigned after `make-spend`, signed after `sign-tx`, and carrying a txid once broadcast.",
         "objectId": "string — Handle for the value the engine is holding. Pass it to the calls that consume it.",
         "createdAt": "string — When the engine took the handle.",
-        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes.",
+        "expiresAt": "string — When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.",
         "sessionId?": "string — Session that created the handle; only that session may use it.",
         "walletId?": "string — Wallet the handle is bound to, when it belongs to one."
       },

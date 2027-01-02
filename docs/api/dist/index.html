@@ -2622,20 +2622,20 @@ h5.alt code {
     syncRatio: string | undefined;
     paused: boolean;
     imported: boolean | undefined;
-    canSign: boolean | undefined;
-    viewOnly: boolean | undefined;
+    canSign: boolean;
+    viewOnly: boolean;
     sharingState: {
       sharedWith: {
         name: string;
-        shareType: string;
+        shareType: &quot;viewOnly&quot; | &quot;spend&quot;;
         sharingDate: string
       }[];
       sharedFrom: {
         name: string;
-        shareType: string;
+        shareType: &quot;viewOnly&quot; | &quot;spend&quot;;
         sharingDate: string
       }[]
-    } | null | undefined;
+    } | null;
     created: string | null;
     enabledTokenIds: string[];
     detectedTokenIds: string[];
@@ -2653,7 +2653,7 @@ h5.alt code {
 }</code></pre></details>
     <table class="fields"><tbody><tr>
   <td class="k"><code>currencyWallets</code></td>
-  <td class="ty"><span class="t">{ walletId: string; id: string; type: string; name: string | null; pluginId: string; currencyCode: string; fiatCurrencyCode: string; blockHeight: number; syncStatus: unknown; syncRatio: string | undefined; paused: boolean; imported: boolean | undefined; canSign: boolean | undefined; viewOnly: boolean | undefined; sharingState: { sharedWith: { name: string; shareType: string; sharingDate: string; }[]; sharedFrom: { name: string; shareType: string; sharingDate: string; }[]; } | null | undefined; created: string | null; enabledTokenIds: string[]; detectedTokenIds: string[]; unactivatedTokenIds: string[]; }[]</span></td>
+  <td class="ty"><span class="t">{ walletId: string; id: string; type: string; name: string | null; pluginId: string; currencyCode: string; fiatCurrencyCode: string; blockHeight: number; syncStatus: unknown; syncRatio: string | undefined; paused: boolean; imported: boolean | undefined; canSign: boolean; viewOnly: boolean; sharingState: { sharedWith: { name: string; shareType: &quot;viewOnly&quot; | &quot;spend&quot;; sharingDate: string; }[]; sharedFrom: { name: string; shareType: &quot;viewOnly&quot; | &quot;spend&quot;; sharingDate: string; }[]; } | null; created: string | null; enabledTokenIds: string[]; detectedTokenIds: string[]; unactivatedTokenIds: string[]; }[]</span></td>
   <td class="doc">Every wallet core has loaded for this account, including paused and hidden ones. Archived and deleted wallets are not loaded; <code>all-keys</code> lists those.</td>
 </tr>
 <tr>
@@ -2736,17 +2736,17 @@ h5.alt code {
   syncRatio?: string
   paused: boolean
   imported?: boolean
-  canSign?: boolean
-  viewOnly?: boolean
-  sharingState?: {
+  canSign: boolean
+  viewOnly: boolean
+  sharingState: {
     sharedWith: {
       name: string;
-      shareType: string;
+      shareType: &quot;viewOnly&quot; | &quot;spend&quot;;
       sharingDate: string
     }[];
     sharedFrom: {
       name: string;
-      shareType: string;
+      shareType: &quot;viewOnly&quot; | &quot;spend&quot;;
       sharingDate: string
     }[]
   } | null
@@ -2844,17 +2844,17 @@ h5.alt code {
 </tr>
 <tr>
   <td class="k"><code>canSign</code></td>
-  <td class="ty"><span class="t">boolean</span> <span class="flag opt">optional</span></td>
+  <td class="ty"><span class="t">boolean</span></td>
   <td class="doc">False when the wallet holds no private key, so it can watch and sync but not spend. A wallet shared <code>viewOnly</code> arrives this way.</td>
 </tr>
 <tr>
   <td class="k"><code>viewOnly</code></td>
-  <td class="ty"><span class="t">boolean</span> <span class="flag opt">optional</span></td>
+  <td class="ty"><span class="t">boolean</span></td>
   <td class="doc">True when the wallet holds only viewing keys. Read from the key structure itself, never from the sharing records.</td>
 </tr>
 <tr>
   <td class="k"><code>sharingState</code></td>
-  <td class="ty"><span class="t">{ sharedWith: { name: string; shareType: string; sharingDate: string; }[]; sharedFrom: { name: string; shareType: string; sharingDate: string; }[]; } | null</span> <span class="flag opt">optional</span></td>
+  <td class="ty"><span class="t">{ sharedWith: { name: string; shareType: &quot;viewOnly&quot; | &quot;spend&quot;; sharingDate: string; }[]; sharedFrom: { name: string; shareType: &quot;viewOnly&quot; | &quot;spend&quot;; sharingDate: string; }[]; } | null</span></td>
   <td class="doc">Who this wallet was shared with and who shared it here, null when it has no sharing history.</td>
 </tr>
 <tr>
@@ -3979,7 +3979,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>timeout</code></td>
   <td class="ty"><span class="t">number</span> <span class="flag opt">optional</span></td>
-  <td class="doc">How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with <code>cancel-wallet-share</code>.</td>
+  <td class="doc">How long to wait for the other account, in seconds. The engine then stops waiting and cancels the share. Defaults to 10 minutes, and a shorter timeout is raised to that, so end a share sooner with <code>cancel-wallet-share</code>. The login server is asked to keep the lobby for the same time, though it keeps every lobby for at least a day.</td>
 </tr></tbody></table>
   </div>
     <h5>Example</h5>
@@ -4004,7 +4004,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
   state: string
   sharedWallets: {
     walletId: string;
-    mode: string
+    mode: &quot;viewOnly&quot; | &quot;spend&quot;
   }[] | null
   receivedWalletIds: string[] | null
   error: string | null
@@ -4044,7 +4044,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>expiresAt</code></td>
   <td class="ty"><span class="t">string | null</span></td>
-  <td class="doc">When the lobby closes and the QR code stops working.</td>
+  <td class="doc">When the engine stops waiting and cancels the share, never sooner than 10 minutes after the start.</td>
 </tr>
 <tr>
   <td class="k"><code>lobbyId</code></td>
@@ -4068,7 +4068,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 </tr>
 <tr>
   <td class="k"><code>sharedWallets</code></td>
-  <td class="ty"><span class="t">{ walletId: string; mode: string; }[] | null</span></td>
+  <td class="ty"><span class="t">{ walletId: string; mode: &quot;viewOnly&quot; | &quot;spend&quot;; }[] | null</span></td>
   <td class="doc">Each wallet in the share with the mode it was shared at, known once the payload has been exchanged.</td>
 </tr>
 <tr>
@@ -4079,7 +4079,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>error</code></td>
   <td class="ty"><span class="t">string | null</span></td>
-  <td class="doc">Why the share failed, set only when <code>state</code> is <code>error</code>.</td>
+  <td class="doc">Why the share failed, when <code>state</code> is <code>error</code>. While <code>state</code> is <code>pending</code>, this can hold the last connection problem: the share is still open and can still be answered. Only <code>state</code> tells whether it has ended.</td>
 </tr></tbody></table>
   </div>
     <h5>Errors</h5><p class="errs"><a href="#err-NETWORK_ERROR" class="err" title="Could not reach an Edge server."><span class="st">503</span>NETWORK_ERROR</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
@@ -4110,7 +4110,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
     <pre class="ts"><code>{
   wallets: {
     walletId: string;
-    mode: string
+    mode: &quot;viewOnly&quot; | &quot;spend&quot;
   }[]
   displayName?: string
   timeout?: number
@@ -4124,7 +4124,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 }</code></pre></details>
     <table class="fields"><tbody><tr>
   <td class="k"><code>wallets</code></td>
-  <td class="ty"><span class="t">{ walletId: string; mode: string; }[]</span></td>
+  <td class="ty"><span class="t">{ walletId: string; mode: &quot;viewOnly&quot; | &quot;spend&quot;; }[]</span></td>
   <td class="doc">The wallets to share, each with its own mode, as JSON: <code>[{&quot;walletId&quot;:&quot;…&quot;,&quot;mode&quot;:&quot;spend&quot;}]</code>.</td>
 </tr>
 <tr>
@@ -4137,7 +4137,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>timeout</code></td>
   <td class="ty"><span class="t">number</span> <span class="flag opt">optional</span></td>
-  <td class="doc">How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with <code>cancel-wallet-share</code>.</td>
+  <td class="doc">How long to wait for the other account, in seconds. The engine then stops waiting and cancels the share. Defaults to 10 minutes, and a shorter timeout is raised to that, so end a share sooner with <code>cancel-wallet-share</code>. The login server is asked to keep the lobby for the same time, though it keeps every lobby for at least a day.</td>
 </tr></tbody></table>
   </div>
     <h5>Example</h5>
@@ -4162,7 +4162,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
   state: string
   sharedWallets: {
     walletId: string;
-    mode: string
+    mode: &quot;viewOnly&quot; | &quot;spend&quot;
   }[] | null
   receivedWalletIds: string[] | null
   error: string | null
@@ -4202,7 +4202,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>expiresAt</code></td>
   <td class="ty"><span class="t">string | null</span></td>
-  <td class="doc">When the lobby closes and the QR code stops working.</td>
+  <td class="doc">When the engine stops waiting and cancels the share, never sooner than 10 minutes after the start.</td>
 </tr>
 <tr>
   <td class="k"><code>lobbyId</code></td>
@@ -4226,7 +4226,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 </tr>
 <tr>
   <td class="k"><code>sharedWallets</code></td>
-  <td class="ty"><span class="t">{ walletId: string; mode: string; }[] | null</span></td>
+  <td class="ty"><span class="t">{ walletId: string; mode: &quot;viewOnly&quot; | &quot;spend&quot;; }[] | null</span></td>
   <td class="doc">Each wallet in the share with the mode it was shared at, known once the payload has been exchanged.</td>
 </tr>
 <tr>
@@ -4237,10 +4237,10 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>error</code></td>
   <td class="ty"><span class="t">string | null</span></td>
-  <td class="doc">Why the share failed, set only when <code>state</code> is <code>error</code>.</td>
+  <td class="doc">Why the share failed, when <code>state</code> is <code>error</code>. While <code>state</code> is <code>pending</code>, this can hold the last connection problem: the share is still open and can still be answered. Only <code>state</code> tells whether it has ended.</td>
 </tr></tbody></table>
   </div>
-    <h5>Errors</h5><p class="errs"><a href="#err-BAD_REQUEST" class="err" title="Malformed JSON, or a missing / wrongly typed field."><span class="st">400</span>BAD_REQUEST</a> <a href="#err-NETWORK_ERROR" class="err" title="Could not reach an Edge server."><span class="st">503</span>NETWORK_ERROR</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
+    <h5>Errors</h5><p class="errs"><a href="#err-BAD_REQUEST" class="err" title="Malformed JSON, or a missing / wrongly typed field."><span class="st">400</span>BAD_REQUEST</a> <a href="#err-WALLET_SHARE_TOO_LARGE" class="err" title="Too many wallets for one share. Send them in several."><span class="st">422</span>WALLET_SHARE_TOO_LARGE</a> <a href="#err-NETWORK_ERROR" class="err" title="Could not reach an Edge server."><span class="st">503</span>NETWORK_ERROR</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
   </div>
     <div class="pane notes"><h4>Notes</h4><ul><li>View-only is refused for currencies that need a private key to sync (Monero, Zcash, Zano, Pirate Chain, FIO). Share those with <code>spend</code> or not at all.</li></ul></div>
   </section><section class="endpoint" id="approveWalletShare">
@@ -4268,7 +4268,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
     <pre class="ts"><code>{
   wallets: {
     walletId: string;
-    mode: string
+    mode: &quot;viewOnly&quot; | &quot;spend&quot;
   }[]
   displayName?: string
   counterpartyName?: string
@@ -4282,13 +4282,13 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 }</code></pre></details>
     <table class="fields"><tbody><tr>
   <td class="k"><code>wallets</code></td>
-  <td class="ty"><span class="t">{ walletId: string; mode: string; }[]</span></td>
+  <td class="ty"><span class="t">{ walletId: string; mode: &quot;viewOnly&quot; | &quot;spend&quot;; }[]</span></td>
   <td class="doc">The wallets to share, each with its own mode, as JSON: <code>[{&quot;walletId&quot;:&quot;…&quot;,&quot;mode&quot;:&quot;spend&quot;}]</code>.</td>
 </tr>
 <tr>
   <td class="k"><code>displayName</code></td>
   <td class="ty"><span class="t">string</span> <span class="flag opt">optional</span></td>
-  <td class="doc">A human-readable identity for this account, sent to the other party encrypted alongside the wallets.</td>
+  <td class="doc">A human-readable identity for this account, sent to the other party encrypted.</td>
 </tr>
 <tr>
   <td class="k"><code>counterpartyName</code></td>
@@ -4319,7 +4319,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
   <td class="doc">Always true; a failure arrives as an error envelope.</td>
 </tr></tbody></table>
   </div>
-    <h5>Errors</h5><p class="errs"><a href="#err-BAD_REQUEST" class="err" title="Malformed JSON, or a missing / wrongly typed field."><span class="st">400</span>BAD_REQUEST</a> <a href="#err-NETWORK_ERROR" class="err" title="Could not reach an Edge server."><span class="st">503</span>NETWORK_ERROR</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
+    <h5>Errors</h5><p class="errs"><a href="#err-BAD_REQUEST" class="err" title="Malformed JSON, or a missing / wrongly typed field."><span class="st">400</span>BAD_REQUEST</a> <a href="#err-WALLET_SHARE_CLOSED" class="err" title="The wallet share has already been answered, or has ended."><span class="st">409</span>WALLET_SHARE_CLOSED</a> <a href="#err-WALLET_SHARE_NOT_FOUND" class="err" title="The lobby behind the share link is gone. Ask for a new link."><span class="st">404</span>WALLET_SHARE_NOT_FOUND</a> <a href="#err-WALLET_SHARE_TOO_LARGE" class="err" title="Too many wallets for one share. Send them in several."><span class="st">422</span>WALLET_SHARE_TOO_LARGE</a> <a href="#err-NETWORK_ERROR" class="err" title="Could not reach an Edge server."><span class="st">503</span>NETWORK_ERROR</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
   </div>
     <div class="pane notes"><h4>Notes</h4><ul><li>View-only is refused for currencies that need a private key to sync (Monero, Zcash, Zano, Pirate Chain, FIO).</li></ul></div>
   </section><section class="endpoint" id="acceptWalletShare">
@@ -4357,7 +4357,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
     <table class="fields"><tbody><tr>
   <td class="k"><code>displayName</code></td>
   <td class="ty"><span class="t">string</span> <span class="flag opt">optional</span></td>
-  <td class="doc">A human-readable identity for this account, sent to the other party encrypted alongside the wallets.</td>
+  <td class="doc">A human-readable identity for this account, sent to the other party encrypted.</td>
 </tr>
 <tr>
   <td class="k"><code>counterpartyName</code></td>
@@ -4367,7 +4367,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>timeout</code></td>
   <td class="ty"><span class="t">number</span> <span class="flag opt">optional</span></td>
-  <td class="doc">How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with <code>cancel-wallet-share</code>.</td>
+  <td class="doc">How long to wait for the other account, in seconds. The engine then stops waiting and cancels the share. Defaults to 10 minutes, and a shorter timeout is raised to that, so end a share sooner with <code>cancel-wallet-share</code>. The login server is asked to keep the lobby for the same time, though it keeps every lobby for at least a day.</td>
 </tr></tbody></table>
   </div>
     <h5>Example</h5>
@@ -4392,7 +4392,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
   state: string
   sharedWallets: {
     walletId: string;
-    mode: string
+    mode: &quot;viewOnly&quot; | &quot;spend&quot;
   }[] | null
   receivedWalletIds: string[] | null
   error: string | null
@@ -4432,7 +4432,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>expiresAt</code></td>
   <td class="ty"><span class="t">string | null</span></td>
-  <td class="doc">When the lobby closes and the QR code stops working.</td>
+  <td class="doc">When the engine stops waiting and cancels the share, never sooner than 10 minutes after the start.</td>
 </tr>
 <tr>
   <td class="k"><code>lobbyId</code></td>
@@ -4456,7 +4456,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 </tr>
 <tr>
   <td class="k"><code>sharedWallets</code></td>
-  <td class="ty"><span class="t">{ walletId: string; mode: string; }[] | null</span></td>
+  <td class="ty"><span class="t">{ walletId: string; mode: &quot;viewOnly&quot; | &quot;spend&quot;; }[] | null</span></td>
   <td class="doc">Each wallet in the share with the mode it was shared at, known once the payload has been exchanged.</td>
 </tr>
 <tr>
@@ -4467,10 +4467,10 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>error</code></td>
   <td class="ty"><span class="t">string | null</span></td>
-  <td class="doc">Why the share failed, set only when <code>state</code> is <code>error</code>.</td>
+  <td class="doc">Why the share failed, when <code>state</code> is <code>error</code>. While <code>state</code> is <code>pending</code>, this can hold the last connection problem: the share is still open and can still be answered. Only <code>state</code> tells whether it has ended.</td>
 </tr></tbody></table>
   </div>
-    <h5>Errors</h5><p class="errs"><a href="#err-BAD_REQUEST" class="err" title="Malformed JSON, or a missing / wrongly typed field."><span class="st">400</span>BAD_REQUEST</a> <a href="#err-NETWORK_ERROR" class="err" title="Could not reach an Edge server."><span class="st">503</span>NETWORK_ERROR</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
+    <h5>Errors</h5><p class="errs"><a href="#err-BAD_REQUEST" class="err" title="Malformed JSON, or a missing / wrongly typed field."><span class="st">400</span>BAD_REQUEST</a> <a href="#err-WALLET_SHARE_CLOSED" class="err" title="The wallet share has already been answered, or has ended."><span class="st">409</span>WALLET_SHARE_CLOSED</a> <a href="#err-WALLET_SHARE_NOT_FOUND" class="err" title="The lobby behind the share link is gone. Ask for a new link."><span class="st">404</span>WALLET_SHARE_NOT_FOUND</a> <a href="#err-NETWORK_ERROR" class="err" title="Could not reach an Edge server."><span class="st">503</span>NETWORK_ERROR</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
   </div>
     
   </section><section class="endpoint" id="pollWalletShare">
@@ -4512,7 +4512,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
   state: string
   sharedWallets: {
     walletId: string;
-    mode: string
+    mode: &quot;viewOnly&quot; | &quot;spend&quot;
   }[] | null
   receivedWalletIds: string[] | null
   error: string | null
@@ -4552,7 +4552,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>expiresAt</code></td>
   <td class="ty"><span class="t">string | null</span></td>
-  <td class="doc">When the lobby closes and the QR code stops working.</td>
+  <td class="doc">When the engine stops waiting and cancels the share, never sooner than 10 minutes after the start.</td>
 </tr>
 <tr>
   <td class="k"><code>lobbyId</code></td>
@@ -4576,7 +4576,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 </tr>
 <tr>
   <td class="k"><code>sharedWallets</code></td>
-  <td class="ty"><span class="t">{ walletId: string; mode: string; }[] | null</span></td>
+  <td class="ty"><span class="t">{ walletId: string; mode: &quot;viewOnly&quot; | &quot;spend&quot;; }[] | null</span></td>
   <td class="doc">Each wallet in the share with the mode it was shared at, known once the payload has been exchanged.</td>
 </tr>
 <tr>
@@ -4587,10 +4587,10 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>error</code></td>
   <td class="ty"><span class="t">string | null</span></td>
-  <td class="doc">Why the share failed, set only when <code>state</code> is <code>error</code>.</td>
+  <td class="doc">Why the share failed, when <code>state</code> is <code>error</code>. While <code>state</code> is <code>pending</code>, this can hold the last connection problem: the share is still open and can still be answered. Only <code>state</code> tells whether it has ended.</td>
 </tr></tbody></table>
   </div>
-    <h5>Errors</h5><p class="errs"><a href="#err-PENDING_SHARE_NOT_FOUND" class="err" title="No pending wallet share with that `shareId`."><span class="st">404</span>PENDING_SHARE_NOT_FOUND</a> <a href="#err-OBJECT_SESSION_MISMATCH" class="err" title="The handle belongs to a different session."><span class="st">400</span>OBJECT_SESSION_MISMATCH</a> <a href="#err-OBJECT_EXPIRED" class="err" title="The handle was read after its TTL but before the 15-second sweeper released it. Once swept it is gone, so a handle past its TTL usually answers `OBJECT_NOT_FOUND` instead."><span class="st">410</span>OBJECT_EXPIRED</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
+    <h5>Errors</h5><p class="errs"><a href="#err-PENDING_SHARE_NOT_FOUND" class="err" title="No pending wallet share with that `shareId`."><span class="st">404</span>PENDING_SHARE_NOT_FOUND</a> <a href="#err-OBJECT_EXPIRED" class="err" title="The handle was read after its TTL but before the 15-second sweeper released it. Once swept it is gone, so a handle past its TTL usually answers `OBJECT_NOT_FOUND` instead."><span class="st">410</span>OBJECT_EXPIRED</a> <a href="#err-OBJECT_KIND_MISMATCH" class="err" title="The handle exists but is a different kind (e.g. a swap quote passed to `sign-tx`)."><span class="st">400</span>OBJECT_KIND_MISMATCH</a> <a href="#err-OBJECT_SESSION_MISMATCH" class="err" title="The handle belongs to a different session."><span class="st">400</span>OBJECT_SESSION_MISMATCH</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
   </div>
     
   </section><section class="endpoint" id="cancelWalletShare">
@@ -4635,7 +4635,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
   <td class="doc">Always true; a failure arrives as an error envelope.</td>
 </tr></tbody></table>
   </div>
-    <h5>Errors</h5><p class="errs"><a href="#err-PENDING_SHARE_NOT_FOUND" class="err" title="No pending wallet share with that `shareId`."><span class="st">404</span>PENDING_SHARE_NOT_FOUND</a> <a href="#err-OBJECT_SESSION_MISMATCH" class="err" title="The handle belongs to a different session."><span class="st">400</span>OBJECT_SESSION_MISMATCH</a> <a href="#err-NETWORK_ERROR" class="err" title="Could not reach an Edge server."><span class="st">503</span>NETWORK_ERROR</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
+    <h5>Errors</h5><p class="errs"><a href="#err-PENDING_SHARE_NOT_FOUND" class="err" title="No pending wallet share with that `shareId`."><span class="st">404</span>PENDING_SHARE_NOT_FOUND</a> <a href="#err-OBJECT_EXPIRED" class="err" title="The handle was read after its TTL but before the 15-second sweeper released it. Once swept it is gone, so a handle past its TTL usually answers `OBJECT_NOT_FOUND` instead."><span class="st">410</span>OBJECT_EXPIRED</a> <a href="#err-OBJECT_KIND_MISMATCH" class="err" title="The handle exists but is a different kind (e.g. a swap quote passed to `sign-tx`)."><span class="st">400</span>OBJECT_KIND_MISMATCH</a> <a href="#err-OBJECT_SESSION_MISMATCH" class="err" title="The handle belongs to a different session."><span class="st">400</span>OBJECT_SESSION_MISMATCH</a> <a href="#err-NETWORK_ERROR" class="err" title="Could not reach an Edge server."><span class="st">503</span>NETWORK_ERROR</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
   </div>
     
   </section><h3 class="sub" id="keys">Keys</h3>
@@ -5350,7 +5350,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>expiresAt</code></td>
   <td class="ty"><span class="t">string</span></td>
-  <td class="doc">When the engine drops the handle. Handles live 5 minutes.</td>
+  <td class="doc">When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.</td>
 </tr>
 <tr>
   <td class="k"><code>pluginId</code></td>
@@ -7452,7 +7452,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>expiresAt</code></td>
   <td class="ty"><span class="t">string</span></td>
-  <td class="doc">When the engine drops the handle. Handles live 5 minutes.</td>
+  <td class="doc">When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.</td>
 </tr>
 <tr>
   <td class="k"><code>sessionId</code></td>
@@ -7541,7 +7541,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>expiresAt</code></td>
   <td class="ty"><span class="t">string</span></td>
-  <td class="doc">When the engine drops the handle. Handles live 5 minutes.</td>
+  <td class="doc">When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.</td>
 </tr>
 <tr>
   <td class="k"><code>sessionId</code></td>
@@ -7631,7 +7631,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>expiresAt</code></td>
   <td class="ty"><span class="t">string</span></td>
-  <td class="doc">When the engine drops the handle. Handles live 5 minutes.</td>
+  <td class="doc">When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.</td>
 </tr>
 <tr>
   <td class="k"><code>sessionId</code></td>
@@ -7842,7 +7842,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>expiresAt</code></td>
   <td class="ty"><span class="t">string</span></td>
-  <td class="doc">When the engine drops the handle. Handles live 5 minutes.</td>
+  <td class="doc">When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.</td>
 </tr>
 <tr>
   <td class="k"><code>sessionId</code></td>
@@ -7968,7 +7968,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
 <tr>
   <td class="k"><code>expiresAt</code></td>
   <td class="ty"><span class="t">string</span></td>
-  <td class="doc">When the engine drops the handle. Handles live 5 minutes.</td>
+  <td class="doc">When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.</td>
 </tr>
 <tr>
   <td class="k"><code>sessionId</code></td>
@@ -8738,7 +8738,7 @@ Nothing here reads it. The wallet-share commands take their name from <code>--di
     <table class="fields"><tbody><tr>
   <td class="k"><code>value</code></td>
   <td class="ty"><span class="t">unknown</span></td>
-  <td class="doc">A JSON-safe view of the object, whose shape depends on <code>kind</code>: a staged transaction whole, a swap quote summarised, and null for a kind with no scalar projection.</td>
+  <td class="doc">A JSON-safe view of the object, whose shape depends on <code>kind</code>: a staged transaction whole, a swap quote or a pending wallet share summarised, and null for a kind with no scalar projection.</td>
 </tr>
 <tr>
   <td class="k"><code>objectId</code></td>
@@ -8758,7 +8758,7 @@ Nothing here reads it. The wallet-share commands take their name from <code>--di
 <tr>
   <td class="k"><code>expiresAt</code></td>
   <td class="ty"><span class="t">string</span></td>
-  <td class="doc">When the engine drops the handle. Handles live 5 minutes.</td>
+  <td class="doc">When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.</td>
 </tr>
 <tr>
   <td class="k"><code>sessionId</code></td>
@@ -8780,7 +8780,7 @@ Nothing here reads it. The wallet-share commands take their name from <code>--di
       <div class="ids"><code class="cmdname">object-delete</code><span class="src" title="Declared in">src/cli/engine/routes/objects.ts</span></div>
     </header>
     <p class="core none"><span class="lbl">core</span><em>Engine handle store.</em></p>
-    <div class="desc"><p>Runs the handle&#39;s cleanup — closing a swap quote, discarding a staged transaction — instead of waiting out the TTL.</p>
+    <div class="desc"><p>Runs the handle&#39;s cleanup — closing a swap quote, cancelling a pending wallet share, discarding a staged transaction — instead of waiting out the TTL.</p>
 </div>
     <div class="panes"><div class="pane cli">
     <h4>Command line</h4>
@@ -9557,7 +9557,13 @@ Nothing here reads it. The wallet-share commands take their name from <code>--di
         <td class="ty"><span class="st">422</span><span class="dim">core</span></td>
         <td class="doc">The plugin does not support that pair. <code>fetch-swap-quotes</code> also answers it, with <code>details.tokenId</code>, when Edge has turned off swaps of one of the pair’s assets for every exchange. <span class="dim">details: <code>pluginId</code>, <code>fromTokenId</code>, <code>toTokenId</code></span></td></tr><tr id="err-SWAP_ADDRESS"><td class="k"><code>SWAP_ADDRESS</code></td>
         <td class="ty"><span class="st">422</span><span class="dim">core</span></td>
-        <td class="doc">Address unusable for this swap. <span class="dim">details: <code>swapPluginId</code>, <code>reason</code>: <code>mustMatch</code> | <code>mustBeActivated</code></span></td></tr><tr id="err-OBSOLETE_API"><td class="k"><code>OBSOLETE_API</code></td>
+        <td class="doc">Address unusable for this swap. <span class="dim">details: <code>swapPluginId</code>, <code>reason</code>: <code>mustMatch</code> | <code>mustBeActivated</code></span></td></tr><tr id="err-WALLET_SHARE_CLOSED"><td class="k"><code>WALLET_SHARE_CLOSED</code></td>
+        <td class="ty"><span class="st">409</span><span class="dim">core</span></td>
+        <td class="doc">The wallet share has already been answered, or has ended.</td></tr><tr id="err-WALLET_SHARE_NOT_FOUND"><td class="k"><code>WALLET_SHARE_NOT_FOUND</code></td>
+        <td class="ty"><span class="st">404</span><span class="dim">core</span></td>
+        <td class="doc">The lobby behind the share link is gone. Ask for a new link.</td></tr><tr id="err-WALLET_SHARE_TOO_LARGE"><td class="k"><code>WALLET_SHARE_TOO_LARGE</code></td>
+        <td class="ty"><span class="st">422</span><span class="dim">core</span></td>
+        <td class="doc">Too many wallets for one share. Send them in several.</td></tr><tr id="err-OBSOLETE_API"><td class="k"><code>OBSOLETE_API</code></td>
         <td class="ty"><span class="st">426</span><span class="dim">core</span></td>
         <td class="doc">The login server rejected this client version.</td></tr><tr id="err-NETWORK_ERROR"><td class="k"><code>NETWORK_ERROR</code></td>
         <td class="ty"><span class="st">503</span><span class="dim">core</span></td>
@@ -9575,7 +9581,7 @@ Nothing here reads it. The wallet-share commands take their name from <code>--di
         <td class="ty"><span class="st">503</span><span class="dim">engine</span></td>
         <td class="doc">The historical-rate queue gave up before every date was priced, so an <code>exportFormat</code> export would have carried a zero fiat amount for part of the range. <code>details.unavailable</code> is how many it could not price and <code>details.asked</code> how many needed a rate at all — a transaction that already carries <code>metadata.exchangeAmount</code> is in neither, so <code>asked</code> is not the size of the range. Raise <code>--timeout</code>, which now raises the rate queue’s own budget with it, or narrow the date range. A listing answers instead, with <code>unpricedCount</code> set.</td></tr></tbody></table>
 <h2 id="exit-codes">CLI exit codes</h2>
-<table class="fields"><tbody><tr><td class="k"><code>0</code></td><td class="ty"><span class="dim">OK</span></td><td class="doc">Success.</td></tr><tr><td class="k"><code>1</code></td><td class="ty"><span class="dim">GENERIC</span></td><td class="doc">Any failure with no more specific mapping: <code>SWAP_OUTCOME_UNKNOWN</code>, <code>INTERNAL_ERROR</code>, <code>OBSOLETE_API</code>. Every other published code resolves to one of the codes below, by an explicit row or by its HTTP status.</td></tr><tr><td class="k"><code>2</code></td><td class="ty"><span class="dim">USAGE</span></td><td class="doc">Bad argv — unknown flag, missing value, extra positional: <code>USAGE</code>. Written by the client before any request is made.</td></tr><tr><td class="k"><code>3</code></td><td class="ty"><span class="dim">AUTH</span></td><td class="doc"><code>INVALID_SESSION</code>, <code>SESSION_EXPIRED</code>, <code>UNAUTHORIZED</code>, <code>FORBIDDEN</code>, <code>PASSWORD_ERROR</code>, <code>OTP_REQUIRED</code>, <code>CHALLENGE_REQUIRED</code>, <code>PIN_DISABLED</code>.</td></tr><tr><td class="k"><code>4</code></td><td class="ty"><span class="dim">NOT_FOUND</span></td><td class="doc"><code>NOT_FOUND</code>, <code>NO_LOGIN_REQUEST</code>, <code>OBJECT_NOT_FOUND</code>, <code>PENDING_LOGIN_NOT_FOUND</code>, <code>PENDING_SHARE_NOT_FOUND</code>, <code>TOKEN_NOT_FOUND</code>, <code>USER_NOT_FOUND</code>, <code>WALLET_NOT_FOUND</code>, <code>OBJECT_EXPIRED</code>, <code>QUOTE_EXPIRED</code>.</td></tr><tr><td class="k"><code>5</code></td><td class="ty"><span class="dim">VALIDATION</span></td><td class="doc"><code>BAD_REQUEST</code>, <code>MISSING_BITWAVE_ACCOUNT_ID</code>, <code>OBJECT_KIND_MISMATCH</code>, <code>OBJECT_SESSION_MISMATCH</code>, <code>OBJECT_WALLET_MISMATCH</code>, <code>METHOD_NOT_ALLOWED</code>, <code>WALLET_NOT_RUNNING</code>, <code>AMBIGUOUS_WALLET_ID</code>, <code>OBJECT_IN_USE</code>, <code>PAYLOAD_TOO_LARGE</code>, <code>UNSUPPORTED_MEDIA_TYPE</code>, <code>USERNAME_ERROR</code>, <code>NO_AMOUNT_SPECIFIED</code>, <code>SAME_CURRENCY</code>, <code>SWAP_PERMISSION</code>, <code>INSUFFICIENT_FUNDS</code>, <code>DUST_SPEND</code>, <code>PENDING_FUNDS</code>, <code>SPEND_TO_SELF</code>, <code>SWAP_ABOVE_LIMIT</code>, <code>SWAP_BELOW_LIMIT</code>, <code>SWAP_CURRENCY</code>, <code>SWAP_ADDRESS</code>.</td></tr><tr><td class="k"><code>6</code></td><td class="ty"><span class="dim">NETWORK</span></td><td class="doc"><code>NETWORK_ERROR</code>, <code>REQUEST_TIMEOUT</code>, <code>CLIENT_GONE</code>, <code>CONNECTION_CLOSED</code>, <code>BROADCAST_FAILED</code>, <code>SETTINGS_UNREADABLE</code>, <code>RATES_INCOMPLETE</code>, or any response with HTTP status <code>502</code>, <code>503</code> or <code>504</code>.</td></tr><tr><td class="k"><code>7</code></td><td class="ty"><span class="dim">ENGINE</span></td><td class="doc"><code>ENGINE_UNAVAILABLE</code>, <code>ENGINE_SHUTTING_DOWN</code> — the daemon is going away, or the client could not connect to or spawn one.</td></tr></tbody></table>
+<table class="fields"><tbody><tr><td class="k"><code>0</code></td><td class="ty"><span class="dim">OK</span></td><td class="doc">Success.</td></tr><tr><td class="k"><code>1</code></td><td class="ty"><span class="dim">GENERIC</span></td><td class="doc">Any failure with no more specific mapping: <code>SWAP_OUTCOME_UNKNOWN</code>, <code>INTERNAL_ERROR</code>, <code>OBSOLETE_API</code>. Every other published code resolves to one of the codes below, by an explicit row or by its HTTP status.</td></tr><tr><td class="k"><code>2</code></td><td class="ty"><span class="dim">USAGE</span></td><td class="doc">Bad argv — unknown flag, missing value, extra positional: <code>USAGE</code>. Written by the client before any request is made.</td></tr><tr><td class="k"><code>3</code></td><td class="ty"><span class="dim">AUTH</span></td><td class="doc"><code>INVALID_SESSION</code>, <code>SESSION_EXPIRED</code>, <code>UNAUTHORIZED</code>, <code>FORBIDDEN</code>, <code>PASSWORD_ERROR</code>, <code>OTP_REQUIRED</code>, <code>CHALLENGE_REQUIRED</code>, <code>PIN_DISABLED</code>.</td></tr><tr><td class="k"><code>4</code></td><td class="ty"><span class="dim">NOT_FOUND</span></td><td class="doc"><code>NOT_FOUND</code>, <code>NO_LOGIN_REQUEST</code>, <code>OBJECT_NOT_FOUND</code>, <code>PENDING_LOGIN_NOT_FOUND</code>, <code>PENDING_SHARE_NOT_FOUND</code>, <code>TOKEN_NOT_FOUND</code>, <code>USER_NOT_FOUND</code>, <code>WALLET_NOT_FOUND</code>, <code>OBJECT_EXPIRED</code>, <code>QUOTE_EXPIRED</code>, <code>WALLET_SHARE_NOT_FOUND</code>.</td></tr><tr><td class="k"><code>5</code></td><td class="ty"><span class="dim">VALIDATION</span></td><td class="doc"><code>BAD_REQUEST</code>, <code>MISSING_BITWAVE_ACCOUNT_ID</code>, <code>OBJECT_KIND_MISMATCH</code>, <code>OBJECT_SESSION_MISMATCH</code>, <code>OBJECT_WALLET_MISMATCH</code>, <code>METHOD_NOT_ALLOWED</code>, <code>WALLET_NOT_RUNNING</code>, <code>AMBIGUOUS_WALLET_ID</code>, <code>OBJECT_IN_USE</code>, <code>PAYLOAD_TOO_LARGE</code>, <code>UNSUPPORTED_MEDIA_TYPE</code>, <code>USERNAME_ERROR</code>, <code>NO_AMOUNT_SPECIFIED</code>, <code>SAME_CURRENCY</code>, <code>SWAP_PERMISSION</code>, <code>INSUFFICIENT_FUNDS</code>, <code>DUST_SPEND</code>, <code>PENDING_FUNDS</code>, <code>SPEND_TO_SELF</code>, <code>SWAP_ABOVE_LIMIT</code>, <code>SWAP_BELOW_LIMIT</code>, <code>SWAP_CURRENCY</code>, <code>SWAP_ADDRESS</code>, <code>WALLET_SHARE_CLOSED</code>, <code>WALLET_SHARE_TOO_LARGE</code>.</td></tr><tr><td class="k"><code>6</code></td><td class="ty"><span class="dim">NETWORK</span></td><td class="doc"><code>NETWORK_ERROR</code>, <code>REQUEST_TIMEOUT</code>, <code>CLIENT_GONE</code>, <code>CONNECTION_CLOSED</code>, <code>BROADCAST_FAILED</code>, <code>SETTINGS_UNREADABLE</code>, <code>RATES_INCOMPLETE</code>, or any response with HTTP status <code>502</code>, <code>503</code> or <code>504</code>.</td></tr><tr><td class="k"><code>7</code></td><td class="ty"><span class="dim">ENGINE</span></td><td class="doc"><code>ENGINE_UNAVAILABLE</code>, <code>ENGINE_SHUTTING_DOWN</code> — the daemon is going away, or the client could not connect to or spawn one.</td></tr></tbody></table>
 </main>
 </div>
 <script>

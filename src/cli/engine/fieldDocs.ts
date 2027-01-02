@@ -45,4 +45,4 @@ export const OBJECT_KIND_DOC =
 
 /** The handle TTL, stated once so the number cannot be stated two ways. */
 export const OBJECT_EXPIRES_DOC =
-  'When the engine drops the handle. Handles live 5 minutes.'
+  'When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10.'

@@ -5,6 +5,7 @@ import {
   localSettings
 } from '../../cli/engine/routes/localSettings'
 import { makeFakeDiskletAccount } from '../../util/fake/fakeDisklet'
+import { thrown } from '../../util/fake/thrownEngineError'
 
 /**
  * Whether `local-settings` can tell a choice from a default.
@@ -137,6 +138,39 @@ describe('change-local-settings', () => {
       recovery: undefined
     })
     expect(warnings).toStrictEqual([])
+  })
+
+  it('refuses a body that changes nothing', async () => {
+    const written: string[] = []
+    const error = await thrown(async () => {
+      await run(
+        makeFakeDiskletAccount({
+          local: JSON.stringify({ spamFilterOn: false }),
+          onLocalWrite: path => written.push(path)
+        }),
+        [],
+        {}
+      )
+    })
+    expect(error.code).toBe('BAD_REQUEST')
+    expect(written).toStrictEqual([])
+  })
+
+  it('changes the nickname alone', async () => {
+    const written: string[] = []
+    const result = await run(
+      makeFakeDiskletAccount({
+        local: JSON.stringify({ spamFilterOn: false }),
+        onLocalWrite: (path, text) => written.push(text)
+      }),
+      [],
+      { nickname: 'Alice' }
+    )
+    expect(result).toMatchObject({ spamFilterOn: false, nickname: 'Alice' })
+    expect(JSON.parse(written[written.length - 1])).toMatchObject({
+      spamFilterOn: false,
+      nickname: 'Alice'
+    })
   })
 
   it('files an unreadable file away and says so', async () => {

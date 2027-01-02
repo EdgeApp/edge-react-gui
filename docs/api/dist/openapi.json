@@ -2935,7 +2935,11 @@
                                           "type": "string"
                                         },
                                         "shareType": {
-                                          "type": "string"
+                                          "type": "string",
+                                          "enum": [
+                                            "viewOnly",
+                                            "spend"
+                                          ]
                                         },
                                         "sharingDate": {
                                           "type": "string"
@@ -2957,7 +2961,11 @@
                                           "type": "string"
                                         },
                                         "shareType": {
-                                          "type": "string"
+                                          "type": "string",
+                                          "enum": [
+                                            "viewOnly",
+                                            "spend"
+                                          ]
                                         },
                                         "sharingDate": {
                                           "type": "string"
@@ -3021,6 +3029,9 @@
                           "blockHeight",
                           "syncStatus",
                           "paused",
+                          "canSign",
+                          "viewOnly",
+                          "sharingState",
                           "created",
                           "enabledTokenIds",
                           "detectedTokenIds",
@@ -3168,7 +3179,11 @@
                                     "type": "string"
                                   },
                                   "shareType": {
-                                    "type": "string"
+                                    "type": "string",
+                                    "enum": [
+                                      "viewOnly",
+                                      "spend"
+                                    ]
                                   },
                                   "sharingDate": {
                                     "type": "string"
@@ -3190,7 +3205,11 @@
                                     "type": "string"
                                   },
                                   "shareType": {
-                                    "type": "string"
+                                    "type": "string",
+                                    "enum": [
+                                      "viewOnly",
+                                      "spend"
+                                    ]
                                   },
                                   "sharingDate": {
                                     "type": "string"
@@ -3259,6 +3278,9 @@
                     "blockHeight",
                     "syncStatus",
                     "paused",
+                    "canSign",
+                    "viewOnly",
+                    "sharingState",
                     "created",
                     "enabledTokenIds",
                     "detectedTokenIds",
@@ -5048,7 +5070,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "When the lobby closes and the QR code stops working."
+                      "description": "When the engine stops waiting and cancels the share, never sooner than 10 minutes after the start."
                     },
                     "lobbyId": {
                       "type": "string",
@@ -5084,7 +5106,11 @@
                                 "type": "string"
                               },
                               "mode": {
-                                "type": "string"
+                                "type": "string",
+                                "enum": [
+                                  "viewOnly",
+                                  "spend"
+                                ]
                               }
                             },
                             "required": [
@@ -5122,7 +5148,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "Why the share failed, set only when `state` is `error`."
+                      "description": "Why the share failed, when `state` is `error`. While `state` is `pending`, this can hold the last connection problem: the share is still open and can still be answered. Only `state` tells whether it has ended."
                     }
                   },
                   "required": [
@@ -5166,7 +5192,7 @@
                   },
                   "timeout": {
                     "type": "number",
-                    "description": "How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with `cancel-wallet-share`."
+                    "description": "How long to wait for the other account, in seconds. The engine then stops waiting and cancels the share. Defaults to 10 minutes, and a shorter timeout is raised to that, so end a share sooner with `cancel-wallet-share`. The login server is asked to keep the lobby for the same time, though it keeps every lobby for at least a day."
                   }
                 }
               }
@@ -5232,7 +5258,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "When the lobby closes and the QR code stops working."
+                      "description": "When the engine stops waiting and cancels the share, never sooner than 10 minutes after the start."
                     },
                     "lobbyId": {
                       "type": "string",
@@ -5268,7 +5294,11 @@
                                 "type": "string"
                               },
                               "mode": {
-                                "type": "string"
+                                "type": "string",
+                                "enum": [
+                                  "viewOnly",
+                                  "spend"
+                                ]
                               }
                             },
                             "required": [
@@ -5306,7 +5336,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "Why the share failed, set only when `state` is `error`."
+                      "description": "Why the share failed, when `state` is `error`. While `state` is `pending`, this can hold the last connection problem: the share is still open and can still be answered. Only `state` tells whether it has ended."
                     }
                   },
                   "required": [
@@ -5327,7 +5357,7 @@
             }
           },
           "default": {
-            "description": "BAD_REQUEST, NETWORK_ERROR, INVALID_SESSION, SESSION_EXPIRED",
+            "description": "BAD_REQUEST, WALLET_SHARE_TOO_LARGE, NETWORK_ERROR, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {
@@ -5353,7 +5383,11 @@
                           "type": "string"
                         },
                         "mode": {
-                          "type": "string"
+                          "type": "string",
+                          "enum": [
+                            "viewOnly",
+                            "spend"
+                          ]
                         }
                       },
                       "required": [
@@ -5369,7 +5403,7 @@
                   },
                   "timeout": {
                     "type": "number",
-                    "description": "How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with `cancel-wallet-share`."
+                    "description": "How long to wait for the other account, in seconds. The engine then stops waiting and cancels the share. Defaults to 10 minutes, and a shorter timeout is raised to that, so end a share sooner with `cancel-wallet-share`. The login server is asked to keep the lobby for the same time, though it keeps every lobby for at least a day."
                   }
                 },
                 "required": [
@@ -5440,7 +5474,7 @@
             }
           },
           "default": {
-            "description": "BAD_REQUEST, NETWORK_ERROR, INVALID_SESSION, SESSION_EXPIRED",
+            "description": "BAD_REQUEST, WALLET_SHARE_CLOSED, WALLET_SHARE_NOT_FOUND, WALLET_SHARE_TOO_LARGE, NETWORK_ERROR, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {
@@ -5466,7 +5500,11 @@
                           "type": "string"
                         },
                         "mode": {
-                          "type": "string"
+                          "type": "string",
+                          "enum": [
+                            "viewOnly",
+                            "spend"
+                          ]
                         }
                       },
                       "required": [
@@ -5478,7 +5516,7 @@
                   },
                   "displayName": {
                     "type": "string",
-                    "description": "A human-readable identity for this account, sent to the other party encrypted alongside the wallets."
+                    "description": "A human-readable identity for this account, sent to the other party encrypted."
                   },
                   "counterpartyName": {
                     "type": "string",
@@ -5561,7 +5599,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "When the lobby closes and the QR code stops working."
+                      "description": "When the engine stops waiting and cancels the share, never sooner than 10 minutes after the start."
                     },
                     "lobbyId": {
                       "type": "string",
@@ -5597,7 +5635,11 @@
                                 "type": "string"
                               },
                               "mode": {
-                                "type": "string"
+                                "type": "string",
+                                "enum": [
+                                  "viewOnly",
+                                  "spend"
+                                ]
                               }
                             },
                             "required": [
@@ -5635,7 +5677,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "Why the share failed, set only when `state` is `error`."
+                      "description": "Why the share failed, when `state` is `error`. While `state` is `pending`, this can hold the last connection problem: the share is still open and can still be answered. Only `state` tells whether it has ended."
                     }
                   },
                   "required": [
@@ -5656,7 +5698,7 @@
             }
           },
           "default": {
-            "description": "BAD_REQUEST, NETWORK_ERROR, INVALID_SESSION, SESSION_EXPIRED",
+            "description": "BAD_REQUEST, WALLET_SHARE_CLOSED, WALLET_SHARE_NOT_FOUND, NETWORK_ERROR, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {
@@ -5675,7 +5717,7 @@
                 "properties": {
                   "displayName": {
                     "type": "string",
-                    "description": "A human-readable identity for this account, sent to the other party encrypted alongside the wallets."
+                    "description": "A human-readable identity for this account, sent to the other party encrypted."
                   },
                   "counterpartyName": {
                     "type": "string",
@@ -5683,7 +5725,7 @@
                   },
                   "timeout": {
                     "type": "number",
-                    "description": "How long the login server is asked to keep the lobby open, in seconds. Defaults to 10 minutes. The server keeps every lobby for at least a day, so end one sooner with `cancel-wallet-share`."
+                    "description": "How long to wait for the other account, in seconds. The engine then stops waiting and cancels the share. Defaults to 10 minutes, and a shorter timeout is raised to that, so end a share sooner with `cancel-wallet-share`. The login server is asked to keep the lobby for the same time, though it keeps every lobby for at least a day."
                   }
                 }
               }
@@ -5760,7 +5802,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "When the lobby closes and the QR code stops working."
+                      "description": "When the engine stops waiting and cancels the share, never sooner than 10 minutes after the start."
                     },
                     "lobbyId": {
                       "type": "string",
@@ -5796,7 +5838,11 @@
                                 "type": "string"
                               },
                               "mode": {
-                                "type": "string"
+                                "type": "string",
+                                "enum": [
+                                  "viewOnly",
+                                  "spend"
+                                ]
                               }
                             },
                             "required": [
@@ -5834,7 +5880,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "Why the share failed, set only when `state` is `error`."
+                      "description": "Why the share failed, when `state` is `error`. While `state` is `pending`, this can hold the last connection problem: the share is still open and can still be answered. Only `state` tells whether it has ended."
                     }
                   },
                   "required": [
@@ -5855,7 +5901,7 @@
             }
           },
           "default": {
-            "description": "PENDING_SHARE_NOT_FOUND, OBJECT_SESSION_MISMATCH, OBJECT_EXPIRED, INVALID_SESSION, SESSION_EXPIRED",
+            "description": "PENDING_SHARE_NOT_FOUND, OBJECT_EXPIRED, OBJECT_KIND_MISMATCH, OBJECT_SESSION_MISMATCH, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {
@@ -5926,7 +5972,7 @@
             }
           },
           "default": {
-            "description": "PENDING_SHARE_NOT_FOUND, OBJECT_SESSION_MISMATCH, NETWORK_ERROR, INVALID_SESSION, SESSION_EXPIRED",
+            "description": "PENDING_SHARE_NOT_FOUND, OBJECT_EXPIRED, OBJECT_KIND_MISMATCH, OBJECT_SESSION_MISMATCH, NETWORK_ERROR, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {
@@ -8173,7 +8219,7 @@
                   "type": "object",
                   "properties": {
                     "value": {
-                      "description": "A JSON-safe view of the object, whose shape depends on `kind`: a staged transaction whole, a swap quote summarised, and null for a kind with no scalar projection."
+                      "description": "A JSON-safe view of the object, whose shape depends on `kind`: a staged transaction whole, a swap quote or a pending wallet share summarised, and null for a kind with no scalar projection."
                     },
                     "objectId": {
                       "type": "string",
@@ -8196,7 +8242,7 @@
                     },
                     "expiresAt": {
                       "type": "string",
-                      "description": "When the engine drops the handle. Handles live 5 minutes."
+                      "description": "When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10."
                     },
                     "sessionId": {
                       "type": "string",
@@ -8235,7 +8281,7 @@
       "post": {
         "operationId": "deleteObject",
         "summary": "Release an object handle.",
-        "description": "**Core call:** _none — Engine handle store._\n\n**Command line**\n\n```\nobject-delete <objectId>\n```\n\nRuns the handle's cleanup — closing a swap quote, discarding a staged transaction — instead of waiting out the TTL.",
+        "description": "**Core call:** _none — Engine handle store._\n\n**Command line**\n\n```\nobject-delete <objectId>\n```\n\nRuns the handle's cleanup — closing a swap quote, cancelling a pending wallet share, discarding a staged transaction — instead of waiting out the TTL.",
         "tags": [
           "Object handles"
         ],
@@ -8829,7 +8875,7 @@
                     },
                     "expiresAt": {
                       "type": "string",
-                      "description": "When the engine drops the handle. Handles live 5 minutes."
+                      "description": "When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10."
                     },
                     "sessionId": {
                       "type": "string",
@@ -9090,7 +9136,7 @@
                     },
                     "expiresAt": {
                       "type": "string",
-                      "description": "When the engine drops the handle. Handles live 5 minutes."
+                      "description": "When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10."
                     },
                     "sessionId": {
                       "type": "string",
@@ -9188,7 +9234,7 @@
                     },
                     "expiresAt": {
                       "type": "string",
-                      "description": "When the engine drops the handle. Handles live 5 minutes."
+                      "description": "When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10."
                     },
                     "sessionId": {
                       "type": "string",
@@ -9381,7 +9427,7 @@
                     },
                     "expiresAt": {
                       "type": "string",
-                      "description": "When the engine drops the handle. Handles live 5 minutes."
+                      "description": "When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10."
                     },
                     "sessionId": {
                       "type": "string",
@@ -9516,7 +9562,7 @@
                     },
                     "expiresAt": {
                       "type": "string",
-                      "description": "When the engine drops the handle. Handles live 5 minutes."
+                      "description": "When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10."
                     },
                     "sessionId": {
                       "type": "string",
@@ -10185,7 +10231,7 @@
                     },
                     "expiresAt": {
                       "type": "string",
-                      "description": "When the engine drops the handle. Handles live 5 minutes."
+                      "description": "When the engine drops the handle. Handles live 5 minutes, and that of a pending wallet share at least 10."
                     },
                     "pluginId": {
                       "type": "string",
