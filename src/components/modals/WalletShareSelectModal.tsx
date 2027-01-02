@@ -4,14 +4,16 @@ import { type ListRenderItem, View } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 import { FlatList } from 'react-native-gesture-handler'
 import Animated from 'react-native-reanimated'
+import { useSafeAreaFrame } from 'react-native-safe-area-context'
 
+import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { useSelector } from '../../types/reactRedux'
 import type { WalletListAssetItem, WalletListItem } from '../../types/types'
 import { ModalButtons } from '../buttons/ModalButtons'
 import { AnimatedHeight } from '../common/AnimatedHeight'
-import { FadeOnChange } from '../common/FadeOnChange'
+import { FadeOnChange, type FadeProps } from '../common/FadeOnChange'
 import { SearchIconAnimated } from '../icons/ThemedIcons'
 import { WalletShareSelectRow } from '../rows/WalletShareSelectRow'
 import { searchWalletList } from '../services/SortedWalletList'
@@ -52,7 +54,7 @@ export const WalletShareSelectModal: React.FC<Props> = props => {
   const newWalletItems = addNewWallets(walletItems, sortedWalletList)
   if (newWalletItems !== walletItems) setWalletItems(newWalletItems)
 
-  const shownItems = React.useMemo<WalletListAssetItem[]>(
+  const foundItems = React.useMemo<WalletListAssetItem[]>(
     () =>
       searchWalletList(newWalletItems, searchText).filter(
         (item): item is WalletListAssetItem => item.type === 'asset'
@@ -60,14 +62,25 @@ export const WalletShareSelectModal: React.FC<Props> = props => {
     [newWalletItems, searchText]
   )
 
+  // A typed letter that finds the same rows keeps the same list, so that
+  // nothing draws again:
+  const [lastItems, setLastItems] = React.useState(foundItems)
+  const shownItems = hasOtherRows(lastItems, foundItems)
+    ? foundItems
+    : lastItems
+  if (shownItems !== lastItems) setLastItems(shownItems)
+
   // The list prefers the height of all its rows, even while a search shows
-  // fewer of them, so results do not move the sheet:
+  // fewer of them, so results do not move the sheet. The list reports a larger
+  // height after each batch of rows, and nobody can see it grow past the
+  // screen, so the height stops there:
+  const { height: screenHeight } = useSafeAreaFrame()
   const [listHeight, setListHeight] = React.useState<number | undefined>(
     newWalletItems.length === 0 ? 0 : undefined
   )
   const handleContentSizeChange = useHandler(
     (width: number, height: number) => {
-      setListHeight(prev => Math.max(prev ?? 0, height))
+      setListHeight(prev => Math.max(prev ?? 0, Math.min(height, screenHeight)))
     }
   )
 
@@ -132,21 +145,14 @@ export const WalletShareSelectModal: React.FC<Props> = props => {
     >
       <AnimatedHeight height={listHeight} style={styles.shrink}>
         <FadeOnChange value={shownItems} shouldFade={hasOtherRows}>
-          {(shownItems, { pointerEvents, style }) => (
-            <Animated.View
-              pointerEvents={pointerEvents}
-              style={[styles.shrink, style]}
-            >
-              <FlatList
-                data={shownItems}
-                extraData={selectedIds}
-                keyboardDismissMode="on-drag"
-                keyboardShouldPersistTaps="handled"
-                keyExtractor={keyExtractor}
-                renderItem={renderRow}
-                onContentSizeChange={handleContentSizeChange}
-              />
-            </Animated.View>
+          {(shownItems, fadeProps) => (
+            <DrawnList
+              fadeProps={fadeProps}
+              items={shownItems}
+              renderItem={renderRow}
+              selectedIds={selectedIds}
+              onContentSizeChange={handleContentSizeChange}
+            />
           )}
         </FadeOnChange>
       </AnimatedHeight>
@@ -160,6 +166,41 @@ export const WalletShareSelectModal: React.FC<Props> = props => {
     </EdgeModal>
   )
 }
+
+interface DrawnListProps {
+  fadeProps: FadeProps
+  items: WalletListAssetItem[]
+  renderItem: ListRenderItem<WalletListAssetItem>
+  selectedIds: Set<string>
+  onContentSizeChange: (width: number, height: number) => void
+}
+
+// Typed letters and the steps of a fade only draw the rows again if one of
+// these changes:
+const DrawnList = React.memo(function DrawnList(props: DrawnListProps) {
+  const { fadeProps, items, renderItem, selectedIds, onContentSizeChange } =
+    props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+
+  return (
+    <Animated.View
+      pointerEvents={fadeProps.pointerEvents}
+      style={[styles.shrink, fadeProps.style]}
+    >
+      <FlatList
+        data={items}
+        extraData={selectedIds}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        keyExtractor={keyExtractor}
+        renderItem={renderItem}
+        scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
+        onContentSizeChange={onContentSizeChange}
+      />
+    </Animated.View>
+  )
+})
 
 const keyExtractor = (item: WalletListAssetItem): string => item.key
 

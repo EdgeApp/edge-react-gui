@@ -140,13 +140,28 @@ describe('WalletListSwipeable', () => {
 
   it('counts one fade for a search with a letter in between', async () => {
     const list = [alpha, beta]
-    const { rendered, update } = renderList({ list })
+    const { rendered, drawn, update } = renderList({ list })
     update({ list, searching: true })
-    let fades = await countFades(rendered, 60)
+    let steps = 0
+    const fades = await countFades(rendered, 560, () => {
+      // Halfway through the fade-out:
+      if (++steps === 3) update({ list, searching: true, searchText: 'be' })
+    })
+    expect(fades).toBe(1)
+    expect(drawn().keys).toEqual(['beta'])
+    rendered.unmount()
+  })
+
+  it('does not draw its rows again as a fade starts', async () => {
+    const list = [alpha, beta]
+    const { rendered, drawn, update } = renderList({ list, searching: true })
+    await passTime(20)
+    const { props } = rendered.UNSAFE_getByType(FlatList)
     update({ list, searching: true, searchText: 'be' })
-    fades += await countFades(rendered, 500)
-    // Counting starts over halfway through the fade-out, which adds one:
-    expect(fades).toBe(2)
+    await passTime(60)
+    expect(rendered.UNSAFE_getByType(FlatList).props).toBe(props)
+    await passTime(400)
+    expect(drawn().keys).toEqual(['beta'])
     rendered.unmount()
   })
 

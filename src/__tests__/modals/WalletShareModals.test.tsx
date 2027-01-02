@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { act, fireEvent, render } from '@testing-library/react-native'
 import type { EdgeCurrencyWallet } from 'edge-core-js'
 import * as React from 'react'
-import { FlatList, StyleSheet, Switch, Text } from 'react-native'
+import { Dimensions, FlatList, StyleSheet, Switch, Text } from 'react-native'
+import { ScrollView } from 'react-native-gesture-handler'
 
 import { AnimatedHeight } from '../../components/common/AnimatedHeight'
 import { WalletSharedPill } from '../../components/common/WalletSharedPill'
@@ -20,6 +21,7 @@ import * as AirshipInstance from '../../components/services/AirshipInstance'
 import { SharePartyText } from '../../components/text/SharePartyText'
 import { SafeSlider } from '../../components/themed/SafeSlider'
 import { SimpleTextInput } from '../../components/themed/SimpleTextInput'
+import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { lstrings } from '../../locales/strings'
 import { useDispatch } from '../../types/reactRedux'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
@@ -27,9 +29,13 @@ import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
 import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
 import { countFades, passTime } from '../../util/fake/fakeFades'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
-import { makeTestWalletListItem } from '../../util/fake/fakeSearchTestData'
+import {
+  makeTestWallet,
+  makeTestWalletListItem,
+  testTetherToken
+} from '../../util/fake/fakeSearchTestData'
 
-const unwatch = (): void => {}
+const SCREEN_HEIGHT = Dimensions.get('window').height
 
 function makeWallet(
   id: string,
@@ -37,17 +43,13 @@ function makeWallet(
   extra: Partial<EdgeCurrencyWallet> = {}
 ): EdgeCurrencyWallet {
   return {
+    ...makeTestWallet(btcCurrencyInfo, name),
     id,
-    name,
-    currencyInfo: btcCurrencyInfo,
-    currencyConfig: makeFakeCurrencyConfig(btcCurrencyInfo),
     balanceMap: new Map([[null, '123456789']]),
-    enabledTokenIds: [],
     canSign: true,
-    watch: () => unwatch,
-    on: () => unwatch,
+    on: () => () => {},
     ...extra
-  } as unknown as EdgeCurrencyWallet
+  }
 }
 
 const walletA = makeWallet('wallet-a', 'Spending')
@@ -186,10 +188,9 @@ describe('Wallet sharing modals', () => {
       <FakeProviders initialState={fakeState}>
         <WalletShareConfirmModal
           bridge={fakeAirshipBridge}
-          wallets={[walletA, tokenWallet]}
-          specs={[
-            { walletId: walletA.id, mode: 'viewOnly' },
-            { walletId: tokenWallet.id, mode: 'spend' }
+          entries={[
+            { wallet: walletA, mode: 'viewOnly' },
+            { wallet: tokenWallet, mode: 'spend' }
           ]}
           counterpartyName="Bob"
           onConfirm={async () => {}}
@@ -226,10 +227,43 @@ describe('Wallet sharing modals', () => {
     )
     const text = JSON.stringify(rendered.toJSON())
     // Oldest first, whichever list it came from:
-    expect(text.indexOf('2026-09-01')).toBeLessThan(text.indexOf('2026-09-02'))
+    expect(text).toContain('Sep 1, 2026')
+    expect(text.indexOf('Sep 1, 2026')).toBeLessThan(
+      text.indexOf('Sep 2, 2026')
+    )
     expect(text).toContain('Carol')
     expect(text).toContain('Bob')
     expect(rendered.toJSON()).toMatchSnapshot()
+    rendered.unmount()
+  })
+
+  it('history modal shows the day here, and a name wherever it belongs', () => {
+    // The tests run in Los Angeles, where this is still the day before:
+    const sharingDate = '2026-09-03T04:00:00.000Z'
+    const template = jest.replaceProperty(
+      lstrings as { wallet_share_history_shared_with_1s: string },
+      'wallet_share_history_shared_with_1s',
+      '%1$s has this'
+    )
+    const rendered = render(
+      <FakeProviders initialState={fakeState}>
+        <WalletShareHistoryModal
+          bridge={fakeAirshipBridge}
+          sharingState={{
+            sharedWith: [{ name: 'Bob', shareType: 'spend', sharingDate }],
+            sharedFrom: [{ name: '', shareType: 'spend', sharingDate }]
+          }}
+        />
+      </FakeProviders>
+    )
+    expect(rendered.queryAllByText('Sep 2, 2026')).toHaveLength(2)
+    expect(rendered.queryByText('Bob has this')).not.toBeNull()
+    expect(
+      rendered.queryByText(`Shared by ${lstrings.wallet_share_unnamed_party}`)
+    ).not.toBeNull()
+    // It takes part in the sheet's own gestures:
+    expect(rendered.UNSAFE_queryByType(ScrollView)).not.toBeNull()
+    template.restore()
     rendered.unmount()
   })
 
@@ -279,6 +313,37 @@ describe('Wallet sharing modals', () => {
       </FakeProviders>
     )
     expect(rendered.toJSON()).toMatchSnapshot()
+    rendered.unmount()
+  })
+
+  it('received modal names the wallets that did not open', () => {
+    const rendered = render(
+      <FakeProviders initialState={fakeState}>
+        <WalletShareReceivedModal
+          bridge={fakeAirshipBridge}
+          entries={[{ wallet: walletA, mode: 'viewOnly' }]}
+          unopenedNames={['Monero', 'newcoin']}
+          counterpartyName="Alice"
+        />
+      </FakeProviders>
+    )
+    expect(rendered.queryByText('Spending')).not.toBeNull()
+    expect(
+      rendered.queryByText(lstrings.wallet_share_not_opened_title)
+    ).not.toBeNull()
+    expect(rendered.queryByText('Monero, newcoin')).not.toBeNull()
+    rendered.unmount()
+  })
+
+  it('the lists that can be long fill the sheet at once', () => {
+    const rendered = render(
+      <FakeProviders initialState={fakeState}>
+        <WalletShareModeModal bridge={fakeAirshipBridge} wallets={[walletA]} />
+      </FakeProviders>
+    )
+    const { props } = rendered.UNSAFE_getByType(FlatList)
+    expect(props.initialNumToRender).toBe(20)
+    expect(props.scrollIndicatorInsets).toBe(SCROLL_INDICATOR_INSET_FIX)
     rendered.unmount()
   })
 
@@ -345,12 +410,8 @@ describe('Wallet sharing choices', () => {
         />
       </FakeProviders>
     )
-    fireEvent.press(
-      rendered.getByText(lstrings.wallet_share_chooser_share_title)
-    )
-    fireEvent.press(
-      rendered.getByText(lstrings.wallet_share_chooser_receive_title)
-    )
+    fireEvent.press(rendered.getByText(lstrings.wallet_share_send_title))
+    fireEvent.press(rendered.getByText(lstrings.wallet_share_get_title))
     fireEvent.press(rendered.getByTestId('modal-close-button'))
     expect(bridge.resolve.mock.calls).toEqual([
       ['share'],
@@ -402,9 +463,9 @@ describe('Wallet sharing choices', () => {
     expect(bridge.resolve.mock.calls).toEqual([
       [
         [
-          { walletId: walletA.id, mode: 'spend' },
-          { walletId: walletB.id, mode: 'viewOnly' },
-          { walletId: moneroWallet.id, mode: 'spend' }
+          { wallet: walletA, mode: 'spend' },
+          { wallet: walletB, mode: 'viewOnly' },
+          { wallet: moneroWallet, mode: 'spend' }
         ]
       ],
       [undefined]
@@ -426,8 +487,7 @@ describe('Wallet sharing choices', () => {
       <FakeProviders initialState={fakeState}>
         <WalletShareConfirmModal
           bridge={bridge}
-          wallets={[walletA]}
-          specs={[{ walletId: walletA.id, mode: 'viewOnly' }]}
+          entries={[{ wallet: walletA, mode: 'viewOnly' }]}
           counterpartyName=""
           onConfirm={onConfirm}
         />
@@ -471,8 +531,7 @@ describe('Wallet sharing choices', () => {
       <FakeProviders initialState={fakeState}>
         <WalletShareConfirmModal
           bridge={bridge}
-          wallets={[walletA]}
-          specs={[{ walletId: walletA.id, mode: 'spend' }]}
+          entries={[{ wallet: walletA, mode: 'spend' }]}
           counterpartyName="Bob"
           onConfirm={async () => {
             await new Promise<void>((resolve, reject) => {
@@ -545,7 +604,7 @@ describe('Wallet sharing choices', () => {
       getText({ template: 'To %1$s', name: '', fallbackTemplate: 'Share' })
     ).toBe('Share')
     expect(getText({ template: 'To %1$s', name: '' })).toContain(
-      lstrings.wallet_share_history_anonymous
+      lstrings.wallet_share_unnamed_party
     )
   })
 
@@ -693,6 +752,47 @@ describe('WalletShareSelectModal list', () => {
     })
   }
 
+  it('lists a wallet once, without its tokens, and only once it loads', () => {
+    const wallet = makeWallet('wallet-t', 'With a token')
+    const { rendered, getIds } = renderSelect([
+      makeTestWalletListItem(wallet, testTetherToken),
+      makeTestWalletListItem(wallet),
+      { type: 'loading', key: 'wallet-l', walletId: 'wallet-l' }
+    ])
+    expect(getIds()).toEqual(['wallet-t'])
+    expect(rendered.UNSAFE_getByType(FlatList).props.data[0].tokenId).toBeNull()
+    rendered.unmount()
+  })
+
+  it('does not draw its rows again for a letter that changes none', async () => {
+    const { rendered, search } = renderSelect(makeItems(0, 5))
+    await passTime(20)
+    const { props } = rendered.UNSAFE_getByType(FlatList)
+    search('number')
+    await passTime(400)
+    expect(rendered.UNSAFE_getByType(FlatList).props).toBe(props)
+
+    // The start of a fade changes none either:
+    search('number 4')
+    await passTime(40)
+    expect(rendered.UNSAFE_getByType(FlatList).props).toBe(props)
+    await passTime(400)
+    expect(rendered.UNSAFE_getByType(FlatList).props.data).toHaveLength(1)
+    rendered.unmount()
+  })
+
+  it('stops growing at the height of the screen', async () => {
+    const { rendered } = renderSelect(makeItems(0, 150))
+    reportContentHeight(rendered, SCREEN_HEIGHT + 100)
+    await passTime(20)
+    expect(getListHeight(rendered)).toBe(SCREEN_HEIGHT)
+    // The next rows start no animation:
+    const { props } = rendered.UNSAFE_getByType(AnimatedHeight)
+    reportContentHeight(rendered, 9000)
+    expect(rendered.UNSAFE_getByType(AnimatedHeight).props).toBe(props)
+    rendered.unmount()
+  })
+
   it('answers with the selected wallets in list order', async () => {
     const { rendered, resolve, search } = renderSelect(makeItems(0, 5))
     const press = async (index: number): Promise<void> => {
@@ -718,7 +818,7 @@ describe('WalletShareSelectModal list', () => {
     const { rendered, getIds, search } = renderSelect(makeItems(0, 150))
     reportContentHeight(rendered, 9000)
     await passTime(20)
-    expect(getListHeight(rendered)).toBe(9000)
+    expect(getListHeight(rendered)).toBe(SCREEN_HEIGHT)
 
     search('number 14')
     expect(getIds().length).toBe(150)
@@ -727,7 +827,7 @@ describe('WalletShareSelectModal list', () => {
     expect(getIds().length).toBe(12)
     reportContentHeight(rendered, 660)
     await passTime(400)
-    expect(getListHeight(rendered)).toBe(9000)
+    expect(getListHeight(rendered)).toBe(SCREEN_HEIGHT)
     rendered.unmount()
   })
 
