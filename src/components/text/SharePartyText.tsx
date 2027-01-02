@@ -16,15 +16,17 @@ interface Props {
    * A sprintf template with a single `%1$s`, which the name replaces.
    */
   template: string
-  /** The other party's nickname. */
+  /** The nickname of the other party, or the user's own. */
   name: string
-  /** Used when the other party gave no name. */
+  /** Used when there is no name. */
   fallbackTemplate?: string
+  /** Text inside text does not follow the line around it here. */
+  allowFontScaling?: boolean
 }
 
 /**
- * A sentence naming the other party, with their nickname in bold so it stands
- * apart from the surrounding words.
+ * A sentence naming one party to a share, with their nickname in bold so it
+ * stands apart from the surrounding words.
  *
  * This returns loose text, so it must be rendered inside a `Text` — a
  * `ModalTitle` when it is a modal's title. Android throws "Text strings must
@@ -34,13 +36,13 @@ interface Props {
  * a generic stand-in rather than leaving a hole in the sentence.
  */
 export const SharePartyText: React.FC<Props> = props => {
-  const { template, name, fallbackTemplate } = props
+  const { template, name, fallbackTemplate, allowFontScaling } = props
   const theme = useTheme()
   const styles = getStyles(theme)
 
   if (name === '' && fallbackTemplate != null) return <>{fallbackTemplate}</>
 
-  const shown = name === '' ? lstrings.wallet_share_history_anonymous : name
+  const shown = name === '' ? lstrings.wallet_share_unnamed_party : name
   // Split on the placeholder itself, so the surrounding words survive intact
   // however a translation orders them:
   const [before = '', after = ''] = template.split('%1$s')
@@ -48,7 +50,9 @@ export const SharePartyText: React.FC<Props> = props => {
   return (
     <>
       {before}
-      <Text style={styles.name}>{shown}</Text>
+      <Text allowFontScaling={allowFontScaling} style={styles.name}>
+        {shown}
+      </Text>
       {after}
     </>
   )

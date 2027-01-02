@@ -245,18 +245,7 @@ function parseEdgeProtocol(url: URL<string>): DeepLink {
 
     // Wallet sharing. Core emits these on the `deep.edge.app` host, which the
     // prefix table above normalizes to `edge://` before we get here.
-    case 'request-wallets': {
-      const [lobbyId] = pathParts
-      if (lobbyId == null || lobbyId === '') {
-        throw new SyntaxError('No wallet share lobby id')
-      }
-      const { name } = parseQuery(url.query)
-      return {
-        type: 'walletShareRequest',
-        lobbyId,
-        displayName: name ?? undefined
-      }
-    }
+    case 'request-wallets':
     case 'share-wallets': {
       const [lobbyId] = pathParts
       if (lobbyId == null || lobbyId === '') {
@@ -264,7 +253,10 @@ function parseEdgeProtocol(url: URL<string>): DeepLink {
       }
       const { name } = parseQuery(url.query)
       return {
-        type: 'walletShareOffer',
+        type:
+          url.host === 'request-wallets'
+            ? 'walletShareRequest'
+            : 'walletShareOffer',
         lobbyId,
         displayName: name ?? undefined
       }

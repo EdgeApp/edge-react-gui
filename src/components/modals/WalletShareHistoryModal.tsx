@@ -3,17 +3,20 @@ import type {
   EdgeWalletSharingState
 } from 'edge-core-js'
 import * as React from 'react'
-import { ScrollView, View } from 'react-native'
+import { View } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
+import { ScrollView } from 'react-native-gesture-handler'
 
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useHandler } from '../../hooks/useHandler'
+import { toLocaleDate } from '../../locales/intl'
 import { lstrings } from '../../locales/strings'
 import { ModalButtons } from '../buttons/ModalButtons'
 import { EyeOutlineIcon, KeyOutlineIcon } from '../icons/ThemedIcons'
 import { SectionView } from '../layout/SectionView'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
-import { EdgeText, Paragraph } from '../themed/EdgeText'
+import { SharePartyText } from '../text/SharePartyText'
+import { EdgeText } from '../themed/EdgeText'
 import { EdgeModal } from './EdgeModal'
 
 /** One share, tagged with which way it went. */
@@ -57,23 +60,19 @@ export const WalletShareHistoryModal: React.FC<Props> = props => {
       onCancel={handleClose}
       scroll={false}
     >
-      {entries.length === 0 ? (
-        <Paragraph>{lstrings.wallet_share_history_empty}</Paragraph>
-      ) : (
-        <ScrollView
-          style={styles.list}
-          scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
-        >
-          <SectionView>
-            {entries.map((entry, index) => (
-              <HistoryRow
-                key={`${entry.direction}-${entry.sharingDate}-${index}`}
-                entry={entry}
-              />
-            ))}
-          </SectionView>
-        </ScrollView>
-      )}
+      <ScrollView
+        style={styles.list}
+        scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
+      >
+        <SectionView>
+          {entries.map((entry, index) => (
+            <HistoryRow
+              key={`${entry.direction}-${entry.sharingDate}-${index}`}
+              entry={entry}
+            />
+          ))}
+        </SectionView>
+      </ScrollView>
       <ModalButtons
         primary={{ label: lstrings.string_ok, onPress: handleClose }}
       />
@@ -85,25 +84,24 @@ const HistoryRow: React.FC<{ entry: HistoryEntry }> = ({ entry }) => {
   const theme = useTheme()
   const styles = getStyles(theme)
 
-  const label =
-    entry.direction === 'sharedWith'
-      ? lstrings.wallet_share_history_shared_with
-      : lstrings.wallet_share_history_shared_by
-  const name =
-    entry.name === '' ? lstrings.wallet_share_history_anonymous : entry.name
-
-  // Year first, so the rows sort the way they read:
-  const date = entry.sharingDate.slice(0, 10)
-
   const Icon = entry.shareType === 'spend' ? KeyOutlineIcon : EyeOutlineIcon
 
   return (
     <View style={styles.row}>
       <View style={styles.rowText}>
-        <EdgeText style={styles.date}>{date}</EdgeText>
+        <EdgeText style={styles.date}>
+          {toLocaleDate(new Date(entry.sharingDate))}
+        </EdgeText>
         <EdgeText style={styles.detail} numberOfLines={2}>
-          {`${label} `}
-          <EdgeText style={styles.name}>{name}</EdgeText>
+          <SharePartyText
+            template={
+              entry.direction === 'sharedWith'
+                ? lstrings.wallet_share_history_shared_with_1s
+                : lstrings.wallet_share_history_shared_by_1s
+            }
+            name={entry.name}
+            allowFontScaling={false}
+          />
         </EdgeText>
       </View>
       <View
@@ -152,10 +150,5 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   detail: {
     fontSize: theme.rem(0.875)
-  },
-  name: {
-    // This text does not take its size from the line around it:
-    fontSize: theme.rem(0.875),
-    fontFamily: theme.fontFaceBold
   }
 }))

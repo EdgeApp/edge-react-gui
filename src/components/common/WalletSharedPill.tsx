@@ -76,7 +76,7 @@ export const WalletSharedPill: React.FC<Props> = props => {
             style={StyleSheet.absoluteFill}
           />
           <EdgeText disableFontScaling style={styles.text}>
-            {lstrings.wallet_share_pill}
+            {lstrings.wallet_share_status_shared}
           </EdgeText>
         </View>
       </EdgeTouchableOpacity>

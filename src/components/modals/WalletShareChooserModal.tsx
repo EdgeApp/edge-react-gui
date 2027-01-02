@@ -44,7 +44,7 @@ export const WalletShareChooserModal: React.FC<Props> = props => {
   return (
     <EdgeModal
       bridge={bridge}
-      title={lstrings.wallet_share_chooser_title}
+      title={lstrings.wallet_share_as_title}
       onCancel={handleCancel}
     >
       <View style={styles.nicknameContainer}>
@@ -58,14 +58,14 @@ export const WalletShareChooserModal: React.FC<Props> = props => {
       </View>
       <SelectableRow
         icon={<ShareIcon size={iconSize} color={theme.iconTappable} />}
-        title={lstrings.wallet_share_chooser_share_title}
-        subTitle={lstrings.wallet_share_chooser_share_subtitle}
+        title={lstrings.wallet_share_send_title}
+        subTitle={lstrings.wallet_share_send_subtitle}
         onPress={handleShare}
       />
       <SelectableRow
         icon={<DownloadIcon size={iconSize} color={theme.iconTappable} />}
-        title={lstrings.wallet_share_chooser_receive_title}
-        subTitle={lstrings.wallet_share_chooser_receive_subtitle}
+        title={lstrings.wallet_share_get_title}
+        subTitle={lstrings.wallet_share_get_subtitle}
         onPress={handleReceive}
       />
     </EdgeModal>
