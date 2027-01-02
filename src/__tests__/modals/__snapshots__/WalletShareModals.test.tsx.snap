@@ -8096,6 +8096,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
         }
       >
         <RCTScrollView
+          CellRendererComponent={[Function]}
           collapsable={false}
           data={
             [
@@ -8388,6 +8389,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
           getItemCount={[Function]}
           handlerTag={-1}
           handlerType="NativeViewGestureHandler"
+          initialNumToRender={20}
           keyExtractor={[Function]}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
@@ -8409,9 +8411,42 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
         >
           <View>
             <View
-              onFocusCapture={[Function]}
+              collapsable={false}
+              jestAnimatedProps={
+                {
+                  "value": {},
+                }
+              }
+              jestAnimatedStyle={
+                {
+                  "value": {},
+                }
+              }
+              jestInlineStyle={
+                [
+                  null,
+                  {
+                    "transformOrigin": "top",
+                  },
+                ]
+              }
+              layout={
+                LinearTransition {
+                  "build": [Function],
+                  "durationV": 300,
+                  "randomizeDelay": false,
+                  "reduceMotionV": "never",
+                }
+              }
               onLayout={[Function]}
-              style={null}
+              style={
+                [
+                  null,
+                  {
+                    "transformOrigin": "top",
+                  },
+                ]
+              }
             >
               <View
                 accessibilityState={
@@ -8740,9 +8775,42 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
               </View>
             </View>
             <View
-              onFocusCapture={[Function]}
+              collapsable={false}
+              jestAnimatedProps={
+                {
+                  "value": {},
+                }
+              }
+              jestAnimatedStyle={
+                {
+                  "value": {},
+                }
+              }
+              jestInlineStyle={
+                [
+                  null,
+                  {
+                    "transformOrigin": "top",
+                  },
+                ]
+              }
+              layout={
+                LinearTransition {
+                  "build": [Function],
+                  "durationV": 300,
+                  "randomizeDelay": false,
+                  "reduceMotionV": "never",
+                }
+              }
               onLayout={[Function]}
-              style={null}
+              style={
+                [
+                  null,
+                  {
+                    "transformOrigin": "top",
+                  },
+                ]
+              }
             >
               <View
                 accessibilityState={
