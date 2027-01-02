@@ -76,8 +76,18 @@ const NOT_SHARED: Expectation[] = [
   { ...SHARED_PILL, absent: true }
 ]
 
-/** The day a share made now is dated, as its history writes it. */
-const today = (): string => new Date().toISOString().slice(0, 10)
+const DAY_FORMAT = new Intl.DateTimeFormat('en-US', {
+  dateStyle: 'medium',
+  timeZone: 'UTC'
+})
+
+/**
+ * The days that a share made now can be dated, as its history writes them. The
+ * phone goes by its own time zone, and the zones span 12 hours back and 14
+ * ahead.
+ */
+const today = (): string[] =>
+  [-12, 0, 14].map(hours => DAY_FORMAT.format(Date.now() + hours * 3600000))
 
 export default defineHarness({
   id: 'wallets/share/phoneShares',
@@ -128,7 +138,7 @@ export default defineHarness({
     async byLink(ctx) {
       const lap = makeLap(ctx)
       const { bitcoin, ethereum, pin, username } = await signInBoth(ctx)
-      const days = new Set([today()])
+      const days = new Set(today())
       lap('signed in')
 
       const first = await cliRequestShare(ctx)
@@ -185,7 +195,7 @@ export default defineHarness({
       await slideToShare(ctx, 'phone')
       await cliWaitForShare(ctx, second)
       await closeWithOk(ctx, SHARED_TITLE, 'phone')
-      days.add(today())
+      for (const day of today()) days.add(day)
       requireShared(
         "edge-cli's Bitcoin wallet, shared again",
         await cliSharedWallet(ctx, bitcoin.walletId),
