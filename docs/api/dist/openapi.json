@@ -5917,7 +5917,7 @@
       "post": {
         "operationId": "cancelWalletShare",
         "summary": "Cancel a wallet share before it completes.",
-        "description": "**Core call:** `EdgePendingWalletShare.cancelRequest`\n\n**Command line**\n\n```\ncancel-wallet-share <shareId>\n```\n\nA request, or an offer this side is accepting, can no longer be answered. A cancelled offer's link still opens on the other device, but no wallet arrives. Keys already delivered are not recalled, and nothing can do that. Cancelling a share that has already ended does nothing.",
+        "description": "**Core call:** `EdgePendingWalletShare.cancelRequest`\n\n**Command line**\n\n```\ncancel-wallet-share <shareId>\n```\n\nA request, or an offer this side is accepting, can no longer be answered. A cancelled offer's link still opens on the other device, but no wallet arrives. Keys already delivered are not recalled, and nothing can do that. Cancelling a share that has already ended does nothing. Neither does cancelling one that is already saving or sending the keys: it goes on, and `poll-wallet-share` still shows how it ends.",
         "tags": [
           "Sharing wallets"
         ],
@@ -7083,7 +7083,7 @@
             }
           },
           "default": {
-            "description": "BAD_REQUEST, WALLET_NOT_FOUND, AMBIGUOUS_WALLET_ID, INVALID_SESSION, SESSION_EXPIRED",
+            "description": "READ_ONLY_WALLET, BAD_REQUEST, WALLET_NOT_FOUND, AMBIGUOUS_WALLET_ID, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {
@@ -8631,7 +8631,7 @@
             }
           },
           "default": {
-            "description": "TOKEN_NOT_FOUND, INSUFFICIENT_FUNDS, DUST_SPEND, PENDING_FUNDS, SPEND_TO_SELF, NO_AMOUNT_SPECIFIED, BAD_REQUEST, BROADCAST_FAILED, NETWORK_ERROR, WALLET_NOT_FOUND, AMBIGUOUS_WALLET_ID, INVALID_SESSION, SESSION_EXPIRED",
+            "description": "TOKEN_NOT_FOUND, INSUFFICIENT_FUNDS, DUST_SPEND, PENDING_FUNDS, SPEND_TO_SELF, READ_ONLY_WALLET, NO_AMOUNT_SPECIFIED, BAD_REQUEST, BROADCAST_FAILED, NETWORK_ERROR, WALLET_NOT_FOUND, AMBIGUOUS_WALLET_ID, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {
@@ -8898,7 +8898,7 @@
             }
           },
           "default": {
-            "description": "TOKEN_NOT_FOUND, INSUFFICIENT_FUNDS, DUST_SPEND, NO_AMOUNT_SPECIFIED, BAD_REQUEST, WALLET_NOT_FOUND, AMBIGUOUS_WALLET_ID, INVALID_SESSION, SESSION_EXPIRED",
+            "description": "TOKEN_NOT_FOUND, INSUFFICIENT_FUNDS, DUST_SPEND, READ_ONLY_WALLET, NO_AMOUNT_SPECIFIED, BAD_REQUEST, WALLET_NOT_FOUND, AMBIGUOUS_WALLET_ID, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {
@@ -9159,7 +9159,7 @@
             }
           },
           "default": {
-            "description": "BAD_REQUEST, OBJECT_NOT_FOUND, OBJECT_EXPIRED, OBJECT_KIND_MISMATCH, OBJECT_WALLET_MISMATCH, OBJECT_SESSION_MISMATCH, INVALID_SESSION, SESSION_EXPIRED",
+            "description": "READ_ONLY_WALLET, BAD_REQUEST, OBJECT_NOT_FOUND, OBJECT_EXPIRED, OBJECT_KIND_MISMATCH, OBJECT_WALLET_MISMATCH, OBJECT_SESSION_MISMATCH, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {
@@ -9745,7 +9745,7 @@
             }
           },
           "default": {
-            "description": "BAD_REQUEST, WALLET_NOT_FOUND, AMBIGUOUS_WALLET_ID, INVALID_SESSION, SESSION_EXPIRED",
+            "description": "READ_ONLY_WALLET, BAD_REQUEST, WALLET_NOT_FOUND, AMBIGUOUS_WALLET_ID, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {

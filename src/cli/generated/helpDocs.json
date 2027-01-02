@@ -672,7 +672,7 @@
       "method": "POST",
       "path": "/account/{sessionId}/cancel-wallet-share/{shareId}",
       "usage": "cancel-wallet-share <shareId>",
-      "description": "A request, or an offer this side is accepting, can no longer be answered. A cancelled offer's link still opens on the other device, but no wallet arrives. Keys already delivered are not recalled, and nothing can do that. Cancelling a share that has already ended does nothing.",
+      "description": "A request, or an offer this side is accepting, can no longer be answered. A cancelled offer's link still opens on the other device, but no wallet arrives. Keys already delivered are not recalled, and nothing can do that. Cancelling a share that has already ended does nothing. Neither does cancelling one that is already saving or sending the keys: it goes on, and `poll-wallet-share` still shows how it ends.",
       "core": "EdgePendingWalletShare.cancelRequest",
       "returns": {
         "ok": "boolean — Always true; a failure arrives as an error envelope."
@@ -2556,6 +2556,7 @@
         "TOKEN_NOT_FOUND",
         "INSUFFICIENT_FUNDS",
         "DUST_SPEND",
+        "READ_ONLY_WALLET",
         "NO_AMOUNT_SPECIFIED",
         "BAD_REQUEST",
         "WALLET_NOT_FOUND",
@@ -3275,6 +3276,7 @@
         "Support is per plugin, and failures surface as `500 INTERNAL_ERROR` from the plugin rather than as a typed error: litecoin answers \"litecoin doesn't support signBytes\", and bitcoin requires `otherParams.publicAddress` naming which address to sign with."
       ],
       "errors": [
+        "READ_ONLY_WALLET",
         "BAD_REQUEST",
         "WALLET_NOT_FOUND",
         "AMBIGUOUS_WALLET_ID",
@@ -3306,6 +3308,7 @@
         "walletId?": "string — Wallet the handle is bound to, when it belongs to one."
       },
       "errors": [
+        "READ_ONLY_WALLET",
         "BAD_REQUEST",
         "OBJECT_NOT_FOUND",
         "OBJECT_EXPIRED",
@@ -3391,6 +3394,7 @@
         "DUST_SPEND",
         "PENDING_FUNDS",
         "SPEND_TO_SELF",
+        "READ_ONLY_WALLET",
         "NO_AMOUNT_SPECIFIED",
         "BAD_REQUEST",
         "BROADCAST_FAILED",
@@ -3477,6 +3481,7 @@
         "DUST_SPEND",
         "PENDING_FUNDS",
         "SPEND_TO_SELF",
+        "READ_ONLY_WALLET",
         "NO_AMOUNT_SPECIFIED",
         "BAD_REQUEST",
         "BROADCAST_FAILED",
@@ -3514,6 +3519,7 @@
         "A plugin that fails *during* the split still abandons the rest of the list: core's `split` is one call. `create-currency-wallets` is one call too, but answers an unclaimed type and a refused key text per entry before core is called, and runs the batch again without a plugin whose tools failed to load, so each of those entries gets its own outcome."
       ],
       "errors": [
+        "READ_ONLY_WALLET",
         "BAD_REQUEST",
         "WALLET_NOT_FOUND",
         "AMBIGUOUS_WALLET_ID",

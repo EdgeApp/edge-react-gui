@@ -9,6 +9,7 @@
 import { asArray, asObject, asOptional, asString } from 'cleaners'
 import type { EdgePendingWalletShare } from 'edge-core-js'
 
+import { isShareClosedError } from '../../../util/walletShareErrors'
 import { doc } from '../doc'
 import { EngineError, engineError, errorMessage } from '../errors'
 import type { HandleRecord, ObjectHandleInfo } from '../objectHandles'
@@ -320,7 +321,9 @@ export const pollWalletShare = route({
  * A request, or an offer this side is accepting, can no longer be answered. A
  * cancelled offer's link still opens on the other device, but no wallet
  * arrives. Keys already delivered are not recalled, and nothing can do that.
- * Cancelling a share that has already ended does nothing.
+ * Cancelling a share that has already ended does nothing. Neither does
+ * cancelling one that is already saving or sending the keys: it goes on, and
+ * `poll-wallet-share` still shows how it ends.
  */
 export const cancelWalletShare = route({
   core: 'EdgePendingWalletShare.cancelRequest',
@@ -339,15 +342,19 @@ export const cancelWalletShare = route({
   async handler(ctx) {
     const { objectId, value: pending } = getShare(ctx)
     const { state } = pending
+    // Core refuses to cancel these, and the caller may not know the end yet:
+    if (state === 'done' || state === 'error') return { ok: true }
+
+    let tooLate = false
     try {
-      // Core refuses to cancel a share that has already ended:
-      if (state !== 'done' && state !== 'error' && state !== 'closed') {
-        await pending.cancelRequest()
-      }
+      if (state !== 'closed') await pending.cancelRequest()
+    } catch (error: unknown) {
+      tooLate = isShareClosedError(error)
+      if (!tooLate) throw error
     } finally {
-      // Dropping the handle cancels once more. The share has ended by now, so
+      // Dropping the handle cancels once more. The share is closed by now, so
       // core refuses that, and `onExpire` ignores it:
-      await ctx.state.objects.delete(objectId)
+      if (!tooLate) await ctx.state.objects.delete(objectId)
     }
     return { ok: true }
   }

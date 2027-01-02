@@ -674,6 +674,7 @@ export const spend = route({
     'DUST_SPEND',
     'PENDING_FUNDS',
     'SPEND_TO_SELF',
+    'READ_ONLY_WALLET',
     'NO_AMOUNT_SPECIFIED',
     'BAD_REQUEST',
     'BROADCAST_FAILED',
@@ -915,6 +916,7 @@ export const makeSpend = route({
     'TOKEN_NOT_FOUND',
     'INSUFFICIENT_FUNDS',
     'DUST_SPEND',
+    'READ_ONLY_WALLET',
     'NO_AMOUNT_SPECIFIED',
     'BAD_REQUEST',
     ...WALLET_ERRORS
@@ -952,7 +954,7 @@ export const signTx = route({
     objectId: doc(asString, 'From `make-spend`.')
   }).withRest,
   returns: asTransactionHandle,
-  errors: ['BAD_REQUEST', ...HANDLE_ERRORS],
+  errors: ['READ_ONLY_WALLET', 'BAD_REQUEST', ...HANDLE_ERRORS],
 
   async handler(ctx) {
     const {
@@ -1343,7 +1345,7 @@ export const signBytes = route({
     )
   }).withRest,
   returns: asObject({ signature: doc(asString, 'Base64.') }),
-  errors: ['BAD_REQUEST', ...WALLET_ERRORS],
+  errors: ['READ_ONLY_WALLET', 'BAD_REQUEST', ...WALLET_ERRORS],
 
   async handler(ctx) {
     const wallet = findWallet(getAccount(ctx), ctx.body.walletId)

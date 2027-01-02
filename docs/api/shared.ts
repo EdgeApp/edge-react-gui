@@ -215,6 +215,12 @@ export const errorCodes: ErrorCode[] = [
     doc: 'Unknown username, or an invalid recovery key. On `fetch-recovery-questions` it also means "no recovery is set up for this account", which the login server reports with the message `Account does not exist on server` — so the message can name an account that does exist.'
   },
   {
+    code: 'READ_ONLY_WALLET',
+    status: 422,
+    origin: 'core',
+    doc: 'The wallet is view-only, so it cannot spend, sign or split.'
+  },
+  {
     code: 'NO_AMOUNT_SPECIFIED',
     status: 400,
     origin: 'core',
