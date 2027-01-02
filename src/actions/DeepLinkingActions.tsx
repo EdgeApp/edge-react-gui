@@ -403,7 +403,12 @@ async function handleLink(
       break
 
     case 'walletShareOffer':
-      await acceptOfferedWallets(account, link.lobbyId, link.displayName)
+      await acceptOfferedWallets(
+        account,
+        dispatch,
+        link.lobbyId,
+        link.displayName
+      )
       break
 
     case 'plugin': {

@@ -48,10 +48,13 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
     // Closing would look like a cancel, but the keys are on their way:
     if (!isSharing) bridge.resolve(undefined)
   })
-  // A logout takes every sheet away, even this one while it shares:
+  // A logout takes every sheet away, even this one while it shares. The share
+  // then fails, but the login screen is no place to say so:
+  const isCleared = React.useRef(false)
   React.useEffect(
     () =>
       bridge.on('clear', () => {
+        isCleared.current = true
         bridge.resolve(undefined)
       }),
     [bridge]
@@ -63,6 +66,7 @@ export const WalletShareConfirmModal: React.FC<Props> = props => {
       await onConfirm()
       bridge.resolve(true)
     } catch (error: unknown) {
+      if (isCleared.current) return
       setIsSharing(false)
       showError(error)
       reset()

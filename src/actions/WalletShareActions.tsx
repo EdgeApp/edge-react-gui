@@ -26,6 +26,7 @@ import { lstrings } from '../locales/strings'
 import type { Dispatch } from '../types/reduxTypes'
 import { parseDeepLink } from '../util/DeepLinkParser'
 import { raceTimeout, TIMED_OUT } from '../util/raceTimeout'
+import { isShareClosedError } from '../util/walletShareErrors'
 import { showScanModal } from './ScanActions'
 import {
   editWalletShareNickname,
@@ -35,6 +36,13 @@ import {
 
 /** How long received wallets get to open before the summary goes without them. */
 const WALLET_OPEN_MS = 20000
+
+/**
+ * False once the user logs out. A logout closes every sheet, and nothing may
+ * open over the login screen after that.
+ */
+const isLoggedIn = (account: EdgeAccount, dispatch: Dispatch): boolean =>
+  dispatch((_, getState) => getState().core.account === account)
 
 /**
  * Entry point from the wallet list header: name this device, pick a side,
@@ -67,10 +75,11 @@ export async function startWalletShare(
     ))
     if (choice === 'editNickname') {
       nickname = (await editWalletShareNickname(account, name)) ?? name
+      if (!isLoggedIn(account, dispatch)) return
       continue
     }
     if (choice === 'share') await scanForWalletShare(account, dispatch, name)
-    else if (choice === 'receive') await receiveSharedWallets(account)
+    else if (choice === 'receive') await receiveSharedWallets(account, dispatch)
     return
   }
 }
@@ -105,7 +114,12 @@ async function scanForWalletShare(
   if (link.type === 'walletShareRequest') {
     await shareWalletsToLobby(account, link.lobbyId, link.displayName, nickname)
   } else if (link.type === 'walletShareOffer') {
-    await acceptOfferedWallets(account, link.lobbyId, link.displayName)
+    await acceptOfferedWallets(
+      account,
+      dispatch,
+      link.lobbyId,
+      link.displayName
+    )
   } else {
     showError(lstrings.wallet_share_invalid_link)
   }
@@ -172,7 +186,8 @@ export async function shareWalletsToLobby(
  * Open a `request-wallets` lobby, show its QR, and wait for keys to arrive.
  */
 export async function receiveSharedWallets(
-  account: EdgeAccount
+  account: EdgeAccount,
+  dispatch: Dispatch
 ): Promise<void> {
   let nickname = await ensureWalletShareNickname(account)
   if (nickname == null) return
@@ -186,16 +201,32 @@ export async function receiveSharedWallets(
         account.requestWalletShare({ displayName: nickname })
       )
     } catch (error: unknown) {
-      showError(error)
+      if (isLoggedIn(account, dispatch)) showError(error)
       return
     }
-    const rename = await awaitPendingShare(account, pending, true, nickname)
+    const rename = await awaitPendingShare(
+      account,
+      dispatch,
+      pending,
+      true,
+      nickname
+    )
     if (rename == null) return
 
     // Close the old lobby in the background, so a slow network does not hold
     // up the editor. The lobby expires on its own if this fails:
-    pending.cancelRequest().catch(() => {})
+    let tooLate = false
+    pending.cancelRequest().catch((error: unknown) => {
+      tooLate = isShareClosedError(error)
+    })
     nickname = (await editWalletShareNickname(account, nickname)) ?? nickname
+
+    // Somebody answered first, so their wallets arrive after all:
+    if (tooLate) {
+      await awaitPendingShare(account, dispatch, pending, false, nickname)
+      return
+    }
+    if (!isLoggedIn(account, dispatch)) return
   }
 }
 
@@ -205,6 +236,7 @@ export async function receiveSharedWallets(
  */
 export async function acceptOfferedWallets(
   account: EdgeAccount,
+  dispatch: Dispatch,
   lobbyId: string,
   counterpartyName: string = ''
 ): Promise<void> {
@@ -231,10 +263,10 @@ export async function acceptOfferedWallets(
       })
     )
   } catch (error: unknown) {
-    showError(error)
+    if (isLoggedIn(account, dispatch)) showError(error)
     return
   }
-  await awaitPendingShare(account, pending, false, nickname)
+  await awaitPendingShare(account, dispatch, pending, false, nickname)
 }
 
 /**
@@ -242,10 +274,12 @@ export async function acceptOfferedWallets(
  */
 async function awaitPendingShare(
   account: EdgeAccount,
+  dispatch: Dispatch,
   pending: EdgePendingWalletShare,
   showQr: boolean,
   nickname: string
 ): Promise<'editNickname' | undefined> {
+  if (!isLoggedIn(account, dispatch)) return undefined
   const walletIds = await Airship.show<string[] | 'editNickname' | undefined>(
     bridge => (
       <WalletShareReceiveModal
@@ -270,6 +304,7 @@ async function awaitPendingShare(
       walletIds.map(async walletId => await openWallet(account, walletId))
     )
   )
+  if (!isLoggedIn(account, dispatch)) return undefined
 
   const modeById = new Map(
     pending.sharedWallets?.map(spec => [spec.walletId, spec.mode])
