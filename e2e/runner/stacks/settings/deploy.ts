@@ -4,6 +4,7 @@
 // CouchDB documents they read at boot, then the units, the control server's
 // config and the Caddyfile, and starts them.
 
+import type { CaptchaModes } from '../../../stack/captcha'
 import type { Coinrank } from '../coinrank'
 import type { FixedRates } from '../fixedRates'
 import { serverInstallOf, UPLOAD_DIR } from '../image'
@@ -46,6 +47,12 @@ import {
   syncConfigOf
 } from './servers'
 
+/**
+ * The push server edge-login-server calls, whatever its settings:
+ * `sendNotification` in its src/util/services/notifications.ts.
+ */
+export const PRODUCTION_PUSH_HOST = 'notif1.edge.app'
+
 let markers = 0
 /** A quoted heredoc writing `text` to `path`. The marker cannot occur in the text. */
 export function heredoc(
@@ -75,6 +82,8 @@ export interface DeployInput {
   fixedRates: FixedRates
   /** The stack's coinrank, which the control server writes into Redis. */
   coinrank: Coinrank
+  /** The CAPTCHA modes: the login server starts in `off`, and the control server sets any. */
+  captcha: CaptchaModes
   /**
    * A delivering stack's push sender: the app key and the Firebase service
    * account its `db_api_keys` row carries. Absent, the push server is
@@ -96,7 +105,10 @@ export function deployScriptOf(input: DeployInput): string {
     )
     .join('\n')
   const docs: Array<[string, object]> = [
-    ['login-settings', loginSettingsOf(name, secrets, input.ipApiKey)],
+    [
+      'login-settings',
+      loginSettingsOf(name, secrets, input.ipApiKey, input.captcha.off)
+    ],
     ['sync_settings', syncAccessSettingsOf()],
     ['info_data', input.edgeServersInternal],
     ['push-settings', pushServicesOf(servers)],
@@ -130,6 +142,11 @@ mkdir -p ${ETC} ${LOGS} ${CERT_DIR} /var/log/caddy ${ACME_DIR}/.well-known/acme-
 # The deploy runs under umask 077; the servers' user and Caddy must reach their files:
 chmod 755 ${ETC} ${LOGS} ${CERT_DIR} ${ACME_DIR} ${ACME_DIR}/.well-known ${ACME_DIR}/.well-known/acme-challenge
 chown caddy:caddy /var/log/caddy
+
+# The login server has production's push server written into its code, and calls
+# it when a login waits for approval. Here the name leads back to the stack:
+echo '127.0.0.1 ${PRODUCTION_PUSH_HOST}' >> /etc/hosts
+echo '::1 ${PRODUCTION_PUSH_HOST}' >> /etc/hosts
 
 # The stack's certificate:
 ${heredoc(
@@ -226,7 +243,15 @@ ${SERVER_NAMES.map(server =>
     '644'
   )}${heredoc(
     `${ETC}/control.json`,
-    json(controlConfigOf(secrets, servers, input.fixedRates, input.coinrank))
+    json(
+      controlConfigOf(
+        secrets,
+        servers,
+        input.fixedRates,
+        input.coinrank,
+        input.captcha
+      )
+    )
   )}${heredoc('/etc/caddy/Caddyfile', caddyfileOf(name, servers), '644')}
 touch ${CADDY_ACCESS_LOG} && chown caddy:caddy ${CADDY_ACCESS_LOG}
 systemctl daemon-reload

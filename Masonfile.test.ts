@@ -43,6 +43,7 @@ import {
   e2eKeyDigest,
   readE2eKey,
   setConfigFlags,
+  turnReportsOff,
   writeE2eKey,
   simulatorApp,
   appStoreVersion,
@@ -1891,6 +1892,43 @@ describe('Masonfile', () => {
     )
   })
 
+  it('turns analytics and crash reports off, by what the app itself takes for off', async () => {
+    const { root } = recordStage('develop')
+    withE2eCheckout(root)
+    await turnReportsOff(root)
+    expectReportsOff(root)
+    const config = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))
+    expect(config.POSTHOG_API_HOST).toBe('')
+    expect(config.A).toBe(1)
+    // The native code keeps Sentry off while it finds its own placeholder,
+    // which patchFiles.ts replaces by keys.json's value, so by itself:
+    const { SENTRY_DSN_URL: dsn } = JSON.parse(
+      readFileSync(join(root, 'keys.json'), 'utf8')
+    )
+    for (const [file, line] of [
+      ['ios/Sentry.swift', 'guard !dsnUrl.contains("SENTRY_DSN") else {'],
+      [
+        'android/app/src/main/java/co/edgesecure/app/MainApplication.kt',
+        'if ("SENTRY_DSN_URL".contains("SENTRY_DSN")) {'
+      ]
+    ]) {
+      const text = readFileSync(join(__dirname, file), 'utf8')
+      expect(text).toContain(line)
+      expect(text.split('SENTRY_DSN_URL').join(dsn)).toBe(text)
+    }
+  })
+
+  it('quotes no value of a keys.json it cannot read', async () => {
+    const { root } = recordStage('develop')
+    withE2eCheckout(root)
+    writeFileSync(join(root, 'keys.json'), '{"A":"fixture-keys-text",')
+    const message = await turnReportsOff(root).then(
+      () => 'no error',
+      (error: unknown) => String(error)
+    )
+    expect(message).toBe('Error: keys.json is not valid JSON')
+  })
+
   it('builds the iOS e2e variant as a device archive with the flags and the fixture’s app key', async () => {
     const { calls, ctx, root } = recordStage('develop', { e2e: true })
     withE2eCheckout(root)
@@ -1899,8 +1937,14 @@ describe('Masonfile', () => {
       ['getBuildNumber', 'app.edge.develop']
     ])
     expect(JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))).toEqual(
-      { A: 1, ENABLE_MAESTRO_BUILD: true, ENABLE_E2E_STACKS: true }
+      {
+        A: 1,
+        ENABLE_MAESTRO_BUILD: true,
+        ENABLE_E2E_STACKS: true,
+        POSTHOG_API_HOST: ''
+      }
     )
+    expectReportsOff(root)
     expectFixtureKey(root)
     // The project's key is never written: the stage does not declare it.
     expect(
@@ -1925,6 +1969,7 @@ describe('Masonfile', () => {
       'Secret files',
       'Maestro',
       'E2E flags',
+      'E2E reports off',
       'E2E fixture',
       `E2E key ${fixtureDigest()} (the fixture's app entry)`,
       'Install packages',
@@ -1992,7 +2037,13 @@ describe('Masonfile', () => {
       })
       expect(
         JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))
-      ).toEqual({ A: 1, ENABLE_MAESTRO_BUILD: true, ENABLE_E2E_STACKS: true })
+      ).toEqual({
+        A: 1,
+        ENABLE_MAESTRO_BUILD: true,
+        ENABLE_E2E_STACKS: true,
+        POSTHOG_API_HOST: ''
+      })
+      expectReportsOff(root)
       expectFixtureKey(root)
       expect(
         calls
@@ -2280,11 +2331,30 @@ function fixtureDigest(): string {
 }
 
 /** A checkout with a config.json and the repository's e2e fixture. */
+/** A made-up keys.json with reports on. */
+const PROJECT_KEYS = {
+  globalKeys: { made: 'up' },
+  POSTHOG_API_KEY: 'phc_made_up',
+  SENTRY_DSN_URL: 'https://made-up@sentry.example/1',
+  SENTRY_ORGANIZATION_SLUG: 'made-up-org',
+  SENTRY_PROJECT_SLUG: 'made-up-project'
+}
+
+/** keys.json names no PostHog or Sentry project, and is the same otherwise. */
+function expectReportsOff(root: string): void {
+  expect(JSON.parse(readFileSync(join(root, 'keys.json'), 'utf8'))).toEqual({
+    ...PROJECT_KEYS,
+    POSTHOG_API_KEY: '',
+    SENTRY_DSN_URL: 'SENTRY_DSN_URL'
+  })
+}
+
 function withE2eCheckout(root: string): void {
   writeFileSync(
     join(root, 'config.json'),
-    '{"A":1,"ENABLE_MAESTRO_BUILD":false}'
+    '{"A":1,"ENABLE_MAESTRO_BUILD":false,"POSTHOG_API_HOST":"https://ph.example"}'
   )
+  writeFileSync(join(root, 'keys.json'), JSON.stringify(PROJECT_KEYS))
   mkdirSync(join(root, 'e2e/fixtures/stack'), { recursive: true })
   copyFileSync(
     join(__dirname, 'e2e/fixtures/stack/apiKeys.json'),

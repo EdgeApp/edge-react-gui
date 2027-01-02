@@ -43,6 +43,13 @@ export interface GoldenRecord {
    * magenta, relative to the run directory.
    */
   diff?: string
+  /**
+   * Unbaselined only: the other device's golden to compare the candidate
+   * with, its image relative to the run directory. When the runner handed no
+   * image, every other device's golden of its OS for the checkpoint, or of
+   * the other OS when it has none, each without an image.
+   */
+  references?: Array<{ key: string; image?: string }>
   /** Why the capture could not be kept; the verdict stands without it. */
   candidateMissing?: string
   reason?: string
@@ -95,6 +102,8 @@ export interface RunResult {
   durationMs: number
   /** Role → the device's id and class. */
   devices: Record<string, { id: string; deviceClass: string }>
+  /** The role of each world account the scenario asked for. */
+  accountRoles: string[]
   /** Module → commit. */
   composition: Record<string, string>
   build?: { masonRunId: string; buildId: string; branch: string }
@@ -103,10 +112,15 @@ export interface RunResult {
   media: MediaRecord[]
 }
 
-export function writeResult(runDir: string, result: RunResult): string {
+/** Writes `<runDir>/result.json`, through `hide` first. */
+export function writeResult(
+  runDir: string,
+  result: RunResult,
+  hide: (value: unknown) => unknown = value => value
+): string {
   mkdirSync(runDir, { recursive: true })
   const path = join(runDir, 'result.json')
-  writeFileSync(path, JSON.stringify(result, null, 2) + '\n')
+  writeFileSync(path, JSON.stringify(hide(result), null, 2) + '\n')
   return path
 }
 

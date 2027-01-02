@@ -21,6 +21,7 @@ import {
 } from './e2eSpec'
 import {
   CLASS_OS,
+  type GoldenDevice,
   goldenKey,
   goldenPinPath,
   listPinKeys,
@@ -37,6 +38,31 @@ import {
 import { checkpointCalls, lintCheckpoints, lintGoldens } from './lint'
 import { manifestProblem, renderManifest, writeManifest } from './manifest'
 import { globToRegExp, selectScenarios } from './select'
+import { validateTree } from './validate'
+
+const IPHONE_15: GoldenDevice = {
+  deviceClass: 'ios-phone',
+  model: 'iPhone15',
+  width: 1178,
+  height: 2556,
+  os: 'ios',
+  osMajor: 26
+}
+const IPHONE_15_PLUS: GoldenDevice = {
+  ...IPHONE_15,
+  deviceClass: 'ios-phone-plus',
+  model: 'iPhone15Plus',
+  width: 1290,
+  height: 2796
+}
+const PIXEL_6_PRO: GoldenDevice = {
+  deviceClass: 'android-phone',
+  model: 'Pixel6Pro',
+  width: 1440,
+  height: 3120,
+  os: 'android',
+  osMajor: 16
+}
 
 let dir: string
 beforeEach(() => {
@@ -98,6 +124,7 @@ function handoff(over: Partial<Handoff> = {}): Handoff {
         id: 'd1',
         deviceClass: 'ios-phone',
         lease: 'l1',
+        model: 'iPhone15',
         os: 'ios',
         osMajor: 26,
         attach: {}
@@ -106,6 +133,7 @@ function handoff(over: Partial<Handoff> = {}): Handoff {
         id: 'd2',
         deviceClass: 'ios-phone',
         lease: 'l2',
+        model: 'iPhone15',
         os: 'ios',
         osMajor: 26,
         attach: {}
@@ -161,16 +189,36 @@ describe('normalizedNeeds', () => {
           apps: ['edge-android']
         }
       ],
+      world: 'fixture',
+      funds: false,
       fixtures: ['hello'],
       secrets: ['partner'],
       cli: false,
+      photos: false,
+      showsKeys: false,
       stack: 'isolated',
       stackOptions: {},
-      minutes: 5
+      minutes: { hello: 7 }
     })
     expect(normalizedNeeds({ ...hello, fixtures: undefined }).fixtures).toEqual(
       []
     )
+  })
+
+  it("gives every scenario's own minutes, from one figure or a map", () => {
+    const run = async (): Promise<void> => {}
+    const two = { ...hello, scenarios: { one: run, two: run } }
+    expect(normalizedNeeds({ ...two, minutes: 4 }).minutes).toEqual({
+      one: 4,
+      two: 4
+    })
+    const minutes = { two: 7, one: 3 }
+    expect(normalizedNeeds({ ...two, minutes }).minutes).toEqual(minutes)
+  })
+
+  it('carries the world kind and the funds mark', () => {
+    const needs = normalizedNeeds({ ...hello, world: 'fresh', funds: true })
+    expect(needs).toMatchObject({ world: 'fresh', funds: true })
   })
 
   it("passes each scenario's stack options on, a copy of the spec's", () => {
@@ -194,6 +242,7 @@ describe('handoffProblem', () => {
               id: 'd1',
               deviceClass: 'ios-phone',
               lease: 'l',
+              model: 'iPhone15',
               os: 'ios',
               osMajor: 26,
               attach: {}
@@ -228,6 +277,7 @@ describe('handoffProblem', () => {
               id: 'd1',
               deviceClass: 'ios-phone',
               lease: 'l',
+              model: 'iPhone15',
               os: 'ios',
               osMajor: 26,
               attach: {}
@@ -251,6 +301,7 @@ describe('handoffProblem', () => {
               id: 'd1',
               deviceClass: 'android-phone',
               lease: 'l',
+              model: 'Pixel6Pro',
               os: 'android',
               osMajor: 16,
               attach: {}
@@ -276,6 +327,7 @@ describe('handoffProblem', () => {
           id: 'd1',
           deviceClass: 'android-phone',
           lease: 'l',
+          model: 'Pixel6Pro',
           os: 'android',
           osMajor: 16,
           attach: {}
@@ -291,39 +343,31 @@ describe('goldens', () => {
       'platform/devices/tour',
       'tour',
       'wallets-listed',
-      'ios-phone',
-      'ios',
-      26
+      IPHONE_15
     )
     expect(ios).toBe(
-      'platform/devices/tour#tour/wallets-listed-ios-phone-ios26'
+      'platform/devices/tour#tour/wallets-listed-ios-phone-iPhone15-1178x2556-ios26'
     )
     expect(parseGoldenKey(ios)).toEqual({
       specId: 'platform/devices/tour',
       scenario: 'tour',
       checkpoint: 'wallets-listed',
-      deviceClass: 'ios-phone',
-      os: 'ios',
-      osMajor: 26
+      ...IPHONE_15
     })
     const android = goldenKey(
       'platform/devices/tour',
       'tour',
       'settings-scrolled',
-      'android-phone',
-      'android',
-      16
+      PIXEL_6_PRO
     )
     expect(android).toBe(
-      'platform/devices/tour#tour/settings-scrolled-android-phone-android16'
+      'platform/devices/tour#tour/settings-scrolled-android-phone-Pixel6Pro-1440x3120-android16'
     )
     expect(parseGoldenKey(android)).toEqual({
       specId: 'platform/devices/tour',
       scenario: 'tour',
       checkpoint: 'settings-scrolled',
-      deviceClass: 'android-phone',
-      os: 'android',
-      osMajor: 16
+      ...PIXEL_6_PRO
     })
     expect(goldenPinPath('edge', ios)).toBe(
       join('goldens', 'edge', `${ios}.sha256`)
@@ -335,26 +379,57 @@ describe('goldens', () => {
       'platform/devices/largePhone',
       'walletList',
       'wallet-list',
-      'ios-phone-plus',
-      'ios',
-      26
+      IPHONE_15_PLUS
     )
     expect(key).toBe(
-      'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-ios26'
+      'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-iPhone15Plus-1290x2796-ios26'
     )
     expect(parseGoldenKey(key)).toEqual({
       specId: 'platform/devices/largePhone',
       scenario: 'walletList',
       checkpoint: 'wallet-list',
-      deviceClass: 'ios-phone-plus',
-      os: 'ios',
-      osMajor: 26
+      ...IPHONE_15_PLUS
     })
     expect(
       parseGoldenKey(
-        'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-android16'
+        'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-iPhone15Plus-1290x2796-android16'
       )
     ).toBeUndefined()
+  })
+
+  it('gives two phones of one class, or one phone at two sizes, their own keys', () => {
+    const keys = [
+      PIXEL_6_PRO,
+      { ...PIXEL_6_PRO, model: 'GalaxyS23', width: 1080, height: 2340 },
+      { ...PIXEL_6_PRO, width: 1080, height: 2340 }
+    ].map(device => goldenKey('a/b', 's', 'home', device))
+    expect(keys).toEqual([
+      'a/b#s/home-android-phone-Pixel6Pro-1440x3120-android16',
+      'a/b#s/home-android-phone-GalaxyS23-1080x2340-android16',
+      'a/b#s/home-android-phone-Pixel6Pro-1080x2340-android16'
+    ])
+  })
+
+  it('refuses a pin under an old key, saying how to rename it', () => {
+    writeFileSync(
+      join(dir, 'goldens.json'),
+      '{"directory":"edge","parents":{}}'
+    )
+    const old =
+      'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus' +
+      '-ios26'
+    const path = join(dir, goldenPinPath('edge', old))
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, 'a'.repeat(64))
+    expect(parseGoldenKey(old)).toBeUndefined()
+    expect(lintGoldens(dir, SPECS)).toEqual([
+      {
+        file: goldenPinPath('edge', old),
+        line: 1,
+        rule: 'old-golden-key',
+        text: `${old} is an old golden key, with no model or screen size: rename its pin, the content unchanged, to platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-<Model>-<width>x<height>-ios26.sha256 for the device that drew the image (as in ios-phone-iPhone15-1178x2556-ios27); the runner still finds the stored image`
+      }
+    ])
   })
 
   it('sends both iPhone classes to the iOS surface', () => {
@@ -373,12 +448,12 @@ describe('goldens', () => {
 
   it('rejects a key with an unknown class, no OS major, or an OS its class does not run', () => {
     for (const key of [
-      'platform/devices/tour#tour/x-tablet-ios26',
+      'platform/devices/tour#tour/x-tablet-iPhone15-1178x2556-ios26',
       'platform/devices/tour#tour/x-ios-phone',
-      'platform/devices/tour#tour/x-ios-phone-ios',
-      'platform/devices/tour#tour/x-ios-phone-ios0',
-      'platform/devices/tour#tour/x-ios-phone-android16',
-      'platform/devices/tour#tour/x-android-phone-ios26'
+      'platform/devices/tour#tour/x-ios-phone-iPhone15-1178x2556-ios',
+      'platform/devices/tour#tour/x-ios-phone-iPhone15-1178x2556-ios0',
+      'platform/devices/tour#tour/x-ios-phone-iPhone15-1178x2556-android16',
+      'platform/devices/tour#tour/x-android-phone-Pixel6Pro-1440x3120-ios26'
     ]) {
       expect(parseGoldenKey(key)).toBeUndefined()
     }
@@ -404,6 +479,120 @@ describe('goldens', () => {
           'develop',
           'master'
         ],
+        paul_addE2eTests: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eTests1: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eTests2: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2ePlatform: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2ePlatform1: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eTests3: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eTests4: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eSettings1: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eSettings: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eCrossDevice: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eCrossDevice1: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eCrossDevice2: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eWallets: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eWallets1: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eWallets2: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eWallets3: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eAccounts: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eAccounts1: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eAccounts2: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
         '*': ['develop', 'master']
       }
     })
@@ -422,12 +611,15 @@ describe('goldens', () => {
   })
 
   it('reads and lists pins', () => {
-    const key = 'platform/devices/tour#tour/wallets-listed-ios-phone-ios26'
+    const key =
+      'platform/devices/tour#tour/wallets-listed-ios-phone-iPhone15-1178x2556-ios26'
     const path = join(dir, goldenPinPath('edge', key))
     mkdirSync(join(path, '..'), { recursive: true })
     writeFileSync(path, 'a'.repeat(64) + '\n')
     expect(readPin(dir, 'edge', key)).toBe('a'.repeat(64))
-    expect(readPin(dir, 'edge', 'none#x/y-ios-phone-ios26')).toBeUndefined()
+    expect(
+      readPin(dir, 'edge', 'none#x/y-ios-phone-iPhone15-1178x2556-ios26')
+    ).toBeUndefined()
     expect(listPinKeys(dir, 'edge')).toEqual([key])
     expect(listPinKeys(dir, 'other')).toEqual([])
     writeFileSync(path, 'not a hash')
@@ -476,6 +668,18 @@ describe('the golden and AI lint', () => {
     ])
   })
 
+  it('rejects a golden or an AI check on a checkpoint that takes no screenshot', () => {
+    const text = [
+      "await ctx.checkpoint('a', { screenshot: false, golden: {} })",
+      "await ctx.checkpoint('b', { screenshot: false, compare: 'ai', prompt: 'p' })",
+      "await ctx.checkpoint('c', { screenshot: false, expect: [{ text: 'x' }] })"
+    ].join('\n')
+    expect(lintCheckpoints('t.ts', text).map(v => [v.line, v.rule])).toEqual([
+      [1, 'judged-without-screenshot'],
+      [2, 'judged-without-screenshot']
+    ])
+  })
+
   it('rejects a pin that names no golden checkpoint of any spec', () => {
     writeFileSync(
       join(dir, 'goldens.json'),
@@ -483,22 +687,22 @@ describe('the golden and AI lint', () => {
     )
     const pins = [
       // A checkpoint with no golden any more (it is before sign-in):
-      'platform/devices/tour#tour/welcome-ios-phone-ios27',
-      'platform/devices/tour#tour/welcome-android-phone-android17',
-      'platform/devices/tour#tour/settings-scrolled-android-phone-android16',
+      'platform/devices/tour#tour/welcome-ios-phone-iPhone15-1178x2556-ios27',
+      'platform/devices/tour#tour/welcome-android-phone-Pixel6Pro-1440x3120-android17',
+      'platform/devices/tour#tour/settings-scrolled-android-phone-Pixel6Pro-1440x3120-android16',
       // The larger iPhone's golden is a golden checkpoint of its own:
-      'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-ios26',
+      'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-iPhone15Plus-1290x2796-ios26',
       // A class none of the spec's roles needs, though its surface runs it:
-      'platform/devices/tour#tour/settings-scrolled-ios-phone-plus-ios26',
-      'platform/devices/largePhone#walletList/wallet-list-ios-phone-ios26',
+      'platform/devices/tour#tour/settings-scrolled-ios-phone-plus-iPhone15Plus-1290x2796-ios26',
+      'platform/devices/largePhone#walletList/wallet-list-ios-phone-iPhone15-1178x2556-ios26',
       // A checkpoint with no golden any more (its screen shows prices):
-      'platform/devices/tour#tour/wallets-listed-android-phone-android17',
+      'platform/devices/tour#tour/wallets-listed-android-phone-Pixel6Pro-1440x3120-android17',
       'platform/devices/tour#tour/wallets-listed-ios-phone',
-      'platform/devices/tour#tour/wallets-listed-ios-phone-android16',
-      'platform/devices/tour#tour/back-home-ios-phone-ios26',
-      'platform/devices/tour#nope/wallets-listed-ios-phone-ios26',
-      'platform/devices/none#tour/wallets-listed-ios-phone-ios26',
-      'platform/devices/tour#tour/wallets-listed-ipad-ios26'
+      'platform/devices/tour#tour/wallets-listed-ios-phone-iPhone15-1178x2556-android16',
+      'platform/devices/tour#tour/back-home-ios-phone-iPhone15-1178x2556-ios26',
+      'platform/devices/tour#nope/wallets-listed-ios-phone-iPhone15-1178x2556-ios26',
+      'platform/devices/none#tour/wallets-listed-ios-phone-iPhone15-1178x2556-ios26',
+      'platform/devices/tour#tour/wallets-listed-ipad-iPadA16-1640x2360-ios26'
     ]
     for (const key of pins) {
       const path = join(dir, goldenPinPath('edge', key))
@@ -513,17 +717,17 @@ describe('the golden and AI lint', () => {
         .sort()
     ).toEqual(
       [
-        'platform/devices/largePhone#walletList/wallet-list-ios-phone-ios26',
-        'platform/devices/none#tour/wallets-listed-ios-phone-ios26',
-        'platform/devices/tour#nope/wallets-listed-ios-phone-ios26',
-        'platform/devices/tour#tour/back-home-ios-phone-ios26',
-        'platform/devices/tour#tour/settings-scrolled-ios-phone-plus-ios26',
-        'platform/devices/tour#tour/wallets-listed-android-phone-android17',
+        'platform/devices/largePhone#walletList/wallet-list-ios-phone-iPhone15-1178x2556-ios26',
+        'platform/devices/none#tour/wallets-listed-ios-phone-iPhone15-1178x2556-ios26',
+        'platform/devices/tour#nope/wallets-listed-ios-phone-iPhone15-1178x2556-ios26',
+        'platform/devices/tour#tour/back-home-ios-phone-iPhone15-1178x2556-ios26',
+        'platform/devices/tour#tour/settings-scrolled-ios-phone-plus-iPhone15Plus-1290x2796-ios26',
+        'platform/devices/tour#tour/wallets-listed-android-phone-Pixel6Pro-1440x3120-android17',
         'platform/devices/tour#tour/wallets-listed-ios-phone',
-        'platform/devices/tour#tour/wallets-listed-ios-phone-android16',
-        'platform/devices/tour#tour/wallets-listed-ipad-ios26',
-        'platform/devices/tour#tour/welcome-android-phone-android17',
-        'platform/devices/tour#tour/welcome-ios-phone-ios27'
+        'platform/devices/tour#tour/wallets-listed-ios-phone-iPhone15-1178x2556-android16',
+        'platform/devices/tour#tour/wallets-listed-ipad-iPadA16-1640x2360-ios26',
+        'platform/devices/tour#tour/welcome-android-phone-Pixel6Pro-1440x3120-android17',
+        'platform/devices/tour#tour/welcome-ios-phone-iPhone15-1178x2556-ios27'
       ].map(key => `${key} names no golden checkpoint`)
     )
     expect(lintGoldens(join(dir, 'none'), SPECS)).toEqual([])
@@ -558,6 +762,8 @@ describe('manifest', () => {
       kind: 'e2e',
       covers: hello.covers,
       stack: 'isolated',
+      world: 'fixture',
+      funds: false,
       fixtures: ['hello'],
       surfaces: {
         'ios-app': {
@@ -572,7 +778,7 @@ describe('manifest', () => {
       apps: ['edge-ios', 'edge-android'],
       secrets: [],
       costUsd: 0,
-      minutes: 5,
+      minutes: 7,
       spec: 'accounts/login/wallets',
       file: 'e2e/tests/accounts/login/wallets.e2e.ts'
     })
@@ -599,7 +805,26 @@ describe('manifest', () => {
     expect(manifestProblem(dir, SPECS)).toBeUndefined()
     expect(manifestProblem(dir, [SPECS[0]])).toBeDefined()
     // The committed manifest is current:
-    expect(manifestProblem(E2E_DIR, SPECS)).toBeUndefined()
+    const { specs } = validateTree(E2E_DIR, false)
+    expect(manifestProblem(E2E_DIR, specs)).toBeUndefined()
+  })
+
+  it("gives each scenario its own minutes, its spec's world kind and funds", () => {
+    const run = async (): Promise<void> => {}
+    const spec: EdgeE2eSpec = {
+      ...hello,
+      world: 'secret',
+      funds: true,
+      minutes: { one: 3, two: 7 },
+      scenarios: { one: run, two: run }
+    }
+    const { scenarios } = JSON.parse(
+      renderManifest(E2E_DIR, [{ file: SPECS[0].file, spec }])
+    )
+    expect(scenarios).toMatchObject([
+      { minutes: 3, world: 'secret', funds: true },
+      { minutes: 7, world: 'secret', funds: true }
+    ])
   })
 })
 

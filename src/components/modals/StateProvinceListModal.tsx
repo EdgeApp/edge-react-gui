@@ -32,9 +32,9 @@ export const StateProvinceListModal: React.FC<Props> = ({
   const theme = useTheme()
   const styles = getStyles(theme)
 
-  const [visibleRows, setVisibleRows] = React.useState<
-    StateCountryListViewToken[]
-  >([])
+  // Not state, since nothing on screen depends on it, and the list reports it
+  // again and again while the keyboard moves:
+  const visibleRows = React.useRef<StateCountryListViewToken[]>([])
 
   const stateProvinces: StateProvinceData[] = []
   for (const sp of rawStateProvinces) {
@@ -74,14 +74,14 @@ export const StateProvinceListModal: React.FC<Props> = ({
   )
 
   const handleSubmitEditing = useHandler(() => {
-    if (visibleRows.length > 0) {
-      bridge.resolve(visibleRows[0].item['alpha-2'])
+    if (visibleRows.current.length > 0) {
+      bridge.resolve(visibleRows.current[0].item['alpha-2'])
     }
   })
 
   const onViewableItemsChanged = useHandler(
     (info: { viewableItems: ViewToken[] }) => {
-      setVisibleRows(info.viewableItems)
+      visibleRows.current = info.viewableItems
     }
   )
 

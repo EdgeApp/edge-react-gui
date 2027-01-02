@@ -23,10 +23,12 @@ import type { EdgeAppSceneProps } from '../../../types/routerTypes'
 import { getCurrencyCode } from '../../../util/CurrencyInfoHelpers'
 import {
   addToFioAddressCache,
+  checkFioMemo,
   checkPubAddress,
   fioMakeSpend,
   fioSignAndBroadcast,
-  getRemainingBundles
+  getRemainingBundles,
+  plainFioMemo
 } from '../../../util/FioAddressUtils'
 import { DECIMAL_PRECISION, removeIsoPrefix } from '../../../util/utils'
 import { EdgeCard } from '../../cards/EdgeCard'
@@ -58,6 +60,9 @@ export interface FioRequestConfirmationParams {
   tokenId: EdgeTokenId
   walletId: string
 }
+
+/** A request's memo can have several lines, unlike a sent one. */
+const MEMO_OPTIONS = { allowLines: true }
 
 interface StateProps {
   exchangeSecondaryToPrimaryRatio: number
@@ -387,6 +392,8 @@ export class FioRequestConfirmationConnected extends React.Component<
   openMemoModal = async (): Promise<void> => {
     const memo = await Airship.show<string | undefined>(bridge => (
       <TextInputModal
+        allowDictation
+        autoCorrect
         bridge={bridge}
         initialValue={this.state.memo}
         inputLabel={lstrings.fio_confirm_request_memo}
@@ -394,19 +401,13 @@ export class FioRequestConfirmationConnected extends React.Component<
         multiline
         submitLabel={lstrings.string_save}
         title={lstrings.fio_confirm_request_input_title_memo}
-        autoCorrect={false}
+        // An error leaves the modal up, so the text can be put right:
+        onSubmit={async memo =>
+          checkFioMemo(plainFioMemo(memo, MEMO_OPTIONS), MEMO_OPTIONS) ?? true
+        }
       />
     ))
-    if (memo == null) return
-    if (memo.length > 64) {
-      showError(lstrings.send_fio_request_error_memo_inline)
-      return
-    }
-    if (memo !== '' && !/^[\x20-\x7E\x85\n]*$/.test(memo)) {
-      showError(lstrings.send_fio_request_error_memo_invalid_character)
-      return
-    }
-    this.setState({ memo })
+    if (memo != null) this.setState({ memo: plainFioMemo(memo, MEMO_OPTIONS) })
   }
 
   render(): React.ReactNode {

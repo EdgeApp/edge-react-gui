@@ -16,7 +16,8 @@ install:
   - npm ci
   - npm run prepare
 script:
-  - npm run lint
+  # Node's default heap of 2 GB is too small to lint every file here:
+  - NODE_OPTIONS=--max-old-space-size=4096 npm run lint
   - npx tsc
   # The five documentation gates. Read-only and seconds between them, but
   # inert on their own here: `npm run prepare` above has already regenerated

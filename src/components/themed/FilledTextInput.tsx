@@ -129,6 +129,15 @@ export interface FilledTextInputBaseProps extends LayoutStyleProps {
    */
   transformInput?: (input: string) => string
 
+  /**
+   * Set for ordinary text a person writes, such as notes, so Android offers
+   * dictation. Never set it for a secret or an identifier. Without it, Android
+   * gets the `visible-password` keyboard, which has no suggestions. Some of
+   * those keyboards still offer dictation, as Samsung's does, so
+   * `EdgeTextInputPackage.kt` asks for no microphone there.
+   */
+  allowDictation?: boolean // Defaults to 'false'
+
   // Other React Native TextInput properties:
   /**  Defaults to 'sentences' */
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters'
@@ -247,6 +256,7 @@ export const FilledTextInput = React.forwardRef<
     onSubmitEditing,
 
     // TextInput:
+    allowDictation = false,
     autoCapitalize = props.secureTextEntry === true ? 'none' : undefined,
     autoComplete,
     autoCorrect = false,
@@ -293,6 +303,26 @@ export const FilledTextInput = React.forwardRef<
   const handleHidePassword = (): void => {
     setHidePassword(!hidePassword)
   }
+
+  // A shown password must not get dictation or suggestions either. On Android,
+  // `secureTextEntry` turning off clears the keyboard type, so the protected
+  // keyboard has to follow in an update of its own:
+  const isPasswordShown = secureTextEntry && !hidePassword
+  const [protectShown, setProtectShown] = React.useState(false)
+  React.useEffect(() => {
+    if (!isAndroid || !isPasswordShown) return
+    // Updates made close together reach Android as one, in no sure order. Two
+    // frames on, the first has certainly arrived:
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        setProtectShown(true)
+      })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      setProtectShown(false)
+    }
+  }, [isPasswordShown])
 
   // Imperative methods:
   const inputRef = useAnimatedRef<TextInput>()
@@ -449,12 +479,14 @@ export const FilledTextInput = React.forwardRef<
   // Check if below minimum length
   const isBelowMinLength = minLength !== undefined && textLength < minLength
 
-  // HACK: Some Android devices/versions, mostly Samsung, have a bug where the
-  // text input always blurs immediately after focusing.
-  const hackKeyboardType =
+  // Android keyboards offer dictation and suggestions in an ordinary text
+  // field, and learn from what is typed there. A field that did not ask for
+  // that gets `visible-password`, where `EdgeTextInputPackage.kt` sees to the
+  // microphones that type leaves on. A hidden password must not ask for it,
+  // since it can leave the password readable:
+  const androidKeyboardType =
     isAndroid &&
-    !secureTextEntry && // Don't apply this hack if we are intentionally doing a secure text entry
-    !hidePassword &&
+    (secureTextEntry ? isPasswordShown && protectShown : !allowDictation) &&
     (keyboardType == null || keyboardType === 'default')
       ? 'visible-password'
       : keyboardType
@@ -514,7 +546,7 @@ export const FilledTextInput = React.forwardRef<
               accessible
               editable={!disabled}
               ref={inputRef}
-              keyboardType={hackKeyboardType}
+              keyboardType={androidKeyboardType}
               returnKeyType={returnKeyType}
               accessibilityState={{ disabled }}
               autoFocus={autoFocus}
@@ -538,6 +570,8 @@ export const FilledTextInput = React.forwardRef<
               autoCorrect={autoCorrect}
               autoComplete={autoComplete}
               blurOnSubmit={multiline ? false : blurOnSubmit}
+              // Not `false` for a plain field, which can make Android drop the
+              // `visible-password` type as the field mounts:
               secureTextEntry={secureTextEntry ? hidePassword : undefined}
               numberOfLines={multiline ? numberOfLines : undefined}
             />

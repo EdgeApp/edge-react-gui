@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { withoutCredentials } from '../../core/worlds'
+import { makeFakeControl } from '../test/fakeControl'
+import { privateTexts, secretFiles } from '../test/fakeSecretWorld'
 import {
   type ControlClient,
   controlClient,
@@ -91,6 +94,40 @@ describe('controlClient', () => {
     assert.deepEqual(seen[0].body, { world: 'funded' })
   })
 
+  it('restores a world from the files it is given', async () => {
+    const { fetchFn, seen } = fakeFetch(() => [200, ''])
+    const files = { accounts: { world: 'secret-x', accounts: [] }, couch: {} }
+    await controlClient(TARGET, fetchFn).restoreWorld('secret-x', files)
+    assert.deepEqual(seen[0].body, { world: 'secret-x', files })
+  })
+
+  it('captures what accounts own', async () => {
+    const couch = { sync_store: [{ _id: 'r:1', _rev: '1-a' }] }
+    const { fetchFn, seen } = fakeFetch(() => [200, JSON.stringify({ couch })])
+    const accounts = [{ loginId: 'a', loginIds: ['a'], repos: ['r'] }]
+    assert.deepEqual(
+      await controlClient(TARGET, fetchFn).captureWorld(accounts),
+      { couch }
+    )
+    assert.equal(seen[0].url, 'https://control.p01.example.com/world/capture')
+    assert.equal(seen[0].method, 'POST')
+    assert.deepEqual(seen[0].body, { accounts })
+  })
+
+  it("sets a login's IP validation", async () => {
+    const { fetchFn, seen } = fakeFetch(() => [200, '{"removed":2}'])
+    const client = controlClient(TARGET, fetchFn)
+    assert.deepEqual(await client.ipValidation('bG9naW4=', 'enforce'), {
+      removed: 2
+    })
+    assert.equal(
+      seen[0].url,
+      'https://control.p01.example.com/login/ipValidation'
+    )
+    assert.equal(seen[0].method, 'POST')
+    assert.deepEqual(seen[0].body, { loginId: 'bG9naW4=', mode: 'enforce' })
+  })
+
   it('throws on a non-2xx, naming the method, path and status', async () => {
     const { fetchFn } = fakeFetch(() => [401, 'no token'])
     await assert.rejects(controlClient(TARGET, fetchFn).restoreWorld('x'), {
@@ -109,15 +146,15 @@ describe('controlClient', () => {
 function scripted(
   replies: Array<Health | Error>
 ): ControlClient & { calls: number } {
-  const client = {
+  const client: ControlClient & { calls: number } = {
     calls: 0,
-    health: async () => {
-      const reply = replies[Math.min(client.calls++, replies.length - 1)]
-      if (reply instanceof Error) throw reply
-      return reply
-    },
-    registerKey: async () => ({}),
-    restoreWorld: async () => ({})
+    ...makeFakeControl({
+      health: async () => {
+        const reply = replies[Math.min(client.calls++, replies.length - 1)]
+        if (reply instanceof Error) throw reply
+        return reply
+      }
+    })
   }
   return client
 }
@@ -267,6 +304,24 @@ describe('restoreWorlds', () => {
       'Restored the world funded.',
       'Restored the world swaps.'
     ])
+  })
+
+  it('sends a secret world inline, without its credentials', async () => {
+    const files = secretFiles('secret-x')
+    const sent: unknown[][] = []
+    const client = {
+      ...scripted([healthy]),
+      restoreWorld: async (...args: unknown[]) => sent.push(args)
+    }
+    await restoreWorlds(client, ['hello', 'secret-x'], () => {}, {
+      'secret-x': files
+    })
+    assert.deepEqual(sent, [
+      ['hello', undefined],
+      ['secret-x', withoutCredentials(files)]
+    ])
+    for (const secret of privateTexts(files))
+      assert.ok(!JSON.stringify(sent).includes(secret), secret)
   })
 
   it('stops at the first failure', async () => {

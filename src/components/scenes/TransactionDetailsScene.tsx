@@ -300,6 +300,8 @@ export const TransactionDetailsComponent: React.FC<Props> = props => {
   const openNotesInput = async (): Promise<void> => {
     const notes = await Airship.show<string | undefined>(bridge => (
       <TextInputModal
+        allowDictation
+        autoCorrect
         bridge={bridge}
         initialValue={localMetadata.notes}
         inputLabel={lstrings.transaction_details_notes_title}

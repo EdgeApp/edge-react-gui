@@ -1,25 +1,40 @@
 /**
  * IMPORTANT: Changes in this file MUST be synced between edge-react-gui and
- * edge-login-ui-rn!
+ * edge-login-ui-rn! They differ on purpose in how they learn of the keyboard.
+ * This copy follows it frame by frame through react-native-keyboard-controller.
+ * The login UI's gets React Native's events, and eases the Android sheet to the
+ * height they give.
  */
 
 import * as React from 'react'
-import { BackHandler, Dimensions, Keyboard, Platform, View } from 'react-native'
+import {
+  BackHandler,
+  Dimensions,
+  Keyboard,
+  Platform,
+  useWindowDimensions,
+  View
+} from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 import {
   Gesture,
   GestureDetector,
   ScrollView
 } from 'react-native-gesture-handler'
-import { useKeyboardHandler } from 'react-native-keyboard-controller'
+import {
+  useKeyboardHandler,
+  useReanimatedKeyboardAnimation
+} from 'react-native-keyboard-controller'
 import { cacheStyles } from 'react-native-patina'
 import Animated, {
+  ReduceMotion,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { runOnJS } from 'react-native-worklets'
+import { runOnJS, scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useHandler } from '../../hooks/useHandler'
@@ -134,30 +149,42 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
     }
   }, [handleCancel])
 
-  // Insets are not shared values, so track this on the JS thread. Seed from
-  // the live state, since a modal can mount while the keyboard is already
-  // open:
+  const isAndroid = Platform.OS === 'android'
+
+  const { height, progress } = useReanimatedKeyboardAnimation()
+
+  // Only an iPhone's gap below the sheet needs this, and it lives in the plain
+  // layout, so track it on the JS thread. Seed from the live state, since a
+  // modal can mount while the keyboard is already open:
   const [isKeyboardOpen, setIsKeyboardOpen] = React.useState(() =>
     Keyboard.isVisible()
   )
-  useKeyboardHandler(
-    {
-      onStart(event) {
-        'worklet'
-        runOnJS(setIsKeyboardOpen)(event.progress === 1)
-      }
-    },
-    []
-  )
+  const trackKeyboard = (event: { progress: number }): void => {
+    'worklet'
+    if (!isAndroid) scheduleOnRN(setIsKeyboardOpen, event.progress === 1)
+  }
+  // A sheet can mount after the keyboard has started to move, so the end counts
+  // too:
+  useKeyboardHandler({ onStart: trackKeyboard, onEnd: trackKeyboard }, [
+    isAndroid
+  ])
+
+  // The keyboard can also finish a move while the sheet mounts, and then no
+  // event comes. So look once more, now that the handlers above listen:
+  React.useEffect(() => {
+    if (isAndroid) return
+    scheduleOnUI(() => {
+      'worklet'
+      scheduleOnRN(setIsKeyboardOpen, progress.value === 1)
+    })
+  }, [isAndroid, progress])
 
   // The Airship layer measures the safe area only on iOS, and edge-to-edge
   // Android draws the window under both system bars, so keep the sheet clear
   // of them here. iOS already gets this from the layer, so adding it there
-  // would double the gap. While open, the keyboard covers the navigation bar:
+  // would double the gap:
   const insets = useSafeAreaInsets()
-  const isAndroid = Platform.OS === 'android'
   const insetTop = isAndroid ? insets.top : 0
-  const insetBottom = isAndroid && !isKeyboardOpen ? insets.bottom : 0
 
   const gesture = Gesture.Pan()
     .onUpdate(e => {
@@ -175,6 +202,54 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   // Dynamic styles
   //
 
+  // On Android, the Airship layer learns of the keyboard from an event with no
+  // duration, so its padding jumps. The sheet stands in a frame of its own
+  // there, outside that padding, and always reaches the bottom of the screen.
+  // Its own padding holds its content above the keyboard, on the UI thread, so
+  // the scene behind never shows between the two. An iPhone's layer animates
+  // by itself.
+  const footPadding = scroll ? 0 : halfRem // Ignore padding on bottom for scrollable content so we don't have a cutoff gap when scrolling content
+  const insetBottom = insets.bottom
+  // The gap lets the sheet bleed past the bottom of the screen. On an iPhone it
+  // is rendered behind the keyboard, so drop it there while the keyboard is open
+  // or it pushes the modal's own content underneath. On Android the foot below
+  // holds the content up, so the gap always stays:
+  const bottomGap = (!isAndroid && isKeyboardOpen ? 0 : safeAreaGap) + dragSlop
+
+  // The height is negative here, and follows the keyboard as it comes and goes.
+  // An open keyboard changes its height in one step, such as for emoji. `lift`
+  // is what the sheet still has to go then, and runs out over time, so a
+  // keyboard that closes meanwhile takes the sheet along from where it is. It
+  // is a small movement, which Reduce Motion leaves alone:
+  const wasOpen = useSharedValue(false)
+  const lastHeight = useSharedValue(0)
+  const lift = useSharedValue(0)
+  const keyboardHeight = useDerivedValue(() => {
+    const now = -height.value
+    const isOpen = progress.value === 1
+    if (isAndroid && wasOpen.value && isOpen && now !== lastHeight.value) {
+      lift.value += lastHeight.value - now
+      lift.value = withTiming(0, {
+        duration,
+        reduceMotion: ReduceMotion.Never
+      })
+    }
+    wasOpen.value = isOpen
+    lastHeight.value = now
+    return now + lift.value
+  }, [isAndroid])
+  const androidFootStyle = useAnimatedStyle(() => {
+    // The content rests on the navigation bar, and then on the keyboard's top
+    // edge. This height counts the bar, so the bar's share goes as the keyboard
+    // comes. A floating keyboard has next to no height, so never go below the
+    // bar:
+    const foot = Math.max(
+      insetBottom,
+      keyboardHeight.value + insetBottom * (1 - progress.value)
+    )
+    return { paddingBottom: bottomGap + foot + footPadding }
+  }, [bottomGap, footPadding, insetBottom])
+
   const underlayStyle = useAnimatedStyle(() => ({
     opacity: opacity.value
   }))
@@ -183,10 +258,6 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
     transform: [{ translateY: Math.max(-dragSlop, offset.value) }]
   }))
 
-  // The gap that lets the modal bleed past the bottom of the screen is
-  // rendered behind the keyboard, so drop it while the keyboard is open or
-  // it pushes the modal's own content underneath:
-  const bottomGap = (isKeyboardOpen ? 0 : safeAreaGap) + dragSlop
   const isHeaderless = title == null && onCancel == null
   const isCustomTitle = title != null && typeof title !== 'string'
 
@@ -196,69 +267,112 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
     marginTop: insetTop,
     marginBottom: -bottomGap,
     paddingTop: isHeaderless ? halfRem : 0, // If there's a header; either close button or a title, the custom paddingTop will be added to the bottom of the title container.
-    paddingBottom: bottomGap + insetBottom + (scroll ? 0 : halfRem) // Ignore padding on bottom for scrollable content so we don't have a cutoff gap when scrolling content
+    paddingBottom: bottomGap + footPadding
   }
+
+  // Android's blur draws the whole window again whenever its view changes size,
+  // which the sheet does on each frame of the keyboard's way. So its view there
+  // has one size, higher than any sheet, and the sheet cuts it off:
+  const { height: windowHeight } = useWindowDimensions()
+  const blur = isAndroid ? (
+    <View style={[styles.blurFrame, { height: windowHeight + bottomGap }]}>
+      <ModalBlurBackground />
+    </View>
+  ) : (
+    <ModalBlurBackground />
+  )
+
+  const sheet = (
+    <GestureDetector gesture={gesture}>
+      <Animated.View
+        style={
+          isAndroid
+            ? [styles.modal, modalStyle, modalLayout, androidFootStyle]
+            : [styles.modal, modalStyle, modalLayout]
+        }
+      >
+        {blur}
+
+        <View style={styles.dragBarContainer}>
+          <View style={styles.dragBar} />
+        </View>
+
+        {isHeaderless ? null : (
+          <View style={styles.titleContainer}>
+            {typeof title === 'string' ? (
+              <EdgeText style={styles.titleText} numberOfLines={2}>
+                {title}
+              </EdgeText>
+            ) : (
+              title ?? undefined
+            )}
+            {onCancel == null ? null : (
+              <EdgeTouchableOpacity
+                style={
+                  isCustomTitle
+                    ? styles.closeIconContainerAbsolute
+                    : styles.closeIconContainer
+                }
+                onPress={onCancel}
+                testID="modal-close-button"
+              >
+                <CloseIcon
+                  color={theme.deactivatedText}
+                  size={theme.rem(1.25)}
+                />
+              </EdgeTouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {scroll ? (
+          <ScrollView
+            style={styles.scroll}
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+            scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
+          >
+            {children}
+          </ScrollView>
+        ) : (
+          children
+        )}
+      </Animated.View>
+    </GestureDetector>
+  )
 
   return (
     <>
       <EdgeTouchableWithoutFeedback onPress={handleCancel}>
         <Animated.View style={[styles.underlay, underlayStyle]} />
       </EdgeTouchableWithoutFeedback>
-      <GestureDetector gesture={gesture}>
-        <Animated.View style={[styles.modal, modalStyle, modalLayout]}>
-          <ModalBlurBackground />
-
-          <View style={styles.dragBarContainer}>
-            <View style={styles.dragBar} />
-          </View>
-
-          {isHeaderless ? null : (
-            <View style={styles.titleContainer}>
-              {typeof title === 'string' ? (
-                <EdgeText style={styles.titleText} numberOfLines={2}>
-                  {title}
-                </EdgeText>
-              ) : (
-                title ?? undefined
-              )}
-              {onCancel == null ? null : (
-                <EdgeTouchableOpacity
-                  style={
-                    isCustomTitle
-                      ? styles.closeIconContainerAbsolute
-                      : styles.closeIconContainer
-                  }
-                  onPress={onCancel}
-                  testID="modal-close-button"
-                >
-                  <CloseIcon
-                    color={theme.deactivatedText}
-                    size={theme.rem(1.25)}
-                  />
-                </EdgeTouchableOpacity>
-              )}
-            </View>
-          )}
-
-          {scroll ? (
-            <ScrollView
-              style={styles.scroll}
-              keyboardDismissMode="on-drag"
-              keyboardShouldPersistTaps="handled"
-              scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
-            >
-              {children}
-            </ScrollView>
-          ) : (
-            children
-          )}
-        </Animated.View>
-      </GestureDetector>
+      {isAndroid ? (
+        <View pointerEvents="box-none" style={styles.frame}>
+          {sheet}
+        </View>
+      ) : (
+        sheet
+      )}
     </>
   )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  blurFrame: {
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0
+  },
+  frame: {
+    bottom: 0,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0
+  },
   underlay: {
     bottom: 0,
     left: 0,

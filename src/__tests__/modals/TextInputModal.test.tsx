@@ -3,6 +3,10 @@ import { render } from '@testing-library/react-native'
 import * as React from 'react'
 
 import { TextInputModal } from '../../components/modals/TextInputModal'
+import {
+  ModalFilledTextInput,
+  type ModalFilledTextInputProps
+} from '../../components/themed/FilledTextInput'
 import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 
@@ -43,5 +47,25 @@ describe('TextInputModal', () => {
 
     expect(rendered.toJSON()).toMatchSnapshot()
     rendered.unmount()
+  })
+
+  it('allows dictation only when asked to, and hands the keyboard type on', () => {
+    const fieldProps = (
+      props: Partial<React.ComponentProps<typeof TextInputModal>>
+    ): Partial<ModalFilledTextInputProps> => {
+      const rendered = render(
+        <FakeProviders initialState={fakeState}>
+          <TextInputModal bridge={fakeAirshipBridge} {...props} />
+        </FakeProviders>
+      )
+      const out = rendered.UNSAFE_getByType(ModalFilledTextInput).props
+      rendered.unmount()
+      return out
+    }
+    expect(fieldProps({}).allowDictation).toBeUndefined()
+    expect(fieldProps({ allowDictation: true }).allowDictation).toBe(true)
+    expect(fieldProps({ keyboardType: 'email-address' }).keyboardType).toBe(
+      'email-address'
+    )
   })
 })

@@ -1686,7 +1686,6 @@ const strings = {
   // Select Fio Address
   select_fio_address_address_from: 'Send from FIO Crypto Handle',
   select_fio_address_address_memo: 'FIO Memo',
-  select_fio_address_address_memo_error: 'FIO Memo Error',
 
   // Loan
   loan_action_add_collateral: 'Add Collateral',

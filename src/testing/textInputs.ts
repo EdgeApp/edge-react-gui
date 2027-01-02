@@ -23,7 +23,14 @@ export const SHORT_MESSAGE = 'The field is full'
 /** What an empty field reads as on a phone that gives its placeholder. */
 export const SEARCH_PLACEHOLDER = 'Search here'
 export const FORM_PLACEHOLDER = 'Type here'
-export const PLACEHOLDERS = [SEARCH_PLACEHOLDER, FORM_PLACEHOLDER]
+export const NOTES_PLACEHOLDER = 'Write notes'
+export const NAME_PLACEHOLDER = 'Write a name'
+export const PLACEHOLDERS = [
+  SEARCH_PLACEHOLDER,
+  FORM_PLACEHOLDER,
+  NOTES_PLACEHOLDER,
+  NAME_PLACEHOLDER
+]
 
 export type TextInputSectionId =
   | 'appSimple'
@@ -35,6 +42,8 @@ export type TextInputSectionId =
   | 'appFilledMounted'
   | 'loginSimple'
   | 'loginFilled'
+  | 'appFilledNotes'
+  | 'appFilledName'
 
 export interface TextInputSection {
   /** Also the `testID` of the section's field. */
@@ -64,7 +73,9 @@ export const TEXT_INPUT_SECTIONS: TextInputSection[] = [
     mountedText: MOUNTED_TEXT
   },
   { id: 'loginSimple', title: 'Login search field' },
-  { id: 'loginFilled', title: 'Login form field' }
+  { id: 'loginFilled', title: 'Login form field' },
+  { id: 'appFilledNotes', title: 'App notes field' },
+  { id: 'appFilledName', title: 'App name field' }
 ]
 
 export interface FixtureSwitch {

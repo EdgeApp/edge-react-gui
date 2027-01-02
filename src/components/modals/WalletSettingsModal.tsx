@@ -99,7 +99,12 @@ export const WalletSettingsModal: React.FC<Props> = props => {
   })
 
   const handleSubmit = useHandler(async () => {
-    const result = { name, settings: localSettings }
+    const result = {
+      // A keyboard adds a space after a word picked from its suggestions. A
+      // name that was saved with one stays, unless it is edited:
+      name: name === initialName ? name : name.trim(),
+      settings: localSettings
+    }
 
     if (wallet == null) {
       bridge.resolve(result)
@@ -158,6 +163,7 @@ export const WalletSettingsModal: React.FC<Props> = props => {
     >
       <ModalFilledTextInput
         testID="walletSettingsNameInput"
+        allowDictation
         autoCorrect={false}
         autoFocus={false}
         value={name}

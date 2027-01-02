@@ -485,6 +485,8 @@ export interface FakePhone {
   platform: 'ios' | 'android'
   kind: string
   name: string
+  /** The hardware model Mason lists; none when undefined. */
+  model?: string
   /** The OS version Mason lists (`26.1`, `16`); none when undefined. */
   osVersion?: string
   capabilities?: unknown
@@ -755,6 +757,7 @@ export function fakeDevices(): FakeDevices {
         // iOS 26 and Android 16, as the gate's phones run:
         osVersion: phone.platform === 'ios' ? '26.1' : '16',
         name: phone.id.split('@')[0],
+        model: phone.platform === 'ios' ? 'iPhone15,4' : 'Pixel 6 Pro',
         ready: true,
         stackSet: false,
         signedIn: false,
@@ -847,6 +850,7 @@ function answerDevices(
       platform: phone.platform,
       kind: phone.kind,
       name: phone.name,
+      ...(phone.model == null ? {} : { model: phone.model }),
       ...(phone.osVersion == null ? {} : { osVersion: phone.osVersion }),
       ready: phone.ready,
       attached: phone.attached != null,
@@ -1416,6 +1420,7 @@ function answerMachines(
             error: `No available snapshot ${String(body.fromSnapshot)}`
           })
       }
+      const createdAt = Date.now()
       const machine = fake.addMachine(bearer, {
         state: 'creating',
         steps: [...fake.machineSteps],
@@ -1427,7 +1432,8 @@ function answerMachines(
         ...(body.fromSnapshot == null
           ? {}
           : { fromSnapshot: body.fromSnapshot }),
-        expiresAt: Date.now() + Number(body.ttlMinutes ?? 60) * 60_000
+        createdAt,
+        expiresAt: createdAt + Number(body.ttlMinutes ?? 60) * 60_000
       })
       if (pair != null) {
         pair.state = 'assigned'
@@ -1789,6 +1795,7 @@ export function fakeMason(): FakeMason {
     snapshots: [],
     snapshotSteps: ['available'],
     addMachine: (owner, machine = {}) => {
+      const createdAt = machine.createdAt ?? Date.now()
       const made: FakeMachine = {
         id: fakeMachineId(),
         owner,
@@ -1796,8 +1803,8 @@ export function fakeMason(): FakeMason {
         region: 'fixture-1',
         purpose: 'a fake machine',
         labels: [],
-        createdAt: Date.now(),
-        expiresAt: Date.now() + 3_600_000,
+        createdAt,
+        expiresAt: createdAt + 3_600_000,
         steps: [],
         log: '',
         ...machine

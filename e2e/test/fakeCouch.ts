@@ -10,10 +10,15 @@ export interface FakeCouch extends CouchClient {
   readonly dbs: Map<string, Map<string, CouchDoc[]>>
   /** Every revision ever purged, as `db/id@rev`. */
   readonly purged: string[]
+  /** Every view brought up to date, as `db/design/view`, then any `/partition`. */
+  readonly updated: string[]
   /** Seeds a document at an exact revision. */
   seed: (db: string, doc: CouchDoc) => void
   winner: (db: string, id: string) => CouchDoc | undefined
 }
+
+/** The order Mango compares strings in, where `;` comes before `:`. */
+const icu = new Intl.Collator('en')
 
 function revNumber(rev: string | undefined): number {
   return Number((rev ?? '0-').split('-')[0])
@@ -24,9 +29,15 @@ function matchValue(value: unknown, condition: unknown): boolean {
     const ops = condition as Record<string, unknown>
     return Object.entries(ops).every(([op, arg]) => {
       if (op === '$in') return (arg as unknown[]).includes(value)
-      if (op === '$gt') return typeof value === 'string' && value > String(arg)
-      if (op === '$lt') return typeof value === 'string' && value < String(arg)
+      if (op === '$gt' || op === '$lt') {
+        if (typeof value !== 'string') return false
+        const order = icu.compare(value, String(arg))
+        return op === '$gt' ? order > 0 : order < 0
+      }
       if (op === '$eq') return value === arg
+      if (op === '$elemMatch') {
+        return Array.isArray(value) && value.some(item => matchValue(item, arg))
+      }
       throw new Error(`fake couch: no ${op}`)
     })
   }
@@ -58,6 +69,7 @@ export function matchSelector(doc: CouchDoc, selector: object): boolean {
 export function makeFakeCouch(): FakeCouch {
   const dbs = new Map<string, Map<string, CouchDoc[]>>()
   const purged: string[] = []
+  const updated: string[] = []
   let counter = 0
 
   function table(db: string): Map<string, CouchDoc[]> {
@@ -83,9 +95,24 @@ export function makeFakeCouch(): FakeCouch {
     table(db).set(doc._id, leaves)
   }
 
+  async function remove(db: string, id: string, rev: string): Promise<void> {
+    const current = winner(db, id)
+    if (current?._rev !== rev) {
+      throw new CouchError(409, `fake couch: conflict on ${db}/${id}`)
+    }
+    table(db).set(id, [
+      {
+        _id: id,
+        _rev: `${revNumber(rev) + 1}-fake${++counter}`,
+        _deleted: true
+      }
+    ])
+  }
+
   return {
     dbs,
     purged,
+    updated,
     winner,
     seed: addLeaf,
 
@@ -147,18 +174,26 @@ export function makeFakeCouch(): FakeCouch {
       table(db).set(doc._id, [{ ...doc, _rev: rev }])
     },
 
-    async remove(db, id, rev) {
-      const current = winner(db, id)
-      if (current?._rev !== rev) {
-        throw new CouchError(409, `fake couch: conflict on ${db}/${id}`)
+    remove,
+
+    async removePartition(db, partition) {
+      let removed = 0
+      for (const id of table(db).keys()) {
+        const doc = winner(db, id)
+        if (doc == null || !id.startsWith(`${partition}:`)) continue
+        await remove(db, id, String(doc._rev))
+        removed += 1
       }
-      table(db).set(id, [
-        {
-          _id: id,
-          _rev: `${revNumber(rev) + 1}-fake${++counter}`,
-          _deleted: true
-        }
-      ])
+      return removed
+    },
+
+    async databases() {
+      return [...dbs.keys()].sort()
+    },
+
+    async updateView(db, design, view, partition) {
+      const at = partition == null ? '' : `/${partition}`
+      updated.push(`${db}/${design}/${view}${at}`)
     }
   }
 }

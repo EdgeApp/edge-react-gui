@@ -31,13 +31,15 @@ const QUIET_MS = 3000
 const HOLD_MS = 1500
 /** Time for colours, icons and the keyboard to arrive. */
 const MOTION_MS = 800
+/** The longest a focus may take to come or go. */
+const FOCUS_LIMIT_MS = 5000
 const SETTLE_LIMIT_MS = 60000
 
 /** Shares of the screen's height a drag moves between, clear of its edges. */
 const DRAG_LOW = 0.8
 const DRAG_HIGH = 0.2
 /** Where a section's held text must be for its field and both buttons to stay above the keyboard. */
-const TYPING_ZONE: Zone = { from: 0.08, to: 0.38 }
+const TYPING_ZONE: Zone = { from: 0.08, to: 0.28 }
 /** Where it must be for its field to be on screen. */
 const READING_ZONE: Zone = { from: 0.05, to: 0.8 }
 const SWITCH_ZONE: Zone = { from: 0.05, to: 0.5 }
@@ -81,8 +83,8 @@ export interface CheckEntry {
 interface Reading {
   field: string
   held: string
-  /** Undefined where the reading does not tell. */
-  focused?: boolean
+  /** An iPhone names no focused element, so there it is whether the keyboard is up. */
+  focused: boolean
 }
 
 export interface TypingOptions {
@@ -244,7 +246,8 @@ export function makeTyping(
   const textOf = (text: string): string =>
     PLACEHOLDERS.includes(text) ? '' : text
 
-  const readScreen = async (): Promise<Reading> => {
+  /** The field's text and the app's, read from the whole screen. */
+  const read = async (): Promise<Reading> => {
     const screen = await device.hierarchy()
     const input = findInHierarchy(screen, { id: `${section}.textInput` })
     return {
@@ -255,44 +258,30 @@ export function makeTyping(
     }
   }
 
-  const readElement = async (id: string): Promise<string> => {
-    const { data } = await device.copyTextFrom({ id })
-    return typeof data === 'string' ? data : ''
-  }
-
-  /**
-   * The field's text and the app's. A whole screen is the quicker reading on
-   * Android, and two elements are on an iPhone, which lists every section.
-   * They do not say whether the field has the focus.
-   */
-  const read = async (): Promise<Reading> =>
-    isAndroid
-      ? await readScreen()
-      : {
-          field: textOf(await readElement(`${section}.textInput`)),
-          held: await readElement(`${section}.held`)
-        }
-
   /**
    * Reads until the field and the app hold what they must, or until neither
-   * has changed for longer than the slow renders take. `hold` first gives a
-   * late write the time to land.
+   * has changed for longer than the slow renders take. With `hold` they must
+   * still hold it once a late write has had the time to land.
    */
   const settle = async (
     expected: { field: string; held?: string },
     hold = false
   ): Promise<Reading> => {
-    if (hold) await sleep(HOLD_MS)
-    const until = now() + SETTLE_LIMIT_MS
+    const start = now()
+    const until = start + SETTLE_LIMIT_MS
+    const heldFrom = hold ? start + HOLD_MS : start
     let last: Reading | undefined
-    let since = now()
+    let since = start
     while (true) {
+      // What a slow phone answers can be as old as the question:
+      const asked = now()
       const seen = await read()
       const time = now()
       if (last?.field !== seen.field || last.held !== seen.held) since = time
       last = lastSeen = seen
-      if (matches(seen, expected)) return seen
-      if (time - since >= QUIET_MS || time > until) return seen
+      if (asked >= heldFrom && matches(seen, expected)) return seen
+      const quiet = time - Math.max(since, heldFrom)
+      if (quiet >= QUIET_MS || time > until) return seen
       await sleep(300)
     }
   }
@@ -318,9 +307,7 @@ export function makeTyping(
     await dragScreen(ctx, {
       role,
       missing: () => what,
-      rest: async () => {
-        await sleep(MOTION_MS)
-      },
+      rest: async () => await device.waitForAnimationToEnd({}),
       next(screen, { height }) {
         const longest = DRAG_LOW - DRAG_HIGH
         const bounds = findBounds(find(screen))
@@ -377,17 +364,30 @@ export function makeTyping(
     await tapFirm(device, { id: `${section}.textInput` })
   }
 
+  /**
+   * Waits for the focus to come or go, and for the keyboard to come to rest. A
+   * field that does not do as told is left for the checks to note.
+   */
+  const waitFocus = async (wanted: boolean): Promise<void> => {
+    const until = now() + FOCUS_LIMIT_MS
+    while ((await read()).focused !== wanted) {
+      if (now() > until) return
+      await sleep(300)
+    }
+    await device.waitForAnimationToEnd({})
+  }
+
   /** A tap beside the field closes the keyboard, and so takes the focus. */
   const blur = async (): Promise<void> => {
     await tapFirm(device, { id: `${section}.held` })
-    await sleep(MOTION_MS)
+    await waitFocus(false)
   }
 
   /** Puts the section where the keyboard covers none of it, and focuses it. */
   const openField = async (): Promise<void> => {
     await bringSection(TYPING_ZONE)
     await focus()
-    await sleep(MOTION_MS)
+    await waitFocus(true)
   }
 
   // ------------------------------------------------------------------
@@ -489,11 +489,8 @@ export function makeTyping(
       seen = await emptyField()
     }
     // Clear takes the focus from a field that was empty already, as one whose
-    // text was lost whole is. On an iPhone only the slower reading tells, so
-    // it is left for that case:
-    const focused =
-      seen.focused ?? (wasEmpty ? (await readScreen()).focused : true)
-    if (focused !== true) await focus()
+    // text was lost whole is. The keyboard may still be closing then:
+    if (wasEmpty || !seen.focused) await focus()
   }
 
   const left = async (times: number): Promise<void> => {
@@ -526,12 +523,12 @@ export function makeTyping(
     await openField()
     await check(
       'focused',
-      (await readScreen()).focused === true ? undefined : 'it took no focus'
+      (await read()).focused ? undefined : 'it took no focus'
     )
     await blur()
     await check(
       'blurred',
-      (await readScreen()).focused === true ? 'it kept the focus' : undefined
+      (await read()).focused ? 'it kept the focus' : undefined
     )
   }
 
@@ -600,7 +597,7 @@ export function makeTyping(
       // Leaves the field empty and the keyboard closed for the next part. A
       // drag cannot start on the keyboard:
       try {
-        if ((await readScreen()).focused === true) await blur()
+        if ((await read()).focused) await blur()
         await bringSection(TYPING_ZONE)
         if (!matches(await read(), EMPTY)) await emptyField()
       } catch (error: unknown) {

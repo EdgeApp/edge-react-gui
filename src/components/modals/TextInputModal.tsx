@@ -1,6 +1,12 @@
 /**
  * IMPORTANT: Changes in this file MUST be synced between edge-react-gui and
- * edge-login-ui-rn!
+ * edge-login-ui-rn! They differ on purpose in these ways:
+ * - Only the app's copy has `allowDictation` and `textSizeRem`. The login UI
+ *   asks for no text that needs them.
+ * - In the app's copy, a multiline field keeps its focus on return, which adds
+ *   a line. In the login UI, return submits.
+ * - Each builds its title, message and buttons from its own repository's
+ *   components.
  */
 
 import * as React from 'react'
@@ -40,6 +46,7 @@ interface Props {
   warning?: boolean
 
   // Text input options:
+  allowDictation?: boolean // Defaults to 'false'
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters'
   autoFocus?: boolean
   autoCorrect?: boolean
@@ -58,6 +65,7 @@ interface Props {
 
 export const TextInputModal: React.FC<Props> = props => {
   const {
+    allowDictation,
     autoCapitalize,
     autoFocus = true,
     autoCorrect,
@@ -133,6 +141,7 @@ export const TextInputModal: React.FC<Props> = props => {
         <ModalFilledTextInput
           testID="textInputModal"
           // Text input props:
+          allowDictation={allowDictation}
           autoCapitalize={autoCapitalize}
           autoFocus={autoFocus}
           autoCorrect={autoCorrect}

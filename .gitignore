@@ -138,6 +138,9 @@ yarn-error.log
 
 # testing
 /coverage
+# A secret e2e world is committed as its declaration and its blob's hash alone:
+/e2e/fixtures/worlds/secret*/accounts.json
+/e2e/fixtures/worlds/secret*/couch/
 
 # Yarn
 .yarn/*
