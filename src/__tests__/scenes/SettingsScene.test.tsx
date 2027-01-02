@@ -68,6 +68,37 @@ describe('SettingsScene', () => {
     rendered.unmount()
   })
 
+  it('offers a restore only for currency wallets', async () => {
+    for (const { type, calls } of [
+      { type: 'secrets-vault', calls: [] },
+      { type: 'wallet:bitcoin', calls: [['walletRestore']] }
+    ]) {
+      const allKeys = [{ id: 'one', type, archived: true, deleted: false }]
+      const props = fakeEdgeAppSceneProps('settingsOverview', undefined)
+      const navigate = jest.spyOn(props.navigation, 'navigate')
+      const rendered = render(
+        <FakeProviders
+          initialState={{
+            ...mockState,
+            core: {
+              ...mockState.core,
+              account: { ...mockState.core?.account, allKeys }
+            }
+          }}
+        >
+          <SettingsScene {...props} />
+        </FakeProviders>
+      )
+      fireEvent.press(rendered.getByText(lstrings.restore_wallets_modal_title))
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(navigate.mock.calls).toEqual(calls)
+      navigate.mockRestore()
+      rendered.unmount()
+    }
+  })
+
   describe('Change Username', () => {
     interface SceneHarness {
       navigate: unknown

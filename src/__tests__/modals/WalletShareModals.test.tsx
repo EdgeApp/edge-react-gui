@@ -186,10 +186,9 @@ describe('Wallet sharing modals', () => {
       <FakeProviders initialState={fakeState}>
         <WalletShareConfirmModal
           bridge={fakeAirshipBridge}
-          wallets={[walletA, tokenWallet]}
-          specs={[
-            { walletId: walletA.id, mode: 'viewOnly' },
-            { walletId: tokenWallet.id, mode: 'spend' }
+          entries={[
+            { wallet: walletA, mode: 'viewOnly' },
+            { wallet: tokenWallet, mode: 'spend' }
           ]}
           counterpartyName="Bob"
           onConfirm={async () => {}}
@@ -426,8 +425,7 @@ describe('Wallet sharing choices', () => {
       <FakeProviders initialState={fakeState}>
         <WalletShareConfirmModal
           bridge={bridge}
-          wallets={[walletA]}
-          specs={[{ walletId: walletA.id, mode: 'viewOnly' }]}
+          entries={[{ wallet: walletA, mode: 'viewOnly' }]}
           counterpartyName=""
           onConfirm={onConfirm}
         />
@@ -471,8 +469,7 @@ describe('Wallet sharing choices', () => {
       <FakeProviders initialState={fakeState}>
         <WalletShareConfirmModal
           bridge={bridge}
-          wallets={[walletA]}
-          specs={[{ walletId: walletA.id, mode: 'spend' }]}
+          entries={[{ wallet: walletA, mode: 'spend' }]}
           counterpartyName="Bob"
           onConfirm={async () => {
             await new Promise<void>((resolve, reject) => {
@@ -547,6 +544,14 @@ describe('Wallet sharing choices', () => {
     expect(getText({ template: 'To %1$s', name: '' })).toContain(
       lstrings.wallet_share_history_anonymous
     )
+    // Text from the other device cannot pass for a placeholder:
+    expect(
+      getText({
+        template: 'Share %2$s with %1$s',
+        name: 'Bob %2$s',
+        item: '"a%1$s$&"'
+      })
+    ).toBe('Share "a%1$s$&" with |Bob %2$s')
   })
 
   it('token rows keep the tokens they opened with', async () => {

@@ -15,6 +15,7 @@ import type {
   NavigationBase,
   WalletsTabSceneProps
 } from '../../types/routerTypes'
+import { getRestorableWallets } from '../../util/restorableWallets'
 import { EdgeButton } from '../buttons/EdgeButton'
 import { SceneButtons } from '../buttons/SceneButtons'
 import { CrossFade } from '../common/CrossFade'
@@ -54,8 +55,7 @@ export const WalletListScene: React.FC<Props> = props => {
   const account = useSelector(state => state.core.account)
   const currencyWallets = useWatch(account, 'currencyWallets')
   const allKeys = useWatch(account, 'allKeys') ?? []
-  const hasRestoreWallets =
-    allKeys.filter(key => key.archived || key.deleted).length > 0
+  const hasRestoreWallets = getRestorableWallets(allKeys).length > 0
 
   const setKeepOpen = useSceneFooterState(state => state.setKeepOpen)
 

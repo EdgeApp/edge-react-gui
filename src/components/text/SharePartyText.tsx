@@ -20,6 +20,8 @@ interface Props {
   name: string
   /** Used when the other party gave no name. */
   fallbackTemplate?: string
+  /** Replaces a `%2$s` in the template. */
+  item?: string
 }
 
 /**
@@ -34,7 +36,7 @@ interface Props {
  * a generic stand-in rather than leaving a hole in the sentence.
  */
 export const SharePartyText: React.FC<Props> = props => {
-  const { template, name, fallbackTemplate } = props
+  const { template, name, fallbackTemplate, item = '' } = props
   const theme = useTheme()
   const styles = getStyles(theme)
 
@@ -43,7 +45,9 @@ export const SharePartyText: React.FC<Props> = props => {
   const shown = name === '' ? lstrings.wallet_share_history_anonymous : name
   // Split on the placeholder itself, so the surrounding words survive intact
   // however a translation orders them:
-  const [before = '', after = ''] = template.split('%1$s')
+  const [before = '', after = ''] = template
+    .split('%1$s')
+    .map(text => text.replace('%2$s', () => item))
 
   return (
     <>

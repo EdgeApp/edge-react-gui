@@ -137,6 +137,8 @@ export interface WalletShareRequestLink {
   lobbyId: string
   /** The asker's chosen nickname, from the link's `name` parameter. */
   displayName?: string
+  /** True if we must ask the other device what it wants, and where. */
+  hasDetails: boolean
 }
 
 /**
